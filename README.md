@@ -30,6 +30,7 @@
 ├── src/modules/                 # 七个通用模块的 ports 与 Session 阶段边界
 ├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
 ├── src/course-catalog/          # 课程索引与 Course Package 加载器
+├── src/ai-harness/              # 教学任务编排、Provider 路由、校验与调用追踪
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
@@ -61,8 +62,9 @@
 - 本地数据库一致性备份、校验与显式恢复命令。
 - 从多课程索引校验、选择和加载 Course Package，并在 MVP 中切换课程。
 - 旧知识点与时间片段迁移、稳定实体 ID，以及原始/规范化转写并存。
+- 五类教学任务的 AI Harness，支持能力路由、结构化输出校验、超时、取消、重试、降级和调用追踪。
 
-当前尚未完成 Learner Model 更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成具体 Model Provider、Learner Model 更新引擎、课前—课中—课后状态机、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 

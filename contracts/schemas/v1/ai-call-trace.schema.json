@@ -82,7 +82,6 @@
       }
     },
     "attempts": {
-      "minItems": 1,
       "type": "array",
       "items": {
         "additionalProperties": false,

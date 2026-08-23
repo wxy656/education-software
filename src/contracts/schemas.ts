@@ -495,7 +495,7 @@ export const AICallTraceSchema = StrictObject(
       uniqueItems: true,
     }),
     inputRefs: Type.Array(LogicalReference, { minItems: 1, uniqueItems: true }),
-    attempts: Type.Array(ProviderAttempt, { minItems: 1 }),
+    attempts: Type.Array(ProviderAttempt),
     outcome: Type.Union([
       Type.Literal("success"),
       Type.Literal("recoverable_failure"),
