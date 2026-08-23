@@ -28,9 +28,11 @@
 │   └── README.md                # MVP 运行说明
 ├── src/contracts/               # 通用核心对象协议、类型与校验
 ├── src/modules/                 # 七个通用模块的 ports 与 Session 阶段边界
+├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
+├── tests/local-data/            # 重启、事务、迁移和备份恢复测试
 ├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
 ├── package.json                 # TypeScript 合同层依赖与验证命令
@@ -53,8 +55,10 @@
 - 版本化的 Course Package、Learner Model、Session、Evidence、Provider 和 ASR 协议；
 - 小学数学与成人英语两套合成 Session，以及跨对象证据链校验。
 - 七个通用模块的输入输出 ports，以及与课程领域无关的 Session 阶段图。
+- 可重复迁移的 SQLite 本地数据层，支持固定 learner、课程索引、Session 进度、事件和证据恢复。
+- 本地数据库一致性备份、校验与显式恢复命令。
 
-当前尚未完成 Learner Model 持久化与更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、可恢复 Session 和可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成 Learner Model 更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 
@@ -66,6 +70,28 @@ npm run verify
 ```
 
 协议规则和版本策略见 [Core Contracts v1](contracts/README.md)。
+
+## 本地数据
+
+本地数据命令默认从 `.env` 读取 `LEARNER_DB_PATH`，也可以通过 `--db` 显式指定。初始化或重复执行迁移：
+
+```bash
+npm run data -- init
+```
+
+创建一致性备份：
+
+```bash
+npm run data -- backup --to /path/to/backup.sqlite
+```
+
+恢复前必须关闭 MVP 和其他数据库连接，并显式确认替换目标：
+
+```bash
+npm run data -- restore --from /path/to/backup.sqlite --replace
+```
+
+数据库和备份都应保存在仓库之外。详细路径约定见 [本地课程与运行数据](LOCAL_DATA.md)。
 
 ## 本地运行
 

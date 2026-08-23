@@ -39,13 +39,15 @@
 
 ### 1.1 本地数据层
 
-- [ ] 引入 SQLite 和可重复执行的数据迁移机制。
-- [ ] 保存固定本地 learner。
-- [ ] 保存 Course Package 索引、Tutor Profile、Session Plan、Learning Event、Learning Evidence 和当前进度。
-- [ ] 视频、音频、讲义和图片继续保存在文件系统，数据库保存稳定引用。
-- [ ] 提供本地数据备份与恢复方式。
+- [x] 引入 SQLite 和可重复执行的数据迁移机制。
+- [x] 保存固定本地 learner。
+- [x] 保存 Course Package 索引、Tutor Profile、Session Plan、Learning Event、Learning Evidence 和当前进度。
+- [x] 视频、音频、讲义和图片继续保存在文件系统，数据库保存稳定引用。
+- [x] 提供本地数据备份与恢复方式。
 
 验收条件：关闭程序后重新打开，课程进度、Session 状态和 Learner Model 均可恢复。
+
+实现位置：`src/local-data/` 和 `scripts/local-data.ts`。迁移重放、跨对象引用、revision 冲突、进程重启及备份恢复已由纯合成数据自动验收。
 
 ### 1.2 Course Package 整理
 

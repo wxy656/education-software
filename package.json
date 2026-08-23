@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check:legacy": "node --check mvp/server.mjs && python3 process_course.py --help > /dev/null",
     "contracts:export": "tsx scripts/export-contract-schemas.ts",
+    "data": "tsx scripts/local-data.ts",
     "test": "tsx --test tests/**/*.test.ts",
     "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test"
   },

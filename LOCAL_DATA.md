@@ -29,7 +29,7 @@ interactive-learning/
 - `runtime-data/asr-eval/`
 - `runtime-data/cache/`
 
-未来的本地学习者数据库使用 `.env` 中的 `LEARNER_DB_PATH`。
+本地学习者与 Session 数据库使用 `.env` 中的 `LEARNER_DB_PATH`。数据库存储稳定逻辑引用和经过校验的合同 JSON，不存储视频、音频、讲义或图片文件本体。
 
 ## 环境变量分组
 
@@ -80,6 +80,18 @@ node mvp/server.mjs
 ```
 
 两个程序都会自动读取 `code/.env`。操作系统中已经设置的同名环境变量优先于 `.env`，因此仍可在单次运行时临时覆盖配置。
+
+## 本地数据库命令
+
+命令默认读取 `LEARNER_DB_PATH`：
+
+```powershell
+npm run data -- init
+npm run data -- backup --to D:/path/to/private-backups/learner-backup.sqlite
+npm run data -- restore --from D:/path/to/private-backups/learner-backup.sqlite --replace
+```
+
+`init` 可重复执行，只会应用尚未执行的迁移。`backup` 使用 SQLite 在线备份生成一致性快照。`restore` 会替换目标数据库；执行前必须关闭本地 MVP 和其他数据库连接，且命令要求显式传入 `--replace`。也可用 `--db` 为上述任何命令指定其他仓库外路径。
 
 ## Git 边界
 
