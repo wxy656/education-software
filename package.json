@@ -13,7 +13,8 @@
     "data": "tsx scripts/local-data.ts",
     "asr:eval": "tsx scripts/asr-eval.ts",
     "test": "tsx --test tests/**/*.test.ts tests/**/*.test.mjs",
-    "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test"
+    "test:python": "python3 -m unittest discover -s tests/python -p 'test_*.py'",
+    "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test && npm run test:python"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.41",

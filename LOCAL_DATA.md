@@ -46,7 +46,10 @@ interactive-learning/
 - `COURSE_INDEX_FILE`：版本化本地课程索引，MVP 从该文件列出和选择 Course Package；
 - `COURSE_ASR_LANGUAGE`：课程语音语言代码；为空时由 ASR 自动检测；
 - `COURSE_ASR_INITIAL_PROMPT`：当前课程专用的 ASR 术语提示，可为空；
-- `COURSE_TRANSCRIPT_CORRECTIONS_FILE`：课程专用转写纠错 JSON，保存在仓库外；
+- `COURSE_ASR_LOW_CONFIDENCE_THRESHOLD`：课程批量转写进入人工复核的置信阈值；
+- `COURSE_ASR_PREPROCESS`：是否在 Batch ASR 前使用 FFmpeg 生成单声道 16kHz 规范化音频；
+- `FFMPEG_PATH`：可选 FFmpeg 可执行文件位置；
+- `COURSE_TRANSCRIPT_CORRECTIONS_FILE`：课程专用 ASR 配置，保存术语表以及课程术语、讲义来源、数字/符号修订规则；仍兼容旧字符串纠错映射，文件保存在仓库外；
 - `COURSE_KNOWLEDGE_SEED_FILE`：人工审核的知识点 seed JSON，保存在仓库外；
 - `TUTOR_PROFILE_FILE`：当前使用的 Tutor Profile；可指向仓库内通用 Profile 或本地 Profile。
 
@@ -82,6 +85,14 @@ node mvp/server.mjs
 两个程序都会自动读取 `code/.env`。操作系统中已经设置的同名环境变量优先于 `.env`，因此仍可在单次运行时临时覆盖配置。
 
 Python 处理器会在每个课程产物目录生成 `course-package.v1.json` 和不可提交的稳定身份映射，并在 `COURSE_INDEX_FILE` 生成课程目录。输入目录中新增第二门课程后重新执行处理器，MVP 即可从课程选择器加载，无需修改服务端代码。
+
+课程 Batch ASR 同时生成 `asr-transcript.v1.json`、`asr-review.v1.json` 和旧播放器兼容字幕。编辑复核文件中的 `reviewedAt`、`reviewStatus` 与可选 `humanText` 后，可执行：
+
+```powershell
+python process_course.py --apply-asr-review --package-dir D:/path/to/private-course-output
+```
+
+该命令校验复核文件与自动转写版本，追加人工修订并重新生成兼容字幕；Provider 原始文本始终保留。真实转写、复核文件、预处理音频和字幕投影全部属于仓库外生成课程数据。
 
 只迁移已有单课产物时可执行：
 

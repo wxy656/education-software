@@ -15,6 +15,8 @@ CONTRACT_SCHEMA_VERSION = "1.0.0"
 COURSE_PACKAGE_FILE = "course-package.v1.json"
 COURSE_IDENTITY_FILE = "course-package.identity.v1.json"
 COURSE_CATALOG_SCHEMA_VERSION = "1.0.0"
+ASR_TRANSCRIPT_FILE = "asr-transcript.v1.json"
+ASR_REVIEW_FILE = "asr-review.v1.json"
 
 
 def entity_id(prefix: str) -> str:
@@ -121,6 +123,15 @@ def load_or_create_identity(output_dir: Path) -> dict[str, Any]:
     return identity
 
 
+def ensure_course_identity(output_dir: Path) -> dict[str, Any]:
+    identity = load_or_create_identity(output_dir)
+    identity_path = output_dir / COURSE_IDENTITY_FILE
+    identity_path.write_text(
+        json.dumps(identity, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return identity
+
+
 def stable_id(mapping: dict[str, str], key: str, prefix: str) -> str:
     current = mapping.get(key)
     if current:
@@ -170,6 +181,8 @@ def migrate_course_output(
         raise ValueError(f"Course output has no video source binding: {output_dir}")
 
     transcript_path = output_dir / "transcript.json"
+    asr_transcript_path = output_dir / ASR_TRANSCRIPT_FILE
+    asr_review_path = output_dir / ASR_REVIEW_FILE
     handout_path = output_dir / "handout.json"
     if transcript_path.exists():
         preserve_available_original_transcript(transcript_path)
@@ -183,7 +196,10 @@ def migrate_course_output(
     video_source_ref = logical_ref("course-source", course_id, "video/original")
     video_media_ref = logical_ref("course-media", course_id, "video/main")
     knowledge_ref = logical_ref("course-artifact", course_id, "knowledge/reviewed")
-    transcript_ref = logical_ref("course-artifact", course_id, "transcript/raw")
+    legacy_transcript_ref = logical_ref("course-artifact", course_id, "transcript/raw")
+    asr_transcript_ref = logical_ref("course-artifact", course_id, "transcript/asr-v1")
+    asr_review_ref = logical_ref("course-artifact", course_id, "transcript/review-v1")
+    transcript_ref = asr_transcript_ref if asr_transcript_path.exists() else legacy_transcript_ref
     handout_ref = logical_ref("course-artifact", course_id, "handout/ocr")
 
     video_source = source_reference("video", video_source_ref)
@@ -211,10 +227,19 @@ def migrate_course_output(
     ]
 
     if transcript_path.exists():
-        transcript_source = source_reference(
-            "subtitle", transcript_ref, transcript_path, revision="raw-and-normalized"
+        legacy_transcript_source = source_reference(
+            "subtitle",
+            legacy_transcript_ref,
+            transcript_path,
+            revision="asr-v1-compatibility-projection" if asr_transcript_path.exists() else "raw-and-normalized",
         )
-        sources.append(transcript_source)
+        sources.append(legacy_transcript_source)
+        transcript_source = legacy_transcript_source
+        if asr_transcript_path.exists():
+            transcript_source = source_reference(
+                "subtitle", asr_transcript_ref, asr_transcript_path, revision="asr-transcript-v1"
+            )
+            sources.append(transcript_source)
         materials.append(
             {
                 "materialId": stable_id(material_ids, "transcript", "material"),
@@ -225,8 +250,24 @@ def migrate_course_output(
             }
         )
         bindings.append(
-            {"ref": transcript_ref, "kind": "transcript", "path": str(transcript_path)}
+            {"ref": legacy_transcript_ref, "kind": "transcript", "path": str(transcript_path)}
         )
+        if asr_transcript_path.exists():
+            bindings.append(
+                {
+                    "ref": asr_transcript_ref,
+                    "kind": "asr_transcript",
+                    "path": str(asr_transcript_path),
+                }
+            )
+        if asr_review_path.exists():
+            review_source = source_reference(
+                "manual_annotation", asr_review_ref, asr_review_path, revision="editable-review-v1"
+            )
+            sources.append(review_source)
+            bindings.append(
+                {"ref": asr_review_ref, "kind": "asr_review", "path": str(asr_review_path)}
+            )
 
     handout_source_path = source_path(manifest, "pdfs")
     if handout_path.exists() and handout_source_path is not None:

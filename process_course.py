@@ -5,12 +5,22 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from course_package import migrate_course_output, write_course_catalog
+from batch_asr import (
+    ASR_REVIEW_FILE,
+    ASR_TRANSCRIPT_FILE,
+    CourseASRConfig,
+    FasterWhisperBatchProvider,
+    FfmpegAudioPreprocessor,
+    apply_review,
+    load_course_asr_config,
+    transcribe_course_audio,
+)
+from course_package import ensure_course_identity, migrate_course_output, write_course_catalog
 
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".m4v"}
@@ -33,20 +43,9 @@ def load_env_file(path: Path) -> None:
             os.environ.setdefault(key, value)
 
 
-@dataclass
-class TranscriptSegment:
-    id: int
-    start: float
-    end: float
-    original_text: str
-    text: str
-
-
 @dataclass(frozen=True)
 class CourseProcessingProfile:
-    asr_language: str | None
-    asr_initial_prompt: str | None
-    transcript_corrections: dict[str, str]
+    asr: CourseASRConfig
     knowledge_seed_file: Path | None
 
 
@@ -55,17 +54,6 @@ def optional_path(value: str | None, base: Path) -> Path | None:
         return None
     path = Path(value)
     return (path if path.is_absolute() else base / path).resolve()
-
-
-def load_transcript_corrections(path: Path | None) -> dict[str, str]:
-    if path is None:
-        return {}
-    if not path.exists():
-        raise FileNotFoundError(f"找不到课程转写纠错文件：{path}")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in data.items()):
-        raise ValueError("课程转写纠错文件必须是字符串到字符串的 JSON 对象")
-    return data
 
 
 def timestamp(seconds: float, srt: bool = False) -> str:
@@ -165,71 +153,38 @@ def normalize_transcript_text(value: str, corrections: dict[str, str] | None = N
 def transcribe_video(
     video_path: Path,
     output_dir: Path,
-    model_size: str,
     profile: CourseProcessingProfile,
+    provider: FasterWhisperBatchProvider,
+    preprocessor: FfmpegAudioPreprocessor,
+    audio_ref: str,
 ) -> dict:
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError as exc:
-        raise RuntimeError("缺少视频转写依赖，请先安装 requirements.txt") from exc
-
-    print(f"  加载语音识别模型：{model_size}（首次运行需要下载）", flush=True)
-    model = WhisperModel(model_size, device="cpu", compute_type="int8")
-    stream, info = model.transcribe(
-        str(video_path),
-        language=profile.asr_language,
-        beam_size=5,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 500},
-        condition_on_previous_text=True,
-        initial_prompt=profile.asr_initial_prompt,
+    print(f"  加载课程 Batch ASR Provider：{provider.model_ref}（首次运行可能需要下载）", flush=True)
+    transcript = transcribe_course_audio(
+        provider,
+        video_path,
+        output_dir,
+        audio_ref,
+        profile.asr,
+        preprocessor=preprocessor,
     )
-    segments: list[TranscriptSegment] = []
-    for index, segment in enumerate(stream, start=1):
-        original_text = str(segment.text).strip()
-        text = normalize_transcript_text(original_text, profile.transcript_corrections)
-        if not text:
-            continue
-        segments.append(
-            TranscriptSegment(
-                index,
-                round(segment.start, 3),
-                round(segment.end, 3),
-                original_text,
-                text,
-            )
-        )
-        if index % 20 == 0:
-            print(f"  已转写到 {timestamp(segment.end)}", flush=True)
-
-    transcript_data = {
-        "source": str(video_path),
-        "language": info.language,
-        "language_probability": round(info.language_probability, 4),
-        "duration_seconds": round(info.duration, 3),
-        "model": model_size,
-        "segments": [asdict(item) for item in segments],
-    }
-    (output_dir / "transcript.json").write_text(
-        json.dumps(transcript_data, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-    srt_lines: list[str] = []
-    md_lines = [f"# 视频字幕：{video_path.stem}", ""]
-    for number, item in enumerate(segments, start=1):
-        srt_lines.extend([str(number), f"{timestamp(item.start, True)} --> {timestamp(item.end, True)}", item.text, ""])
-        md_lines.append(f"[{timestamp(item.start)} - {timestamp(item.end)}] {item.text}")
-    (output_dir / "transcript.srt").write_text("\n".join(srt_lines), encoding="utf-8-sig")
-    (output_dir / "transcript.md").write_text("\n\n".join(md_lines), encoding="utf-8")
+    last_end_ms = transcript["segments"][-1]["endMs"]
     return {
         "path": str(video_path),
-        "duration_seconds": round(info.duration, 3),
-        "segments": len(segments),
+        "duration_seconds": round(last_end_ms / 1000, 3),
+        "segments": len(transcript["segments"]),
+        "provider": transcript["providerId"],
+        "model": transcript["modelRef"],
+        "asr_transcript": ASR_TRANSCRIPT_FILE,
+        "review": ASR_REVIEW_FILE,
         "output": "transcript.md",
     }
 
 
 def normalize_existing_transcript(output_dir: Path, corrections: dict[str, str]) -> None:
+    if (output_dir / ASR_TRANSCRIPT_FILE).exists():
+        raise ValueError(
+            "normalize-only 只适用于旧字幕；已有 ASR Transcript 时请重新运行 Batch ASR 或编辑复核文件"
+        )
     transcript_path = output_dir / "transcript.json"
     if not transcript_path.exists():
         raise FileNotFoundError(f"找不到 {transcript_path}")
@@ -327,12 +282,16 @@ def process_lesson(
     output_root: Path,
     args: argparse.Namespace,
     profile: CourseProcessingProfile,
+    provider: FasterWhisperBatchProvider,
+    preprocessor: FfmpegAudioPreprocessor,
 ) -> dict:
     lesson_output = output_root / safe_name(folder.name)
     lesson_output.mkdir(parents=True, exist_ok=True)
     pdfs = sorted(p for p in folder.iterdir() if p.suffix.lower() in PDF_EXTENSIONS)
     videos = sorted(p for p in folder.iterdir() if p.suffix.lower() in VIDEO_EXTENSIONS)
     sources: dict = {"lesson": folder.name, "pdfs": [], "videos": []}
+    identity = ensure_course_identity(lesson_output)
+    audio_ref = f"course-media://{identity['courseId']}/video/main"
 
     print(f"\n处理课程：{folder.name}", flush=True)
     if pdfs:
@@ -344,7 +303,16 @@ def process_lesson(
         if args.skip_video:
             sources["videos"].append({"path": str(videos[0]), "processed": (lesson_output / "transcript.json").exists()})
         else:
-            sources["videos"].append(transcribe_video(videos[0], lesson_output, args.model, profile))
+            sources["videos"].append(
+                transcribe_video(
+                    videos[0],
+                    lesson_output,
+                    profile,
+                    provider,
+                    preprocessor,
+                    audio_ref,
+                )
+            )
 
     build_course_context(folder.name, lesson_output, sources, profile)
     manifest = {
@@ -359,6 +327,8 @@ def process_lesson(
             "subtitles": "transcript.srt",
             "transcript": "transcript.md",
             "transcript_data": "transcript.json",
+            "asr_transcript": ASR_TRANSCRIPT_FILE,
+            "asr_review": ASR_REVIEW_FILE,
             "knowledge_point_template": "knowledge_points.template.json",
             "knowledge_points": "knowledge_points.json",
         },
@@ -387,6 +357,11 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-video", action="store_true", help="跳过视频转写")
     parser.add_argument("--normalize-only", action="store_true", help="只对已有字幕做繁简转换和课程术语校正")
     parser.add_argument(
+        "--apply-asr-review",
+        action="store_true",
+        help="应用 package-dir 中人工编辑的 asr-review.v1.json",
+    )
+    parser.add_argument(
         "--asr-language",
         default=os.environ.get("COURSE_ASR_LANGUAGE") or None,
         help="课程语音语言代码；为空时自动检测，默认读取 .env 的 COURSE_ASR_LANGUAGE",
@@ -395,6 +370,23 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         "--asr-initial-prompt",
         default=os.environ.get("COURSE_ASR_INITIAL_PROMPT") or None,
         help="课程专用 ASR 初始提示；默认读取 .env 的 COURSE_ASR_INITIAL_PROMPT",
+    )
+    parser.add_argument(
+        "--asr-low-confidence-threshold",
+        type=float,
+        default=float(os.environ.get("COURSE_ASR_LOW_CONFIDENCE_THRESHOLD", "0.7")),
+        help="低置信分段复核阈值；默认读取 COURSE_ASR_LOW_CONFIDENCE_THRESHOLD",
+    )
+    parser.add_argument(
+        "--asr-preprocess",
+        action=argparse.BooleanOptionalAction,
+        default=os.environ.get("COURSE_ASR_PREPROCESS", "").lower() in {"1", "true", "yes"},
+        help="转写前使用 FFmpeg 生成单声道 16kHz 规范化音频",
+    )
+    parser.add_argument(
+        "--ffmpeg",
+        default=os.environ.get("FFMPEG_PATH", "ffmpeg"),
+        help="FFmpeg 可执行文件；默认读取 FFMPEG_PATH",
     )
     parser.add_argument(
         "--transcript-corrections",
@@ -470,18 +462,41 @@ def main(argv: Iterable[str] | None = None) -> int:
         str(args.knowledge_seed) if args.knowledge_seed else None,
         project_root,
     )
+    course_language = args.course_language or args.asr_language or "und"
+    if args.apply_asr_review:
+        package_dir = optional_path(str(args.package_dir) if args.package_dir else None, project_root)
+        if package_dir is None:
+            raise ValueError("apply-asr-review 需要通过 --package-dir 或 COURSE_PACKAGE_DIR 指定目录")
+        apply_review(package_dir)
+        manifest_path = package_dir / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            migrated = migrate_course_output(
+                package_dir,
+                manifest,
+                subject=args.course_subject,
+                level=args.course_level,
+                language=course_language,
+            )
+            write_course_catalog(index_path, [migrated], merge=True)
+        print(f"人工 ASR 复核已应用：{package_dir}", flush=True)
+        return 0
+    asr_config = load_course_asr_config(
+        corrections_file,
+        language=args.asr_language,
+        initial_prompt=args.asr_initial_prompt,
+        low_confidence_threshold=args.asr_low_confidence_threshold,
+        preprocess_audio=args.asr_preprocess,
+    )
     profile = CourseProcessingProfile(
-        asr_language=args.asr_language,
-        asr_initial_prompt=args.asr_initial_prompt,
-        transcript_corrections=load_transcript_corrections(corrections_file),
+        asr=asr_config,
         knowledge_seed_file=knowledge_seed_file,
     )
     if args.normalize_only:
         package_dir = optional_path(str(args.package_dir) if args.package_dir else None, project_root) or output_root
-        normalize_existing_transcript(package_dir, profile.transcript_corrections)
+        normalize_existing_transcript(package_dir, profile.asr.legacy_corrections)
         print(f"字幕规范化完成：{package_dir}", flush=True)
         return 0
-    course_language = args.course_language or args.asr_language or "und"
     if args.migrate_existing:
         package_dir = optional_path(
             str(args.package_dir) if args.package_dir else None,
@@ -507,7 +522,12 @@ def main(argv: Iterable[str] | None = None) -> int:
     if not lessons:
         print("没有发现包含视频或PDF的课程目录。", file=sys.stderr)
         return 2
-    manifests = [process_lesson(folder, output_root, args, profile) for folder in lessons]
+    provider = FasterWhisperBatchProvider(args.model)
+    preprocessor = FfmpegAudioPreprocessor(executable=args.ffmpeg)
+    manifests = [
+        process_lesson(folder, output_root, args, profile, provider, preprocessor)
+        for folder in lessons
+    ]
     migrated_courses = [
         migrate_course_output(
             output_root / safe_name(folder.name),

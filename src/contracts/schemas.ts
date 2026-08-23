@@ -528,6 +528,18 @@ const TranscriptSegment = StrictObject({
   confidence: Type.Optional(Confidence),
   alternatives: Type.Array(NonEmptyString, { uniqueItems: true }),
   revisions: Type.Array(TranscriptRevision),
+  reviewRequired: Type.Optional(Type.Boolean()),
+  reviewReasons: Type.Optional(
+    Type.Array(
+      Type.Union([
+        Type.Literal("low_confidence"),
+        Type.Literal("course_glossary_normalization"),
+        Type.Literal("handout_normalization"),
+        Type.Literal("number_symbol_normalization"),
+      ]),
+      { uniqueItems: true },
+    ),
+  ),
   confirmation: StrictObject({
     status: Type.Union([
       Type.Literal("unconfirmed"),

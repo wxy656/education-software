@@ -463,6 +463,26 @@ function validateRuntimeRecords(
           `Confirmed ASR segment ${segment.transcriptSegmentId} requires confirmedAt`,
         );
       }
+      if (segment.reviewRequired === true && !segment.reviewReasons?.length) {
+        errors.push(
+          `ASR Transcript segment ${segment.transcriptSegmentId} requires at least one review reason`,
+        );
+      }
+      if (segment.reviewRequired === false && (segment.reviewReasons?.length ?? 0) > 0) {
+        errors.push(
+          `ASR Transcript segment ${segment.transcriptSegmentId} has review reasons but is not review-required`,
+        );
+      }
+      if (
+        segment.reviewRequired === true &&
+        ["human_confirmed", "learner_confirmed"].includes(
+          segment.confirmation.status,
+        )
+      ) {
+        errors.push(
+          `Confirmed ASR Transcript segment ${segment.transcriptSegmentId} cannot remain review-required`,
+        );
+      }
     }
   }
 }

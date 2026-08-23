@@ -99,6 +99,40 @@ test('two synthetic course directories migrate to stable packages and load witho
         },
       ],
     });
+    if (courseIndex === 1) {
+      await writeJson(path.join(outputDirectory, 'asr-transcript.v1.json'), {
+        schemaVersion: '1.0.0',
+        transcriptId: `transcript_00000000-0000-4000-8000-00000000000${courseIndex + 1}`,
+        mode: 'course_batch',
+        providerId: 'provider_00000000-0000-4000-8000-000000000010',
+        modelRef: 'synthetic/batch-asr',
+        audioRef: `fixture-audio://course-${courseIndex + 1}`,
+        language: 'en',
+        createdAt: '2026-08-24T00:00:00Z',
+        glossaryRefs: [],
+        segments: [
+          {
+            transcriptSegmentId: `transcript_segment_00000000-0000-4000-8000-00000000000${courseIndex + 1}`,
+            startMs: 0,
+            endMs: 10000,
+            originalText: `raw course-${courseIndex + 1}`,
+            finalText: `reviewed course-${courseIndex + 1}`,
+            alternatives: [],
+            revisions: [],
+            reviewRequired: false,
+            reviewReasons: [],
+            confirmation: { status: 'unconfirmed' },
+          },
+        ],
+      });
+      await writeJson(path.join(outputDirectory, 'asr-review.v1.json'), {
+        schemaVersion: '1.0.0',
+        transcriptId: `transcript_00000000-0000-4000-8000-00000000000${courseIndex + 1}`,
+        sourceFingerprint: `sha256:${'0'.repeat(64)}`,
+        reviewedAt: null,
+        segments: [],
+      });
+    }
   }
 
   const processorArguments = [
@@ -152,6 +186,11 @@ test('two synthetic course directories migrate to stable packages and load witho
     assert.ok(coursePackage.sources.some(source => source.kind === 'manual_annotation'));
     const transcript = await catalog.readBoundJson(course.courseId, 'transcript');
     assert.match(transcript.segments[0].original_text, /^raw course-/);
+    if (course.title === 'Synthetic course-b') {
+      const asrTranscript = await catalog.readBoundJson(course.courseId, 'asr_transcript');
+      assert.equal(asrTranscript.mode, 'course_batch');
+      assert.equal(catalog.bindingByKind(course.courseId, 'asr_review').endsWith('asr-review.v1.json'), true);
+    }
     const videoPath = catalog.bindingByKind(course.courseId, 'video');
     assert.match(videoPath, /video\.mp4$/);
     const videoSource = coursePackage.sources.find(source => source.kind === 'video');

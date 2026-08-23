@@ -163,6 +163,33 @@
               }
             }
           },
+          "reviewRequired": {
+            "type": "boolean"
+          },
+          "reviewReasons": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "low_confidence",
+                  "type": "string"
+                },
+                {
+                  "const": "course_glossary_normalization",
+                  "type": "string"
+                },
+                {
+                  "const": "handout_normalization",
+                  "type": "string"
+                },
+                {
+                  "const": "number_symbol_normalization",
+                  "type": "string"
+                }
+              ]
+            }
+          },
           "confirmation": {
             "additionalProperties": false,
             "type": "object",

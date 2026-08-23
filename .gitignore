@@ -32,6 +32,8 @@ tmp/
 handout_pages/
 course-package.v1.json
 course-package.identity.v1.json
+asr-transcript.v1.json
+asr-review.v1.json
 
 # Python
 __pycache__/

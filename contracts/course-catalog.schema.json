@@ -33,7 +33,7 @@
               "required": ["ref", "kind", "path"],
               "properties": {
                 "ref": { "type": "string", "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$" },
-                "kind": { "enum": ["video", "transcript", "handout", "knowledge", "source_material"] },
+                "kind": { "enum": ["video", "transcript", "asr_transcript", "asr_review", "handout", "knowledge", "source_material"] },
                 "path": { "type": "string", "minLength": 1 }
               }
             }

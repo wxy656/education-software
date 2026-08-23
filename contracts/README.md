@@ -11,6 +11,8 @@
 
 `contracts/course-catalog.schema.json` 另行约束仓库外的本地课程索引。它可以包含逻辑 ref 到本机文件的私有路径绑定，因此不是可迁移的核心合同，不得与生成的课程索引数据一起提交。
 
+`contracts/course-asr-config.schema.json` 约束仓库外的课程 ASR 术语和确定性修订规则。讲义辅助、课程术语和数字/符号规则必须携带中立来源与理由，不能把课程专用词表写入通用 Batch ASR 模块。
+
 修改协议后运行：
 
 ```bash

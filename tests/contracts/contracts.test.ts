@@ -83,6 +83,30 @@ test("resolved evidence requires deterministic or human application", async () =
   assert.match(result.errors.join("\n"), /requires a deterministic or human resolution/);
 });
 
+test("ASR review flags require reasons and cannot remain after confirmation", async () => {
+  const valid = (await loadJson(examplePaths[0]!)) as Record<string, any>;
+  const segment = valid.asrTranscripts[0].segments[0];
+  segment.reviewRequired = true;
+  segment.reviewReasons = ["low_confidence"];
+  segment.confirmation = { status: "unconfirmed" };
+  assert.equal(validateSessionExampleBundle(valid).ok, true);
+
+  const missingReason = structuredClone(valid);
+  missingReason.asrTranscripts[0].segments[0].reviewReasons = [];
+  const missingReasonResult = validateSessionExampleBundle(missingReason);
+  assert.equal(missingReasonResult.ok, false);
+  assert.match(missingReasonResult.errors.join("\n"), /at least one review reason/);
+
+  const confirmed = structuredClone(valid);
+  confirmed.asrTranscripts[0].segments[0].confirmation = {
+    status: "human_confirmed",
+    confirmedAt: "2026-01-01T08:05:14Z",
+  };
+  const confirmedResult = validateSessionExampleBundle(confirmed);
+  assert.equal(confirmedResult.ok, false);
+  assert.match(confirmedResult.errors.join("\n"), /cannot remain review-required/);
+});
+
 test("generic schemas contain no MVP-only Chinese domain constants", () => {
   const schemaText = JSON.stringify(ContractSchemas);
   assert.doesNotMatch(schemaText, /小学|儿童|数学/);

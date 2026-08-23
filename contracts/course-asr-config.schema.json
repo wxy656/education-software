@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://interactive-learning.local/contracts/course-asr-config.schema.json",
+  "title": "Course ASR Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "glossary", "rules"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "glossary": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "kind", "source", "reason"],
+        "properties": {
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 },
+          "kind": {
+            "enum": ["course_glossary", "handout", "number_symbol"]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/).+$"
+          },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
