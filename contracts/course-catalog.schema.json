@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://interactive-learning.local/contracts/course-catalog.schema.json",
+  "title": "Local Course Catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "generatedAt", "courses"],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "courses": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["courseId", "lessonId", "title", "packagePath", "bindings"],
+        "properties": {
+          "courseId": { "type": "string", "pattern": "^course_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+          "lessonId": { "type": "string", "pattern": "^lesson_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+          "title": { "type": "string", "minLength": 1 },
+          "packagePath": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!/)(?![A-Za-z]:[\\\\/]).+$"
+          },
+          "bindings": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ref", "kind", "path"],
+              "properties": {
+                "ref": { "type": "string", "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$" },
+                "kind": { "enum": ["video", "transcript", "handout", "knowledge", "source_material"] },
+                "path": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

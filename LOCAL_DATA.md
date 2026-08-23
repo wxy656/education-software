@@ -35,17 +35,15 @@ interactive-learning/
 
 ### 当前课程
 
-- `COURSE_ID`：当前课程标识和显示名称；
+- `COURSE_ID`：MVP 首选的稳定 course ID；为空或在索引中不存在时选择第一门课程；
 - `COURSE_SCAN_ROOT`：Python 课程处理工具扫描课程目录的位置；
-- `COURSE_SOURCE_DIR`：当前课程原始资料目录；
-- `COURSE_VIDEO_FILE`：当前测试视频的完整路径；
-- `COURSE_HANDOUT_FILE`：当前讲义 PDF 的完整路径。
+- `COURSE_SUBJECT`、`COURSE_LEVEL`、`COURSE_LANGUAGE`：课程处理时写入 Course Profile 的中立课程元数据。
 
 ### Course Package
 
 - `COURSE_OUTPUT_ROOT`：所有课程处理结果的根目录；
-- `COURSE_PACKAGE_DIR`：当前课程的结构化产物目录；
-- `COURSE_INDEX_FILE`：课程索引文件。
+- `COURSE_PACKAGE_DIR`：`normalize-only` 或 `migrate-existing` 命令的目标课程产物目录；
+- `COURSE_INDEX_FILE`：版本化本地课程索引，MVP 从该文件列出和选择 Course Package；
 - `COURSE_ASR_LANGUAGE`：课程语音语言代码；为空时由 ASR 自动检测；
 - `COURSE_ASR_INITIAL_PROMPT`：当前课程专用的 ASR 术语提示，可为空；
 - `COURSE_TRANSCRIPT_CORRECTIONS_FILE`：课程专用转写纠错 JSON，保存在仓库外；
@@ -55,7 +53,7 @@ interactive-learning/
 ### 本地运行数据
 
 - `RUNTIME_DATA_DIR`：所有非课程运行数据的根目录；
-- `LEARNER_DB_PATH`：未来的本地学习者数据库；
+- `LEARNER_DB_PATH`：本地学习者与 Session 数据库；
 - `SESSION_DATA_DIR`：Session 运行记录；
 - `ASR_EVAL_DATA_DIR`：ASR 评测样本与报告；
 - `CACHE_DIR`：可重新生成的缓存；
@@ -80,6 +78,16 @@ node mvp/server.mjs
 ```
 
 两个程序都会自动读取 `code/.env`。操作系统中已经设置的同名环境变量优先于 `.env`，因此仍可在单次运行时临时覆盖配置。
+
+Python 处理器会在每个课程产物目录生成 `course-package.v1.json` 和不可提交的稳定身份映射，并在 `COURSE_INDEX_FILE` 生成课程目录。输入目录中新增第二门课程后重新执行处理器，MVP 即可从课程选择器加载，无需修改服务端代码。
+
+只迁移已有单课产物时可执行：
+
+```powershell
+python process_course.py --migrate-existing
+```
+
+该命令使用 `COURSE_PACKAGE_DIR` 与 `COURSE_INDEX_FILE`，不重新运行 OCR 或 ASR。
 
 ## 本地数据库命令
 

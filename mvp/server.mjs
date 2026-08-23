@@ -4,11 +4,13 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const publicDir = path.join(here, 'public');
 const contractsDir = path.join(root, 'contracts', 'schemas', 'v1');
+const courseCatalogSchemaFile = path.join(root, 'contracts', 'course-catalog.schema.json');
 const envFile = path.join(root, '.env');
 if (fs.existsSync(envFile)) {
   if (typeof process.loadEnvFile !== 'function') {
@@ -18,11 +20,8 @@ if (fs.existsSync(envFile)) {
 }
 
 const resolveLocalPath = (value, fallback) => path.resolve(value || fallback);
-const courseId = process.env.COURSE_ID || 'example-course';
 const courseOutputRoot = resolveLocalPath(process.env.COURSE_OUTPUT_ROOT, path.join(root, 'output', 'course'));
-const courseDir = resolveLocalPath(process.env.COURSE_PACKAGE_DIR, path.join(courseOutputRoot, courseId));
-const sourceDir = resolveLocalPath(process.env.COURSE_SOURCE_DIR, path.join(root, courseId));
-const configuredVideoFile = process.env.COURSE_VIDEO_FILE ? path.resolve(process.env.COURSE_VIDEO_FILE) : null;
+const courseIndexFile = resolveLocalPath(process.env.COURSE_INDEX_FILE, path.join(courseOutputRoot, 'index.json'));
 const tutorProfileFile = resolveLocalPath(
   process.env.TUTOR_PROFILE_FILE,
   path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
@@ -50,6 +49,12 @@ async function loadTutorProfile() {
 }
 
 const tutorProfile = await loadTutorProfile();
+const courseCatalog = await CourseCatalog.open({
+  indexPath: courseIndexFile,
+  catalogSchemaPath: courseCatalogSchemaFile,
+  coursePackageSchemaPath: path.join(contractsDir, 'course-package.schema.json'),
+});
+const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
@@ -62,20 +67,59 @@ async function jsonBody(req) {
   return JSON.parse(data || '{}');
 }
 
-async function courseData() {
-  const read = async (name, fallback) => {
-    try { return JSON.parse(await fsp.readFile(path.join(courseDir, name), 'utf8')); }
-    catch { return fallback; }
-  };
-  const points = await read('knowledge_points.json', { knowledge_points: [] });
-  const transcript = await read('transcript.json', { segments: [] });
-  const handout = await read('handout.json', []);
+const formatMs = (value) => {
+  const seconds = Math.floor(Number(value || 0) / 1000);
+  return [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
+    .map(item => String(item).padStart(2, '0'))
+    .join(':');
+};
+
+async function courseData(courseId) {
+  const coursePackage = courseCatalog.loadCourse(courseId);
+  const lesson = coursePackage.lessons.find(item => item.lessonId === courseCatalog.listCourses().find(item => item.courseId === courseId)?.lessonId);
+  if (!lesson) throw new Error(`Course ${courseId} has no selected lesson`);
+  const [legacyKnowledge, transcript, handout] = await Promise.all([
+    courseCatalog.readBoundJson(courseId, 'knowledge', { required: false }),
+    courseCatalog.readBoundJson(courseId, 'transcript', { required: false }),
+    courseCatalog.readBoundJson(courseId, 'handout', { required: false }),
+  ]);
+  const concepts = new Map(coursePackage.concepts.map(item => [item.conceptId, item]));
+  const segments = new Map();
+  for (const segment of coursePackage.mediaSegments) {
+    for (const conceptId of segment.conceptIds) {
+      if (!segments.has(conceptId)) segments.set(conceptId, segment);
+    }
+  }
+  const legacyPoints = legacyKnowledge?.knowledge_points || [];
+  const points = lesson.conceptIds.map((conceptId, index) => {
+    const concept = concepts.get(conceptId);
+    const segment = segments.get(conceptId);
+    const legacy = legacyPoints[index] || {};
+    return {
+      id: conceptId,
+      conceptId,
+      title: concept?.title || legacy.title || 'Course concept',
+      learning_goal: concept?.learningObjectives?.[0] || legacy.learning_goal || '',
+      video_start: formatMs(segment?.startMs),
+      video_end: formatMs(segment?.endMs),
+      required_pause: Boolean(legacy.required_pause),
+      intervention_prompt: legacy.intervention_prompt || '',
+      explanation_primary: legacy.explanation_primary || '',
+      explanation_alternative: legacy.explanation_alternative || '',
+      common_mistakes: Array.isArray(legacy.common_mistakes) ? legacy.common_mistakes : [],
+      micro_practice: Array.isArray(legacy.micro_practice) ? legacy.micro_practice : [],
+      mastery_rule: legacy.mastery_rule || '',
+    };
+  });
   return {
-    title: courseId,
-    video: '/media/video',
-    points: points.knowledge_points || [],
-    transcript: transcript.segments || [],
-    handout,
+    courseId,
+    lessonId: lesson.lessonId,
+    title: coursePackage.course.title,
+    video: `/media/video?courseId=${encodeURIComponent(courseId)}`,
+    points,
+    transcript: transcript?.segments || [],
+    handout: handout || [],
+    coursePackage,
   };
 }
 
@@ -151,14 +195,12 @@ async function synthesizeSpeech(text) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function serveVideo(req, res) {
-  let file = configuredVideoFile;
-  if (!file) {
-    const video = (await fsp.readdir(sourceDir)).find(name => /\.(mp4|m4v|mov)$/i.test(name));
-    if (!video) return send(res, 404, { error: '没有找到课程视频' });
-    file = path.join(sourceDir, video);
-  }
-  if (!fs.existsSync(file)) return send(res, 404, { error: `没有找到课程视频：${file}` });
+async function serveVideo(req, res, courseId) {
+  const coursePackage = courseCatalog.loadCourse(courseId);
+  const videoMaterial = coursePackage.materials.find(item => item.kind === 'video');
+  if (!videoMaterial) return send(res, 404, { error: '没有找到课程视频绑定' });
+  const file = courseCatalog.resolveBinding(courseId, videoMaterial.mediaRef);
+  if (!fs.existsSync(file)) return send(res, 404, { error: '课程视频绑定的本地文件不存在' });
   const stat = await fsp.stat(file);
   const range = req.headers.range;
   if (!range) {
@@ -192,16 +234,21 @@ async function serveStatic(req, res) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.url === '/api/course') return send(res, 200, await courseData());
-    if (req.url === '/media/video') return serveVideo(req, res);
-    if (req.url === '/api/chat' && req.method === 'POST') {
+    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+    const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
+    if (requestUrl.pathname === '/api/courses') {
+      return send(res, 200, { courses: courseCatalog.listCourses(), defaultCourseId });
+    }
+    if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
+    if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
       const body = await jsonBody(req);
       return send(res, 200, await answerWithAI(body));
     }
-    if (req.url === '/api/transcribe' && req.method === 'POST') {
+    if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
       return send(res, 200, await transcribeAudio(req));
     }
-    if (req.url === '/api/speak' && req.method === 'POST') {
+    if (requestUrl.pathname === '/api/speak' && req.method === 'POST') {
       const body = await jsonBody(req);
       const audio = await synthesizeSpeech(String(body.text || ''));
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-cache' });
@@ -217,5 +264,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`学习MVP已启动：http://127.0.0.1:${port}`);
   console.log(`Tutor Profile：${tutorProfile.title} (${tutorProfile.profileVersion})`);
+  console.log(`课程目录：${courseCatalog.listCourses().length} 门；默认课程：${defaultCourseId}`);
   console.log(process.env.OPENAI_API_KEY ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
 });

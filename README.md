@@ -29,12 +29,14 @@
 ├── src/contracts/               # 通用核心对象协议、类型与校验
 ├── src/modules/                 # 七个通用模块的 ports 与 Session 阶段边界
 ├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
+├── src/course-catalog/          # 课程索引与 Course Package 加载器
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
 ├── tests/local-data/            # 重启、事务、迁移和备份恢复测试
 ├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
+├── course_package.py            # 旧课程产物到 Course Package v1 的迁移
 ├── package.json                 # TypeScript 合同层依赖与验证命令
 ├── requirements.txt             # Python 内容处理依赖
 ├── PRODUCT_ARCHITECTURE.md      # 产品理念与总体架构
@@ -57,6 +59,8 @@
 - 七个通用模块的输入输出 ports，以及与课程领域无关的 Session 阶段图。
 - 可重复迁移的 SQLite 本地数据层，支持固定 learner、课程索引、Session 进度、事件和证据恢复。
 - 本地数据库一致性备份、校验与显式恢复命令。
+- 从多课程索引校验、选择和加载 Course Package，并在 MVP 中切换课程。
+- 旧知识点与时间片段迁移、稳定实体 ID，以及原始/规范化转写并存。
 
 当前尚未完成 Learner Model 更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
 
@@ -105,6 +109,12 @@ python -m pip install -r requirements.txt
 
 ```powershell
 python process_course.py
+```
+
+处理器会为每个课程目录生成 `course-package.v1.json`，并刷新 `COURSE_INDEX_FILE`。只迁移已有的当前课程产物：
+
+```powershell
+python process_course.py --migrate-existing
 ```
 
 运行当前 MVP：

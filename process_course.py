@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
+from course_package import migrate_course_output, write_course_catalog
+
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".m4v"}
 PDF_EXTENSIONS = {".pdf"}
@@ -36,6 +38,7 @@ class TranscriptSegment:
     id: int
     start: float
     end: float
+    original_text: str
     text: str
 
 
@@ -183,10 +186,19 @@ def transcribe_video(
     )
     segments: list[TranscriptSegment] = []
     for index, segment in enumerate(stream, start=1):
-        text = normalize_transcript_text(segment.text, profile.transcript_corrections)
+        original_text = str(segment.text).strip()
+        text = normalize_transcript_text(original_text, profile.transcript_corrections)
         if not text:
             continue
-        segments.append(TranscriptSegment(index, round(segment.start, 3), round(segment.end, 3), text))
+        segments.append(
+            TranscriptSegment(
+                index,
+                round(segment.start, 3),
+                round(segment.end, 3),
+                original_text,
+                text,
+            )
+        )
         if index % 20 == 0:
             print(f"  已转写到 {timestamp(segment.end)}", flush=True)
 
@@ -223,7 +235,9 @@ def normalize_existing_transcript(output_dir: Path, corrections: dict[str, str])
         raise FileNotFoundError(f"找不到 {transcript_path}")
     data = json.loads(transcript_path.read_text(encoding="utf-8"))
     for item in data.get("segments", []):
-        item["text"] = normalize_transcript_text(item.get("text", ""), corrections)
+        original_text = item.get("original_text", item.get("text", ""))
+        item["original_text"] = original_text
+        item["text"] = normalize_transcript_text(original_text, corrections)
     data["text_normalization"] = "opencc_t2s_plus_configured_corrections"
     transcript_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     srt_lines = []
@@ -406,6 +420,34 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         else None,
         help="normalize-only 的目标课程包；默认读取 .env 的 COURSE_PACKAGE_DIR",
     )
+    parser.add_argument(
+        "--index",
+        type=Path,
+        default=Path(os.environ["COURSE_INDEX_FILE"])
+        if os.environ.get("COURSE_INDEX_FILE")
+        else None,
+        help="版本化课程索引输出文件；默认读取 .env 的 COURSE_INDEX_FILE",
+    )
+    parser.add_argument(
+        "--migrate-existing",
+        action="store_true",
+        help="只迁移 package-dir 中已有的课程产物并合并到课程索引",
+    )
+    parser.add_argument(
+        "--course-subject",
+        default=os.environ.get("COURSE_SUBJECT", "unspecified"),
+        help="中立课程学科标签；默认读取 .env 的 COURSE_SUBJECT",
+    )
+    parser.add_argument(
+        "--course-level",
+        default=os.environ.get("COURSE_LEVEL") or None,
+        help="可选课程层次；默认读取 .env 的 COURSE_LEVEL",
+    )
+    parser.add_argument(
+        "--course-language",
+        default=os.environ.get("COURSE_LANGUAGE") or None,
+        help="课程主要语言；默认读取 .env 的 COURSE_LANGUAGE",
+    )
     return parser.parse_args(argv)
 
 
@@ -416,6 +458,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     root = args.root.resolve()
     output_root = (args.output if args.output.is_absolute() else root / args.output).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
+    index_path = optional_path(
+        str(args.index) if args.index else None,
+        project_root,
+    ) or (output_root / "index.json")
     corrections_file = optional_path(
         str(args.transcript_corrections) if args.transcript_corrections else None,
         project_root,
@@ -435,12 +481,44 @@ def main(argv: Iterable[str] | None = None) -> int:
         normalize_existing_transcript(package_dir, profile.transcript_corrections)
         print(f"字幕规范化完成：{package_dir}", flush=True)
         return 0
+    course_language = args.course_language or args.asr_language or "und"
+    if args.migrate_existing:
+        package_dir = optional_path(
+            str(args.package_dir) if args.package_dir else None,
+            project_root,
+        )
+        if package_dir is None:
+            raise ValueError("migrate-existing 需要通过 --package-dir 或 COURSE_PACKAGE_DIR 指定目录")
+        manifest_path = package_dir / "manifest.json"
+        if not manifest_path.exists():
+            raise FileNotFoundError(f"找不到已有课程 manifest：{manifest_path}")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        migrated = migrate_course_output(
+            package_dir,
+            manifest,
+            subject=args.course_subject,
+            level=args.course_level,
+            language=course_language,
+        )
+        write_course_catalog(index_path, [migrated], merge=True)
+        print("已有课程产物已迁移到 Course Package v1。", flush=True)
+        return 0
     lessons = find_lesson_folders(root)
     if not lessons:
         print("没有发现包含视频或PDF的课程目录。", file=sys.stderr)
         return 2
     manifests = [process_lesson(folder, output_root, args, profile) for folder in lessons]
-    (output_root / "index.json").write_text(json.dumps(manifests, ensure_ascii=False, indent=2), encoding="utf-8")
+    migrated_courses = [
+        migrate_course_output(
+            output_root / safe_name(folder.name),
+            manifest,
+            subject=args.course_subject,
+            level=args.course_level,
+            language=course_language,
+        )
+        for folder, manifest in zip(lessons, manifests)
+    ]
+    write_course_catalog(index_path, migrated_courses)
     print(f"\n处理完成，输出目录：{output_root}", flush=True)
     return 0
 

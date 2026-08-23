@@ -10,6 +10,8 @@
 
 教学语气、讲解方法、提示阶梯和掌握要求从 `TUTOR_PROFILE_FILE` 指向的 Tutor Profile 读取。默认使用 `profiles/tutors/primary-math-lower-grades.v1.json`，这些行为不再写在服务端全局提示词中。
 
+课程列表从 `COURSE_INDEX_FILE` 加载。页面可以在索引中的 Course Package 之间切换；视频、原始转写和讲义路径只由服务端从本地索引绑定解析，不会包含在 Course Package 或发送给浏览器。
+
 ## 启动
 
 项目根目录的 `.env` 已配置课程路径和 AI Provider。执行：
@@ -17,6 +19,8 @@
 ```powershell
 node mvp/server.mjs
 ```
+
+启动前需先用 `python process_course.py` 生成课程索引，或用 `python process_course.py --migrate-existing` 迁移已有产物。
 
 然后打开 `http://127.0.0.1:4173`。
 

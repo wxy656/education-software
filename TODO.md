@@ -52,11 +52,13 @@
 ### 1.2 Course Package 整理
 
 - [x] 使用 `.env` 去除服务端单课目录硬编码，并配置外部课程数据路径。
-- [ ] 从课程索引选择和加载 Course Package。
-- [ ] 将当前知识点数据迁移到新协议。
-- [ ] 保留原始转写和课程材料来源引用。
+- [x] 从课程索引选择和加载 Course Package。
+- [x] 将当前知识点数据迁移到新协议。
+- [x] 保留原始转写和课程材料来源引用。
 
 验收条件：新增第二个课程目录后，无需修改服务端代码即可加载。
+
+实现位置：`course_package.py`、`contracts/course-catalog.schema.json`、`src/course-catalog/` 和 MVP 课程选择适配。双合成课程、稳定 ID、原始转写保留、索引切换和服务端加载已由自动测试验收。
 
 ## Phase 2：AI Harness 与可替换 Provider
 

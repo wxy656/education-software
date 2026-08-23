@@ -29,6 +29,8 @@ courses/
 output/
 tmp/
 handout_pages/
+course-package.v1.json
+course-package.identity.v1.json
 
 # Python
 __pycache__/
@@ -61,4 +63,3 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
-

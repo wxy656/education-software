@@ -155,6 +155,7 @@ test("course-specific seed and transcript corrections enter through external con
     const sourceRoot = path.join(temporaryRoot, "source");
     const lessonDirectory = path.join(sourceRoot, "lesson-a");
     const outputRoot = path.join(temporaryRoot, "output");
+    const indexFile = path.join(outputRoot, "index.json");
     const seedFile = path.join(temporaryRoot, "knowledge-seed.json");
     const correctionsFile = path.join(temporaryRoot, "corrections.json");
     await mkdir(lessonDirectory, { recursive: true });
@@ -186,6 +187,8 @@ test("course-specific seed and transcript corrections enter through external con
       sourceRoot,
       "--output",
       outputRoot,
+      "--index",
+      indexFile,
       "--skip-video",
       "--knowledge-seed",
       seedFile,
@@ -223,6 +226,7 @@ test("course-specific seed and transcript corrections enter through external con
     const transcript = (await loadJson(
       path.join(packageDirectory, "transcript.json"),
     )) as Record<string, any>;
+    assert.equal(transcript.segments[0].original_text, "raw phrase");
     assert.equal(transcript.segments[0].text, "reviewed phrase");
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });

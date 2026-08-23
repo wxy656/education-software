@@ -9,6 +9,8 @@
 - `src/contracts/validator.ts`：跨对象引用和学习证据链校验；
 - `contracts/examples/`：小学数学与成人英语的最小合成 Session。
 
+`contracts/course-catalog.schema.json` 另行约束仓库外的本地课程索引。它可以包含逻辑 ref 到本机文件的私有路径绑定，因此不是可迁移的核心合同，不得与生成的课程索引数据一起提交。
+
 修改协议后运行：
 
 ```bash
