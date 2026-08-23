@@ -1,0 +1,171 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/ai-call-trace.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Call Trace",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "traceId",
+    "sessionId",
+    "taskType",
+    "requestedCapabilities",
+    "inputRefs",
+    "attempts",
+    "outcome"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "traceId": {
+      "pattern": "^trace_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "sessionId": {
+      "pattern": "^session_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "taskType": {
+      "anyOf": [
+        {
+          "const": "session_planning",
+          "type": "string"
+        },
+        {
+          "const": "in_session_question",
+          "type": "string"
+        },
+        {
+          "const": "practice_generation",
+          "type": "string"
+        },
+        {
+          "const": "evidence_proposal",
+          "type": "string"
+        },
+        {
+          "const": "session_summary",
+          "type": "string"
+        }
+      ]
+    },
+    "requestedCapabilities": {
+      "minItems": 1,
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "const": "text_generation",
+            "type": "string"
+          },
+          {
+            "const": "structured_output",
+            "type": "string"
+          },
+          {
+            "const": "multimodal_input",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "inputRefs": {
+      "minItems": 1,
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+        "type": "string"
+      }
+    },
+    "attempts": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "providerId",
+          "modelRef",
+          "startedAt",
+          "completedAt",
+          "latencyMs",
+          "status"
+        ],
+        "properties": {
+          "providerId": {
+            "pattern": "^provider_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "modelRef": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "completedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "latencyMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "success",
+                "type": "string"
+              },
+              {
+                "const": "failed",
+                "type": "string"
+              },
+              {
+                "const": "timed_out",
+                "type": "string"
+              },
+              {
+                "const": "cancelled",
+                "type": "string"
+              }
+            ]
+          },
+          "failureCode": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "const": "success",
+          "type": "string"
+        },
+        {
+          "const": "recoverable_failure",
+          "type": "string"
+        },
+        {
+          "const": "terminal_failure",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "type": "string"
+        }
+      ]
+    },
+    "outputRef": {
+      "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+      "type": "string"
+    }
+  }
+}

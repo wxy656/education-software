@@ -1,0 +1,281 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/session-plan.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Session Plan",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "sessionId",
+    "courseId",
+    "lessonId",
+    "learnerId",
+    "tutorProfileId",
+    "tutorProfileVersion",
+    "generatedAt",
+    "status",
+    "inputs",
+    "learningObjectives",
+    "prerequisiteChecks",
+    "focusMediaSegmentIds",
+    "plannedInterventions",
+    "assessmentPlan",
+    "adjustments"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "sessionId": {
+      "pattern": "^session_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "courseId": {
+      "pattern": "^course_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "lessonId": {
+      "pattern": "^lesson_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "learnerId": {
+      "pattern": "^learner_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "tutorProfileId": {
+      "pattern": "^tutor_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "tutorProfileVersion": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "generatedAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "const": "planned",
+          "type": "string"
+        },
+        {
+          "const": "active",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "type": "string"
+        }
+      ]
+    },
+    "inputs": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "coursePackageSchemaVersion",
+        "learnerRevision",
+        "plannerPolicyVersion"
+      ],
+      "properties": {
+        "coursePackageSchemaVersion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "learnerRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "plannerPolicyVersion": {
+          "minLength": 1,
+          "type": "string"
+        }
+      }
+    },
+    "learningObjectives": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conceptId",
+          "objective",
+          "priority"
+        ],
+        "properties": {
+          "conceptId": {
+            "pattern": "^concept_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "objective": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "const": "low",
+                "type": "string"
+              },
+              {
+                "const": "medium",
+                "type": "string"
+              },
+              {
+                "const": "high",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "prerequisiteChecks": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assessmentId",
+          "conceptId",
+          "purpose",
+          "successCriteria",
+          "maximumHints"
+        ],
+        "properties": {
+          "assessmentId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conceptId": {
+            "pattern": "^concept_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "purpose": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "successCriteria": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maximumHints": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "focusMediaSegmentIds": {
+      "minItems": 1,
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "pattern": "^segment_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "type": "string"
+      }
+    },
+    "plannedInterventions": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "interventionId",
+          "mediaSegmentId",
+          "condition",
+          "action"
+        ],
+        "properties": {
+          "interventionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mediaSegmentId": {
+            "pattern": "^segment_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "condition": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "action": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "assessmentPlan": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assessmentId",
+          "conceptId",
+          "purpose",
+          "successCriteria",
+          "maximumHints"
+        ],
+        "properties": {
+          "assessmentId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "conceptId": {
+            "pattern": "^concept_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "purpose": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "successCriteria": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maximumHints": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "adjustments": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "adjustedAt",
+          "reasonEventIds",
+          "change"
+        ],
+        "properties": {
+          "adjustedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reasonEventIds": {
+            "minItems": 1,
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          "change": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

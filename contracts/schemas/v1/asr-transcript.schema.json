@@ -1,0 +1,203 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/asr-transcript.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ASR Transcript",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "transcriptId",
+    "mode",
+    "providerId",
+    "modelRef",
+    "audioRef",
+    "language",
+    "createdAt",
+    "glossaryRefs",
+    "segments"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "transcriptId": {
+      "pattern": "^transcript_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "mode": {
+      "anyOf": [
+        {
+          "const": "course_batch",
+          "type": "string"
+        },
+        {
+          "const": "live_learner",
+          "type": "string"
+        }
+      ]
+    },
+    "providerId": {
+      "pattern": "^provider_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "modelRef": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "audioRef": {
+      "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+      "type": "string"
+    },
+    "language": {
+      "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "type": "string"
+    },
+    "createdAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "glossaryRefs": {
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+        "type": "string"
+      }
+    },
+    "segments": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "transcriptSegmentId",
+          "startMs",
+          "endMs",
+          "originalText",
+          "finalText",
+          "alternatives",
+          "revisions",
+          "confirmation"
+        ],
+        "properties": {
+          "transcriptSegmentId": {
+            "pattern": "^transcript_segment_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "startMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "endMs": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "originalText": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "finalText": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "confidence": {
+            "minimum": 0,
+            "maximum": 1,
+            "type": "number"
+          },
+          "alternatives": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "revisedAt",
+                "source",
+                "previousText",
+                "revisedText",
+                "reason"
+              ],
+              "properties": {
+                "revisedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "source": {
+                  "anyOf": [
+                    {
+                      "const": "automatic_normalization",
+                      "type": "string"
+                    },
+                    {
+                      "const": "human_reviewer",
+                      "type": "string"
+                    },
+                    {
+                      "const": "learner_confirmation",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "previousText": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "revisedText": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "confirmation": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "anyOf": [
+                  {
+                    "const": "unconfirmed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "automatic_review",
+                    "type": "string"
+                  },
+                  {
+                    "const": "human_confirmed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "learner_confirmed",
+                    "type": "string"
+                  }
+                ]
+              },
+              "confirmedAt": {
+                "format": "date-time",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

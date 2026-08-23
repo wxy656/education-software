@@ -26,7 +26,12 @@
 │   ├── public/                  # 浏览器页面
 │   ├── server.mjs               # 本地服务
 │   └── README.md                # MVP 运行说明
+├── src/contracts/               # 通用核心对象协议、类型与校验
+├── contracts/                   # JSON Schema、协议文档和合成示例
+├── tests/contracts/             # 协议与学习证据链测试
+├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
+├── package.json                 # TypeScript 合同层依赖与验证命令
 ├── requirements.txt             # Python 内容处理依赖
 ├── PRODUCT_ARCHITECTURE.md      # 产品理念与总体架构
 ├── AI_HARNESS_AND_SPEECH.md     # AI 与语音架构
@@ -43,8 +48,21 @@
 - 知识点、主动介入和微练习数据；
 - 基于 Video.js 的本地播放器；
 - 固定知识点暂停、文字/语音提问、AI 解释、出题和朗读原型。
+- 版本化的 Course Package、Learner Model、Session、Evidence、Provider 和 ASR 协议；
+- 小学数学与成人英语两套合成 Session，以及跨对象证据链校验。
 
-当前尚未完成 Learner Model、课前—课中—课后状态机、AI Harness/Provider 分层、可恢复 Session 和可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成 Learner Model 持久化与更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、可恢复 Session 和可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+
+## 核心协议验证
+
+安装 Node.js 依赖并验证 TypeScript、JSON Schema 导出、合成示例和证据链：
+
+```bash
+npm install
+npm run verify
+```
+
+协议规则和版本策略见 [Core Contracts v1](contracts/README.md)。
 
 ## 本地运行
 

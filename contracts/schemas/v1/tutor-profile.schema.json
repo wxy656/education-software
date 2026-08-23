@@ -1,0 +1,210 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/tutor-profile.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tutor Profile",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "tutorProfileId",
+    "profileVersion",
+    "title",
+    "scope",
+    "communication",
+    "teachingMethods",
+    "hintLadder",
+    "interventionPolicy",
+    "masteryPolicy"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "tutorProfileId": {
+      "pattern": "^tutor_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "profileVersion": {
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "scope": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "subjectTags",
+        "learnerAttributes",
+        "language"
+      ],
+      "properties": {
+        "subjectTags": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "learnerAttributes": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "language": {
+          "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+          "type": "string"
+        }
+      }
+    },
+    "communication": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tone",
+        "responseLength",
+        "languageComplexity",
+        "feedbackStyle"
+      ],
+      "properties": {
+        "tone": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "responseLength": {
+          "anyOf": [
+            {
+              "const": "short",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "type": "string"
+            },
+            {
+              "const": "long",
+              "type": "string"
+            }
+          ]
+        },
+        "languageComplexity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "feedbackStyle": {
+          "minLength": 1,
+          "type": "string"
+        }
+      }
+    },
+    "teachingMethods": {
+      "minItems": 1,
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "hintLadder": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "level",
+          "strategy",
+          "preservesLearnerWork"
+        ],
+        "properties": {
+          "level": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "strategy": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "preservesLearnerWork": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "interventionPolicy": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "frequency",
+        "allowedTriggers",
+        "cooldownMs"
+      ],
+      "properties": {
+        "frequency": {
+          "anyOf": [
+            {
+              "const": "low",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "type": "string"
+            },
+            {
+              "const": "high",
+              "type": "string"
+            }
+          ]
+        },
+        "allowedTriggers": {
+          "minItems": 1,
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "cooldownMs": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      }
+    },
+    "masteryPolicy": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "minimumIndependentSuccesses",
+        "requireTransferTask",
+        "acceptedEvidenceTypes"
+      ],
+      "properties": {
+        "minimumIndependentSuccesses": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requireTransferTask": {
+          "type": "boolean"
+        },
+        "acceptedEvidenceTypes": {
+          "minItems": 1,
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

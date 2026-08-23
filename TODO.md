@@ -14,14 +14,16 @@
 
 ### 0.1 核心对象协议
 
-- [ ] 定义 Course Package 的稳定协议和 schema 版本。
-- [ ] 定义稳定的 course、lesson、concept 和 media segment 标识规则。
-- [ ] 定义 Learner Model、Concept State、Learning Event 和 Learning Evidence。
-- [ ] 定义 Tutor Profile 和 Session Plan。
-- [ ] 定义 Provider Capability、AI Call Trace 和 ASR Transcript。
-- [ ] 为每个协议准备一个小学数学示例和一个差异课程示例。
+- [x] 定义 Course Package 的稳定协议和 schema 版本。
+- [x] 定义稳定的 course、lesson、concept 和 media segment 标识规则。
+- [x] 定义 Learner Model、Concept State、Learning Event 和 Learning Evidence。
+- [x] 定义 Tutor Profile 和 Session Plan。
+- [x] 定义 Provider Capability、AI Call Trace 和 ASR Transcript。
+- [x] 为每个协议准备一个小学数学示例和一个差异课程示例。
 
 验收条件：不引用具体 UI 或模型供应商，也能完整描述一次学习会话的数据输入、事件、结果和状态变化。
+
+实现位置：`src/contracts/`、`contracts/schemas/v1/` 和 `contracts/examples/`。两套合成 Session 示例及证据链校验已通过自动测试。
 
 ### 0.2 模块边界
 

@@ -1,0 +1,411 @@
+{
+  "exampleId": "synthetic-primary-math-session",
+  "coursePackage": {
+    "schemaVersion": "1.0.0",
+    "course": {
+      "courseId": "course_11111111-1111-4111-8111-111111111101",
+      "title": "合成数学课程",
+      "description": "用于协议验证的最小合成课程",
+      "profile": {
+        "subject": "mathematics",
+        "level": "primary-grade-1",
+        "primaryLanguage": "zh-CN",
+        "tags": ["place-value"]
+      }
+    },
+    "lessons": [
+      {
+        "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+        "courseId": "course_11111111-1111-4111-8111-111111111101",
+        "title": "认识十位和个位",
+        "order": 1,
+        "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+        "mediaSegmentIds": ["segment_11111111-1111-4111-8111-111111111104"],
+        "materialIds": ["material_11111111-1111-4111-8111-111111111105"]
+      }
+    ],
+    "concepts": [
+      {
+        "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+        "title": "两位数的数位",
+        "description": "区分十位与个位所表示的数量",
+        "learningObjectives": ["能解释 24 中的 2 和 4 分别表示什么"],
+        "prerequisiteConceptIds": [],
+        "sourceRefs": ["material-fragment://synthetic-primary-math/handout/p1"]
+      }
+    ],
+    "mediaSegments": [
+      {
+        "mediaSegmentId": "segment_11111111-1111-4111-8111-111111111104",
+        "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+        "materialId": "material_11111111-1111-4111-8111-111111111105",
+        "startMs": 10000,
+        "endMs": 25000,
+        "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+        "transcriptRefs": ["transcript-segment://synthetic-primary-math/course/1"]
+      }
+    ],
+    "materials": [
+      {
+        "materialId": "material_11111111-1111-4111-8111-111111111105",
+        "title": "合成课程视频",
+        "kind": "video",
+        "mediaRef": "local-media://synthetic-primary-math/video-01",
+        "source": {
+          "kind": "video",
+          "ref": "course-source://synthetic-primary-math/video-01",
+          "revision": "fixture-v1",
+          "contentHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      }
+    ],
+    "generatedAt": "2026-01-01T08:00:00Z",
+    "sources": [
+      {
+        "kind": "manual_annotation",
+        "ref": "course-source://synthetic-primary-math/annotation-v1",
+        "revision": "fixture-v1"
+      }
+    ]
+  },
+  "learnerBefore": {
+    "schemaVersion": "1.0.0",
+    "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+    "revision": 0,
+    "updatedAt": "2026-01-01T08:00:00Z",
+    "profile": {
+      "primaryLanguage": "zh-CN",
+      "ageBand": "6-8",
+      "accessibilityNeeds": []
+    },
+    "conceptStates": [
+      {
+        "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+        "status": "unknown",
+        "confidence": 0,
+        "evidenceIds": []
+      }
+    ],
+    "observedMisconceptions": [],
+    "effectiveTeachingApproaches": [],
+    "interactionPreferences": []
+  },
+  "tutorProfile": {
+    "schemaVersion": "1.0.0",
+    "tutorProfileId": "tutor_11111111-1111-4111-8111-111111111107",
+    "profileVersion": "1.0.0",
+    "title": "小学低年级数学助教",
+    "scope": {
+      "subjectTags": ["mathematics"],
+      "learnerAttributes": ["early-primary"],
+      "language": "zh-CN"
+    },
+    "communication": {
+      "tone": "温和、具体",
+      "responseLength": "short",
+      "languageComplexity": "每次只表达一个步骤",
+      "feedbackStyle": "先肯定思路，再指出需要修正的位置"
+    },
+    "teachingMethods": ["使用具体物品表示数量", "让学习者用自己的话解释"],
+    "hintLadder": [
+      {
+        "level": 1,
+        "strategy": "指出需要观察的数位",
+        "preservesLearnerWork": true
+      },
+      {
+        "level": 2,
+        "strategy": "用计数器重新表示",
+        "preservesLearnerWork": true
+      }
+    ],
+    "interventionPolicy": {
+      "frequency": "medium",
+      "allowedTriggers": ["planned-concept-check", "learner-request"],
+      "cooldownMs": 30000
+    },
+    "masteryPolicy": {
+      "minimumIndependentSuccesses": 1,
+      "requireTransferTask": false,
+      "acceptedEvidenceTypes": ["assessment_result"]
+    }
+  },
+  "sessionPlan": {
+    "schemaVersion": "1.0.0",
+    "sessionId": "session_11111111-1111-4111-8111-111111111108",
+    "courseId": "course_11111111-1111-4111-8111-111111111101",
+    "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+    "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+    "tutorProfileId": "tutor_11111111-1111-4111-8111-111111111107",
+    "tutorProfileVersion": "1.0.0",
+    "generatedAt": "2026-01-01T08:01:00Z",
+    "status": "completed",
+    "inputs": {
+      "coursePackageSchemaVersion": "1.0.0",
+      "learnerRevision": 0,
+      "plannerPolicyVersion": "1.0.0"
+    },
+    "learningObjectives": [
+      {
+        "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+        "objective": "解释两位数中每个数字代表的数量",
+        "priority": "high"
+      }
+    ],
+    "prerequisiteChecks": [],
+    "focusMediaSegmentIds": ["segment_11111111-1111-4111-8111-111111111104"],
+    "plannedInterventions": [
+      {
+        "interventionId": "check-place-value",
+        "mediaSegmentId": "segment_11111111-1111-4111-8111-111111111104",
+        "condition": "片段播放结束且本次尚未检查",
+        "action": "暂停并询问 24 中的 2 表示什么"
+      }
+    ],
+    "assessmentPlan": [
+      {
+        "assessmentId": "assessment-place-value",
+        "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+        "purpose": "确认学习者能独立解释数位",
+        "successCriteria": "说明 2 表示两个十并说明 4 表示四个一",
+        "maximumHints": 0
+      }
+    ],
+    "adjustments": []
+  },
+  "providerCapabilities": [
+    {
+      "schemaVersion": "1.0.0",
+      "providerId": "provider_11111111-1111-4111-8111-111111111109",
+      "providerDomain": "model",
+      "providerClass": "demo",
+      "displayName": "Synthetic Structured Provider",
+      "capabilities": {
+        "supportedTasks": ["text_generation", "structured_output"],
+        "streamingOutput": false,
+        "cancellation": true,
+        "backgroundInvocation": true,
+        "userGestureRequired": false,
+        "localExecution": true,
+        "contextWindowTokens": 4096
+      },
+      "authMode": "none",
+      "health": "available",
+      "latencyClass": "interactive",
+      "observedAt": "2026-01-01T08:01:00Z"
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "providerId": "provider_11111111-1111-4111-8111-111111111120",
+      "providerDomain": "speech",
+      "providerClass": "demo",
+      "displayName": "Synthetic Live ASR Provider",
+      "capabilities": {
+        "supportedTasks": ["live_learner_asr"],
+        "streamingOutput": true,
+        "cancellation": true,
+        "backgroundInvocation": false,
+        "userGestureRequired": false,
+        "localExecution": true
+      },
+      "authMode": "none",
+      "health": "available",
+      "latencyClass": "interactive",
+      "observedAt": "2026-01-01T08:01:00Z"
+    }
+  ],
+  "aiCallTraces": [
+    {
+      "schemaVersion": "1.0.0",
+      "traceId": "trace_11111111-1111-4111-8111-111111111110",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "taskType": "evidence_proposal",
+      "requestedCapabilities": ["structured_output"],
+      "inputRefs": ["session-context://synthetic-primary-math/session-01/events/2-3"],
+      "attempts": [
+        {
+          "providerId": "provider_11111111-1111-4111-8111-111111111109",
+          "modelRef": "demo-model-v1",
+          "startedAt": "2026-01-01T08:05:20Z",
+          "completedAt": "2026-01-01T08:05:20.040Z",
+          "latencyMs": 40,
+          "status": "success"
+        }
+      ],
+      "outcome": "success",
+      "outputRef": "ai-output://synthetic-primary-math/evidence-candidate-01"
+    }
+  ],
+  "asrTranscripts": [
+    {
+      "schemaVersion": "1.0.0",
+      "transcriptId": "transcript_11111111-1111-4111-8111-111111111111",
+      "mode": "live_learner",
+      "providerId": "provider_11111111-1111-4111-8111-111111111120",
+      "modelRef": "synthetic-asr-v1",
+      "audioRef": "session-audio://synthetic-primary-math/answer-01",
+      "language": "zh-CN",
+      "createdAt": "2026-01-01T08:05:10Z",
+      "glossaryRefs": ["course-glossary://synthetic-primary-math/v1"],
+      "segments": [
+        {
+          "transcriptSegmentId": "transcript_segment_11111111-1111-4111-8111-111111111112",
+          "startMs": 0,
+          "endMs": 2400,
+          "originalText": "二表示两个十，四表示四个一",
+          "finalText": "2 表示两个十，4 表示四个一",
+          "confidence": 0.94,
+          "alternatives": [],
+          "revisions": [
+            {
+              "revisedAt": "2026-01-01T08:05:12Z",
+              "source": "automatic_normalization",
+              "previousText": "二表示两个十，四表示四个一",
+              "revisedText": "2 表示两个十，4 表示四个一",
+              "reason": "规范化数字写法"
+            }
+          ],
+          "confirmation": {
+            "status": "learner_confirmed",
+            "confirmedAt": "2026-01-01T08:05:14Z"
+          }
+        }
+      ]
+    }
+  ],
+  "learningEvents": [
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_11111111-1111-4111-8111-111111111113",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+      "occurredAt": "2026-01-01T08:02:00Z",
+      "sequence": 0,
+      "kind": "session.started",
+      "actor": "tutor_runtime",
+      "conceptIds": [],
+      "parentEventIds": [],
+      "payload": { "planStatus": "active" }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_11111111-1111-4111-8111-111111111114",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+      "occurredAt": "2026-01-01T08:05:00Z",
+      "sequence": 1,
+      "kind": "assessment.presented",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+      "parentEventIds": ["event_11111111-1111-4111-8111-111111111113"],
+      "payload": { "assessmentId": "assessment-place-value", "hintsUsed": 0 }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_11111111-1111-4111-8111-111111111115",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+      "occurredAt": "2026-01-01T08:05:14Z",
+      "sequence": 2,
+      "kind": "learner.response",
+      "actor": "learner",
+      "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+      "parentEventIds": ["event_11111111-1111-4111-8111-111111111114"],
+      "payload": {
+        "transcriptId": "transcript_11111111-1111-4111-8111-111111111111",
+        "confirmationStatus": "learner_confirmed"
+      }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_11111111-1111-4111-8111-111111111116",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+      "occurredAt": "2026-01-01T08:05:18Z",
+      "sequence": 3,
+      "kind": "assessment.graded",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+      "parentEventIds": ["event_11111111-1111-4111-8111-111111111115"],
+      "payload": { "assessmentId": "assessment-place-value", "result": "correct", "hintsUsed": 0 }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_11111111-1111-4111-8111-111111111117",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "lessonId": "lesson_11111111-1111-4111-8111-111111111102",
+      "occurredAt": "2026-01-01T08:06:00Z",
+      "sequence": 4,
+      "kind": "session.completed",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_11111111-1111-4111-8111-111111111103"],
+      "parentEventIds": ["event_11111111-1111-4111-8111-111111111116"],
+      "payload": { "result": "completed" }
+    }
+  ],
+  "learningEvidence": [
+    {
+      "schemaVersion": "1.0.0",
+      "evidenceId": "evidence_11111111-1111-4111-8111-111111111118",
+      "sessionId": "session_11111111-1111-4111-8111-111111111108",
+      "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+      "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+      "createdAt": "2026-01-01T08:05:22Z",
+      "eventIds": [
+        "event_11111111-1111-4111-8111-111111111115",
+        "event_11111111-1111-4111-8111-111111111116"
+      ],
+      "evidenceType": "assessment_result",
+      "judgment": "supports_mastery",
+      "independence": "independent",
+      "confidence": 0.95,
+      "rationale": "学习者在未使用提示的情况下准确解释了十位和个位",
+      "proposedBy": "ai_harness",
+      "status": "accepted",
+      "resolution": {
+        "decidedBy": "deterministic_rule",
+        "decidedAt": "2026-01-01T08:05:23Z",
+        "ruleId": "accept-confirmed-independent-correct-response-v1",
+        "reason": "回答已确认、评分正确且未使用提示"
+      }
+    }
+  ],
+  "learnerAfter": {
+    "schemaVersion": "1.0.0",
+    "learnerId": "learner_11111111-1111-4111-8111-111111111106",
+    "revision": 1,
+    "updatedAt": "2026-01-01T08:05:24Z",
+    "profile": {
+      "primaryLanguage": "zh-CN",
+      "ageBand": "6-8",
+      "accessibilityNeeds": []
+    },
+    "conceptStates": [
+      {
+        "conceptId": "concept_11111111-1111-4111-8111-111111111103",
+        "status": "mastered",
+        "confidence": 0.95,
+        "evidenceIds": ["evidence_11111111-1111-4111-8111-111111111118"],
+        "lastTransition": {
+          "from": "unknown",
+          "to": "mastered",
+          "changedAt": "2026-01-01T08:05:24Z",
+          "evidenceIds": ["evidence_11111111-1111-4111-8111-111111111118"]
+        }
+      }
+    ],
+    "observedMisconceptions": [],
+    "effectiveTeachingApproaches": [
+      {
+        "value": "让学习者用自己的话解释数位",
+        "evidenceIds": ["evidence_11111111-1111-4111-8111-111111111118"]
+      }
+    ],
+    "interactionPreferences": []
+  }
+}

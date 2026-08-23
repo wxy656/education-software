@@ -1,0 +1,207 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/provider-capability.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Provider Capability",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "providerId",
+    "providerDomain",
+    "providerClass",
+    "displayName",
+    "capabilities",
+    "authMode",
+    "health",
+    "latencyClass",
+    "observedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "providerId": {
+      "pattern": "^provider_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "providerDomain": {
+      "anyOf": [
+        {
+          "const": "model",
+          "type": "string"
+        },
+        {
+          "const": "speech",
+          "type": "string"
+        }
+      ]
+    },
+    "providerClass": {
+      "anyOf": [
+        {
+          "const": "remote_api",
+          "type": "string"
+        },
+        {
+          "const": "local_model",
+          "type": "string"
+        },
+        {
+          "const": "browser_builtin",
+          "type": "string"
+        },
+        {
+          "const": "extension_bridge",
+          "type": "string"
+        },
+        {
+          "const": "demo",
+          "type": "string"
+        }
+      ]
+    },
+    "displayName": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "capabilities": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "supportedTasks",
+        "streamingOutput",
+        "cancellation",
+        "backgroundInvocation",
+        "userGestureRequired",
+        "localExecution"
+      ],
+      "properties": {
+        "supportedTasks": {
+          "minItems": 1,
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "const": "text_generation",
+                    "type": "string"
+                  },
+                  {
+                    "const": "structured_output",
+                    "type": "string"
+                  },
+                  {
+                    "const": "multimodal_input",
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "const": "course_batch_asr",
+                    "type": "string"
+                  },
+                  {
+                    "const": "live_learner_asr",
+                    "type": "string"
+                  },
+                  {
+                    "const": "text_to_speech",
+                    "type": "string"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "streamingOutput": {
+          "type": "boolean"
+        },
+        "cancellation": {
+          "type": "boolean"
+        },
+        "backgroundInvocation": {
+          "type": "boolean"
+        },
+        "userGestureRequired": {
+          "type": "boolean"
+        },
+        "localExecution": {
+          "type": "boolean"
+        },
+        "contextWindowTokens": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      }
+    },
+    "authMode": {
+      "anyOf": [
+        {
+          "const": "none",
+          "type": "string"
+        },
+        {
+          "const": "api_key",
+          "type": "string"
+        },
+        {
+          "const": "browser_permission",
+          "type": "string"
+        },
+        {
+          "const": "bridge_permission",
+          "type": "string"
+        }
+      ]
+    },
+    "health": {
+      "anyOf": [
+        {
+          "const": "available",
+          "type": "string"
+        },
+        {
+          "const": "degraded",
+          "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "type": "string"
+        }
+      ]
+    },
+    "latencyClass": {
+      "anyOf": [
+        {
+          "const": "interactive",
+          "type": "string"
+        },
+        {
+          "const": "standard",
+          "type": "string"
+        },
+        {
+          "const": "batch",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "type": "string"
+        }
+      ]
+    },
+    "observedAt": {
+      "format": "date-time",
+      "type": "string"
+    }
+  }
+}

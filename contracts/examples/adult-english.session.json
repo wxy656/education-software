@@ -1,0 +1,411 @@
+{
+  "exampleId": "synthetic-adult-english-session",
+  "coursePackage": {
+    "schemaVersion": "1.0.0",
+    "course": {
+      "courseId": "course_22222222-2222-4222-8222-222222222201",
+      "title": "Synthetic Workplace English",
+      "description": "A minimal synthetic course used to verify domain-neutral contracts",
+      "profile": {
+        "subject": "spoken-english",
+        "level": "adult-intermediate",
+        "primaryLanguage": "en-US",
+        "tags": ["workplace-communication"]
+      }
+    },
+    "lessons": [
+      {
+        "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+        "courseId": "course_22222222-2222-4222-8222-222222222201",
+        "title": "Clarifying a deadline",
+        "order": 1,
+        "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+        "mediaSegmentIds": ["segment_22222222-2222-4222-8222-222222222204"],
+        "materialIds": ["material_22222222-2222-4222-8222-222222222205"]
+      }
+    ],
+    "concepts": [
+      {
+        "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+        "title": "Polite clarification request",
+        "description": "Ask for a deadline clarification without sounding confrontational",
+        "learningObjectives": ["Produce a concise and polite clarification request"],
+        "prerequisiteConceptIds": [],
+        "sourceRefs": ["material-fragment://synthetic-adult-english/transcript/1"]
+      }
+    ],
+    "mediaSegments": [
+      {
+        "mediaSegmentId": "segment_22222222-2222-4222-8222-222222222204",
+        "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+        "materialId": "material_22222222-2222-4222-8222-222222222205",
+        "startMs": 5000,
+        "endMs": 18000,
+        "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+        "transcriptRefs": ["transcript-segment://synthetic-adult-english/course/1"]
+      }
+    ],
+    "materials": [
+      {
+        "materialId": "material_22222222-2222-4222-8222-222222222205",
+        "title": "Synthetic workplace dialogue",
+        "kind": "audio",
+        "mediaRef": "local-media://synthetic-adult-english/dialogue-01",
+        "source": {
+          "kind": "audio",
+          "ref": "course-source://synthetic-adult-english/dialogue-01",
+          "revision": "fixture-v1",
+          "contentHash": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    ],
+    "generatedAt": "2026-02-01T09:00:00Z",
+    "sources": [
+      {
+        "kind": "manual_annotation",
+        "ref": "course-source://synthetic-adult-english/annotation-v1",
+        "revision": "fixture-v1"
+      }
+    ]
+  },
+  "learnerBefore": {
+    "schemaVersion": "1.0.0",
+    "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+    "revision": 3,
+    "updatedAt": "2026-02-01T09:00:00Z",
+    "profile": {
+      "primaryLanguage": "zh-CN",
+      "ageBand": "adult",
+      "accessibilityNeeds": []
+    },
+    "conceptStates": [
+      {
+        "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+        "status": "unknown",
+        "confidence": 0,
+        "evidenceIds": []
+      }
+    ],
+    "observedMisconceptions": [],
+    "effectiveTeachingApproaches": [],
+    "interactionPreferences": []
+  },
+  "tutorProfile": {
+    "schemaVersion": "1.0.0",
+    "tutorProfileId": "tutor_22222222-2222-4222-8222-222222222207",
+    "profileVersion": "1.0.0",
+    "title": "Adult workplace language coach",
+    "scope": {
+      "subjectTags": ["spoken-english", "workplace-communication"],
+      "learnerAttributes": ["adult-intermediate"],
+      "language": "en-US"
+    },
+    "communication": {
+      "tone": "direct and respectful",
+      "responseLength": "medium",
+      "languageComplexity": "natural workplace English with concise explanations",
+      "feedbackStyle": "identify pragmatic impact and offer one improved alternative"
+    },
+    "teachingMethods": ["role-play", "contrast direct and tactful phrasing"],
+    "hintLadder": [
+      {
+        "level": 1,
+        "strategy": "prompt for an opening phrase that signals clarification",
+        "preservesLearnerWork": true
+      },
+      {
+        "level": 2,
+        "strategy": "offer two sentence openings and ask the learner to complete one",
+        "preservesLearnerWork": true
+      }
+    ],
+    "interventionPolicy": {
+      "frequency": "low",
+      "allowedTriggers": ["learner-request", "planned-role-play"],
+      "cooldownMs": 60000
+    },
+    "masteryPolicy": {
+      "minimumIndependentSuccesses": 1,
+      "requireTransferTask": true,
+      "acceptedEvidenceTypes": ["assessment_result", "observed_explanation"]
+    }
+  },
+  "sessionPlan": {
+    "schemaVersion": "1.0.0",
+    "sessionId": "session_22222222-2222-4222-8222-222222222208",
+    "courseId": "course_22222222-2222-4222-8222-222222222201",
+    "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+    "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+    "tutorProfileId": "tutor_22222222-2222-4222-8222-222222222207",
+    "tutorProfileVersion": "1.0.0",
+    "generatedAt": "2026-02-01T09:01:00Z",
+    "status": "completed",
+    "inputs": {
+      "coursePackageSchemaVersion": "1.0.0",
+      "learnerRevision": 3,
+      "plannerPolicyVersion": "1.0.0"
+    },
+    "learningObjectives": [
+      {
+        "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+        "objective": "Use a tactful clarification request in a new workplace scenario",
+        "priority": "high"
+      }
+    ],
+    "prerequisiteChecks": [],
+    "focusMediaSegmentIds": ["segment_22222222-2222-4222-8222-222222222204"],
+    "plannedInterventions": [
+      {
+        "interventionId": "deadline-role-play",
+        "mediaSegmentId": "segment_22222222-2222-4222-8222-222222222204",
+        "condition": "the dialogue segment has completed",
+        "action": "start a transfer role-play about an ambiguous delivery date"
+      }
+    ],
+    "assessmentPlan": [
+      {
+        "assessmentId": "assessment-deadline-clarification",
+        "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+        "purpose": "verify independent use in a new scenario",
+        "successCriteria": "request contains a clarification signal, the ambiguous date, and a respectful tone",
+        "maximumHints": 0
+      }
+    ],
+    "adjustments": []
+  },
+  "providerCapabilities": [
+    {
+      "schemaVersion": "1.0.0",
+      "providerId": "provider_22222222-2222-4222-8222-222222222209",
+      "providerDomain": "model",
+      "providerClass": "demo",
+      "displayName": "Synthetic Language Provider",
+      "capabilities": {
+        "supportedTasks": ["text_generation", "structured_output"],
+        "streamingOutput": true,
+        "cancellation": true,
+        "backgroundInvocation": true,
+        "userGestureRequired": false,
+        "localExecution": true,
+        "contextWindowTokens": 8192
+      },
+      "authMode": "none",
+      "health": "available",
+      "latencyClass": "interactive",
+      "observedAt": "2026-02-01T09:01:00Z"
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "providerId": "provider_22222222-2222-4222-8222-222222222220",
+      "providerDomain": "speech",
+      "providerClass": "demo",
+      "displayName": "Synthetic Language ASR Provider",
+      "capabilities": {
+        "supportedTasks": ["live_learner_asr"],
+        "streamingOutput": true,
+        "cancellation": true,
+        "backgroundInvocation": false,
+        "userGestureRequired": false,
+        "localExecution": true
+      },
+      "authMode": "none",
+      "health": "available",
+      "latencyClass": "interactive",
+      "observedAt": "2026-02-01T09:01:00Z"
+    }
+  ],
+  "aiCallTraces": [
+    {
+      "schemaVersion": "1.0.0",
+      "traceId": "trace_22222222-2222-4222-8222-222222222210",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "taskType": "evidence_proposal",
+      "requestedCapabilities": ["structured_output"],
+      "inputRefs": ["session-context://synthetic-adult-english/session-01/events/1-2"],
+      "attempts": [
+        {
+          "providerId": "provider_22222222-2222-4222-8222-222222222209",
+          "modelRef": "demo-language-model-v1",
+          "startedAt": "2026-02-01T09:08:15Z",
+          "completedAt": "2026-02-01T09:08:15.060Z",
+          "latencyMs": 60,
+          "status": "success"
+        }
+      ],
+      "outcome": "success",
+      "outputRef": "ai-output://synthetic-adult-english/evidence-candidate-01"
+    }
+  ],
+  "asrTranscripts": [
+    {
+      "schemaVersion": "1.0.0",
+      "transcriptId": "transcript_22222222-2222-4222-8222-222222222211",
+      "mode": "live_learner",
+      "providerId": "provider_22222222-2222-4222-8222-222222222220",
+      "modelRef": "synthetic-asr-v1",
+      "audioRef": "session-audio://synthetic-adult-english/answer-01",
+      "language": "en-US",
+      "createdAt": "2026-02-01T09:08:00Z",
+      "glossaryRefs": ["course-glossary://synthetic-adult-english/v1"],
+      "segments": [
+        {
+          "transcriptSegmentId": "transcript_segment_22222222-2222-4222-8222-222222222212",
+          "startMs": 0,
+          "endMs": 4100,
+          "originalText": "Could I check whether you mean Tuesday the twelfth",
+          "finalText": "Could I check whether you mean Tuesday the twelfth?",
+          "confidence": 0.91,
+          "alternatives": ["Could I check whether you mean Tuesday the twentieth?"],
+          "revisions": [
+            {
+              "revisedAt": "2026-02-01T09:08:08Z",
+              "source": "learner_confirmation",
+              "previousText": "Could I check whether you mean Tuesday the twelfth",
+              "revisedText": "Could I check whether you mean Tuesday the twelfth?",
+              "reason": "learner confirmed the date and final punctuation"
+            }
+          ],
+          "confirmation": {
+            "status": "learner_confirmed",
+            "confirmedAt": "2026-02-01T09:08:08Z"
+          }
+        }
+      ]
+    }
+  ],
+  "learningEvents": [
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_22222222-2222-4222-8222-222222222213",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+      "occurredAt": "2026-02-01T09:02:00Z",
+      "sequence": 0,
+      "kind": "session.started",
+      "actor": "tutor_runtime",
+      "conceptIds": [],
+      "parentEventIds": [],
+      "payload": { "planStatus": "active" }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_22222222-2222-4222-8222-222222222214",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+      "occurredAt": "2026-02-01T09:07:45Z",
+      "sequence": 1,
+      "kind": "assessment.presented",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+      "parentEventIds": ["event_22222222-2222-4222-8222-222222222213"],
+      "payload": { "assessmentId": "assessment-deadline-clarification", "hintsUsed": 0 }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_22222222-2222-4222-8222-222222222215",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+      "occurredAt": "2026-02-01T09:08:08Z",
+      "sequence": 2,
+      "kind": "learner.response",
+      "actor": "learner",
+      "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+      "parentEventIds": ["event_22222222-2222-4222-8222-222222222214"],
+      "payload": {
+        "transcriptId": "transcript_22222222-2222-4222-8222-222222222211",
+        "confirmationStatus": "learner_confirmed"
+      }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_22222222-2222-4222-8222-222222222216",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+      "occurredAt": "2026-02-01T09:08:12Z",
+      "sequence": 3,
+      "kind": "assessment.graded",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+      "parentEventIds": ["event_22222222-2222-4222-8222-222222222215"],
+      "payload": { "assessmentId": "assessment-deadline-clarification", "result": "correct", "hintsUsed": 0 }
+    },
+    {
+      "schemaVersion": "1.0.0",
+      "eventId": "event_22222222-2222-4222-8222-222222222217",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "lessonId": "lesson_22222222-2222-4222-8222-222222222202",
+      "occurredAt": "2026-02-01T09:09:00Z",
+      "sequence": 4,
+      "kind": "session.completed",
+      "actor": "tutor_runtime",
+      "conceptIds": ["concept_22222222-2222-4222-8222-222222222203"],
+      "parentEventIds": ["event_22222222-2222-4222-8222-222222222216"],
+      "payload": { "result": "completed" }
+    }
+  ],
+  "learningEvidence": [
+    {
+      "schemaVersion": "1.0.0",
+      "evidenceId": "evidence_22222222-2222-4222-8222-222222222218",
+      "sessionId": "session_22222222-2222-4222-8222-222222222208",
+      "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+      "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+      "createdAt": "2026-02-01T09:08:18Z",
+      "eventIds": [
+        "event_22222222-2222-4222-8222-222222222215",
+        "event_22222222-2222-4222-8222-222222222216"
+      ],
+      "evidenceType": "assessment_result",
+      "judgment": "supports_mastery",
+      "independence": "independent",
+      "confidence": 0.9,
+      "rationale": "The learner produced a tactful clarification request in a new deadline scenario without hints",
+      "proposedBy": "ai_harness",
+      "status": "accepted",
+      "resolution": {
+        "decidedBy": "deterministic_rule",
+        "decidedAt": "2026-02-01T09:08:19Z",
+        "ruleId": "accept-confirmed-independent-correct-response-v1",
+        "reason": "The confirmed response met all explicit success criteria without hints"
+      }
+    }
+  ],
+  "learnerAfter": {
+    "schemaVersion": "1.0.0",
+    "learnerId": "learner_22222222-2222-4222-8222-222222222206",
+    "revision": 4,
+    "updatedAt": "2026-02-01T09:08:20Z",
+    "profile": {
+      "primaryLanguage": "zh-CN",
+      "ageBand": "adult",
+      "accessibilityNeeds": []
+    },
+    "conceptStates": [
+      {
+        "conceptId": "concept_22222222-2222-4222-8222-222222222203",
+        "status": "mastered",
+        "confidence": 0.9,
+        "evidenceIds": ["evidence_22222222-2222-4222-8222-222222222218"],
+        "lastTransition": {
+          "from": "unknown",
+          "to": "mastered",
+          "changedAt": "2026-02-01T09:08:20Z",
+          "evidenceIds": ["evidence_22222222-2222-4222-8222-222222222218"]
+        }
+      }
+    ],
+    "observedMisconceptions": [],
+    "effectiveTeachingApproaches": [
+      {
+        "value": "transfer role-play with explicit pragmatic criteria",
+        "evidenceIds": ["evidence_22222222-2222-4222-8222-222222222218"]
+      }
+    ],
+    "interactionPreferences": []
+  }
+}
