@@ -61,8 +61,19 @@ export interface TTSRequest {
 }
 
 export interface TTSResult {
-  audioRef: string;
   text: string;
+  outcome: "played" | "text_only" | "cancelled";
+  providerId?: string;
+  attempts: Array<{
+    providerId: string;
+    modelRef: string;
+    status:
+      | "synthesis_failed"
+      | "invalid_audio"
+      | "playback_failed"
+      | "played";
+    failureCode?: string;
+  }>;
 }
 
 export interface SpeechRuntimePort {
@@ -76,8 +87,10 @@ export interface SpeechRuntimePort {
     options?: InvocationOptions,
   ): Promise<ModuleResult<LiveASRSession>>;
 
-  synthesize(
+  speak(
     request: TTSRequest,
     options?: InvocationOptions,
   ): Promise<ModuleResult<TTSResult>>;
+
+  cancelSpeech(): ModuleResult<void>;
 }

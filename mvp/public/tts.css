@@ -1,0 +1,15 @@
+.bubble .speak-button {
+  margin-left: 8px;
+  border: 0;
+  background: transparent;
+  color: #396448;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.bubble .tts-status {
+  display: block;
+  margin-top: 4px;
+  color: #7a8880;
+  font-size: 10px;
+}

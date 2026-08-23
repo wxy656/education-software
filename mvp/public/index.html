@@ -7,6 +7,7 @@
   <link href="https://vjs.zencdn.net/8.23.4/video-js.css" rel="stylesheet" />
   <link href="/styles.css" rel="stylesheet" />
   <link href="/live-asr.css" rel="stylesheet" />
+  <link href="/tts.css" rel="stylesheet" />
 </head>
 <body>
   <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><label for="courseSelect">课程</label><select id="courseSelect" aria-label="选择课程"></select><div id="modeBadge" class="badge">连接中</div></div></header>
@@ -35,7 +36,7 @@
         <textarea id="question" rows="2" placeholder="直接问我：为什么这里要看十位？"></textarea>
         <div class="compose-row"><div class="voice-controls"><button id="voice" class="icon-button" title="语音提问">🎙 开始说</button><button id="voiceCancel" class="text-button hidden">取消录音</button></div><button id="send" class="send-button">发送</button></div>
       </div>
-      <p class="privacy-note">本地MVP：视频和讲义从本机读取；语音提问会把当前片段交给配置的转写 Provider 或浏览器语音服务，确认后才可作为问题使用。</p>
+      <p class="privacy-note">本地MVP：视频和讲义从本机读取；语音提问会使用转写服务，点击朗读会把对应 AI 回答文字交给 TTS Provider 或浏览器语音服务。</p>
     </aside>
   </main>
   <script src="https://vjs.zencdn.net/8.23.4/video.min.js"></script>

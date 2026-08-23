@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
 import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
+import { synthesizeRemoteTTS } from './tts-provider.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -62,9 +63,18 @@ const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 };
 
-async function jsonBody(req) {
+async function jsonBody(req, maxBytes = 1024 * 1024) {
   let data = '';
-  for await (const chunk of req) data += chunk;
+  let size = 0;
+  for await (const chunk of req) {
+    size += Buffer.byteLength(chunk);
+    if (size > maxBytes) {
+      const error = new Error('请求正文超过大小限制');
+      error.statusCode = 413;
+      throw error;
+    }
+    data += chunk;
+  }
   return JSON.parse(data || '{}');
 }
 
@@ -169,17 +179,6 @@ async function answerWithAI({ question, point, timestamp, currentSubtitle = '', 
   return { answer: data.choices?.[0]?.message?.content || 'AI没有返回内容。', mode: 'openai' };
 }
 
-async function synthesizeSpeech(text) {
-  if (!process.env.OPENAI_API_KEY) throw new Error('未设置 OPENAI_API_KEY');
-  const response = await fetch(`${baseUrl}/audio/speech`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model: ttsModel, voice: ttsVoice, input: text, response_format: 'mp3' }),
-  });
-  if (!response.ok) throw new Error(`语音合成接口返回 ${response.status}: ${await response.text()}`);
-  return Buffer.from(await response.arrayBuffer());
-}
-
 async function serveVideo(req, res, courseId) {
   const coursePackage = courseCatalog.loadCourse(courseId);
   const videoMaterial = coursePackage.materials.find(item => item.kind === 'video');
@@ -228,6 +227,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         remoteBuffered: Boolean(process.env.OPENAI_API_KEY),
         remoteStreaming: false,
+        remoteTTS: Boolean(process.env.OPENAI_API_KEY),
         highWeightEvidenceEnabled: false,
       });
     }
@@ -247,10 +247,31 @@ const server = http.createServer(async (req, res) => {
       }));
     }
     if (requestUrl.pathname === '/api/speak' && req.method === 'POST') {
-      const body = await jsonBody(req);
-      const audio = await synthesizeSpeech(String(body.text || ''));
-      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-cache' });
-      return res.end(audio);
+      const body = await jsonBody(req, 32 * 1024);
+      const controller = new AbortController();
+      const abortProvider = () => controller.abort();
+      req.once('aborted', abortProvider);
+      res.once('close', abortProvider);
+      try {
+        const speech = await synthesizeRemoteTTS(body, {
+          apiKey: process.env.OPENAI_API_KEY,
+          baseUrl,
+          model: ttsModel,
+          voice: ttsVoice,
+          fetchImpl: fetch,
+          signal: controller.signal,
+        });
+        res.writeHead(200, {
+          'Content-Type': speech.contentType,
+          'Content-Length': speech.bytes.byteLength,
+          'Cache-Control': 'no-store',
+          'X-TTS-Provider': speech.provider.kind,
+        });
+        return res.end(speech.bytes);
+      } finally {
+        req.off('aborted', abortProvider);
+        res.off('close', abortProvider);
+      }
     }
     return serveStatic(req, res);
   } catch (error) {

@@ -10,6 +10,6 @@
 | Tutor Runtime | current state, Session Plan, deterministic command | next state and effects | phase transitions, event order, player effects | let a model execute effects directly |
 | Evidence Engine | candidate evidence, source events, policies | accepted/rejected evidence, next learner revision | evidence resolution and state update proposal | accept evidence without traceable events |
 | AI Harness | typed teaching task and bounded context | content, action proposals, candidate evidence, call trace | task orchestration and Provider routing | write Learner Model or mutate Runtime state |
-| Speech Runtime | audio/text task and speech profile refs | ASR Transcript or audio ref | batch ASR, live ASR and TTS lifecycle | depend on an LLM Provider interface |
+| Speech Runtime | audio/text task and speech profile refs | ASR Transcript or non-blocking TTS playback outcome | batch ASR, live ASR and TTS lifecycle | depend on an LLM Provider interface |
 
 Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these generic ports.
