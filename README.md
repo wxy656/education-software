@@ -69,7 +69,7 @@
 - 确定性 Demo、通用 Remote API、本地模型 transport、Chrome Built-in AI 探测和受控 Extension Bridge。
 - 供应商无关的 ASR 评测基线工具，支持版本化私有数据集、Whisper/豆包统一导入边界、关键数字与恢复指标。
 
-当前尚未完成真实语音数据上的 ASR 基线验收、具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机，以及将旧 MVP 界面接入可恢复 Session。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成已延期的真实语音 ASR 质量验收、具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机，以及将旧 MVP 界面接入可恢复 Session。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 
