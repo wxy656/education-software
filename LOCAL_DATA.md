@@ -46,6 +46,11 @@ interactive-learning/
 - `COURSE_OUTPUT_ROOT`：所有课程处理结果的根目录；
 - `COURSE_PACKAGE_DIR`：当前课程的结构化产物目录；
 - `COURSE_INDEX_FILE`：课程索引文件。
+- `COURSE_ASR_LANGUAGE`：课程语音语言代码；为空时由 ASR 自动检测；
+- `COURSE_ASR_INITIAL_PROMPT`：当前课程专用的 ASR 术语提示，可为空；
+- `COURSE_TRANSCRIPT_CORRECTIONS_FILE`：课程专用转写纠错 JSON，保存在仓库外；
+- `COURSE_KNOWLEDGE_SEED_FILE`：人工审核的知识点 seed JSON，保存在仓库外；
+- `TUTOR_PROFILE_FILE`：当前使用的 Tutor Profile；可指向仓库内通用 Profile 或本地 Profile。
 
 ### 本地运行数据
 
@@ -62,6 +67,8 @@ interactive-learning/
 - `OPENAI_BASE_URL`、`OPENAI_MODEL`：兼容接口地址和模型；
 - `OPENAI_TRANSCRIBE_MODEL`：实时语音转写模型；
 - `OPENAI_TTS_MODEL`、`OPENAI_TTS_VOICE`：朗读模型和声音。
+
+课程 ASR 提示、转写纠错和知识点 seed 属于 Course Understanding 输入，不属于全局程序常量。Tutor Profile 只描述教学行为，不保存课程字幕、媒体路径或学习者记录。
 
 ## 运行方式
 
@@ -84,4 +91,3 @@ node mvp/server.mjs
 - 本地数据库、日志和缓存；
 - `HISTORY/`、`PROJECT_STATE.md`；
 - 学习者真实语音、聊天和学习记录。
-

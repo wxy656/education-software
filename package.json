@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "check:legacy": "node --check mvp/server.mjs && python3 process_course.py --help > /dev/null",
     "contracts:export": "tsx scripts/export-contract-schemas.ts",
     "test": "tsx --test tests/**/*.test.ts",
-    "verify": "npm run build && npm run contracts:export && npm test"
+    "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.41",

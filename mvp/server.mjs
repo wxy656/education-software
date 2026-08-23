@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const publicDir = path.join(here, 'public');
+const contractsDir = path.join(root, 'contracts', 'schemas', 'v1');
 const envFile = path.join(root, '.env');
 if (fs.existsSync(envFile)) {
   if (typeof process.loadEnvFile !== 'function') {
@@ -16,17 +18,38 @@ if (fs.existsSync(envFile)) {
 }
 
 const resolveLocalPath = (value, fallback) => path.resolve(value || fallback);
-const courseId = process.env.COURSE_ID || '第01讲 数的组成和比较（暑01）';
+const courseId = process.env.COURSE_ID || 'example-course';
 const courseOutputRoot = resolveLocalPath(process.env.COURSE_OUTPUT_ROOT, path.join(root, 'output', 'course'));
 const courseDir = resolveLocalPath(process.env.COURSE_PACKAGE_DIR, path.join(courseOutputRoot, courseId));
 const sourceDir = resolveLocalPath(process.env.COURSE_SOURCE_DIR, path.join(root, courseId));
 const configuredVideoFile = process.env.COURSE_VIDEO_FILE ? path.resolve(process.env.COURSE_VIDEO_FILE) : null;
+const tutorProfileFile = resolveLocalPath(
+  process.env.TUTOR_PROFILE_FILE,
+  path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
+);
 const port = Number(process.env.PORT || 4173);
 const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
 const ttsModel = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
 const ttsVoice = process.env.OPENAI_TTS_VOICE || 'alloy';
+
+async function loadTutorProfile() {
+  const [profileText, schemaText] = await Promise.all([
+    fsp.readFile(tutorProfileFile, 'utf8'),
+    fsp.readFile(path.join(contractsDir, 'tutor-profile.schema.json'), 'utf8'),
+  ]);
+  const profile = JSON.parse(profileText);
+  const schema = JSON.parse(schemaText);
+  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
+  if (!validate(profile)) {
+    const details = (validate.errors || []).map(error => `${error.instancePath || '/'} ${error.message}`).join('; ');
+    throw new Error(`Tutor Profile 校验失败：${details}`);
+  }
+  return profile;
+}
+
+const tutorProfile = await loadTutorProfile();
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
@@ -62,13 +85,30 @@ function demoReply(question, point, quiz = false) {
     return `我们来试一道小题：${q.question}\n\n你先自己想一想，直接告诉我答案或说说你的想法。`;
   }
   const title = point?.title || '当前知识点';
-  return `我们现在学习的是“${title}”。你问的是：${question}\n\n先不要急着看答案。你可以先告诉我：题目里哪个数字在更高的数位？我们一步一步来。\n\n如果你已经有答案，也可以直接说出来，我会帮你检查，并换一种方式解释。`;
+  return `我们现在学习的是“${title}”。你问的是：${question}\n\n先不要急着看答案。你可以先告诉我：你已经理解了哪一步，具体卡在哪一步？我们一步一步来。\n\n如果你已经有答案，也可以直接说出来，我会帮你检查，并换一种方式解释。`;
+}
+
+function tutorPolicyPrompt(profile) {
+  const methods = profile.teachingMethods.map((item, index) => `${index + 1}. ${item}`).join('\n');
+  const hints = profile.hintLadder.map(item => `第 ${item.level} 级提示：${item.strategy}`).join('\n');
+  const triggers = profile.interventionPolicy.allowedTriggers.join('、');
+  const evidence = profile.masteryPolicy.acceptedEvidenceTypes.join('、');
+  return [
+    `你是本次课程的一对一助教，使用“${profile.title}”教学策略。`,
+    `表达语气：${profile.communication.tone}。`,
+    `回答长度：${profile.communication.responseLength}；语言复杂度：${profile.communication.languageComplexity}。`,
+    `反馈方式：${profile.communication.feedbackStyle}。`,
+    `教学方法：\n${methods}`,
+    `提示阶梯：\n${hints}`,
+    `允许主动介入的条件：${triggers}。`,
+    `掌握判断至少需要 ${profile.masteryPolicy.minimumIndependentSuccesses} 次独立成功；可接受证据类型：${evidence}；${profile.masteryPolicy.requireTransferTask ? '需要变式或迁移任务。' : '不强制要求迁移任务。'}`,
+  ].join('\n');
 }
 
 async function answerWithAI({ question, point, timestamp, currentSubtitle = '', history = [], quiz = false }) {
   if (!process.env.OPENAI_API_KEY) return { answer: demoReply(question, point, quiz), mode: 'demo' };
   const practice = (point?.micro_practice || []).map(x => `${x.type}：${x.question}（答案：${x.answer}；提示：${x.hint}）`).join('\n');
-  const system = `你是小学一年级数学视频课程的一对一辅导老师。当前知识点：${point?.title || '未指定'}。\n教学目标：${point?.learning_goal || ''}\n常见错误：${(point?.common_mistakes || []).join('；')}\n当前视频时间：${timestamp || ''}\n当前字幕：${currentSubtitle || '无'}\n课程准备的随堂题：\n${practice || '无'}\n规则：面向6-7岁孩子，语言短、具体、友好；先判断卡点，再解释；不要直接公布答案，先给提示；必要时用生活物品或图形；只围绕当前知识点及必要前置知识；孩子说懂了后出一道理解题和一道变式题确认掌握；若明显偏题，礼貌拉回。${quiz ? '\n这次请优先出一道只考当前知识点的随堂题，不要混入多个新知识点。' : ''}`;
+  const system = `${tutorPolicyPrompt(tutorProfile)}\n当前知识点：${point?.title || '未指定'}。\n教学目标：${point?.learning_goal || ''}\n常见错误：${(point?.common_mistakes || []).join('；')}\n当前视频时间：${timestamp || ''}\n当前字幕：${currentSubtitle || '无'}\n课程准备的练习：\n${practice || '无'}${quiz ? '\n这次请优先出一道只考当前知识点的练习，不要混入多个新知识点。' : ''}`;
   const messages = [
     { role: 'system', content: system },
     ...history.slice(-8).map(x => ({ role: x.role === 'assistant' ? 'assistant' : 'user', content: x.content })),
@@ -176,5 +216,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`学习MVP已启动：http://127.0.0.1:${port}`);
+  console.log(`Tutor Profile：${tutorProfile.title} (${tutorProfile.profileVersion})`);
   console.log(process.env.OPENAI_API_KEY ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
 });

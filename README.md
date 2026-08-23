@@ -27,7 +27,9 @@
 │   ├── server.mjs               # 本地服务
 │   └── README.md                # MVP 运行说明
 ├── src/contracts/               # 通用核心对象协议、类型与校验
+├── src/modules/                 # 七个通用模块的 ports 与 Session 阶段边界
 ├── contracts/                   # JSON Schema、协议文档和合成示例
+├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
 ├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
@@ -50,6 +52,7 @@
 - 固定知识点暂停、文字/语音提问、AI 解释、出题和朗读原型。
 - 版本化的 Course Package、Learner Model、Session、Evidence、Provider 和 ASR 协议；
 - 小学数学与成人英语两套合成 Session，以及跨对象证据链校验。
+- 七个通用模块的输入输出 ports，以及与课程领域无关的 Session 阶段图。
 
 当前尚未完成 Learner Model 持久化与更新引擎、课前—课中—课后状态机、AI Harness/Provider 实现、可恢复 Session 和可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
 

@@ -8,6 +8,8 @@
 - 可以请求换一种讲法、出一道题或继续播放；
 - 未配置AI密钥时使用演示模式，配置后调用OpenAI兼容接口；可选接入语音转写和语音合成。
 
+教学语气、讲解方法、提示阶梯和掌握要求从 `TUTOR_PROFILE_FILE` 指向的 Tutor Profile 读取。默认使用 `profiles/tutors/primary-math-lower-grades.v1.json`，这些行为不再写在服务端全局提示词中。
+
 ## 启动
 
 项目根目录的 `.env` 已配置课程路径和 AI Provider。执行：
@@ -29,6 +31,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_TRANSCRIBE_MODEL=whisper-1
 OPENAI_TTS_MODEL=gpt-4o-mini-tts
 OPENAI_TTS_VOICE=alloy
+TUTOR_PROFILE_FILE=profiles/tutors/primary-math-lower-grades.v1.json
 ```
 
 保存后运行 `node mvp/server.mjs`。服务会自动读取 `.env`；操作系统中已设置的同名变量优先。

@@ -27,11 +27,13 @@
 
 ### 0.2 模块边界
 
-- [ ] 明确 Course Understanding、Learner Model、Session Planner、Tutor Runtime、Evidence Engine、AI Harness 和 Speech Runtime 的输入输出。
-- [ ] 禁止通用模块依赖“小学”“儿童”“数学”等领域常量。
-- [ ] 将小学低年级数学行为定义为 Tutor Profile，而不是全局提示词。
+- [x] 明确 Course Understanding、Learner Model、Session Planner、Tutor Runtime、Evidence Engine、AI Harness 和 Speech Runtime 的输入输出。
+- [x] 禁止通用模块依赖“小学”“儿童”“数学”等领域常量。
+- [x] 将小学低年级数学行为定义为 Tutor Profile，而不是全局提示词。
 
 验收条件：新增成人或大学课程时，不需要修改通用状态机的基本阶段。
+
+实现位置：`src/modules/` 和 `profiles/tutors/`。模块依赖、模型/语音隔离、领域常量及跨课程 Session 阶段已由自动测试约束。
 
 ## Phase 1：本地数据与可恢复会话
 
