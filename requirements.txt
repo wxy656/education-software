@@ -1,0 +1,4 @@
+faster-whisper==1.2.1
+PyMuPDF==1.26.3
+rapidocr-onnxruntime==1.4.4
+opencc-python-reimplemented==0.1.7

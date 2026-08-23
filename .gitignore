@@ -1,0 +1,64 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Codex / local Work session state
+PROJECT_STATE.md
+HISTORY/
+
+# Course source material and private media
+data/
+course-data/
+courses/
+第*讲*/
+*.mp4
+*.m4v
+*.mov
+*.avi
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.webm
+*.pdf
+
+# Generated course artifacts
+output/
+tmp/
+handout_pages/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node / frontend
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs and local databases
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Editor and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
