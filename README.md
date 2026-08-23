@@ -31,10 +31,13 @@
 ├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
 ├── src/course-catalog/          # 课程索引与 Course Package 加载器
 ├── src/ai-harness/              # 教学任务编排、Provider 路由、校验与调用追踪
+├── src/model-providers/          # Demo、Remote、本地 transport 与浏览器 Provider 适配
+├── experiments/                 # 受控 Chrome Extension Bridge smoke test
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
 ├── tests/local-data/            # 重启、事务、迁移和备份恢复测试
+├── tests/model-providers/        # Provider 故障、降级、探测与 Bridge 协议测试
 ├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
 ├── course_package.py            # 旧课程产物到 Course Package v1 的迁移
@@ -63,8 +66,9 @@
 - 从多课程索引校验、选择和加载 Course Package，并在 MVP 中切换课程。
 - 旧知识点与时间片段迁移、稳定实体 ID，以及原始/规范化转写并存。
 - 五类教学任务的 AI Harness，支持能力路由、结构化输出校验、超时、取消、重试、降级和调用追踪。
+- 确定性 Demo、通用 Remote API、本地模型 transport、Chrome Built-in AI 探测和受控 Extension Bridge。
 
-当前尚未完成具体 Model Provider、Learner Model 更新引擎、课前—课中—课后状态机、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 

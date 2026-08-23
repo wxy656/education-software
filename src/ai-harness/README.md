@@ -9,4 +9,4 @@
 - `validation.ts` 校验任务输入、动作建议和候选 Evidence；
 - `harness.ts` 负责能力路由、重试、超时、取消、降级和 AI Call Trace。
 
-具体 Demo、Remote API、本地模型、浏览器内置 AI 和扩展桥接 Provider 不属于本目录当前阶段的实现。模型输出不能执行播放器 effect、写数据库或应用 Learner Model revision。
+具体 Demo、Remote API、本地模型 transport、浏览器内置 AI 探测和扩展桥接位于 `src/model-providers/`，不反向进入本目录的编排逻辑。模型输出不能执行播放器 effect、写数据库或应用 Learner Model revision。

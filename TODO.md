@@ -76,14 +76,16 @@
 
 ### 2.2 首批 Model Provider
 
-- [ ] 保留 Demo Provider，供无模型时测试完整流程。
-- [ ] 实现通用 Remote API Provider。
-- [ ] 为本地模型 Provider 保留接口和能力声明。
-- [ ] 为 Chrome Built-in AI Provider 做可用性探测，不作为唯一依赖。
-- [ ] 完成 Chrome Extension Bridge 技术验证：网页、受控扩展和 AI Harness 之间可双向传递一个结构化请求。
-- [ ] 明确记录第三方侧边栏插件只有开放接口后才能接入，不使用 UI 自动化作为正式 Provider。
+- [x] 保留 Demo Provider，供无模型时测试完整流程。
+- [x] 实现通用 Remote API Provider。
+- [x] 为本地模型 Provider 保留接口和能力声明。
+- [x] 为 Chrome Built-in AI Provider 做可用性探测，不作为唯一依赖。
+- [x] 完成 Chrome Extension Bridge 技术验证：网页、受控扩展和 AI Harness 之间可双向传递一个结构化请求。
+- [x] 明确记录第三方侧边栏插件只有开放接口后才能接入，不使用 UI 自动化作为正式 Provider。
 
 验收条件：Provider 不可用时能自动选择备用方案，并向 Tutor Runtime 返回明确的可恢复状态。
+
+实现位置：`src/model-providers/` 和 `experiments/ai-tutor-bridge-extension/`。Demo、Remote API、本地 transport、Chrome Prompt API 探测及版本化 Extension Bridge 已实现；无凭据、鉴权失败、限流、服务故障、浏览器能力缺失、错误 origin/协议/响应均由合成测试验证降级或明确失败。
 
 ## Phase 3：Speech Runtime 与 ASR 质量
 

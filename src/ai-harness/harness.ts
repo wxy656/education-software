@@ -218,19 +218,7 @@ export class AIHarness implements AIHarnessPort {
             failureCode: outcome.result.code,
           });
           if (!outcome.result.recoverable) {
-            const trace = this.#createTrace(
-              traceId,
-              request,
-              definition,
-              attempts,
-              "terminal_failure",
-            );
-            return failure(
-              "internal_error",
-              outcome.result.message,
-              false,
-              trace,
-            );
+            break;
           }
           continue;
         }
