@@ -67,8 +67,9 @@
 - 旧知识点与时间片段迁移、稳定实体 ID，以及原始/规范化转写并存。
 - 五类教学任务的 AI Harness，支持能力路由、结构化输出校验、超时、取消、重试、降级和调用追踪。
 - 确定性 Demo、通用 Remote API、本地模型 transport、Chrome Built-in AI 探测和受控 Extension Bridge。
+- 供应商无关的 ASR 评测基线工具，支持版本化私有数据集、Whisper/豆包统一导入边界、关键数字与恢复指标。
 
-当前尚未完成具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机、将旧 MVP 界面接入可恢复 Session，以及可靠的 ASR 评测体系。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成真实语音数据上的 ASR 基线验收、具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机，以及将旧 MVP 界面接入可恢复 Session。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 

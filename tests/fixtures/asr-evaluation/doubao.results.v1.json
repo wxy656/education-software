@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "synthetic-asr-baseline",
+  "providerId": "doubao-candidate",
+  "modelRef": "doubao/asr-candidate",
+  "results": [
+    {
+      "sampleId": "course-math-term",
+      "status": "success",
+      "text": "十以内的加法",
+      "confidence": 0.96,
+      "firstResultLatencyMs": 700,
+      "finalResultLatencyMs": 900,
+      "startMs": 80,
+      "endMs": 2500
+    },
+    {
+      "sampleId": "learner-number",
+      "status": "success",
+      "text": "35比53小",
+      "confidence": 0.9,
+      "recoveredText": "35比53小",
+      "recoveryMethod": "confirmation",
+      "firstResultLatencyMs": 220,
+      "finalResultLatencyMs": 450
+    },
+    {
+      "sampleId": "learner-pause-echo",
+      "status": "success",
+      "text": "我想再听一遍",
+      "confidence": 0.86,
+      "recoveredText": "我想再听一遍",
+      "recoveryMethod": "repeat",
+      "firstResultLatencyMs": 260,
+      "finalResultLatencyMs": 500
+    }
+  ]
+}

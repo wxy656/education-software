@@ -8,9 +8,10 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:legacy": "node --check mvp/server.mjs && python3 process_course.py --help > /dev/null",
+    "check:legacy": "node --check mvp/server.mjs && python3 process_course.py --help > /dev/null && python3 scripts/asr-eval-whisper.py --help > /dev/null",
     "contracts:export": "tsx scripts/export-contract-schemas.ts",
     "data": "tsx scripts/local-data.ts",
+    "asr:eval": "tsx scripts/asr-eval.ts",
     "test": "tsx --test tests/**/*.test.ts tests/**/*.test.mjs",
     "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test"
   },

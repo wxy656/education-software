@@ -27,6 +27,7 @@ courses/
 
 # Generated course artifacts
 output/
+runtime-data/
 tmp/
 handout_pages/
 course-package.v1.json

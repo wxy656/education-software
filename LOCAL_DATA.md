@@ -68,6 +68,8 @@ interactive-learning/
 
 课程 ASR 提示、转写纠错和知识点 seed 属于 Course Understanding 输入，不属于全局程序常量。Tutor Profile 只描述教学行为，不保存课程字幕、媒体路径或学习者记录。
 
+ASR 评测目录可通过 `npm run asr:eval -- init` 创建本地模板。完成后的 `dataset.v1.json`、音频片段、人工确认标准文本、各 Provider 原始结果和报告必须全部保留在 `ASR_EVAL_DATA_DIR`，不得复制到仓库。Whisper medium 和豆包等候选应使用同一份数据集分别生成报告。
+
 ## 运行方式
 
 在 `code/` 目录执行：

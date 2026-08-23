@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "synthetic-asr-baseline",
+  "title": "Synthetic ASR evaluation fixture",
+  "samples": [
+    {
+      "sampleId": "course-math-term",
+      "mode": "course_batch",
+      "audioRef": "fixture-audio://course-math-term",
+      "audioPath": "audio/course-math-term.wav",
+      "language": "zh-CN",
+      "referenceText": "十以内的加法",
+      "keywords": ["加法"],
+      "criticalNumbers": [],
+      "tags": ["representative_course", "math_term", "quiet"],
+      "referenceTiming": { "startMs": 0, "endMs": 2500 }
+    },
+    {
+      "sampleId": "learner-number",
+      "mode": "live_learner",
+      "audioRef": "fixture-audio://learner-number",
+      "audioPath": "audio/learner-number.wav",
+      "language": "zh-CN",
+      "referenceText": "35比53小",
+      "keywords": ["小"],
+      "criticalNumbers": ["35", "53"],
+      "tags": ["learner_answer", "number", "short_utterance"],
+      "expectRecovery": true
+    },
+    {
+      "sampleId": "learner-pause-echo",
+      "mode": "live_learner",
+      "audioRef": "fixture-audio://learner-pause-echo",
+      "audioPath": "audio/learner-pause-echo.wav",
+      "language": "zh-CN",
+      "referenceText": "我想再听一遍",
+      "keywords": ["再听一遍"],
+      "criticalNumbers": [],
+      "tags": ["learner_question", "pause", "video_echo"],
+      "expectRecovery": true
+    }
+  ]
+}

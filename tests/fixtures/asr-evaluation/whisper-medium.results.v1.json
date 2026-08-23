@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "synthetic-asr-baseline",
+  "providerId": "whisper-local",
+  "modelRef": "faster-whisper/medium",
+  "results": [
+    {
+      "sampleId": "course-math-term",
+      "status": "success",
+      "text": "十以内的加法",
+      "confidence": 0.94,
+      "firstResultLatencyMs": 800,
+      "finalResultLatencyMs": 1200,
+      "startMs": 120,
+      "endMs": 2600
+    },
+    {
+      "sampleId": "learner-number",
+      "status": "success",
+      "text": "53比35小",
+      "confidence": 0.45,
+      "requiresConfirmation": true,
+      "recoveredText": "35比53小",
+      "recoveryMethod": "confirmation",
+      "firstResultLatencyMs": 300,
+      "finalResultLatencyMs": 600
+    },
+    {
+      "sampleId": "learner-pause-echo",
+      "status": "success",
+      "text": "我想再听一边",
+      "confidence": 0.62,
+      "requiresConfirmation": true,
+      "recoveredText": "我想再听一遍",
+      "recoveryMethod": "repeat",
+      "firstResultLatencyMs": 350,
+      "finalResultLatencyMs": 700
+    }
+  ]
+}
