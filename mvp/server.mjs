@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
+import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -168,22 +169,6 @@ async function answerWithAI({ question, point, timestamp, currentSubtitle = '', 
   return { answer: data.choices?.[0]?.message?.content || 'AI没有返回内容。', mode: 'openai' };
 }
 
-async function transcribeAudio(req) {
-  if (!process.env.OPENAI_API_KEY) throw new Error('未设置 OPENAI_API_KEY');
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const blob = new Blob(chunks, { type: req.headers['content-type'] || 'audio/webm' });
-  const form = new FormData();
-  form.append('file', blob, 'question.webm');
-  form.append('model', transcribeModel);
-  form.append('language', 'zh');
-  const response = await fetch(`${baseUrl}/audio/transcriptions`, {
-    method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body: form,
-  });
-  if (!response.ok) throw new Error(`语音转写接口返回 ${response.status}: ${await response.text()}`);
-  return { text: (await response.json()).text || '' };
-}
-
 async function synthesizeSpeech(text) {
   if (!process.env.OPENAI_API_KEY) throw new Error('未设置 OPENAI_API_KEY');
   const response = await fetch(`${baseUrl}/audio/speech`, {
@@ -239,6 +224,13 @@ const server = http.createServer(async (req, res) => {
     if (requestUrl.pathname === '/api/courses') {
       return send(res, 200, { courses: courseCatalog.listCourses(), defaultCourseId });
     }
+    if (requestUrl.pathname === '/api/speech/capabilities') {
+      return send(res, 200, {
+        remoteBuffered: Boolean(process.env.OPENAI_API_KEY),
+        remoteStreaming: false,
+        highWeightEvidenceEnabled: false,
+      });
+    }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);
     if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
@@ -246,7 +238,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await answerWithAI(body));
     }
     if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
-      return send(res, 200, await transcribeAudio(req));
+      return send(res, 200, await transcribeBufferedLiveAudio(req, {
+        apiKey: process.env.OPENAI_API_KEY,
+        baseUrl,
+        model: transcribeModel,
+        language: 'zh',
+        fetchImpl: fetch,
+      }));
     }
     if (requestUrl.pathname === '/api/speak' && req.method === 'POST') {
       const body = await jsonBody(req);
@@ -257,7 +255,7 @@ const server = http.createServer(async (req, res) => {
     return serveStatic(req, res);
   } catch (error) {
     console.error(error);
-    send(res, 500, { error: error.message || 'server error' });
+    send(res, Number(error.statusCode) || 500, { error: error.message || 'server error' });
   }
 });
 

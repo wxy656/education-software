@@ -176,6 +176,14 @@
                   "type": "string"
                 },
                 {
+                  "const": "confidence_unavailable",
+                  "type": "string"
+                },
+                {
+                  "const": "critical_number_uncertain",
+                  "type": "string"
+                },
+                {
                   "const": "course_glossary_normalization",
                   "type": "string"
                 },

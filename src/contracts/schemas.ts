@@ -533,6 +533,8 @@ const TranscriptSegment = StrictObject({
     Type.Array(
       Type.Union([
         Type.Literal("low_confidence"),
+        Type.Literal("confidence_unavailable"),
+        Type.Literal("critical_number_uncertain"),
         Type.Literal("course_glossary_normalization"),
         Type.Literal("handout_normalization"),
         Type.Literal("number_symbol_normalization"),

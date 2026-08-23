@@ -1,0 +1,34 @@
+.voice-controls,
+.voice-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.voice-review {
+  margin-bottom: 9px;
+  padding: 10px;
+  border: 1px solid #d9e7dc;
+  background: #f6faf7;
+  border-radius: 10px;
+}
+
+.voice-review strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #315e43;
+  font-size: 12px;
+}
+
+.voice-review textarea {
+  background: #fff;
+}
+
+.voice-review p {
+  margin: 5px 0;
+  color: #7b5b28;
+  font-size: 11px;
+}
+
+.voice-actions {
+  margin-top: 7px;
+}
