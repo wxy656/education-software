@@ -57,6 +57,7 @@ interactive-learning/
 
 - `RUNTIME_DATA_DIR`：所有非课程运行数据的根目录；
 - `LEARNER_DB_PATH`：本地学习者与 Session 数据库；
+- `LOCAL_LEARNER_ID`：MVP 使用的固定本地 learner ID；首次运行时以通用空知识状态初始化，不包含姓名或其他真实身份信息；
 - `SESSION_DATA_DIR`：Session 运行记录；
 - `ASR_EVAL_DATA_DIR`：ASR 评测样本与报告；
 - `CACHE_DIR`：可重新生成的缓存；

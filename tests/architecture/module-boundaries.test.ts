@@ -64,6 +64,17 @@ test("Session Planner implementation remains provider and domain independent", a
   }
 });
 
+test("pre-session orchestration preserves deterministic ownership boundaries", async () => {
+  for (const filePath of [
+    "src/pre-session/coordinator.ts",
+    "src/pre-session/types.ts",
+  ]) {
+    const source = await loadText(filePath);
+    assert.doesNotMatch(source, /小学|儿童|孩子|数学/, filePath);
+    assert.doesNotMatch(source, /player\.play|applyLearnerRevision|saveLearningEvidence/, filePath);
+  }
+});
+
 test("generic ports depend only on contracts, shared types, or their own module", async () => {
   for (const filePath of genericModuleFiles.filter((file) => file.endsWith("/port.ts"))) {
     const source = await loadText(filePath);

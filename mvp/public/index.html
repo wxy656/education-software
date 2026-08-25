@@ -12,6 +12,18 @@
 <body>
   <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><label for="courseSelect">课程</label><select id="courseSelect" aria-label="选择课程"></select><div id="modeBadge" class="badge">连接中</div></div></header>
   <main class="layout">
+    <section id="preSession" class="pre-session" aria-live="polite">
+      <div class="pre-session-head">
+        <div><span class="section-kicker">开始前</span><strong id="preSessionStatus">正在准备本课</strong></div>
+        <div class="pre-session-actions"><button id="preSessionRetry" class="text-button hidden">重新准备</button><button id="preSessionStart" class="send-button" disabled>开始视频</button></div>
+      </div>
+      <div id="preSessionContent" class="pre-session-content hidden">
+        <div><h2>本课重点</h2><ul id="preSessionFocus"></ul></div>
+        <div><h2>老师会留意</h2><ul id="preSessionInterventions"></ul></div>
+        <div><h2>课后确认</h2><ul id="preSessionPostGoals"></ul></div>
+      </div>
+      <div id="preSessionWarmup" class="pre-session-warmup hidden"><h2>先想一想</h2><div id="preSessionWarmupList"></div></div>
+    </section>
     <section class="lesson-column">
       <div class="player-shell"><video-js id="player" class="video-js vjs-big-play-centered" controls preload="metadata" playsinline></video-js></div>
       <div class="timeline-card"><div class="section-title"><span>本节知识点</span><span id="currentTime">00:00:00</span></div><div id="pointList" class="point-list"></div></div>

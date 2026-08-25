@@ -163,12 +163,14 @@
 
 ### 4.2 课前阶段
 
-- [ ] 支持后台备课。
-- [ ] 决定第一版是否显示学习者可见的热身诊断。
-- [ ] 若显示热身，限制题量并允许直接开始视频。
-- [ ] 将热身结果写入本次 Session，不立即过度更新长期状态。
+- [x] 支持后台备课。
+- [x] 决定第一版是否显示学习者可见的热身诊断。
+- [x] 若显示热身，限制题量并允许直接开始视频。
+- [x] 将热身结果写入本次 Session，不立即过度更新长期状态。
 
 验收条件：进入视频前已有明确的重点、介入条件和课后验证目标。
+
+实现位置：`src/pre-session/`、`mvp/pre-session-service.mjs` 和 `mvp/public/pre-session.js`。Coordinator 先生成确定性 Session Plan，再通过 AI Harness 做可选背景补充；Provider 失败时保留确定性结果。第一版仅在计划包含前置检查时显示最多两道可跳过热身，回答、跳过和开课均作为本次 Session 事件写入 SQLite，不生成 Learning Evidence，也不更新 Learner Model。
 
 ### 4.3 课中阶段
 

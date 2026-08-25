@@ -4,8 +4,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import { tsImport } from 'tsx/esm/api';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
 import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
+import { createPreSessionService } from './pre-session-service.mjs';
 import { synthesizeRemoteTTS } from './tts-provider.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +26,11 @@ if (fs.existsSync(envFile)) {
 const resolveLocalPath = (value, fallback) => path.resolve(value || fallback);
 const courseOutputRoot = resolveLocalPath(process.env.COURSE_OUTPUT_ROOT, path.join(root, 'output', 'course'));
 const courseIndexFile = resolveLocalPath(process.env.COURSE_INDEX_FILE, path.join(courseOutputRoot, 'index.json'));
+const learnerDatabaseFile = resolveLocalPath(
+  process.env.LEARNER_DB_PATH,
+  path.join(root, 'runtime-data', 'learner.sqlite'),
+);
+const localLearnerId = process.env.LOCAL_LEARNER_ID || 'learner_44444444-4444-4444-8444-444444444401';
 const tutorProfileFile = resolveLocalPath(
   process.env.TUTOR_PROFILE_FILE,
   path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
@@ -57,6 +64,66 @@ const courseCatalog = await CourseCatalog.open({
   coursePackageSchemaPath: path.join(contractsDir, 'course-package.schema.json'),
 });
 const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
+let localDataStore;
+let preSessionServicePromise;
+
+function getPreSessionService() {
+  if (preSessionServicePromise) return preSessionServicePromise;
+  preSessionServicePromise = tsImport('../src/app/pre-session-runtime.ts', import.meta.url)
+    .then(({
+      AIHarness,
+      LocalDataStore,
+      createDefaultModelProviderSet,
+      PreSessionCoordinator,
+      DeterministicSessionPlanner,
+    }) => {
+      localDataStore = LocalDataStore.open(learnerDatabaseFile);
+      if (!localDataStore.readLearner()) {
+        localDataStore.initializeLearner({
+          schemaVersion: '1.0.0',
+          learnerId: localLearnerId,
+          revision: 0,
+          updatedAt: new Date().toISOString(),
+          profile: {
+            primaryLanguage: tutorProfile.scope.language,
+            accessibilityNeeds: [],
+          },
+          conceptStates: [],
+          observedMisconceptions: [],
+          effectiveTeachingApproaches: [],
+          interactionPreferences: [],
+        });
+      }
+      const modelProviders = createDefaultModelProviderSet({
+        ...(process.env.OPENAI_API_KEY
+          ? {
+              remote: {
+                baseUrl,
+                apiKey: process.env.OPENAI_API_KEY,
+                modelRef: model,
+                fetch,
+              },
+            }
+          : {}),
+      });
+      return createPreSessionService({
+        store: localDataStore,
+        coordinator: new PreSessionCoordinator({
+          planner: new DeterministicSessionPlanner(),
+          aiHarness: new AIHarness({ providers: modelProviders }),
+        }),
+        courseCatalog,
+        tutorProfile,
+      });
+    })
+    .catch((error) => {
+      localDataStore?.close();
+      localDataStore = undefined;
+      preSessionServicePromise = undefined;
+      throw error;
+    });
+  return preSessionServicePromise;
+}
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
@@ -231,6 +298,37 @@ const server = http.createServer(async (req, res) => {
         highWeightEvidenceEnabled: false,
       });
     }
+    if (requestUrl.pathname === '/api/pre-session/prepare' && req.method === 'POST') {
+      const body = await jsonBody(req, 16 * 1024);
+      const courseId = typeof body.courseId === 'string' && body.courseId
+        ? body.courseId
+        : requestedCourseId;
+      const controller = new AbortController();
+      const abortPreparation = () => controller.abort();
+      req.once('aborted', abortPreparation);
+      res.once('close', abortPreparation);
+      try {
+        const preSessionService = await getPreSessionService();
+        return send(
+          res,
+          200,
+          await preSessionService.prepare(courseId, { signal: controller.signal }),
+        );
+      } finally {
+        req.off('aborted', abortPreparation);
+        res.off('close', abortPreparation);
+      }
+    }
+    if (requestUrl.pathname === '/api/pre-session/respond' && req.method === 'POST') {
+      const body = await jsonBody(req, 16 * 1024);
+      const preSessionService = await getPreSessionService();
+      return send(res, 200, preSessionService.respond(body));
+    }
+    if (requestUrl.pathname === '/api/pre-session/start' && req.method === 'POST') {
+      const body = await jsonBody(req, 4 * 1024);
+      const preSessionService = await getPreSessionService();
+      return send(res, 200, preSessionService.start(body));
+    }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);
     if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
@@ -286,3 +384,5 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`课程目录：${courseCatalog.listCourses().length} 门；默认课程：${defaultCourseId}`);
   console.log(process.env.OPENAI_API_KEY ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
 });
+
+server.on('close', () => localDataStore?.close());
