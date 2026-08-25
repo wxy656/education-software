@@ -49,6 +49,21 @@ test("all seven generic modules expose ports without domain constants", async ()
   }
 });
 
+test("Session Planner implementation remains provider and domain independent", async () => {
+  for (const filePath of [
+    "src/session-planner/draft.ts",
+    "src/session-planner/planner.ts",
+  ]) {
+    const source = await loadText(filePath);
+    assert.doesNotMatch(source, /小学|儿童|孩子|数学/, filePath);
+    assert.doesNotMatch(
+      source,
+      /model-providers|remote-api-provider|chrome-built-in-ai/,
+      filePath,
+    );
+  }
+});
+
 test("generic ports depend only on contracts, shared types, or their own module", async () => {
   for (const filePath of genericModuleFiles.filter((file) => file.endsWith("/port.ts"))) {
     const source = await loadText(filePath);

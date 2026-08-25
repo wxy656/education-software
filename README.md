@@ -32,12 +32,14 @@
 ├── src/course-catalog/          # 课程索引与 Course Package 加载器
 ├── src/ai-harness/              # 教学任务编排、Provider 路由、校验与调用追踪
 ├── src/model-providers/          # Demo、Remote、本地 transport 与浏览器 Provider 适配
+├── src/session-planner/           # 课程底稿、个性化 Session Plan 与调整
 ├── experiments/                 # 受控 Chrome Extension Bridge smoke test
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
 ├── tests/contracts/             # 协议与学习证据链测试
 ├── tests/local-data/            # 重启、事务、迁移和备份恢复测试
 ├── tests/model-providers/        # Provider 故障、降级、探测与 Bridge 协议测试
+├── tests/session-planner/         # 个性化计划、Evidence 调整与持久化测试
 ├── scripts/                     # 协议导出等开发脚本
 ├── process_course.py            # PDF OCR、视频转写与课程包生成工具
 ├── course_package.py            # 旧课程产物到 Course Package v1 的迁移
@@ -69,6 +71,7 @@
 - 确定性 Demo、通用 Remote API、本地模型 transport、Chrome Built-in AI 探测和受控 Extension Bridge。
 - 供应商无关的 ASR 评测基线工具，支持版本化私有数据集、Whisper/豆包统一导入边界、关键数字与恢复指标。
 - Provider 中立的 Course Batch ASR，支持可选音频预处理、低置信复核、可追溯自动/人工修订和旧播放器兼容投影。
+- 可复用课程底稿与确定性 Session Planner，支持按 Learner Model 个性化计划及可追溯课中调整。
 
 当前尚未完成已延期的真实语音 ASR 质量验收、具体本地模型后端、Learner Model 更新引擎、课前—课中—课后状态机，以及将旧 MVP 界面接入可恢复 Session。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
 

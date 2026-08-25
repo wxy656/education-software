@@ -152,12 +152,14 @@
 
 ### 4.1 Session Planner
 
-- [ ] 根据 Course Package、Learner Model 和 Tutor Profile 生成 Session Plan。
-- [ ] 区分课程通用底稿与每次学习的个性化计划。
-- [ ] 记录计划生成时使用的学习者状态和课程范围。
-- [ ] 支持课中根据新证据调整计划并保留调整记录。
+- [x] 根据 Course Package、Learner Model 和 Tutor Profile 生成 Session Plan。
+- [x] 区分课程通用底稿与每次学习的个性化计划。
+- [x] 记录计划生成时使用的学习者状态和课程范围。
+- [x] 支持课中根据新证据调整计划并保留调整记录。
 
 验收条件：同一课程在不同 Learner Model 状态下生成不同但可解释的计划。
+
+实现位置：`src/session-planner/`。确定性 Planner 先从 Course Package 生成无 learner/Profile 数据的课程底稿，再按 learner concept state 和 Tutor Profile 生成个性化目标、前置检查、重点片段、介入与课后验证；只有同 Session 且事件链完整的已接受 Evidence 可追加幂等调整。同课不同 learner revision、前置状态、错误证据、取消与 SQLite 调整恢复已由合成测试验收。
 
 ### 4.2 课前阶段
 

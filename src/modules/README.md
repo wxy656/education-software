@@ -13,3 +13,5 @@
 | Speech Runtime | audio/text task and speech profile refs | ASR Transcript or non-blocking TTS playback outcome | batch ASR, live ASR and TTS lifecycle | depend on an LLM Provider interface |
 
 Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these generic ports.
+
+The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; it implements this port without changing the ownership boundaries above.
