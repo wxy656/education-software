@@ -9,7 +9,7 @@ const responseJson = async (response) => {
   return body;
 };
 
-export function createPreSessionController({ player, elements, fetchImpl = fetch }) {
+export function createPreSessionController({ player, elements, fetchImpl = fetch, onStarted = () => {} }) {
   let generation = 0;
   let preparation;
   let courseId;
@@ -150,13 +150,14 @@ export function createPreSessionController({ player, elements, fetchImpl = fetch
     elements.start.disabled = true;
     elements.status.textContent = '正在进入课程';
     try {
-      await responseJson(await fetchImpl('/api/pre-session/start', {
+      const started = await responseJson(await fetchImpl('/api/pre-session/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: preparation.sessionId }),
       }));
       elements.root.classList.add('hidden');
       player.controls(true);
+      await onStarted(preparation.sessionId, started);
       await player.play();
     } catch (error) {
       elements.start.disabled = false;
@@ -166,6 +167,10 @@ export function createPreSessionController({ player, elements, fetchImpl = fetch
 
   return {
     prepare,
+    hide() {
+      elements.root.classList.add('hidden');
+      player.controls(true);
+    },
     cancel() {
       generation += 1;
       controller?.abort();

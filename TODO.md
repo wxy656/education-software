@@ -174,13 +174,15 @@
 
 ### 4.3 课中阶段
 
-- [ ] 实现明确状态机：播放、倾听、主动提问、AI 介入、练习、回看、恢复。
-- [ ] 支持学习者随时语音或文字提问。
-- [ ] AI 主动介入必须依据 Session Plan 或实时证据。
-- [ ] 记录提示次数、回看、答题过程和 ASR 修正。
-- [ ] 支持页面刷新后恢复当前状态。
+- [x] 实现明确状态机：播放、倾听、主动提问、AI 介入、练习、回看、恢复。
+- [x] 支持学习者随时语音或文字提问。
+- [x] AI 主动介入必须依据 Session Plan 或实时证据。
+- [x] 记录提示次数、回看、答题过程和 ASR 修正。
+- [x] 支持页面刷新后恢复当前状态。
 
 验收条件：AI 介入后可以明确返回播放流程，且不会重复触发同一未完成互动。
+
+实现位置：`src/tutor-runtime/`、`mvp/in-session-service.mjs` 和 `mvp/public/in-session.js`。确定性 Runtime 独占课中 phase、interaction 与播放器 effect；课中服务通过 AI Harness 处理提问和练习，并将计划介入、确认语音、提示、回答、回看与恢复写为 SQLite Session 事件。页面或服务重启可恢复活动 Session，重复请求和迟到响应不会重复触发未完成互动；本阶段不创建 Learning Evidence 或更新 Learner Model。
 
 ### 4.4 课后阶段
 

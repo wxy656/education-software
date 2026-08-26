@@ -7,6 +7,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { tsImport } from 'tsx/esm/api';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
 import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
+import { createInSessionService } from './in-session-service.mjs';
 import { createPreSessionService } from './pre-session-service.mjs';
 import { synthesizeRemoteTTS } from './tts-provider.mjs';
 
@@ -65,15 +66,16 @@ const courseCatalog = await CourseCatalog.open({
 });
 const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
 let localDataStore;
-let preSessionServicePromise;
+let appServicesPromise;
 
-function getPreSessionService() {
-  if (preSessionServicePromise) return preSessionServicePromise;
-  preSessionServicePromise = tsImport('../src/app/pre-session-runtime.ts', import.meta.url)
+function getAppServices() {
+  if (appServicesPromise) return appServicesPromise;
+  appServicesPromise = tsImport('../src/app/pre-session-runtime.ts', import.meta.url)
     .then(({
       AIHarness,
       LocalDataStore,
       createDefaultModelProviderSet,
+      DeterministicTutorRuntime,
       PreSessionCoordinator,
       DeterministicSessionPlanner,
     }) => {
@@ -106,23 +108,41 @@ function getPreSessionService() {
             }
           : {}),
       });
-      return createPreSessionService({
-        store: localDataStore,
-        coordinator: new PreSessionCoordinator({
-          planner: new DeterministicSessionPlanner(),
-          aiHarness: new AIHarness({ providers: modelProviders }),
+      const aiHarness = new AIHarness({ providers: modelProviders });
+      return {
+        preSession: createPreSessionService({
+          store: localDataStore,
+          coordinator: new PreSessionCoordinator({
+            planner: new DeterministicSessionPlanner(),
+            aiHarness,
+          }),
+          courseCatalog,
+          tutorProfile,
         }),
-        courseCatalog,
-        tutorProfile,
-      });
+        inSession: createInSessionService({
+          store: localDataStore,
+          runtime: new DeterministicTutorRuntime(),
+          aiHarness,
+          courseCatalog,
+          tutorProfile,
+        }),
+      };
     })
     .catch((error) => {
       localDataStore?.close();
       localDataStore = undefined;
-      preSessionServicePromise = undefined;
+      appServicesPromise = undefined;
       throw error;
     });
-  return preSessionServicePromise;
+  return appServicesPromise;
+}
+
+async function getPreSessionService() {
+  return (await getAppServices()).preSession;
+}
+
+async function getInSessionService() {
+  return (await getAppServices()).inSession;
 }
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
@@ -176,6 +196,7 @@ async function courseData(courseId) {
     return {
       id: conceptId,
       conceptId,
+      mediaSegmentId: segment?.mediaSegmentId,
       title: concept?.title || legacy.title || 'Course concept',
       learning_goal: concept?.learningObjectives?.[0] || legacy.learning_goal || '',
       video_start: formatMs(segment?.startMs),
@@ -199,51 +220,6 @@ async function courseData(courseId) {
     handout: handout || [],
     coursePackage,
   };
-}
-
-function demoReply(question, point, quiz = false) {
-  if (quiz && point?.micro_practice?.length) {
-    const q = point.micro_practice[Math.min(1, point.micro_practice.length - 1)];
-    return `我们来试一道小题：${q.question}\n\n你先自己想一想，直接告诉我答案或说说你的想法。`;
-  }
-  const title = point?.title || '当前知识点';
-  return `我们现在学习的是“${title}”。你问的是：${question}\n\n先不要急着看答案。你可以先告诉我：你已经理解了哪一步，具体卡在哪一步？我们一步一步来。\n\n如果你已经有答案，也可以直接说出来，我会帮你检查，并换一种方式解释。`;
-}
-
-function tutorPolicyPrompt(profile) {
-  const methods = profile.teachingMethods.map((item, index) => `${index + 1}. ${item}`).join('\n');
-  const hints = profile.hintLadder.map(item => `第 ${item.level} 级提示：${item.strategy}`).join('\n');
-  const triggers = profile.interventionPolicy.allowedTriggers.join('、');
-  const evidence = profile.masteryPolicy.acceptedEvidenceTypes.join('、');
-  return [
-    `你是本次课程的一对一助教，使用“${profile.title}”教学策略。`,
-    `表达语气：${profile.communication.tone}。`,
-    `回答长度：${profile.communication.responseLength}；语言复杂度：${profile.communication.languageComplexity}。`,
-    `反馈方式：${profile.communication.feedbackStyle}。`,
-    `教学方法：\n${methods}`,
-    `提示阶梯：\n${hints}`,
-    `允许主动介入的条件：${triggers}。`,
-    `掌握判断至少需要 ${profile.masteryPolicy.minimumIndependentSuccesses} 次独立成功；可接受证据类型：${evidence}；${profile.masteryPolicy.requireTransferTask ? '需要变式或迁移任务。' : '不强制要求迁移任务。'}`,
-  ].join('\n');
-}
-
-async function answerWithAI({ question, point, timestamp, currentSubtitle = '', history = [], quiz = false }) {
-  if (!process.env.OPENAI_API_KEY) return { answer: demoReply(question, point, quiz), mode: 'demo' };
-  const practice = (point?.micro_practice || []).map(x => `${x.type}：${x.question}（答案：${x.answer}；提示：${x.hint}）`).join('\n');
-  const system = `${tutorPolicyPrompt(tutorProfile)}\n当前知识点：${point?.title || '未指定'}。\n教学目标：${point?.learning_goal || ''}\n常见错误：${(point?.common_mistakes || []).join('；')}\n当前视频时间：${timestamp || ''}\n当前字幕：${currentSubtitle || '无'}\n课程准备的练习：\n${practice || '无'}${quiz ? '\n这次请优先出一道只考当前知识点的练习，不要混入多个新知识点。' : ''}`;
-  const messages = [
-    { role: 'system', content: system },
-    ...history.slice(-8).map(x => ({ role: x.role === 'assistant' ? 'assistant' : 'user', content: x.content })),
-    { role: 'user', content: question || '请根据当前知识点开始辅导。' },
-  ];
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-    body: JSON.stringify({ model, temperature: 0.3, messages }),
-  });
-  if (!response.ok) throw new Error(`AI接口返回 ${response.status}: ${await response.text()}`);
-  const data = await response.json();
-  return { answer: data.choices?.[0]?.message?.content || 'AI没有返回内容。', mode: 'openai' };
 }
 
 async function serveVideo(req, res, courseId) {
@@ -329,12 +305,40 @@ const server = http.createServer(async (req, res) => {
       const preSessionService = await getPreSessionService();
       return send(res, 200, preSessionService.start(body));
     }
+    if (requestUrl.pathname === '/api/in-session/restore') {
+      const inSessionService = await getInSessionService();
+      return send(res, 200, inSessionService.restore(requestedCourseId));
+    }
+    if (requestUrl.pathname.startsWith('/api/in-session/') && req.method === 'POST') {
+      const operation = requestUrl.pathname.slice('/api/in-session/'.length);
+      const body = await jsonBody(req, 32 * 1024);
+      const inSessionService = await getInSessionService();
+      if (operation === 'progress') return send(res, 200, inSessionService.progress(body));
+      if (operation === 'listen') return send(res, 200, inSessionService.listen(body));
+      if (operation === 'intervene') return send(res, 200, inSessionService.intervene(body));
+      if (operation === 'hint') return send(res, 200, inSessionService.hint(body));
+      if (operation === 'respond') return send(res, 200, inSessionService.respond(body));
+      if (operation === 'review') return send(res, 200, inSessionService.review(body));
+      if (operation === 'resume') return send(res, 200, inSessionService.resume(body));
+      if (operation === 'question' || operation === 'practice') {
+        const controller = new AbortController();
+        const abortTask = () => controller.abort();
+        req.once('aborted', abortTask);
+        res.once('close', abortTask);
+        try {
+          const value = operation === 'question'
+            ? await inSessionService.ask(body, { signal: controller.signal })
+            : await inSessionService.practice(body, { signal: controller.signal });
+          return send(res, 200, value);
+        } finally {
+          req.off('aborted', abortTask);
+          res.off('close', abortTask);
+        }
+      }
+      return send(res, 404, { error: '课中操作不存在' });
+    }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);
-    if (requestUrl.pathname === '/api/chat' && req.method === 'POST') {
-      const body = await jsonBody(req);
-      return send(res, 200, await answerWithAI(body));
-    }
     if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
         apiKey: process.env.OPENAI_API_KEY,

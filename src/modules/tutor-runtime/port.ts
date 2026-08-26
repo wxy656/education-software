@@ -10,17 +10,68 @@ export interface TutorRuntimeState {
   phase: TutorSessionPhase;
   sequence: number;
   activeInteractionId?: string;
+  activeInteractionKind?:
+    | "learner_question"
+    | "planned_intervention"
+    | "practice"
+    | "review";
   resumePhase?: TutorSessionPhase;
+  resumePositionMs?: number;
+  lastFailureCode?: string;
 }
 
 export type TutorRuntimeCommand =
   | { kind: "start_session" }
-  | { kind: "playback_started"; positionMs: number }
-  | { kind: "learner_started_speaking" }
-  | { kind: "learner_asked_question"; event: LearningEvent }
-  | { kind: "ai_result_received"; resultRef: string }
-  | { kind: "practice_started"; assessmentId: string }
-  | { kind: "review_requested"; mediaSegmentId: string }
+  | { kind: "record_event"; event: LearningEvent }
+  | { kind: "playback_started"; positionMs: number; event?: LearningEvent }
+  | { kind: "playback_paused"; positionMs: number; event: LearningEvent }
+  | { kind: "learner_started_speaking"; interactionId: string; positionMs: number }
+  | { kind: "learner_cancelled_speaking"; interactionId: string }
+  | {
+      kind: "learner_asked_question";
+      interactionId: string;
+      positionMs: number;
+      event: LearningEvent;
+      taskRef: string;
+    }
+  | {
+      kind: "planned_intervention_started";
+      interactionId: string;
+      interventionId: string;
+      positionMs: number;
+      event: LearningEvent;
+    }
+  | {
+      kind: "ai_result_received";
+      interactionId: string;
+      resultRef: string;
+      event: LearningEvent;
+    }
+  | {
+      kind: "practice_started";
+      interactionId: string;
+      assessmentId: string;
+      event: LearningEvent;
+    }
+  | { kind: "hint_recorded"; interactionId: string; event: LearningEvent }
+  | {
+      kind: "practice_response_recorded";
+      interactionId: string;
+      event: LearningEvent;
+    }
+  | {
+      kind: "review_requested";
+      interactionId: string;
+      mediaSegmentId: string;
+      positionMs: number;
+      event: LearningEvent;
+    }
+  | {
+      kind: "resume_playback";
+      interactionId: string;
+      positionMs: number;
+      event: LearningEvent;
+    }
   | { kind: "post_session_started" }
   | { kind: "session_completed" }
   | { kind: "recoverable_failure"; failureCode: string }

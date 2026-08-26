@@ -15,3 +15,5 @@
 Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these generic ports.
 
 The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; it implements this port without changing the ownership boundaries above.
+
+The Phase 4.3 deterministic Tutor Runtime lives in `src/tutor-runtime/`; the MVP application service persists its event effects and progress without giving Model Providers player or state ownership.

@@ -34,6 +34,7 @@
 ├── src/model-providers/          # Demo、Remote、本地 transport 与浏览器 Provider 适配
 ├── src/session-planner/          # 课程底稿、个性化 Session Plan 与调整
 ├── src/pre-session/              # 课前备课、热身与开课事件协调
+├── src/tutor-runtime/             # 确定性课中状态机与播放器/事件 effect
 ├── experiments/                 # 受控 Chrome Extension Bridge smoke test
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
@@ -74,8 +75,9 @@
 - Provider 中立的 Course Batch ASR，支持可选音频预处理、低置信复核、可追溯自动/人工修订和旧播放器兼容投影。
 - 可复用课程底稿与确定性 Session Planner，支持按 Learner Model 个性化计划及可追溯课中调整。
 - 可降级的课前后台备课、计划摘要与可跳过热身，并将课前过程持久化为 Session 事件。
+- 可恢复的课中状态机，统一管理播放、倾听、提问、计划介入、练习、提示、回看和恢复，并持久化完整事件顺序。
 
-当前尚未完成已延期的真实语音 ASR 质量验收、具体本地模型后端、Learner Model 更新引擎、课中与课后状态机，以及将旧 MVP 课中交互接入可恢复 Session。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成已延期的真实语音 ASR 质量验收、具体本地模型后端、Learner Model 更新引擎和课后状态机。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 

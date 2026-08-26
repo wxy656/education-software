@@ -35,12 +35,14 @@ export const ALLOWED_SESSION_TRANSITIONS = {
     "recoverable_failure",
   ],
   tutor_intervention: [
+    "learner_question",
     "practice",
     "reviewing",
     "playing",
     "recoverable_failure",
   ],
   practice: [
+    "learner_question",
     "tutor_intervention",
     "reviewing",
     "playing",
@@ -48,6 +50,7 @@ export const ALLOWED_SESSION_TRANSITIONS = {
     "recoverable_failure",
   ],
   reviewing: [
+    "learner_question",
     "playing",
     "tutor_intervention",
     "practice",

@@ -57,6 +57,8 @@ export function createLiveASRController({
   randomUUID = () => globalThis.crypto.randomUUID(),
   highWeightEvidenceEnabled = false,
   onConfirmed = () => {},
+  onListeningStarted = () => {},
+  onListeningCancelled = () => {},
 }) {
   let phase = 'idle';
   let recorder;
@@ -102,6 +104,7 @@ export function createLiveASRController({
   }
 
   function showError(message) {
+    const wasListening = phase === 'starting' || phase === 'listening' || phase === 'processing';
     phase = 'failed';
     restoreVideo();
     stopMediaTracks();
@@ -112,6 +115,7 @@ export function createLiveASRController({
     elements.candidate.value = '';
     elements.reasons.textContent = message;
     setStatus('语音识别未完成');
+    if (wasListening) void onListeningCancelled();
   }
 
   function showCandidate(rawCandidate, source) {
@@ -258,6 +262,13 @@ export function createLiveASRController({
     if (phase === 'listening') return stop();
     const token = ++generation;
     hideReview();
+    phase = 'starting';
+    try {
+      await onListeningStarted();
+    } catch (error) {
+      showError(`无法进入倾听状态：${error.message}`);
+      return;
+    }
     if (remoteAvailable && navigatorRef?.mediaDevices?.getUserMedia && MediaRecorderType && fetchImpl) await startMediaRecording(token);
     else if (SpeechRecognitionType) await startBrowserRecognition(token);
     else if (navigatorRef?.mediaDevices?.getUserMedia && MediaRecorderType && fetchImpl) await startMediaRecording(token);
@@ -274,6 +285,7 @@ export function createLiveASRController({
   }
 
   function cancel() {
+    const shouldCancelListening = phase === 'listening' || phase === 'processing' || phase === 'review';
     generation += 1;
     phase = 'cancelled';
     if (recorder?.state === 'recording') recorder.stop();
@@ -284,6 +296,7 @@ export function createLiveASRController({
     restoreVideo();
     hideReview();
     resetControls();
+    if (shouldCancelListening) void onListeningCancelled();
   }
 
   function confirm() {
@@ -299,6 +312,8 @@ export function createLiveASRController({
       confirmationStatus: 'learner_confirmed',
       confirmedAt: new Date().toISOString(),
       corrected: text !== activeCandidate.originalText,
+      originalText: activeCandidate.originalText,
+      finalText: text,
       eligibleForHighWeightEvidence: highWeightEvidenceEnabled,
       evidenceEligibilityBlockers: highWeightEvidenceEnabled ? [] : ['asr_quality_gate_incomplete'],
     };

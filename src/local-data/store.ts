@@ -188,7 +188,10 @@ function assertRuntimeState(
     "phase",
     "sequence",
     "activeInteractionId",
+    "activeInteractionKind",
     "resumePhase",
+    "resumePositionMs",
+    "lastFailureCode",
   ]);
   if (
     Object.keys(value).some((key) => !allowedKeys.has(key)) ||
@@ -199,8 +202,23 @@ function assertRuntimeState(
     (value.activeInteractionId !== undefined &&
       (typeof value.activeInteractionId !== "string" ||
         value.activeInteractionId.length === 0)) ||
+    (value.activeInteractionKind !== undefined &&
+      ![
+        "learner_question",
+        "planned_intervention",
+        "practice",
+        "review",
+      ].includes(value.activeInteractionKind)) ||
+    ((value.activeInteractionId === undefined) !==
+      (value.activeInteractionKind === undefined)) ||
     (value.resumePhase !== undefined &&
-      !TUTOR_SESSION_PHASES.includes(value.resumePhase))
+      !TUTOR_SESSION_PHASES.includes(value.resumePhase)) ||
+    (value.resumePositionMs !== undefined &&
+      (!Number.isInteger(value.resumePositionMs) ||
+        value.resumePositionMs < 0 ||
+        value.activeInteractionId === undefined)) ||
+    (value.lastFailureCode !== undefined &&
+      (typeof value.lastFailureCode !== "string" || value.lastFailureCode.length === 0))
   ) {
     throw new LocalDataError("invalid_data", "Tutor Runtime state is invalid");
   }
@@ -682,6 +700,40 @@ export class LocalDataStore {
       progressUpdatedAt: String(row.progress_updated_at),
     };
     return runtimeState ? { ...base, runtimeState } : base;
+  }
+
+  readLatestActiveSession(
+    learnerId: string,
+    courseId: string,
+    lessonId?: string,
+  ): StoredSession | undefined {
+    this.#assertOpen();
+    if (!learnerId || !courseId) {
+      throw new LocalDataError(
+        "invalid_data",
+        "Learner and course identifiers are required",
+      );
+    }
+    const row = lessonId
+      ? this.#database
+          .prepare(
+            `SELECT session_id FROM sessions
+             WHERE learner_id = ? AND course_id = ? AND lesson_id = ?
+               AND status = 'active' AND runtime_state_json IS NOT NULL
+             ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
+             LIMIT 1`,
+          )
+          .get(learnerId, courseId, lessonId)
+      : this.#database
+          .prepare(
+            `SELECT session_id FROM sessions
+             WHERE learner_id = ? AND course_id = ?
+               AND status = 'active' AND runtime_state_json IS NOT NULL
+             ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
+             LIMIT 1`,
+          )
+          .get(learnerId, courseId);
+    return row ? this.readSession(String(row.session_id)) : undefined;
   }
 
   appendLearningEvent(event: LearningEvent): void {

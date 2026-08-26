@@ -75,6 +75,14 @@ test("pre-session orchestration preserves deterministic ownership boundaries", a
   }
 });
 
+test("in-session runtime remains deterministic and provider-independent", async () => {
+  const source = await loadText("src/tutor-runtime/runtime.ts");
+  assert.doesNotMatch(source, /小学|儿童|孩子|数学/);
+  assert.doesNotMatch(source, /model-providers|LocalDataStore|applyLearnerRevision/);
+  assert.match(source, /player\.pause/);
+  assert.match(source, /event\.append/);
+});
+
 test("generic ports depend only on contracts, shared types, or their own module", async () => {
   for (const filePath of genericModuleFiles.filter((file) => file.endsWith("/port.ts"))) {
     const source = await loadText(filePath);

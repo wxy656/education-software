@@ -1,21 +1,256 @@
+import { createInSessionController } from './in-session.js';
 import { createLiveASRController } from './live-asr.js';
 import { createPreSessionController } from './pre-session.js';
 import { createTTSController } from './tts.js';
 
-let data; let player; let currentPoint; let history = []; let triggered = new Set(); let speechInputMetadata; let voiceController; let ttsController; let preSessionController;
-const $ = (id) => document.getElementById(id);
-const fmt = (seconds) => { const s=Math.floor(seconds||0); return [Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(x=>String(x).padStart(2,'0')).join(':'); };
-const toSec = (x) => { const p=x.split(':').map(Number); return p.length===3?p[0]*3600+p[1]*60+p[2]:p[0]*60+p[1]; };
-function pointAt(time){ return data?.points.find(p=>time>=toSec(p.video_start)&&time<=toSec(p.video_end)); }
-function addBubble(role,text){ const el=document.createElement('div'); el.className=`bubble ${role==='user'?'user':'ai'}`; const content=document.createElement('span'); content.textContent=text; el.appendChild(content); let speak;let ttsStatus;if(role!=='user'){speak=document.createElement('button');speak.className='speak-button';ttsStatus=document.createElement('span');ttsStatus.className='tts-status';el.append(speak,ttsStatus);} $('chat').appendChild(el);if(speak&&ttsStatus){if(ttsController)ttsController.attach({button:speak,status:ttsStatus,text,textElement:content});else{speak.textContent='🔊';speak.disabled=true;ttsStatus.textContent='语音尚未就绪';}} $('chat').scrollTop=$('chat').scrollHeight; }
-function setPoint(point){ currentPoint=point||currentPoint; if(!currentPoint)return; $('contextLabel').textContent=`当前：${currentPoint.title}`; document.querySelectorAll('.point').forEach(x=>x.classList.toggle('active',x.dataset.id===currentPoint.id)); }
-function openInterrupt(point){ if(!point||triggered.has(point.id))return; triggered.add(point.id); setPoint(point); $('interruptText').textContent=` ${point.intervention_prompt||point.learning_goal||''}`; $('interrupt').classList.remove('hidden'); player.pause(); }
-async function ask(question, mode='chat'){ if(!question?.trim())return; const speechInput=speechInputMetadata;speechInputMetadata=undefined;addBubble('user',question); history.push({role:'user',content:question}); $('question').value=''; const t=player.currentTime(); const seg=[...data.transcript].reverse().find(x=>t>=x.start&&t<=x.end); const payload={question,point:currentPoint,timestamp:fmt(t),currentSubtitle:seg?.text||'',history,quiz:mode==='quiz',...(speechInput?{speechInput}:{})}; try{ const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const d=await r.json(); if(!r.ok)throw Error(d.error); addBubble('assistant',d.answer); history.push({role:'assistant',content:d.answer}); $('modeBadge').textContent=d.mode==='demo'?'演示模式':'AI已连接'; }catch(e){addBubble('assistant',`连接AI失败：${e.message}`);} }
-function renderPoints(){ $('pointList').innerHTML=''; data.points.forEach(p=>{const b=document.createElement('button');b.className='point';b.dataset.id=p.id;const title=document.createElement('strong');title.textContent=p.title;const time=document.createElement('span');time.textContent=p.video_start;b.append(title,time);b.onclick=()=>{setPoint(p);player.currentTime(toSec(p.video_start));player.pause();openInterrupt(p)};$('pointList').appendChild(b)}); }
-function updateTime(){ const t=player.currentTime(); $('currentTime').textContent=fmt(t); const p=pointAt(t); if(p)setPoint(p); const seg=[...data.transcript].reverse().find(x=>t>=x.start&&t<=x.end); $('subtitle').textContent=seg?.text||'播放后显示当前字幕。'; if(p&&Math.abs(t-toSec(p.video_start))<1.5)openInterrupt(p); }
-async function loadCourse(courseId){ voiceController?.cancel();ttsController?.cancel();preSessionController?.cancel();speechInputMetadata=undefined;const r=await fetch(`/api/course?courseId=${encodeURIComponent(courseId)}`); const next=await r.json(); if(!r.ok)throw Error(next.error||'课程加载失败'); data=next; currentPoint=undefined; triggered=new Set(); history=[]; $('courseTitle').textContent=data.title; $('courseSelect').value=data.courseId; $('contextLabel').textContent='等待课程开始'; $('subtitle').textContent='播放后显示当前字幕。'; $('currentTime').textContent='00:00:00'; $('interrupt').classList.add('hidden'); player.src({src:data.video,type:'video/mp4'}); renderPoints(); void preSessionController?.prepare(data.courseId); }
-async function boot(){ const catalogResponse=await fetch('/api/courses'); const catalog=await catalogResponse.json(); if(!catalogResponse.ok)throw Error(catalog.error||'课程目录加载失败'); const select=$('courseSelect'); catalog.courses.forEach(course=>{const option=document.createElement('option');option.value=course.courseId;option.textContent=course.title;select.appendChild(option)}); player=videojs('player',{controls:true,fluid:true}); player.on('timeupdate',updateTime); preSessionController=createPreSessionController({player,elements:{root:$('preSession'),status:$('preSessionStatus'),content:$('preSessionContent'),focus:$('preSessionFocus'),interventions:$('preSessionInterventions'),postGoals:$('preSessionPostGoals'),warmup:$('preSessionWarmup'),warmupList:$('preSessionWarmupList'),start:$('preSessionStart'),retry:$('preSessionRetry')}}); select.onchange=()=>loadCourse(select.value).catch(e=>addBubble('assistant',`课程切换失败：${e.message}`)); await loadCourse(catalog.defaultCourseId); $('startCoach').onclick=()=>{ if(!currentPoint)return; $('interrupt').classList.add('hidden'); ask(`请从“${currentPoint.title}”开始，用一个简单例子讲解，然后问我一个很短的问题。`); }; $('send').onclick=()=>ask($('question').value); $('question').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask($('question').value)}}); $('askAtTime').onclick=()=>{speechInputMetadata=undefined;$('question').value=`我不懂视频在 ${fmt(player.currentTime())} 这里讲的内容，请先判断我卡在哪里。`; $('question').focus()}; document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{const a=b.dataset.action;if(a==='resume'){ $('interrupt').classList.add('hidden');player.play();}else if(a==='quiz')ask('请出一道只考当前知识点的理解题，等我回答后再判断。','quiz');else ask('请换一种更简单、更直观的方式解释当前知识点。');}); const capabilities=await loadSpeechCapabilities();setupTTS(capabilities);setupVoice(capabilities);addBubble('assistant','你好！课程开始后，你可以直接问我“这里为什么这样做？”如果我主动暂停，也会先问你一个小问题。'); }
-async function loadSpeechCapabilities(){try{const response=await fetch('/api/speech/capabilities');if(response.ok)return await response.json();}catch{}return {remoteBuffered:false,remoteTTS:false,highWeightEvidenceEnabled:false};}
-function setupVoice(capabilities){voiceController=createLiveASRController({player,remoteAvailable:Boolean(capabilities.remoteBuffered),highWeightEvidenceEnabled:Boolean(capabilities.highWeightEvidenceEnabled),elements:{voice:$('voice'),cancelRecording:$('voiceCancel'),review:$('voiceReview'),status:$('voiceStatus'),candidate:$('voiceCandidate'),reasons:$('voiceReasons'),actions:$('voiceActions'),confirm:$('voiceConfirm'),retry:$('voiceRetry'),discard:$('voiceDiscard'),question:$('question')},onConfirmed:metadata=>{speechInputMetadata=metadata;}});$('question').addEventListener('input',()=>{speechInputMetadata=undefined;});}
-function setupTTS(capabilities){ttsController=createTTSController({remoteAvailable:Boolean(capabilities.remoteTTS)});}
-boot().catch(e=>addBubble('assistant',`课程加载失败：${e.message}`));
+let data;
+let player;
+let currentPoint;
+let speechInputMetadata;
+let voiceController;
+let ttsController;
+let preSessionController;
+let inSessionController;
+
+const $ = id => document.getElementById(id);
+const fmt = seconds => {
+  const value = Math.floor(seconds || 0);
+  return [Math.floor(value / 3600), Math.floor(value % 3600 / 60), value % 60]
+    .map(item => String(item).padStart(2, '0'))
+    .join(':');
+};
+const toSec = value => {
+  const parts = value.split(':').map(Number);
+  return parts.length === 3
+    ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+    : parts[0] * 60 + parts[1];
+};
+
+function pointAt(time) {
+  return data?.points.find(point => time >= toSec(point.video_start) && time <= toSec(point.video_end));
+}
+
+function addBubble(role, text) {
+  const element = document.createElement('div');
+  element.className = `bubble ${role === 'user' ? 'user' : 'ai'}`;
+  const content = document.createElement('span');
+  content.textContent = text;
+  element.appendChild(content);
+  let speak;
+  let ttsStatus;
+  if (role !== 'user') {
+    speak = document.createElement('button');
+    speak.className = 'speak-button';
+    ttsStatus = document.createElement('span');
+    ttsStatus.className = 'tts-status';
+    element.append(speak, ttsStatus);
+  }
+  $('chat').appendChild(element);
+  if (speak && ttsStatus) {
+    if (ttsController) {
+      ttsController.attach({ button: speak, status: ttsStatus, text, textElement: content });
+    } else {
+      speak.textContent = '🔊';
+      speak.disabled = true;
+      ttsStatus.textContent = '语音尚未就绪';
+    }
+  }
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+function setPoint(point) {
+  currentPoint = point || currentPoint;
+  if (!currentPoint) return;
+  $('contextLabel').textContent = `当前：${currentPoint.title}`;
+  document.querySelectorAll('.point').forEach(element => {
+    element.classList.toggle('active', element.dataset.id === currentPoint.id);
+  });
+}
+
+async function ask(question) {
+  const text = question?.trim();
+  if (!text) return;
+  const speechInput = speechInputMetadata;
+  speechInputMetadata = undefined;
+  addBubble('user', text);
+  $('question').value = '';
+  try {
+    await inSessionController.ask(text, speechInput);
+  } catch (error) {
+    addBubble('assistant', `课中提问失败：${error.message}`);
+  }
+}
+
+function renderPoints() {
+  $('pointList').innerHTML = '';
+  for (const point of data.points) {
+    const button = document.createElement('button');
+    button.className = 'point';
+    button.dataset.id = point.id;
+    const title = document.createElement('strong');
+    title.textContent = point.title;
+    const time = document.createElement('span');
+    time.textContent = point.video_start;
+    button.append(title, time);
+    button.onclick = () => {
+      setPoint(point);
+      player.currentTime(toSec(point.video_start));
+      player.pause();
+    };
+    $('pointList').appendChild(button);
+  }
+}
+
+function updateTime() {
+  const time = player.currentTime();
+  $('currentTime').textContent = fmt(time);
+  const point = pointAt(time);
+  if (point) setPoint(point);
+  const segment = [...data.transcript].reverse().find(item => time >= item.start && time <= item.end);
+  $('subtitle').textContent = segment?.text || '播放后显示当前字幕。';
+}
+
+async function loadCourse(courseId) {
+  voiceController?.cancel();
+  ttsController?.cancel();
+  preSessionController?.cancel();
+  inSessionController?.cancel();
+  speechInputMetadata = undefined;
+  const response = await fetch(`/api/course?courseId=${encodeURIComponent(courseId)}`);
+  const next = await response.json();
+  if (!response.ok) throw new Error(next.error || '课程加载失败');
+  data = next;
+  currentPoint = undefined;
+  $('chat').innerHTML = '';
+  $('courseTitle').textContent = data.title;
+  $('courseSelect').value = data.courseId;
+  $('contextLabel').textContent = '等待课程开始';
+  $('subtitle').textContent = '播放后显示当前字幕。';
+  $('currentTime').textContent = '00:00:00';
+  $('interrupt').classList.add('hidden');
+  player.src({ src: data.video, type: 'video/mp4' });
+  renderPoints();
+  const restored = await inSessionController.restore(data.courseId);
+  if (restored.restored) {
+    preSessionController.hide();
+    addBubble('assistant', '已恢复上次的课程进度和未完成互动。');
+  } else {
+    await preSessionController.prepare(data.courseId);
+  }
+}
+
+async function loadSpeechCapabilities() {
+  try {
+    const response = await fetch('/api/speech/capabilities');
+    if (response.ok) return response.json();
+  } catch {}
+  return { remoteBuffered: false, remoteTTS: false, highWeightEvidenceEnabled: false };
+}
+
+function setupVoice(capabilities) {
+  voiceController = createLiveASRController({
+    player,
+    remoteAvailable: Boolean(capabilities.remoteBuffered),
+    highWeightEvidenceEnabled: Boolean(capabilities.highWeightEvidenceEnabled),
+    elements: {
+      voice: $('voice'),
+      cancelRecording: $('voiceCancel'),
+      review: $('voiceReview'),
+      status: $('voiceStatus'),
+      candidate: $('voiceCandidate'),
+      reasons: $('voiceReasons'),
+      actions: $('voiceActions'),
+      confirm: $('voiceConfirm'),
+      retry: $('voiceRetry'),
+      discard: $('voiceDiscard'),
+      question: $('question'),
+    },
+    onListeningStarted: () => inSessionController.listen('start'),
+    onListeningCancelled: () => inSessionController.listen('cancel'),
+    onConfirmed: metadata => { speechInputMetadata = metadata; },
+  });
+  $('question').addEventListener('input', () => { speechInputMetadata = undefined; });
+}
+
+function setupTTS(capabilities) {
+  ttsController = createTTSController({ remoteAvailable: Boolean(capabilities.remoteTTS) });
+}
+
+async function boot() {
+  const catalogResponse = await fetch('/api/courses');
+  const catalog = await catalogResponse.json();
+  if (!catalogResponse.ok) throw new Error(catalog.error || '课程目录加载失败');
+  for (const course of catalog.courses) {
+    const option = document.createElement('option');
+    option.value = course.courseId;
+    option.textContent = course.title;
+    $('courseSelect').appendChild(option);
+  }
+
+  player = videojs('player', { controls: true, fluid: true });
+  player.on('timeupdate', updateTime);
+  inSessionController = createInSessionController({
+    player,
+    elements: {
+      phase: $('sessionPhase'), interaction: $('inSessionInteraction'),
+      text: $('inSessionText'), failure: $('inSessionFailure'),
+      practice: $('inSessionPractice'), practicePrompt: $('practicePrompt'),
+      practiceAnswer: $('practiceAnswer'), practiceSubmit: $('practiceSubmit'),
+      hint: $('practiceHint'), review: $('interactionReview'), resume: $('interactionResume'),
+    },
+    onTutorText: text => addBubble('assistant', text),
+    onError: error => addBubble('assistant', `课中状态同步失败：${error.message}`),
+  });
+  preSessionController = createPreSessionController({
+    player,
+    elements: {
+      root: $('preSession'), status: $('preSessionStatus'), content: $('preSessionContent'),
+      focus: $('preSessionFocus'), interventions: $('preSessionInterventions'),
+      postGoals: $('preSessionPostGoals'), warmup: $('preSessionWarmup'),
+      warmupList: $('preSessionWarmupList'), start: $('preSessionStart'), retry: $('preSessionRetry'),
+    },
+    onStarted: sessionId => inSessionController.activate(sessionId, data.courseId),
+  });
+
+  $('courseSelect').onchange = () => {
+    loadCourse($('courseSelect').value).catch(error => addBubble('assistant', `课程切换失败：${error.message}`));
+  };
+  $('send').onclick = () => ask($('question').value);
+  $('question').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void ask($('question').value);
+    }
+  });
+  $('askAtTime').onclick = () => {
+    speechInputMetadata = undefined;
+    $('question').value = `我不懂视频在 ${fmt(player.currentTime())} 这里讲的内容，请先判断我卡在哪里。`;
+    $('question').focus();
+  };
+  $('interactionReview').onclick = () => {
+    inSessionController.review(currentPoint?.mediaSegmentId)
+      .catch(error => addBubble('assistant', `无法回看：${error.message}`));
+  };
+  $('startCoach').onclick = () => {
+    inSessionController.practice().catch(error => addBubble('assistant', `无法开始练习：${error.message}`));
+  };
+  document.querySelectorAll('[data-action]').forEach(button => {
+    button.onclick = () => {
+      const action = button.dataset.action;
+      if (action === 'resume') $('interactionResume').click();
+      else if (action === 'quiz') {
+        inSessionController.practice().catch(error => addBubble('assistant', `无法开始练习：${error.message}`));
+      } else {
+        void ask('请换一种更简单、更直观的方式解释当前知识点。');
+      }
+    };
+  });
+
+  const capabilities = await loadSpeechCapabilities();
+  setupTTS(capabilities);
+  setupVoice(capabilities);
+  await loadCourse(catalog.defaultCourseId);
+  addBubble('assistant', '你好！课程开始后，你可以随时用文字或语音提问。');
+}
+
+boot().catch(error => addBubble('assistant', `课程加载失败：${error.message}`));

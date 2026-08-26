@@ -117,6 +117,8 @@ test('browser interim text stays out of chat input until learner confirmation or
   assert.equal(ui.question.value, '答案是35');
   assert.equal(metadata.confirmationStatus, 'learner_confirmed');
   assert.equal(metadata.corrected, true);
+  assert.equal(metadata.originalText, '答案是53');
+  assert.equal(metadata.finalText, '答案是35');
   assert.equal(metadata.eligibleForHighWeightEvidence, false);
   assert.deepEqual(metadata.evidenceEligibilityBlockers, ['asr_quality_gate_incomplete']);
 });
