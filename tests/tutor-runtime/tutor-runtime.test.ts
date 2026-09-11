@@ -198,3 +198,58 @@ test("planned interventions and recoverable failures remain bounded by the Sessi
   assert.equal(resumed.ok, true);
   assert.equal(resumed.value.state.phase, "tutor_intervention");
 });
+
+test("practice from post-session returns to the review queue without extra events", async () => {
+  const sessionPlan = await plan();
+  const runtime = new DeterministicTutorRuntime();
+  let state: TutorRuntimeState = {
+    sessionId: sessionPlan.sessionId,
+    phase: "post_session",
+    sequence: 0,
+  };
+
+  const premature = runtime.advance({
+    state,
+    sessionPlan,
+    command: { kind: "return_to_post_session", interactionId: "interaction-post" },
+  });
+  assert.equal(premature.ok, false);
+
+  const started = runtime.advance({
+    state,
+    sessionPlan,
+    command: {
+      kind: "practice_started",
+      interactionId: "interaction-post",
+      assessmentId: sessionPlan.assessmentPlan[0]!.assessmentId,
+      event: learningEvent(sessionPlan, 0, "assessment.presented", 50),
+    },
+  });
+  assert.equal(started.ok, true);
+  state = started.value.state;
+  assert.equal(state.phase, "practice");
+  assert.equal(state.activeInteractionId, "interaction-post");
+  assert.equal(state.activeInteractionKind, "practice");
+  assert.equal(state.sequence, 1);
+  assert.deepEqual(started.value.effects.map(({ kind }) => kind), ["event.append"]);
+
+  const stale = runtime.advance({
+    state,
+    sessionPlan,
+    command: { kind: "return_to_post_session", interactionId: "interaction-other" },
+  });
+  assert.equal(stale.ok, false);
+
+  const returned = runtime.advance({
+    state,
+    sessionPlan,
+    command: { kind: "return_to_post_session", interactionId: "interaction-post" },
+  });
+  assert.equal(returned.ok, true);
+  state = returned.value.state;
+  assert.equal(state.phase, "post_session");
+  assert.equal(state.activeInteractionId, undefined);
+  assert.equal(state.activeInteractionKind, undefined);
+  assert.equal(state.sequence, 1);
+  assert.deepEqual(returned.value.effects, []);
+});

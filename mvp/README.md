@@ -8,7 +8,8 @@
 - 播放进入 Session Plan 的介入片段时，由确定性 Tutor Runtime 校验并暂停，重复时间事件不会重复创建同一互动；
 - 学习者可以随时输入文字，或确认/修正语音识别后提问；
 - 可以请求换一种讲法、按计划出题、使用有限提示、回看片段或明确返回播放；
-- 页面刷新或本地服务重启后，会从 SQLite 恢复当前 phase、播放位置和未完成互动；
+- 视频结束后自动开始课后复盘：按计划目标做少量验证，展示判定结论，最后生成学习者可读总结与下次复习建议；
+- 页面刷新或本地服务重启后，会从 SQLite 恢复当前 phase、播放位置和未完成互动（包括进行中的课后验证与已完成的总结）；
 - 未配置AI密钥时使用演示模式，配置后调用OpenAI兼容接口；可选接入语音转写和语音合成。
 
 教学语气、讲解方法、提示阶梯和掌握要求从 `TUTOR_PROFILE_FILE` 指向的 Tutor Profile 读取。默认使用 `profiles/tutors/primary-math-lower-grades.v1.json`，这些行为不再写在服务端全局提示词中。
@@ -18,6 +19,8 @@
 课前备课使用 `LOCAL_LEARNER_ID` 对应的固定本地 Learner Model，并把 Session Plan、课前状态、热身回答或跳过和开始播放事件写入 `LEARNER_DB_PATH`。热身原文只属于本次 Session，不会直接生成 Learning Evidence 或修改长期 Learner Model。
 
 开课后，浏览器不再直接调用模型接口或自行决定 Session 迁移。课中文字/确认语音提问统一进入 AI Harness；计划介入、提示、回答、ASR 修正、回看和播放恢复由 Tutor Runtime 形成顺序事件并保存进同一个 Session。Phase 4.3 只记录事实，不生成 Learning Evidence，也不改变 Learner Model revision。
+
+视频结束后进入课后复盘：按计划验证目标执行少量验证题，提示受计划上限约束，作答后 AI 只能提议候选 Learning Evidence，由确定性 Evidence Engine 按事件链、证据类型和提示/独立性一致性判定采纳或拒绝；只有已采纳证据更新 Learner Model 并驱动复习建议。AI 不可用时进入可恢复状态，完成时生成确定性兜底总结且模型保持不更新。总结、复习建议与完整事件链持久化在 SQLite，重启后可恢复进行中的验证队列或已完成的总结。
 
 ## 启动
 

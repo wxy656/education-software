@@ -9,6 +9,7 @@
   <link href="/live-asr.css" rel="stylesheet" />
   <link href="/tts.css" rel="stylesheet" />
   <link href="/in-session.css" rel="stylesheet" />
+  <link href="/post-session.css" rel="stylesheet" />
 </head>
 <body>
   <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><label for="courseSelect">课程</label><select id="courseSelect" aria-label="选择课程"></select><div id="modeBadge" class="badge">连接中</div></div></header>
@@ -43,6 +44,24 @@
           <div><button id="practiceHint" class="text-button">提示</button><button id="practiceSubmit" class="send-button">记录回答</button></div>
         </div>
         <div class="interaction-actions"><button id="interactionReview" class="text-button">回看这一段</button><button id="interactionResume" class="send-button">完成互动，继续视频</button></div>
+      </section>
+      <section id="postSession" class="post-session hidden" aria-live="polite">
+        <div class="post-session-head"><strong id="postSessionStatus">课后复盘</strong><button id="postSessionFinish" class="send-button" disabled>完成本课</button></div>
+        <p id="postSessionPhase" class="post-session-phase">课后状态：-</p>
+        <ul id="postSessionItems" class="post-items"></ul>
+        <p id="postSessionFailure" class="interaction-failure hidden">AI 暂时不可用，可以先跳过本题，或稍后再试。</p>
+        <div id="postSessionPractice" class="post-practice hidden">
+          <strong id="postSessionPrompt"></strong>
+          <p id="postSessionCriteria" class="post-criteria"></p>
+          <textarea id="postSessionAnswer" rows="2" maxlength="2000" placeholder="写下你的答案或想法"></textarea>
+          <div class="post-actions"><button id="postSessionHint" class="text-button">提示（0/0）</button><button id="postSessionSkip" class="text-button">跳过</button><button id="postSessionNext" class="text-button">下一题</button><button id="postSessionSubmit" class="send-button">记录回答</button></div>
+          <p id="postSessionJudgment" class="post-judgment hidden"></p>
+        </div>
+        <div id="postSessionSummary" class="post-summary hidden">
+          <pre id="postSessionSummaryText"></pre>
+          <h3>下次复习建议</h3>
+          <ul id="postSessionSuggestions"></ul>
+        </div>
       </section>
       <div class="quick-actions"><button data-action="explain">换一种方式讲</button><button data-action="quiz">出一道小题</button><button data-action="resume">继续看视频</button></div>
       <div class="composer">

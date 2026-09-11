@@ -13,6 +13,7 @@ import {
 } from "../contracts/index.js";
 import {
   TUTOR_SESSION_PHASES,
+  type ReviewSuggestion,
   type TutorRuntimeState,
 } from "../modules/index.js";
 import { LocalDataError } from "./errors.js";
@@ -43,6 +44,26 @@ export interface SaveSessionInput {
   playbackPositionMs?: number;
   progressUpdatedAt?: string;
   runtimeState?: TutorRuntimeState;
+}
+
+export interface SaveSessionSummaryInput {
+  sessionId: string;
+  learnerId: string;
+  mode: "ai_augmented" | "deterministic_fallback";
+  summaryText: string;
+  reviewSuggestions: ReviewSuggestion[];
+  aiTraceId?: string;
+  generatedAt: string;
+}
+
+export interface SessionSummaryRecord {
+  sessionId: string;
+  learnerId: string;
+  mode: "ai_augmented" | "deterministic_fallback";
+  summaryText: string;
+  reviewSuggestions: ReviewSuggestion[];
+  aiTraceId?: string;
+  generatedAt: string;
 }
 
 type ContractValue =
@@ -261,6 +282,53 @@ function parseRuntimeState(
     );
   }
   return parsed as TutorRuntimeState;
+}
+
+const REVIEW_SUGGESTION_STATUSES = new Set([
+  "unknown",
+  "learning",
+  "unstable",
+  "mastered",
+  "review_due",
+]);
+
+function parseSummarySuggestions(serialized: unknown): ReviewSuggestion[] {
+  if (typeof serialized !== "string") {
+    throw new LocalDataError(
+      "integrity_error",
+      "Stored review suggestions are not text",
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch (error) {
+    throw new LocalDataError(
+      "integrity_error",
+      "Stored review suggestions are malformed",
+      { cause: error instanceof Error ? error.message : String(error) },
+    );
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.some(
+      (item) =>
+        typeof item !== "object" ||
+        item === null ||
+        typeof (item as { conceptId?: unknown }).conceptId !== "string" ||
+        typeof (item as { status?: unknown }).status !== "string" ||
+        !REVIEW_SUGGESTION_STATUSES.has(
+          (item as { status?: unknown }).status as string,
+        ) ||
+        typeof (item as { reason?: unknown }).reason !== "string",
+    )
+  ) {
+    throw new LocalDataError(
+      "integrity_error",
+      "Stored review suggestions are invalid",
+    );
+  }
+  return parsed as ReviewSuggestion[];
 }
 
 function ensureParentDirectory(filePath: string): void {
@@ -736,6 +804,40 @@ export class LocalDataStore {
     return row ? this.readSession(String(row.session_id)) : undefined;
   }
 
+  readLatestCompletedSession(
+    learnerId: string,
+    courseId: string,
+    lessonId?: string,
+  ): StoredSession | undefined {
+    this.#assertOpen();
+    if (!learnerId || !courseId) {
+      throw new LocalDataError(
+        "invalid_data",
+        "Learner and course identifiers are required",
+      );
+    }
+    const row = lessonId
+      ? this.#database
+          .prepare(
+            `SELECT session_id FROM sessions
+             WHERE learner_id = ? AND course_id = ? AND lesson_id = ?
+               AND status = 'completed'
+             ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
+             LIMIT 1`,
+          )
+          .get(learnerId, courseId, lessonId)
+      : this.#database
+          .prepare(
+            `SELECT session_id FROM sessions
+             WHERE learner_id = ? AND course_id = ?
+               AND status = 'completed'
+             ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
+             LIMIT 1`,
+          )
+          .get(learnerId, courseId);
+    return row ? this.readSession(String(row.session_id)) : undefined;
+  }
+
   appendLearningEvent(event: LearningEvent): void {
     this.#assertOpen();
     assertContract("learningEvent", event);
@@ -876,6 +978,99 @@ export class LocalDataStore {
           row.evidence_json,
         ),
       );
+  }
+
+  saveSessionSummary(summary: SaveSessionSummaryInput): void {
+    this.#assertOpen();
+    if (!summary.sessionId || !summary.learnerId) {
+      throw new LocalDataError(
+        "invalid_data",
+        "Session and learner identifiers are required for a summary",
+      );
+    }
+    if (
+      summary.mode !== "ai_augmented" &&
+      summary.mode !== "deterministic_fallback"
+    ) {
+      throw new LocalDataError("invalid_data", "Summary mode is invalid");
+    }
+    if (
+      typeof summary.summaryText !== "string" ||
+      summary.summaryText.length === 0
+    ) {
+      throw new LocalDataError(
+        "invalid_data",
+        "Summary text must be a non-empty string",
+      );
+    }
+    if (
+      !Array.isArray(summary.reviewSuggestions) ||
+      Number.isNaN(Date.parse(summary.generatedAt))
+    ) {
+      throw new LocalDataError("invalid_data", "Summary record is invalid");
+    }
+    const existing = this.#database
+      .prepare("SELECT session_id FROM session_summaries WHERE session_id = ?")
+      .get(summary.sessionId);
+    if (existing) {
+      throw new LocalDataError(
+        "conflict",
+        `Session ${summary.sessionId} already has a stored summary`,
+      );
+    }
+    try {
+      this.#database
+        .prepare(
+          `INSERT INTO session_summaries
+            (session_id, learner_id, mode, summary_text,
+             review_suggestions_json, ai_trace_id, generated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          summary.sessionId,
+          summary.learnerId,
+          summary.mode,
+          summary.summaryText,
+          JSON.stringify(summary.reviewSuggestions),
+          summary.aiTraceId ?? null,
+          summary.generatedAt,
+        );
+    } catch (error) {
+      if (isSqliteConstraint(error)) {
+        throw new LocalDataError(
+          "conflict",
+          "Session summary references data that has not been stored",
+          { cause: sqliteMessage(error) },
+        );
+      }
+      throw error;
+    }
+  }
+
+  readSessionSummary(sessionId: string): SessionSummaryRecord | undefined {
+    this.#assertOpen();
+    const row = this.#database
+      .prepare(
+        `SELECT session_id, learner_id, mode, summary_text,
+                review_suggestions_json, ai_trace_id, generated_at
+         FROM session_summaries WHERE session_id = ?`,
+      )
+      .get(sessionId);
+    if (!row) return undefined;
+    const suggestions = parseSummarySuggestions(row.review_suggestions_json);
+    const record: SessionSummaryRecord = {
+      sessionId: String(row.session_id),
+      learnerId: String(row.learner_id),
+      mode: String(row.mode) as SessionSummaryRecord["mode"],
+      summaryText: String(row.summary_text),
+      reviewSuggestions: suggestions,
+      generatedAt: String(row.generated_at),
+    };
+    const traceId = row.ai_trace_id;
+    if (typeof traceId === "string" && traceId.length > 0) {
+      record.aiTraceId = traceId;
+    }
+    return record;
   }
 
   applyLearnerRevision(

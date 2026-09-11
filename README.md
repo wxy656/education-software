@@ -35,6 +35,8 @@
 ├── src/session-planner/          # 课程底稿、个性化 Session Plan 与调整
 ├── src/pre-session/              # 课前备课、热身与开课事件协调
 ├── src/tutor-runtime/             # 确定性课中状态机与播放器/事件 effect
+├── src/evidence-engine/           # 候选证据判定、Learner Model 更新与复习建议
+├── src/post-session/              # 课后验证、事实摘要与事件构造协调
 ├── experiments/                 # 受控 Chrome Extension Bridge smoke test
 ├── contracts/                   # JSON Schema、协议文档和合成示例
 ├── profiles/tutors/             # 可复用 Tutor Profile 配置
@@ -76,8 +78,10 @@
 - 可复用课程底稿与确定性 Session Planner，支持按 Learner Model 个性化计划及可追溯课中调整。
 - 可降级的课前后台备课、计划摘要与可跳过热身，并将课前过程持久化为 Session 事件。
 - 可恢复的课中状态机，统一管理播放、倾听、提问、计划介入、练习、提示、回看和恢复，并持久化完整事件顺序。
+- 可恢复的课后复盘，按计划目标执行少量验证：AI 只能提议候选证据，确定性规则判定采纳/拒绝后更新 Learner Model，并生成学习者可读总结与下次复习建议。
+- 已用成人职场英语（en-US）完成第二类课程通用性验证：同一套服务、模块、Tutor Runtime、AI Harness、Provider、Evidence Engine 与本地数据层跑通完整课前—课中—课后闭环，仅靠课程数据、Tutor Profile 和按课程语言选择的兜底总结 locale 接入，未复制任何应用代码。
 
-当前尚未完成已延期的真实语音 ASR 质量验收、具体本地模型后端、Learner Model 更新引擎和课后状态机。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
+当前尚未完成已延期的真实语音 ASR 质量验收和具体本地模型后端。真实 ASR 评测不阻塞 Speech Runtime 接口开发，但在 Provider 选型和高权重学习证据启用前必须完成。后续实施顺序以 `TODO.md` 为准。
 
 ## 核心协议验证
 

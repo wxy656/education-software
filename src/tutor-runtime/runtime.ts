@@ -325,6 +325,24 @@ export class DeterministicTutorRuntime implements TutorRuntimePort {
           ],
         );
       }
+      case "return_to_post_session": {
+        const interactionFailure = requireInteraction(state, command.interactionId);
+        if (interactionFailure) return interactionFailure;
+        if (state.phase !== "practice") {
+          return failure(
+            "conflict",
+            "Only an active practice can return to post-session review",
+            true,
+          );
+        }
+        return transition(
+          state,
+          "post_session",
+          [],
+          {},
+          ["activeInteractionId", "activeInteractionKind"],
+        );
+      }
       case "post_session_started":
         return transition(state, "post_session", [{ kind: "player.pause" }]);
       case "session_completed":

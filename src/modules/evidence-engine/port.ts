@@ -22,6 +22,28 @@ export interface EvidenceDecision {
 export interface BuildLearnerRevisionRequest {
   learnerModel: LearnerModel;
   acceptedEvidence: LearningEvidence[];
+  sourceEvents: LearningEvent[];
+  tutorProfile: TutorProfile;
+}
+
+export type ReviewSuggestionReason =
+  | "mastery_review_scheduled"
+  | "review_overdue"
+  | "misconception_observed"
+  | "partial_understanding"
+  | "not_assessed";
+
+export interface ReviewSuggestion {
+  conceptId: string;
+  status: "unknown" | "learning" | "unstable" | "mastered" | "review_due";
+  reason: ReviewSuggestionReason;
+  reviewDueAt?: string;
+}
+
+export interface BuildReviewSuggestionsRequest {
+  learnerModel: LearnerModel;
+  conceptIds?: string[];
+  now?: string;
 }
 
 export interface EvidenceEnginePort {
@@ -34,4 +56,9 @@ export interface EvidenceEnginePort {
     request: BuildLearnerRevisionRequest,
     options?: InvocationOptions,
   ): Promise<ModuleResult<LearnerModel>>;
+
+  buildReviewSuggestions(
+    request: BuildReviewSuggestionsRequest,
+    options?: InvocationOptions,
+  ): Promise<ModuleResult<ReviewSuggestion[]>>;
 }

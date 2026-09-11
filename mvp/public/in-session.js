@@ -272,6 +272,12 @@ export function createInSessionController({
       });
       return token === generation ? accept(next) : state;
     },
+    hide() {
+      elements.interaction.classList.add('hidden');
+      elements.practice.classList.add('hidden');
+      elements.failure.classList.add('hidden');
+      elements.text.textContent = '';
+    },
     cancel() {
       generation += 1;
       requestController?.abort();

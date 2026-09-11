@@ -8,6 +8,7 @@ import { tsImport } from 'tsx/esm/api';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
 import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
 import { createInSessionService } from './in-session-service.mjs';
+import { createPostSessionService } from './post-session-service.mjs';
 import { createPreSessionService } from './pre-session-service.mjs';
 import { synthesizeRemoteTTS } from './tts-provider.mjs';
 
@@ -70,12 +71,14 @@ let appServicesPromise;
 
 function getAppServices() {
   if (appServicesPromise) return appServicesPromise;
-  appServicesPromise = tsImport('../src/app/pre-session-runtime.ts', import.meta.url)
+  appServicesPromise = tsImport('../src/app/mvp-runtime.ts', import.meta.url)
     .then(({
       AIHarness,
       LocalDataStore,
       createDefaultModelProviderSet,
+      DeterministicEvidenceEngine,
       DeterministicTutorRuntime,
+      PostSessionCoordinator,
       PreSessionCoordinator,
       DeterministicSessionPlanner,
     }) => {
@@ -126,6 +129,15 @@ function getAppServices() {
           courseCatalog,
           tutorProfile,
         }),
+        postSession: createPostSessionService({
+          store: localDataStore,
+          runtime: new DeterministicTutorRuntime(),
+          aiHarness,
+          evidenceEngine: new DeterministicEvidenceEngine(),
+          coordinator: new PostSessionCoordinator(),
+          courseCatalog,
+          tutorProfile,
+        }),
       };
     })
     .catch((error) => {
@@ -143,6 +155,10 @@ async function getPreSessionService() {
 
 async function getInSessionService() {
   return (await getAppServices()).inSession;
+}
+
+async function getPostSessionService() {
+  return (await getAppServices()).postSession;
 }
 
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
@@ -336,6 +352,34 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return send(res, 404, { error: '课中操作不存在' });
+    }
+    if (requestUrl.pathname === '/api/post-session/restore') {
+      const postSessionService = await getPostSessionService();
+      return send(res, 200, postSessionService.restore(requestedCourseId));
+    }
+    if (requestUrl.pathname.startsWith('/api/post-session/') && req.method === 'POST') {
+      const operation = requestUrl.pathname.slice('/api/post-session/'.length);
+      const body = await jsonBody(req, 32 * 1024);
+      const postSessionService = await getPostSessionService();
+      if (operation === 'start') return send(res, 200, postSessionService.start(body));
+      if (operation === 'hint') return send(res, 200, postSessionService.hint(body));
+      if (operation === 'next') return send(res, 200, postSessionService.next(body));
+      if (operation === 'respond' || operation === 'finish') {
+        const controller = new AbortController();
+        const abortTask = () => controller.abort();
+        req.once('aborted', abortTask);
+        res.once('close', abortTask);
+        try {
+          const value = operation === 'respond'
+            ? await postSessionService.respond(body, { signal: controller.signal })
+            : await postSessionService.finish(body, { signal: controller.signal });
+          return send(res, 200, value);
+        } finally {
+          req.off('aborted', abortTask);
+          res.off('close', abortTask);
+        }
+      }
+      return send(res, 404, { error: '课后操作不存在' });
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);

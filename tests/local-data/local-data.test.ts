@@ -21,7 +21,7 @@ import {
   restoreLocalDataBackup,
   validateLocalDataDatabase,
 } from "../../src/local-data/index.js";
-import type { TutorRuntimeState } from "../../src/modules/index.js";
+import type { ReviewSuggestion, TutorRuntimeState } from "../../src/modules/index.js";
 
 interface FixtureBundle {
   coursePackage: CoursePackage;
@@ -62,7 +62,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   let store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1],
+    [1, 2],
   );
   assert.deepEqual(store.initializeLearner(fixture.learnerBefore), fixture.learnerBefore);
   store.saveCoursePackage(fixture.coursePackage);
@@ -135,7 +135,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1],
+    [1, 2],
   );
   assert.deepEqual(store.readLearner(), fixture.learnerAfter);
   assert.deepEqual(
@@ -250,4 +250,124 @@ test("an applied migration cannot be silently redefined", async (context) => {
     () => LocalDataStore.open(databasePath),
     /no longer matches its applied definition/,
   );
+});
+
+test("session summaries are stored once and latest sessions resolve by status", async (context) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "interactive-learning-summary-"));
+  context.after(async () => rm(directory, { recursive: true, force: true }));
+  const databasePath = path.join(directory, "learner.sqlite");
+  const fixture = await loadFixture();
+  const plan = structuredClone(fixture.sessionPlan);
+  plan.status = "active";
+  const completedPlan = structuredClone(fixture.sessionPlan);
+  completedPlan.sessionId = createEntityId("session");
+  completedPlan.status = "completed";
+
+  const store = LocalDataStore.open(databasePath);
+  store.initializeLearner(fixture.learnerBefore);
+  store.saveCoursePackage(fixture.coursePackage);
+  store.saveTutorProfile(fixture.tutorProfile);
+  const activeRuntime: TutorRuntimeState = {
+    sessionId: plan.sessionId,
+    phase: "post_session",
+    sequence: 9,
+  };
+  store.saveSession({ plan, runtimeState: activeRuntime, playbackPositionMs: 24_000 });
+  store.saveSession({
+    plan: completedPlan,
+    runtimeState: { sessionId: completedPlan.sessionId, phase: "completed", sequence: 12 },
+    playbackPositionMs: 30_000,
+    progressUpdatedAt: "2026-01-01T08:00:00Z",
+  });
+
+  const conceptId = fixture.learnerAfter.conceptStates[0]!.conceptId;
+  const suggestions: ReviewSuggestion[] = [{
+    conceptId,
+    status: "mastered",
+    reason: "mastery_review_scheduled",
+    reviewDueAt: "2026-01-08T08:00:00.000Z",
+  }];
+  assert.throws(
+    () => store.saveSessionSummary({
+      sessionId: plan.sessionId,
+      learnerId: fixture.learnerBefore.learnerId,
+      mode: "unknown_mode" as never,
+      summaryText: "Summary",
+      reviewSuggestions: suggestions,
+      generatedAt: "2026-01-01T08:05:00Z",
+    }),
+    localDataError("invalid_data"),
+  );
+  assert.throws(
+    () => store.saveSessionSummary({
+      sessionId: createEntityId("session"),
+      learnerId: fixture.learnerBefore.learnerId,
+      mode: "ai_augmented",
+      summaryText: "Summary",
+      reviewSuggestions: suggestions,
+      generatedAt: "2026-01-01T08:05:00Z",
+    }),
+    localDataError("conflict"),
+  );
+
+  store.saveSessionSummary({
+    sessionId: plan.sessionId,
+    learnerId: fixture.learnerBefore.learnerId,
+    mode: "ai_augmented",
+    summaryText: "本课学习总结。",
+    reviewSuggestions: suggestions,
+    aiTraceId: "trace-synthetic",
+    generatedAt: "2026-01-01T08:05:00Z",
+  });
+  assert.throws(
+    () => store.saveSessionSummary({
+      sessionId: plan.sessionId,
+      learnerId: fixture.learnerBefore.learnerId,
+      mode: "deterministic_fallback",
+      summaryText: "Again",
+      reviewSuggestions: [],
+      generatedAt: "2026-01-01T08:06:00Z",
+    }),
+    localDataError("conflict"),
+  );
+  store.saveSessionSummary({
+    sessionId: completedPlan.sessionId,
+    learnerId: fixture.learnerBefore.learnerId,
+    mode: "deterministic_fallback",
+    summaryText: "Deterministic summary.",
+    reviewSuggestions: [],
+    generatedAt: "2026-01-01T08:07:00Z",
+  });
+
+  assert.deepEqual(store.readSessionSummary(plan.sessionId), {
+    sessionId: plan.sessionId,
+    learnerId: fixture.learnerBefore.learnerId,
+    mode: "ai_augmented",
+    summaryText: "本课学习总结。",
+    reviewSuggestions: suggestions,
+    aiTraceId: "trace-synthetic",
+    generatedAt: "2026-01-01T08:05:00Z",
+  });
+  const fallbackSummary = store.readSessionSummary(completedPlan.sessionId);
+  assert.equal(fallbackSummary?.aiTraceId, undefined);
+  assert.equal(store.readSessionSummary(createEntityId("session")), undefined);
+
+  const active = store.readLatestActiveSession(
+    fixture.learnerBefore.learnerId,
+    fixture.coursePackage.course.courseId,
+  );
+  assert.equal(active?.plan.sessionId, plan.sessionId);
+  const completed = store.readLatestCompletedSession(
+    fixture.learnerBefore.learnerId,
+    fixture.coursePackage.course.courseId,
+  );
+  assert.equal(completed?.plan.sessionId, completedPlan.sessionId);
+  assert.equal(
+    store.readLatestActiveSession(
+      fixture.learnerBefore.learnerId,
+      createEntityId("course"),
+    ),
+    undefined,
+  );
+  store.close();
 });

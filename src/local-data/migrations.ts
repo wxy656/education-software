@@ -165,6 +165,25 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
         ON learning_evidence(session_id, concept_id);
     `,
   },
+  {
+    version: 2,
+    name: "session_summaries",
+    sql: `
+      CREATE TABLE session_summaries (
+        session_id TEXT PRIMARY KEY,
+        learner_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('ai_augmented', 'deterministic_fallback')),
+        summary_text TEXT NOT NULL,
+        review_suggestions_json TEXT NOT NULL,
+        ai_trace_id TEXT,
+        generated_at TEXT NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions(session_id)
+          ON UPDATE CASCADE ON DELETE RESTRICT,
+        FOREIGN KEY (learner_id) REFERENCES local_learner(learner_id)
+          ON UPDATE CASCADE ON DELETE RESTRICT
+      ) STRICT;
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

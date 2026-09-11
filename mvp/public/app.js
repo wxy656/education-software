@@ -1,5 +1,6 @@
 import { createInSessionController } from './in-session.js';
 import { createLiveASRController } from './live-asr.js';
+import { createPostSessionController } from './post-session.js';
 import { createPreSessionController } from './pre-session.js';
 import { createTTSController } from './tts.js';
 
@@ -11,6 +12,7 @@ let voiceController;
 let ttsController;
 let preSessionController;
 let inSessionController;
+let postSessionController;
 
 const $ = id => document.getElementById(id);
 const fmt = seconds => {
@@ -115,6 +117,7 @@ async function loadCourse(courseId) {
   ttsController?.cancel();
   preSessionController?.cancel();
   inSessionController?.cancel();
+  postSessionController?.cancel();
   speechInputMetadata = undefined;
   const response = await fetch(`/api/course?courseId=${encodeURIComponent(courseId)}`);
   const next = await response.json();
@@ -131,7 +134,16 @@ async function loadCourse(courseId) {
   player.src({ src: data.video, type: 'video/mp4' });
   renderPoints();
   const restored = await inSessionController.restore(data.courseId);
-  if (restored.restored) {
+  const postSession = await postSessionController.restore(data.courseId);
+  if (postSession.restored && postSession.completed) {
+    preSessionController.hide();
+    inSessionController.hide();
+    addBubble('assistant', '上次课后的学习总结已生成，右侧可以查看。');
+  } else if (postSession.restored && postSession.verification) {
+    preSessionController.hide();
+    inSessionController.hide();
+    addBubble('assistant', '已恢复上次的课后复盘，继续完成验证吧。');
+  } else if (restored.restored) {
     preSessionController.hide();
     addBubble('assistant', '已恢复上次的课程进度和未完成互动。');
   } else {
@@ -210,6 +222,32 @@ async function boot() {
       warmupList: $('preSessionWarmupList'), start: $('preSessionStart'), retry: $('preSessionRetry'),
     },
     onStarted: sessionId => inSessionController.activate(sessionId, data.courseId),
+  });
+  postSessionController = createPostSessionController({
+    elements: {
+      root: $('postSession'), status: $('postSessionStatus'), phase: $('postSessionPhase'),
+      items: $('postSessionItems'), failure: $('postSessionFailure'),
+      practice: $('postSessionPractice'), practicePrompt: $('postSessionPrompt'),
+      practiceCriteria: $('postSessionCriteria'), practiceAnswer: $('postSessionAnswer'),
+      practiceSubmit: $('postSessionSubmit'), practiceSkip: $('postSessionSkip'),
+      practiceNext: $('postSessionNext'), hint: $('postSessionHint'),
+      judgment: $('postSessionJudgment'),
+      summary: $('postSessionSummary'), summaryText: $('postSessionSummaryText'),
+      suggestions: $('postSessionSuggestions'), finish: $('postSessionFinish'),
+    },
+    onError: error => addBubble('assistant', `课后状态同步失败：${error.message}`),
+  });
+  player.on('ended', () => {
+    const inSession = inSessionController.state;
+    if (!inSession?.sessionId) return;
+    const postSession = postSessionController.state;
+    if (postSession && (postSession.completed || postSession.verification)) return;
+    postSessionController.begin(inSession.sessionId)
+      .then(() => {
+        inSessionController.hide();
+        inSessionController.cancel();
+      })
+      .catch(error => addBubble('assistant', `课后复盘启动失败：${error.message}`));
   });
 
   $('courseSelect').onchange = () => {

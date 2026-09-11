@@ -72,6 +72,7 @@ export type TutorRuntimeCommand =
       positionMs: number;
       event: LearningEvent;
     }
+  | { kind: "return_to_post_session"; interactionId: string }
   | { kind: "post_session_started" }
   | { kind: "session_completed" }
   | { kind: "recoverable_failure"; failureCode: string }

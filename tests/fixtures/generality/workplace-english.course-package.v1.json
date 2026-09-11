@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0.0",
+  "course": {
+    "courseId": "course_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f01",
+    "title": "Synthetic Workplace English",
+    "description": "A minimal synthetic second course used to verify domain-neutral generality",
+    "profile": {
+      "subject": "spoken-english",
+      "level": "adult-intermediate",
+      "primaryLanguage": "en-US",
+      "tags": ["workplace-communication"]
+    }
+  },
+  "lessons": [
+    {
+      "lessonId": "lesson_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f02",
+      "courseId": "course_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f01",
+      "title": "Clarifying a deadline",
+      "order": 1,
+      "conceptIds": ["concept_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f03"],
+      "mediaSegmentIds": ["segment_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f05"],
+      "materialIds": ["material_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f07"]
+    }
+  ],
+  "concepts": [
+    {
+      "conceptId": "concept_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f03",
+      "title": "Polite clarification request",
+      "description": "Ask for a deadline clarification without sounding confrontational",
+      "learningObjectives": [
+        "Produce a concise and polite request to clarify an ambiguous deadline"
+      ],
+      "prerequisiteConceptIds": ["concept_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f04"],
+      "sourceRefs": ["material-fragment://synthetic-workplace-english/transcript/1"]
+    },
+    {
+      "conceptId": "concept_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f04",
+      "title": "Recognizing ambiguous date references",
+      "description": "Notice when a stated date or deadline is ambiguous",
+      "learningObjectives": [
+        "Identify when a stated date is ambiguous enough to need clarification"
+      ],
+      "prerequisiteConceptIds": [],
+      "sourceRefs": ["material-fragment://synthetic-workplace-english/transcript/0"]
+    }
+  ],
+  "mediaSegments": [
+    {
+      "mediaSegmentId": "segment_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f05",
+      "lessonId": "lesson_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f02",
+      "materialId": "material_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f07",
+      "startMs": 5000,
+      "endMs": 18000,
+      "conceptIds": ["concept_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f03"],
+      "transcriptRefs": ["transcript-segment://synthetic-workplace-english/course/1"]
+    }
+  ],
+  "materials": [
+    {
+      "materialId": "material_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f07",
+      "title": "Synthetic workplace dialogue",
+      "kind": "audio",
+      "mediaRef": "local-media://synthetic-workplace-english/dialogue-01",
+      "source": {
+        "kind": "audio",
+        "ref": "course-source://synthetic-workplace-english/dialogue-01",
+        "revision": "fixture-v1",
+        "contentHash": "sha256:5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f"
+      }
+    }
+  ],
+  "generatedAt": "2026-09-01T09:00:00Z",
+  "sources": [
+    {
+      "kind": "manual_annotation",
+      "ref": "course-source://synthetic-workplace-english/annotation-v1",
+      "revision": "fixture-v1"
+    }
+  ]
+}

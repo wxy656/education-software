@@ -75,6 +75,23 @@ test("pre-session orchestration preserves deterministic ownership boundaries", a
   }
 });
 
+test("post-session orchestration preserves deterministic ownership boundaries", async () => {
+  for (const filePath of [
+    "src/post-session/coordinator.ts",
+    "src/post-session/types.ts",
+  ]) {
+    const source = await loadText(filePath);
+    assert.doesNotMatch(source, /小学|儿童|孩子|数学/, filePath);
+    assert.doesNotMatch(source, /player\.play|applyLearnerRevision|saveLearningEvidence/, filePath);
+  }
+});
+
+test("evidence engine decides evidence without touching storage or providers", async () => {
+  const source = await loadText("src/evidence-engine/engine.ts");
+  assert.doesNotMatch(source, /小学|儿童|孩子|数学/);
+  assert.doesNotMatch(source, /LocalDataStore|applyLearnerRevision|model-providers|ai-harness/);
+});
+
 test("in-session runtime remains deterministic and provider-independent", async () => {
   const source = await loadText("src/tutor-runtime/runtime.ts");
   assert.doesNotMatch(source, /小学|儿童|孩子|数学/);

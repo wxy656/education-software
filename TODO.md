@@ -186,23 +186,35 @@
 
 ### 4.4 课后阶段
 
-- [ ] 根据计划目标进行少量验证。
-- [ ] 生成学习者可读总结。
-- [ ] 生成结构化 Learning Evidence。
-- [ ] 通过 Evidence Engine 更新 Learner Model。
-- [ ] 生成下次复习建议。
+- [x] 根据计划目标进行少量验证。
+- [x] 生成学习者可读总结。
+- [x] 生成结构化 Learning Evidence。
+- [x] 通过 Evidence Engine 更新 Learner Model。
+- [x] 生成下次复习建议。
 
 验收条件：每次知识状态变化都能追溯到问题、回答、提示和判断依据。
 
+实现位置：`src/evidence-engine/`、`src/post-session/`、`mvp/post-session-service.mjs` 和 `mvp/public/post-session.js`。课后服务按计划验证目标执行少量验证题：AI Harness 只能提议候选 Learning Evidence，确定性 Evidence Engine 按规则校验引用事件链、提示次数与独立性一致性和 Profile 允许的证据类型后才采纳或拒绝；只有已采纳 Evidence 才驱动 Learner Model 更新和复习建议，AI 失败时进入可恢复状态并输出确定性兜底总结。每次知识状态变化都可通过 SQLite 追溯到题目展示、提示、回答、AI 调用与规则判定；证据链追溯、拒绝/失败时不更新模型和重启恢复已由合成测试验收。
+
 ## Phase 5：通用性验证
 
-- [ ] 选择一个与小学数学差异明显的课程。
-- [ ] 创建对应 Course Profile 和 Tutor Profile。
-- [ ] 运行完整课前—课中—课后流程。
-- [ ] 记录为了接入第二类课程所需修改的通用模块。
-- [ ] 将领域差异迁回 Profile 或扩展协议，避免继续积累硬编码。
+- [x] 选择一个与小学数学差异明显的课程。
+- [x] 创建对应 Course Profile 和 Tutor Profile。
+- [x] 运行完整课前—课中—课后流程。
+- [x] 记录为了接入第二类课程所需修改的通用模块。
+- [x] 将领域差异迁回 Profile 或扩展协议，避免继续积累硬编码。
 
 验收条件：第二类课程主要通过配置、课程数据和策略扩展完成接入，而不是复制一套应用。
+
+实现位置：第二门课程为**成人职场英语**（`en-US`、成人学习者、`spoken-english`/`workplace-communication`），在学科（语言 vs 数学）、学习者（成人 vs 儿童）、语言（en vs zh）三个轴上都与小学数学明显不同。接入产物只有三件：
+
+- `profiles/tutors/adult-workplace-english.v1.json` —— 第二类课程的 Tutor Profile（教学语气、方法、提示阶梯、介入与掌握策略全部走 Profile 配置）；
+- `tests/fixtures/generality/workplace-english.course-package.v1.json` —— 第二类课程的 Course Package，其 `course.profile` 即 Course Profile（`subject`/`level`/`primaryLanguage`/`tags`），含一个主概念与一个前置概念（顺带覆盖课前热身/前置检查路径），全部使用逻辑引用与合成 `contentHash`；
+- `tests/generality/phase5-generality.test.mjs` —— 通用性 E2E，在同一个 store / 同一个 Session 上串起真实的服务与模块，跑完整「课前 `prepare`→热身作答→`start` → 课中 `restore`→`ask`→`practice`→`respond`→`resume` → 课后 `restore`→`start`→验证→证据判定→`finish`」流程，并覆盖两个场景：(a) 合成可采纳掌握证据 → 英文概念 `unknown→mastered`、证据被确定性规则采纳且可追溯到事件链、Learner Model 修订、Session 完成、生成英文总结；(b) 纯 `DemoModelProvider` 路径（无密钥演示模式）→ 流程完整走完、`inconclusive` 证据被确定性规则拒绝、Learner Model 诚实不更新、仍生成英文总结。
+
+为接入第二类课程而**修改的通用模块只有一处**：`src/post-session/coordinator.ts` 的确定性兜底总结原本写死中文标签与句式，对 `en-US` 课程会输出中文总结，属于通用模块里的语言假设。修复方式是按课程语言选择 locale（`src/post-session/types.ts` 的 `ComposeSessionFactsRequest` 增加可选 `language` 字段；coordinator 内 `zh`（默认，输出与现状逐字节一致）与 `en` 两套 locale 表 + `resolveSummaryLocale`；`mvp/post-session-service.mjs` 把 `course.profile.primaryLanguage` 传入）。将来新增语言 = 加一张 locale 表，不动状态机与模块边界。**其余通用模块——Session Planner、Tutor Runtime、AI Harness、Model Providers（`DemoModelProvider`）、Evidence Engine、local-data 层与三个 MVP 服务——均未改动。**
+
+结论：第二类课程通过「课程数据 + Tutor Profile + 一处语言策略扩展（locale 选择）」接入，复用了同一套服务、模块、Runtime、AI Harness、Provider、Evidence Engine 与本地数据层，没有复制任何应用代码，验收达成。既有小学数学课程 `primaryLanguage: zh-CN` 仍走 `zh` locale，其中文总结逐字节断言保持不变。
 
 ## Phase 6：质量与开发保障
 
