@@ -135,7 +135,7 @@
 
 验收条件：错误识别不会在无提示情况下直接改变教学判断或 Learner Model。
 
-实现位置：`src/live-asr/`、`mvp/live-asr-provider.mjs` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端首个适配器明确为 buffered，浏览器适配器提供中间结果与端点结束。所有候选确认前均不可形成高权重证据；由于 Phase 3.1 真实质量项仍延期，独立质量闸门默认关闭，确认后也不会绕过该门槛。
+实现位置：`src/live-asr/`、`mvp/live-asr-provider.mjs` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端适配器支持豆包双向流式 PCM 输入和中间结果，兼容保留 buffered 与浏览器识别降级路径。所有候选确认前均不可形成高权重证据；由于 Phase 3.1 真实质量项仍延期，独立质量闸门默认关闭，确认后也不会绕过该门槛。
 
 ### 3.4 TTS
 

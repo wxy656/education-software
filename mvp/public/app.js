@@ -1,5 +1,6 @@
 import { createInSessionController } from './in-session.js';
 import { createLiveASRController } from './live-asr.js';
+import { createRealtimeDialogController } from './realtime-dialog.js';
 import { createPostSessionController } from './post-session.js';
 import { createPreSessionController } from './pre-session.js';
 import { createTTSController } from './tts.js';
@@ -160,23 +161,38 @@ async function loadSpeechCapabilities() {
 }
 
 function setupVoice(capabilities) {
+  const elements = {
+    voice: $('voice'),
+    cancelRecording: $('voiceCancel'),
+    review: $('voiceReview'),
+    status: $('voiceStatus'),
+    candidate: $('voiceCandidate'),
+    reasons: $('voiceReasons'),
+    actions: $('voiceActions'),
+    confirm: $('voiceConfirm'),
+    retry: $('voiceRetry'),
+    discard: $('voiceDiscard'),
+    question: $('question'),
+  };
+  if (capabilities.voiceInteractionMode === 'doubao_realtime' && capabilities.realtimeDialog) {
+    voiceController = createRealtimeDialogController({
+      player,
+      available: true,
+      elements,
+      onListeningStarted: () => inSessionController.listen('start'),
+      onListeningCancelled: () => inSessionController.listen('cancel'),
+      onUserText: text => addBubble('user', text),
+      onAssistantText: text => addBubble('assistant', text),
+    });
+    $('question').addEventListener('input', () => { speechInputMetadata = undefined; });
+    return;
+  }
   voiceController = createLiveASRController({
     player,
     remoteAvailable: Boolean(capabilities.remoteBuffered),
+    remoteStreaming: Boolean(capabilities.remoteStreaming),
     highWeightEvidenceEnabled: Boolean(capabilities.highWeightEvidenceEnabled),
-    elements: {
-      voice: $('voice'),
-      cancelRecording: $('voiceCancel'),
-      review: $('voiceReview'),
-      status: $('voiceStatus'),
-      candidate: $('voiceCandidate'),
-      reasons: $('voiceReasons'),
-      actions: $('voiceActions'),
-      confirm: $('voiceConfirm'),
-      retry: $('voiceRetry'),
-      discard: $('voiceDiscard'),
-      question: $('question'),
-    },
+    elements,
     onListeningStarted: () => inSessionController.listen('start'),
     onListeningCancelled: () => inSessionController.listen('cancel'),
     onConfirmed: metadata => { speechInputMetadata = metadata; },

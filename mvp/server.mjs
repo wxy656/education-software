@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { tsImport } from 'tsx/esm/api';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
-import { transcribeBufferedLiveAudio } from './live-asr-provider.mjs';
+import {
+  createDoubaoASRProxy,
+  transcribeBufferedLiveAudio,
+} from './live-asr-provider.mjs';
+import {
+  createDoubaoRealtimeProxy,
+} from './realtime-dialog-provider.mjs';
 import { createInSessionService } from './in-session-service.mjs';
 import { createPostSessionService } from './post-session-service.mjs';
 import { createPreSessionService } from './pre-session-service.mjs';
@@ -43,6 +49,21 @@ const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').rep
 const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
 const ttsModel = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
 const ttsVoice = process.env.OPENAI_TTS_VOICE || 'alloy';
+const doubaoASRProxy = createDoubaoASRProxy({
+  apiKey: process.env.DOUBAO_ASR_API_KEY,
+  url: process.env.DOUBAO_ASR_WS_URL,
+  resourceId: process.env.DOUBAO_ASR_RESOURCE_ID,
+  model: process.env.DOUBAO_ASR_MODEL,
+});
+const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
+  apiKey: process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY,
+  url: process.env.DOUBAO_REALTIME_WS_URL,
+  model: process.env.DOUBAO_REALTIME_MODEL,
+  speaker: process.env.DOUBAO_REALTIME_SPEAKER,
+  instructions: process.env.DOUBAO_REALTIME_INSTRUCTIONS,
+  inputFormat: process.env.DOUBAO_REALTIME_INPUT_FORMAT,
+  outputFormat: process.env.DOUBAO_REALTIME_OUTPUT_FORMAT,
+});
 
 async function loadTutorProfile() {
   const [profileText, schemaText] = await Promise.all([
@@ -285,8 +306,11 @@ const server = http.createServer(async (req, res) => {
     if (requestUrl.pathname === '/api/speech/capabilities') {
       return send(res, 200, {
         remoteBuffered: Boolean(process.env.OPENAI_API_KEY),
-        remoteStreaming: false,
-        remoteTTS: Boolean(process.env.OPENAI_API_KEY),
+        remoteStreaming: Boolean(process.env.DOUBAO_ASR_API_KEY),
+        voiceInteractionMode: process.env.VOICE_INTERACTION_MODE || 'asr_llm_browser_tts',
+        realtimeDialog: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
+        // 暂时停用远程 TTS，语音输出直接使用浏览器 SpeechSynthesis。
+        remoteTTS: false,
         highWeightEvidenceEnabled: false,
       });
     }
@@ -424,6 +448,23 @@ const server = http.createServer(async (req, res) => {
     console.error(error);
     send(res, Number(error.statusCode) || 500, { error: error.message || 'server error' });
   }
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const pathname = new URL(req.url || '/', `http://${req.headers.host}`).pathname;
+  if (pathname !== '/api/transcribe/stream') {
+    if (pathname === '/api/realtime/dialogue') {
+      doubaoRealtimeProxy.handleUpgrade(req, socket, head, client => {
+        doubaoRealtimeProxy.emit('connection', client, req);
+      });
+      return;
+    }
+    socket.destroy();
+    return;
+  }
+  doubaoASRProxy.handleUpgrade(req, socket, head, client => {
+    doubaoASRProxy.emit('connection', client, req);
+  });
 });
 
 server.listen(port, '127.0.0.1', () => {

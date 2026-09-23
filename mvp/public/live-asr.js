@@ -50,9 +50,11 @@ export function createLiveASRController({
   player,
   elements,
   remoteAvailable = false,
+  remoteStreaming = false,
   fetchImpl = globalThis.fetch?.bind(globalThis),
   navigatorRef = globalThis.navigator,
   MediaRecorderType = globalThis.MediaRecorder,
+  WebSocketType = globalThis.WebSocket,
   SpeechRecognitionType = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition,
   randomUUID = () => globalThis.crypto.randomUUID(),
   highWeightEvidenceEnabled = false,
@@ -68,6 +70,13 @@ export function createLiveASRController({
   let previousVolume;
   let generation = 0;
   let activeCandidate;
+  let streamSocket;
+  let streamContext;
+  let streamSource;
+  let streamProcessor;
+  let streamMediaStream;
+  let streamPendingPCM = new Int16Array(0);
+  let streamHadResult = false;
 
   const setHidden = (element, hidden) => element?.classList.toggle('hidden', hidden);
   const setStatus = message => { elements.status.textContent = message; };
@@ -87,6 +96,141 @@ export function createLiveASRController({
   function stopMediaTracks() {
     mediaStream?.getTracks().forEach(track => track.stop());
     mediaStream = undefined;
+  }
+
+  function downsampleToPCM16(input, inputRate) {
+    const outputRate = 16000;
+    if (inputRate === outputRate) {
+      const output = new Int16Array(input.length);
+      for (let index = 0; index < input.length; index += 1) {
+        output[index] = Math.max(-1, Math.min(1, input[index])) * 0x7fff;
+      }
+      return output;
+    }
+    const ratio = inputRate / outputRate;
+    const output = new Int16Array(Math.floor(input.length / ratio));
+    for (let index = 0; index < output.length; index += 1) {
+      const start = Math.floor(index * ratio);
+      const end = Math.min(input.length, Math.max(start + 1, Math.floor((index + 1) * ratio)));
+      let total = 0;
+      for (let sourceIndex = start; sourceIndex < end; sourceIndex += 1) total += input[sourceIndex];
+      output[index] = Math.max(-1, Math.min(1, total / (end - start))) * 0x7fff;
+    }
+    return output;
+  }
+
+  function queueStreamingAudio(input) {
+    const merged = new Int16Array(streamPendingPCM.length + input.length);
+    merged.set(streamPendingPCM);
+    merged.set(input, streamPendingPCM.length);
+    streamPendingPCM = merged;
+    const packetSamples = 3200;
+    while (streamPendingPCM.length >= packetSamples && streamSocket?.readyState === WebSocketType.OPEN) {
+      streamSocket.send(streamPendingPCM.slice(0, packetSamples).buffer);
+      streamPendingPCM = streamPendingPCM.slice(packetSamples);
+    }
+  }
+
+  async function cleanupStreamingCapture() {
+    streamProcessor?.disconnect();
+    streamSource?.disconnect();
+    streamProcessor = undefined;
+    streamSource = undefined;
+    streamMediaStream?.getTracks().forEach(track => track.stop());
+    streamMediaStream = undefined;
+    if (streamContext) await streamContext.close().catch(() => {});
+    streamContext = undefined;
+    streamPendingPCM = new Int16Array(0);
+  }
+
+  async function startDoubaoStreaming(token) {
+    duckVideo();
+    streamMediaStream = await navigatorRef.mediaDevices.getUserMedia({ audio: true });
+    if (token !== generation) {
+      await cleanupStreamingCapture();
+      restoreVideo();
+      return;
+    }
+    const protocol = globalThis.location?.protocol === 'https:' ? 'wss' : 'ws';
+    const host = globalThis.location?.host || '127.0.0.1';
+    const socket = new WebSocketType(`${protocol}://${host}/api/transcribe/stream`);
+    streamSocket = socket;
+    streamHadResult = false;
+    streamPendingPCM = new Int16Array(0);
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = event => {
+      if (token !== generation) return;
+      let message;
+      try { message = JSON.parse(event.data); } catch { return showError('豆包实时识别返回了无效结果。'); }
+      if (message.type === 'ready') {
+        setStatus('正在实时识别；视频音量已降低');
+      } else if (message.type === 'result' && message.text) {
+        streamHadResult = true;
+        setHidden(elements.review, false);
+        setHidden(elements.actions, true);
+        elements.candidate.value = message.text;
+        setStatus(message.definite ? '已识别完整分句，继续听取中' : '正在识别（中间结果，尚未确认）');
+      } else if (message.type === 'complete') {
+        void cleanupStreamingCapture();
+        streamSocket = undefined;
+        if (message.text) showCandidate({ text: message.text }, 'doubao_streaming');
+        else showError('没有识别到完整语音，请重说。');
+      } else if (message.type === 'error') {
+        void cleanupStreamingCapture();
+        streamSocket = undefined;
+        showError(`豆包实时识别失败：${message.message || '未知错误'}。`);
+      }
+    };
+    socket.onerror = () => {
+      if (token !== generation) return;
+      void cleanupStreamingCapture();
+      streamSocket = undefined;
+      showError(streamHadResult ? '豆包实时识别连接中断，请重说。' : '豆包实时识别连接失败，请检查配置。');
+    };
+    socket.onclose = () => {
+      if (token !== generation || phase === 'cancelled' || phase === 'review' || phase === 'failed') return;
+      showError('豆包实时识别连接已关闭，请重说。');
+    };
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', () => reject(new Error('豆包实时识别连接失败')), { once: true });
+    });
+    if (token !== generation) return;
+    streamContext = new (navigatorRef.AudioContext || globalThis.AudioContext)({ sampleRate: 16000 });
+    streamSource = streamContext.createMediaStreamSource(streamMediaStream);
+    streamProcessor = streamContext.createScriptProcessor(4096, 1, 1);
+    const silentOutput = streamContext.createGain();
+    silentOutput.gain.value = 0;
+    streamProcessor.onaudioprocess = event => {
+      if (token !== generation || phase !== 'listening') return;
+      queueStreamingAudio(downsampleToPCM16(event.inputBuffer.getChannelData(0), streamContext.sampleRate));
+    };
+    streamSource.connect(streamProcessor);
+    streamProcessor.connect(silentOutput);
+    silentOutput.connect(streamContext.destination);
+    phase = 'listening';
+    elements.voice.textContent = '⏹ 停止录音';
+    setHidden(elements.cancelRecording, false);
+    setHidden(elements.review, false);
+    setHidden(elements.actions, true);
+    setStatus('正在实时识别；视频音量已降低');
+  }
+
+  function stopDoubaoStreaming() {
+    phase = 'processing';
+    elements.voice.textContent = '处理中…';
+    elements.voice.disabled = true;
+    streamProcessor?.disconnect();
+    streamSource?.disconnect();
+    streamMediaStream?.getTracks().forEach(track => track.stop());
+    if (streamSocket?.readyState === WebSocketType.OPEN) {
+      if (streamPendingPCM.length) {
+        streamSocket.send(streamPendingPCM.buffer);
+        streamPendingPCM = new Int16Array(0);
+      }
+      streamSocket.send(JSON.stringify({ type: 'stop' }));
+    }
+    void cleanupStreamingCapture();
   }
 
   function resetControls() {
@@ -269,7 +413,19 @@ export function createLiveASRController({
       showError(`无法进入倾听状态：${error.message}`);
       return;
     }
-    if (remoteAvailable && navigatorRef?.mediaDevices?.getUserMedia && MediaRecorderType && fetchImpl) await startMediaRecording(token);
+    if (remoteStreaming && navigatorRef?.mediaDevices?.getUserMedia && WebSocketType) {
+      try {
+        await startDoubaoStreaming(token);
+      } catch (error) {
+        await cleanupStreamingCapture();
+        streamSocket?.close();
+        streamSocket = undefined;
+        restoreVideo();
+        if (token === generation && remoteAvailable && MediaRecorderType && fetchImpl) await startMediaRecording(token);
+        else if (token === generation && SpeechRecognitionType) await startBrowserRecognition(token, true);
+        else if (token === generation) showError(`豆包实时识别不可用：${error.message}`);
+      }
+    } else if (remoteAvailable && navigatorRef?.mediaDevices?.getUserMedia && MediaRecorderType && fetchImpl) await startMediaRecording(token);
     else if (SpeechRecognitionType) await startBrowserRecognition(token);
     else if (navigatorRef?.mediaDevices?.getUserMedia && MediaRecorderType && fetchImpl) await startMediaRecording(token);
     else showError('当前浏览器不支持可用的语音输入方式。');
@@ -277,6 +433,7 @@ export function createLiveASRController({
 
   function stop() {
     if (phase !== 'listening') return;
+    if (streamSocket) return stopDoubaoStreaming();
     phase = 'processing';
     elements.voice.textContent = '处理中…';
     elements.voice.disabled = true;
@@ -290,6 +447,9 @@ export function createLiveASRController({
     phase = 'cancelled';
     if (recorder?.state === 'recording') recorder.stop();
     recognition?.abort?.();
+    streamSocket?.close();
+    streamSocket = undefined;
+    void cleanupStreamingCapture();
     recorder = undefined;
     recognition = undefined;
     stopMediaTracks();
