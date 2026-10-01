@@ -43,7 +43,7 @@ export const TEACHING_TASK_DEFINITIONS: Readonly<
       "present_prompt",
     ],
     allowsCandidateEvidence: false,
-    defaultTimeoutMs: 10_000,
+    defaultTimeoutMs: 30_000,
     instructions: [
       "Answer the learner using only the supplied course and session context.",
       "Playback changes are proposals for Tutor Runtime, never direct effects.",

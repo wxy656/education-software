@@ -240,6 +240,44 @@
               "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
               "type": "string"
             }
+          },
+          "questionCue": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "atMs",
+              "question",
+              "reason",
+              "evidenceStartMs",
+              "evidenceEndMs",
+              "quote"
+            ],
+            "properties": {
+              "atMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "question": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "evidenceStartMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "evidenceEndMs": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "quote": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
           }
         }
       }

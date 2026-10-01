@@ -390,6 +390,18 @@ def migrate_course_output(
             }
         )
 
+        cue = point.get("question_cue")
+        if cue is not None:
+            if not isinstance(cue, dict) or set(cue) != {"atMs", "question", "reason", "evidenceStartMs", "evidenceEndMs", "quote"}:
+                raise ValueError(f"Invalid question_cue for {legacy_id}")
+            if any(type(cue[key]) is not int for key in ("atMs", "evidenceStartMs", "evidenceEndMs")):
+                raise ValueError(f"Question timestamps must be integer milliseconds: {legacy_id}")
+            if not start_ms <= cue["atMs"] <= end_ms or not start_ms <= cue["evidenceStartMs"] < cue["evidenceEndMs"] <= end_ms:
+                raise ValueError(f"Question cue outside chapter: {legacy_id}")
+            if any(not isinstance(cue[key], str) or not cue[key].strip() for key in ("question", "reason", "quote")):
+                raise ValueError(f"Question cue missing content evidence: {legacy_id}")
+            media_segments[-1]["questionCue"] = cue
+
     package = {
         "schemaVersion": CONTRACT_SCHEMA_VERSION,
         "course": {

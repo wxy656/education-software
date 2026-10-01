@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { tsImport } from 'tsx/esm/api';
 import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
+import { CourseLibrary } from './course-library/service.mjs';
+import { serveLibraryMedia } from './course-library/http.mjs';
 import {
   createDoubaoASRProxy,
   transcribeBufferedLiveAudio,
@@ -81,12 +83,17 @@ async function loadTutorProfile() {
 }
 
 const tutorProfile = await loadTutorProfile();
-const courseCatalog = await CourseCatalog.open({
+const courseCatalog = fs.existsSync(courseIndexFile) ? await CourseCatalog.open({
   indexPath: courseIndexFile,
   catalogSchemaPath: courseCatalogSchemaFile,
   coursePackageSchemaPath: path.join(contractsDir, 'course-package.schema.json'),
-});
+}) : new CourseCatalog(new Map(), new Map());
 const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
+const courseLibrary = await CourseLibrary.open({
+  root: resolveLocalPath(process.env.COURSE_LIBRARY_ROOT, path.join(root, '../courses')),
+  output: resolveLocalPath(process.env.COURSE_LIBRARY_OUTPUT, path.join(root, '../output/course-library')),
+  database: resolveLocalPath(process.env.COURSE_LIBRARY_DB, path.join(root, '../runtime-data/course-library.sqlite')),
+});
 let localDataStore;
 let appServicesPromise;
 
@@ -300,6 +307,21 @@ const server = http.createServer(async (req, res) => {
   try {
     const requestUrl = new URL(req.url, `http://${req.headers.host}`);
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
+    if (requestUrl.pathname === '/api/library' && req.method === 'GET') {
+      return send(res, 200, await courseLibrary.scan());
+    }
+    if (requestUrl.pathname === '/api/library/analyze' && req.method === 'POST') {
+      return send(res, 202, await courseLibrary.enqueue(await jsonBody(req, 4096)));
+    }
+    if (requestUrl.pathname === '/api/library/cancel' && req.method === 'POST') {
+      return send(res, 200, courseLibrary.cancel(await jsonBody(req, 4096)));
+    }
+    if (requestUrl.pathname === '/api/library/preview' && req.method === 'GET') {
+      return send(res, 200, await courseLibrary.preview(requestUrl.searchParams.get('id')));
+    }
+    if (requestUrl.pathname === '/media/library' && ['GET', 'HEAD'].includes(req.method)) {
+      return await serveLibraryMedia(req, res, await courseLibrary.media(requestUrl.searchParams.get('id')));
+    }
     if (requestUrl.pathname === '/api/courses') {
       return send(res, 200, { courses: courseCatalog.listCourses(), defaultCourseId });
     }
@@ -355,19 +377,36 @@ const server = http.createServer(async (req, res) => {
       const inSessionService = await getInSessionService();
       if (operation === 'progress') return send(res, 200, inSessionService.progress(body));
       if (operation === 'listen') return send(res, 200, inSessionService.listen(body));
+      if (operation === 'dialogue') return send(res, 200, inSessionService.dialogue(body));
       if (operation === 'intervene') return send(res, 200, inSessionService.intervene(body));
       if (operation === 'hint') return send(res, 200, inSessionService.hint(body));
       if (operation === 'respond') return send(res, 200, inSessionService.respond(body));
       if (operation === 'review') return send(res, 200, inSessionService.review(body));
       if (operation === 'resume') return send(res, 200, inSessionService.resume(body));
-      if (operation === 'question' || operation === 'practice') {
+      if (operation === 'input' || operation === 'question' || operation === 'practice') {
         const controller = new AbortController();
         const abortTask = () => controller.abort();
         req.once('aborted', abortTask);
         res.once('close', abortTask);
         try {
-          const value = operation === 'question'
-            ? await inSessionService.ask(body, { signal: controller.signal })
+          if (operation !== 'practice' && req.headers.accept?.includes('text/event-stream')) {
+            res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+            res.flushHeaders();
+            const emit = message => { if (!res.destroyed) res.write(`data: ${JSON.stringify(message)}\n\n`); };
+            try {
+              const value = await inSessionService.input(body, {
+                signal: controller.signal,
+                onTextDelta: text => emit({ type: 'delta', text }),
+                onStreamReset: () => emit({ type: 'reset' }),
+              });
+              emit({ type: 'complete', state: value });
+            } catch (error) {
+              if (!controller.signal.aborted) emit({ type: 'error', message: error.message });
+            }
+            return res.end();
+          }
+          const value = operation !== 'practice'
+            ? await inSessionService.input(body, { signal: controller.signal })
             : await inSessionService.practice(body, { signal: controller.signal });
           return send(res, 200, value);
         } finally {

@@ -17,3 +17,24 @@ Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profil
 The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; it implements this port without changing the ownership boundaries above.
 
 The Phase 4.3 deterministic Tutor Runtime lives in `src/tutor-runtime/`; the MVP application service persists its event effects and progress without giving Model Providers player or state ownership.
+
+
+## Memory contracts, persistence and dialogue inputs (Phase 4.5, first three subtasks)
+
+The contracts are defined in `src/contracts/schemas.ts`; `src/local-data/` persists accepted dialogue actions, rebuildable dialogue views and immutable Session Memory versions. Accepted action events carry an action name, expected revision and the accepted next dialogue view; replay applies these recorded decisions without a model. The in-session application service now connects text and confirmed speech to these views, with explicit answer intent and dialogue lifecycle operations; event/view/progress writes share a transaction. Material/history retrieval and automatic memory consolidation are not implemented yet. Memory owns dialogue/session working views and validation of proposed memory changes. Runtime retains dialogue assignment, accepted actions, Session transitions and player control; AI Harness retains model invocation and prompt assembly; Evidence Engine and Learner Model retain evidence decisions and durable learner-state ownership.
+
+| Record | Meaning and ownership |
+|---|---|
+| Learning Event | Append-only facts owned by the application event store; optional dialogue/request IDs preserve compatibility with old events. Corrections point to the original event. Raw utterances and actual presentation records remain here. |
+| Teaching Dialogue | Memory's versioned working view of a Runtime-assigned discussion: goal (null when unknown), original presented question, response opportunity, temporary issues and help progress. Resolving a dialogue does not assert mastery. |
+| Teaching Request | One cancellable application invocation within a dialogue, with input events and expected dialogue/memory revisions. Cancelling it does not end the Session or erase the dialogue. |
+| Session Memory | Derived discussion summaries, explanation attempts and uncertain observations, plus references to unresolved dialogue issues and existing evidence/learner revision. It contains no writable learner-state snapshot. |
+
+Every memory view is scoped to one learner, course, lesson, video material and Session. Entries inherit that scope, retain exact covered event IDs, source references and revisions, and may supersede an earlier entry version. Schema version describes the format; revision describes the view or source content. Material sources require a content revision, not merely a schema version. Event corrections append new facts and invalidate dependent entries; regenerated summaries retain a new version rather than replacing historical decisions. Source existence, matching scope, revision freshness and tentative-observation semantics must be checked by Memory when accepting changes; JSON Schema checks shape only. Evidence IDs are references, not acceptance decisions: their current status must be read from Evidence Engine records. Unresolved items and help progress remain structured independently of summary text.
+
+The current MVP scope is one video Session, including restart recovery, with no cross-session dialogue recall. See the [unified architecture](../../PRODUCT_ARCHITECTURE.md#memory) and [implementation plan](../../开发细节.md#memory-development).
+
+
+## Planned real-video teaching integration
+
+After Memory, the next delivery unit joins Course Library, Course Understanding, Batch ASR, Catalog, Planner, Runtime and Memory into one real-video workflow. It does not transfer their ownership into a new runtime. It covers material processing, in-video question preparation, review/versioned publication, continuous tutoring within one video, and completion with a factual summary. Post-session question preparation/verification is reserved and excluded from this MVP; existing post-session code is retained. See the [architecture](../../PRODUCT_ARCHITECTURE.md#real-video-teaching) and [implementation plan](../../开发细节.md#real-video-development).

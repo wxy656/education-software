@@ -70,6 +70,10 @@ function assertCourseReferences(coursePackage, entry) {
     if (!materials.has(materialId)) throw new Error(`Lesson references missing material ${materialId}`);
   }
   for (const segment of coursePackage.mediaSegments) {
+    const cue = segment.questionCue;
+    if (cue && (cue.atMs < segment.startMs || cue.atMs > segment.endMs || cue.evidenceStartMs < segment.startMs || cue.evidenceEndMs > segment.endMs || cue.evidenceStartMs >= cue.evidenceEndMs)) {
+      throw new Error(`Media segment ${segment.mediaSegmentId} has an invalid question cue`);
+    }
     if (!lessons.has(segment.lessonId) || !materials.has(segment.materialId)) {
       throw new Error(`Media segment ${segment.mediaSegmentId} has unresolved references`);
     }

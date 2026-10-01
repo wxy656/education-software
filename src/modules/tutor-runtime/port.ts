@@ -22,6 +22,8 @@ export interface TutorRuntimeState {
 
 export type TutorRuntimeCommand =
   | { kind: "start_session" }
+  | { kind: "dialogue_opened"; interactionId: string; positionMs: number; event: LearningEvent }
+  | { kind: "return_to_question"; interactionId: string; assessmentId?: string; event: LearningEvent }
   | { kind: "record_event"; event: LearningEvent }
   | { kind: "playback_started"; positionMs: number; event?: LearningEvent }
   | { kind: "playback_paused"; positionMs: number; event: LearningEvent }

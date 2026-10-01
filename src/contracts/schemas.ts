@@ -88,6 +88,14 @@ const MediaSegment = StrictObject({
   endMs: Type.Integer({ minimum: 1 }),
   conceptIds: Type.Array(Id("concept"), { minItems: 1, uniqueItems: true }),
   transcriptRefs: Type.Array(LogicalReference, { uniqueItems: true }),
+  questionCue: Type.Optional(StrictObject({
+    atMs: Type.Integer({ minimum: 0 }),
+    question: NonEmptyString,
+    reason: NonEmptyString,
+    evidenceStartMs: Type.Integer({ minimum: 0 }),
+    evidenceEndMs: Type.Integer({ minimum: 1 }),
+    quote: NonEmptyString,
+  })),
 });
 
 const Lesson = StrictObject({
@@ -191,6 +199,9 @@ export const LearningEventSchema = StrictObject(
     lessonId: Id("lesson"),
     occurredAt: IsoDateTime,
     sequence: Type.Integer({ minimum: 0 }),
+    dialogueId: Type.Optional(Id("dialogue")),
+    requestId: Type.Optional(Id("request")),
+    correctsEventId: Type.Optional(Id("event")),
     kind: Type.Union([
       Type.Literal("session.started"),
       Type.Literal("session.completed"),
@@ -207,6 +218,9 @@ export const LearningEventSchema = StrictObject(
       Type.Literal("asr.transcript_created"),
       Type.Literal("asr.transcript_corrected"),
       Type.Literal("ai.call_completed"),
+      Type.Literal("dialogue.action_accepted"),
+      Type.Literal("tutor.content_presented"),
+      Type.Literal("learner.skipped"),
     ]),
     actor: Type.Union([
       Type.Literal("learner"),
@@ -572,7 +586,161 @@ export const ASRTranscriptSchema = StrictObject(
   schemaOptions("asr-transcript.schema.json", "ASR Transcript"),
 );
 
+const MemoryScope = StrictObject({
+  sessionId: Id("session"),
+  learnerId: Id("learner"),
+  courseId: Id("course"),
+  lessonId: Id("lesson"),
+  videoMaterialId: Id("material"),
+});
+
+const MemorySource = Type.Union([
+  StrictObject({
+    kind: Type.Literal("event"),
+    eventId: Id("event"),
+    sequence: Type.Integer({ minimum: 0 }),
+  }),
+  StrictObject({
+    kind: Type.Literal("material"),
+    materialId: Id("material"),
+    ref: LogicalReference,
+    revision: NonEmptyString,
+  }),
+  StrictObject({
+    kind: Type.Literal("evidence"),
+    evidenceId: Id("evidence"),
+  }),
+]);
+const MemorySources = Type.Array(MemorySource, { minItems: 1, uniqueItems: true });
+const DialogueStatus = Type.Union([
+  Type.Literal("active"),
+  Type.Literal("paused"),
+  Type.Literal("resolved"),
+  Type.Literal("deferred"),
+]);
+const PendingMemoryIssue = StrictObject({
+  issueId: NonEmptyString,
+  question: NonEmptyString,
+  status: Type.Union([
+    Type.Literal("open"),
+    Type.Literal("explained"),
+    Type.Literal("awaiting_verification"),
+    Type.Literal("resolved"),
+    Type.Literal("deferred"),
+  ]),
+  sources: MemorySources,
+});
+
+export const TeachingDialogueSchema = StrictObject({
+  schemaVersion: SchemaVersion,
+  dialogueId: Id("dialogue"),
+  scope: MemoryScope,
+  revision: Type.Integer({ minimum: 0 }),
+  updatedAt: IsoDateTime,
+  status: DialogueStatus,
+  origin: Type.Union([
+    Type.Literal("planned_question"),
+    Type.Literal("learner_question"),
+    Type.Literal("pre_session"),
+    Type.Literal("post_session"),
+    Type.Literal("explicit_topic_change"),
+    Type.Literal("legacy_recovery"),
+  ]),
+  relatedDialogueId: Type.Optional(Id("dialogue")),
+  goal: Type.Union([NonEmptyString, Type.Null()]),
+  conceptIds: Type.Array(Id("concept"), { uniqueItems: true }),
+  videoPositionMs: Type.Integer({ minimum: 0 }),
+  originalQuestion: Type.Optional(StrictObject({
+    questionId: NonEmptyString,
+    revision: NonEmptyString,
+    presentedEventId: Id("event"),
+    responseOpportunityId: NonEmptyString,
+    text: NonEmptyString,
+    assessmentBasis: Type.Union([
+      StrictObject({
+        status: Type.Literal("available"),
+        criteria: NonEmptyString,
+        sources: MemorySources,
+      }),
+      StrictObject({ status: Type.Literal("insufficient") }),
+    ]),
+    status: Type.Union([
+      Type.Literal("awaiting_response"),
+      Type.Literal("answered"),
+      Type.Literal("skipped"),
+    ]),
+  })),
+  pendingIssues: Type.Array(PendingMemoryIssue),
+  helpProgress: StrictObject({
+    presentationEventIds: Type.Array(Id("event"), { uniqueItems: true }),
+    completedHintLevels: Type.Array(Type.Integer({ minimum: 1 }), { uniqueItems: true }),
+    presentationUncertain: Type.Boolean(),
+  }),
+  sources: MemorySources,
+}, schemaOptions("teaching-dialogue.schema.json", "Teaching Dialogue"));
+
+export const TeachingRequestSchema = StrictObject({
+  schemaVersion: SchemaVersion,
+  requestId: Id("request"),
+  dialogueId: Id("dialogue"),
+  scope: MemoryScope,
+  expectedDialogueRevision: Type.Integer({ minimum: 0 }),
+  expectedMemoryRevision: Type.Integer({ minimum: 0 }),
+  inputEventIds: Type.Array(Id("event"), { minItems: 1, uniqueItems: true }),
+  status: Type.Union([
+    Type.Literal("pending"),
+    Type.Literal("completed"),
+    Type.Literal("cancelled"),
+    Type.Literal("failed"),
+  ]),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+}, schemaOptions("teaching-request.schema.json", "Teaching Request"));
+
+const SessionMemoryEntry = StrictObject({
+  memoryId: Id("memory"),
+  revision: Type.Integer({ minimum: 0 }),
+  kind: Type.Union([
+    Type.Literal("discussion_summary"),
+    Type.Literal("explanation_attempt"),
+    Type.Literal("tentative_observation"),
+  ]),
+  text: NonEmptyString,
+  certainty: Type.Union([
+    Type.Literal("reported"),
+    Type.Literal("tentative"),
+    Type.Literal("conflicting"),
+  ]),
+  validity: Type.Union([Type.Literal("valid"), Type.Literal("stale")]),
+  dialogueIds: Type.Array(Id("dialogue"), { minItems: 1, uniqueItems: true }),
+  conceptIds: Type.Array(Id("concept"), { uniqueItems: true }),
+  sources: MemorySources,
+  coveredEventIds: Type.Array(Id("event"), { minItems: 1, uniqueItems: true }),
+  supersedes: Type.Optional(StrictObject({
+    memoryId: Id("memory"),
+    revision: Type.Integer({ minimum: 0 }),
+  })),
+  createdAt: IsoDateTime,
+});
+
+export const SessionMemorySchema = StrictObject({
+  schemaVersion: SchemaVersion,
+  scope: MemoryScope,
+  revision: Type.Integer({ minimum: 0 }),
+  updatedAt: IsoDateTime,
+  entries: Type.Array(SessionMemoryEntry),
+  unresolvedIssues: Type.Array(StrictObject({
+    dialogueId: Id("dialogue"),
+    issueId: NonEmptyString,
+  }), { uniqueItems: true }),
+  evidenceIds: Type.Array(Id("evidence"), { uniqueItems: true }),
+  learnerModelRevision: Type.Integer({ minimum: 0 }),
+}, schemaOptions("session-memory.schema.json", "Session Memory"));
+
 export const ContractSchemas = {
+  teachingDialogue: TeachingDialogueSchema,
+  teachingRequest: TeachingRequestSchema,
+  sessionMemory: SessionMemorySchema,
   coursePackage: CoursePackageSchema,
   learnerModel: LearnerModelSchema,
   learningEvent: LearningEventSchema,
@@ -585,6 +753,11 @@ export const ContractSchemas = {
 } as const;
 
 export type ContractName = keyof typeof ContractSchemas;
+export type TeachingDialogue = Static<typeof TeachingDialogueSchema>;
+export type TeachingRequest = Static<typeof TeachingRequestSchema>;
+export type SessionMemory = Static<typeof SessionMemorySchema>;
+export type MemoryScope = Static<typeof MemoryScope>;
+export type MemorySource = Static<typeof MemorySource>;
 export type CoursePackage = Static<typeof CoursePackageSchema>;
 export type LearnerModel = Static<typeof LearnerModelSchema>;
 export type LearningEvent = Static<typeof LearningEventSchema>;

@@ -7,6 +7,7 @@ import type {
 } from "../ai-harness/index.js";
 import { createModelCapability, MODEL_PROVIDER_IDS } from "./capabilities.js";
 import { buildProviderPrompt, parseProviderJSON } from "./prompt.js";
+import { readChatStream } from "./chat-stream.js";
 
 export interface RemoteAPIProviderOptions {
   baseUrl: string;
@@ -95,6 +96,7 @@ export class RemoteAPIModelProvider implements ModelProvider {
         ? { observedAt: options.observedAt }
         : {}),
       localExecution: false,
+      streamingOutput: true,
       backgroundInvocation: true,
       cancellation: true,
     });
@@ -102,7 +104,7 @@ export class RemoteAPIModelProvider implements ModelProvider {
 
   async invoke(
     request: ModelProviderRequest,
-    options: { signal: AbortSignal },
+    options: { signal: AbortSignal; onTextDelta?: (text: string) => void },
   ): Promise<ModelProviderResult> {
     if (this.#apiKey === undefined || this.#apiKey.length === 0) {
       return {
@@ -124,6 +126,7 @@ export class RemoteAPIModelProvider implements ModelProvider {
         },
         body: JSON.stringify({
           model: this.modelRef,
+          ...(options.onTextDelta ? { stream: true } : {}),
           messages: [
             { role: "system", content: prompt.system },
             { role: "user", content: prompt.user },
@@ -150,6 +153,15 @@ export class RemoteAPIModelProvider implements ModelProvider {
       };
     }
 
+    if (options.onTextDelta && response.headers.get("content-type")?.includes("text/event-stream")) {
+      try {
+        const content = await readChatStream(response, options.onTextDelta);
+        return { ok: true, output: parseProviderJSON(content) };
+      } catch (error) {
+        if (options.signal.aborted) throw error;
+        return { ok: false, code: "invalid_model_stream", message: "Remote model stream is incomplete or invalid", recoverable: true };
+      }
+    }
     let payload: unknown;
     try {
       payload = await response.json();

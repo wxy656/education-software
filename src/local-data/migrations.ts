@@ -184,6 +184,27 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 3,
+    name: "teaching_memory",
+    sql: `
+      CREATE TABLE teaching_dialogues (
+        dialogue_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(session_id),
+        revision INTEGER NOT NULL CHECK (revision >= 0),
+        action_event_id TEXT NOT NULL UNIQUE REFERENCES learning_events(event_id),
+        dialogue_json TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_dialogues_session ON teaching_dialogues(session_id);
+
+      CREATE TABLE session_memory_versions (
+        session_id TEXT NOT NULL REFERENCES sessions(session_id),
+        revision INTEGER NOT NULL CHECK (revision >= 0),
+        memory_json TEXT NOT NULL,
+        PRIMARY KEY (session_id, revision)
+      ) STRICT;
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

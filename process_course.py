@@ -230,7 +230,7 @@ def build_course_context(
 
     template = {
         "lesson": lesson_name,
-        "instructions": "结合 handout.json 和 transcript.json，补充知识点、时间范围、学习目标、前置关系和可观察证据。教学行为由 Tutor Profile 和 Session Plan 决定。",
+        "instructions": "结合 handout.json 和 transcript.json，补充知识点、章节范围、学习目标、前置关系和可观察证据。每个知识点另设 question_cue：atMs 为精确毫秒提问点，question 为问题，reason 为选点依据，evidenceStartMs/evidenceEndMs/quote 为对应字幕证据。选择讲解完成或适合思考的时刻，不把整个章节当触发区间；未确认时省略 question_cue。教学行为由 Tutor Profile 和 Session Plan 决定。",
         "knowledge_points": [
             {
                 "id": "kp-001",

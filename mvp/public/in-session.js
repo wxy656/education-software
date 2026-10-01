@@ -1,3 +1,5 @@
+import { readEvents } from './event-stream.js';
+
 const jsonResponse = async response => {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || `请求失败 (${response.status})`);
@@ -11,6 +13,8 @@ export function createInSessionController({
   elements,
   fetchImpl = fetch,
   onTutorText = () => {},
+  onInteraction = () => {},
+  onAnswerStream,
   onError = () => {},
 }) {
   let state;
@@ -20,6 +24,9 @@ export function createInSessionController({
   let suppressNextPause = false;
   let lastProgressAt = 0;
   let lastRenderedInteraction;
+  let lastOpenedInteraction;
+  let seeking = false;
+  const visitedQuestionWindows = new Set();
   const interventionRequests = new Set();
 
   const positionMs = () => Math.max(0, Math.round(Number(player.currentTime() || 0) * 1000));
@@ -50,6 +57,26 @@ export function createInSessionController({
     state = next;
     elements.phase.textContent = `课中状态：${next.phase}`;
     const interaction = next.activeInteraction;
+    if (elements.inputOptions) {
+      elements.inputOptions.classList.toggle('hidden', !next.dialogue?.originalQuestion);
+      if (!next.dialogue?.originalQuestion) elements.inputIntent.value = 'message';
+      elements.returnToQuestion.disabled = next.phase === 'learner_question';
+      elements.dialogueResolve.disabled = !next.dialogue;
+      elements.dialogueDefer.disabled = !next.dialogue;
+      const selected = elements.dialogueHistory.value;
+      elements.dialogueHistory.replaceChildren(...(next.dialogues || []).filter(item => item.status !== 'resolved').map(item => {
+        const option = document.createElement('option');
+        option.value = item.dialogueId;
+        option.textContent = item.goal || '尚未确定话题的讨论';
+        return option;
+      }));
+      if ([...elements.dialogueHistory.options].some(option => option.value === selected)) elements.dialogueHistory.value = selected;
+      elements.dialogueRestore.disabled = !elements.dialogueHistory.options.length;
+    }
+    if (interaction && lastOpenedInteraction !== interaction.interactionId) {
+      lastOpenedInteraction = interaction.interactionId;
+      onInteraction(interaction);
+    }
     elements.interaction.classList.toggle('hidden', !interaction);
     elements.practice.classList.add('hidden');
     elements.failure.classList.toggle('hidden', !interaction?.failureCode);
@@ -66,14 +93,17 @@ export function createInSessionController({
       elements.practice.classList.remove('hidden');
       elements.practicePrompt.textContent = interaction.assessment.prompt;
       elements.hint.textContent = `提示（${interaction.assessment.hintCount}/${interaction.assessment.maximumHints}）`;
-      elements.hint.disabled = interaction.assessment.hintCount >= interaction.assessment.maximumHints;
-      elements.practiceAnswer.disabled = interaction.assessment.answered;
-      elements.practiceSubmit.disabled = interaction.assessment.answered;
-      elements.practiceSubmit.textContent = interaction.assessment.answered ? '已记录' : '记录回答';
+      elements.hint.disabled = interaction.phase !== 'practice' || interaction.assessment.hintCount >= interaction.assessment.maximumHints;
+      elements.practiceAnswer.disabled = false;
+      elements.practiceSubmit.disabled = false;
+      elements.practiceSubmit.textContent = interaction.assessment.answered ? '再答一次' : '记录回答';
     }
-    if (interaction.text && lastRenderedInteraction !== `${interaction.interactionId}:${interaction.text}`) {
-      lastRenderedInteraction = `${interaction.interactionId}:${interaction.text}`;
-      onTutorText(interaction.text);
+    const tutorText = interaction.phase === 'practice'
+      ? interaction.assessment?.prompt || interaction.text
+      : interaction.text;
+    if (tutorText && lastRenderedInteraction !== `${interaction.interactionId}:${tutorText}`) {
+      lastRenderedInteraction = `${interaction.interactionId}:${tutorText}`;
+      onTutorText(tutorText, interaction);
     }
   }
 
@@ -110,6 +140,10 @@ export function createInSessionController({
       return next;
     }
     player.currentTime(next.playbackPositionMs / 1000);
+    visitedQuestionWindows.clear();
+    for (const item of next.interventions || []) {
+      if (item.triggered && next.playbackPositionMs >= item.startMs && next.playbackPositionMs < item.endMs) visitedQuestionWindows.add(item.interventionId);
+    }
     player.controls(true);
     await accept(next, { executeEffects: false });
     return next;
@@ -140,13 +174,17 @@ export function createInSessionController({
   }
 
   async function checkInterventions() {
-    if (!state?.sessionId || state.phase !== 'playing') return;
     const current = positionMs();
+    for (const item of state?.interventions || []) {
+      if (current < item.startMs || current >= item.endMs) visitedQuestionWindows.delete(item.interventionId);
+    }
+    if (!state?.sessionId || state.phase !== 'playing' || seeking || player.paused() || applyingEffects) return;
     const intervention = state.interventions.find(item =>
-      !item.triggered && current >= item.startMs && current <= item.endMs,
+      Number.isFinite(item.atMs) && current >= item.startMs && current < item.endMs && !visitedQuestionWindows.has(item.interventionId),
     );
     if (!intervention || interventionRequests.has(intervention.interventionId)) return;
     interventionRequests.add(intervention.interventionId);
+    visitedQuestionWindows.add(intervention.interventionId);
     const token = generation;
     try {
       const next = await post('intervene', {
@@ -158,12 +196,15 @@ export function createInSessionController({
       if (token !== generation) return;
       await accept(next);
     } catch (error) {
-      interventionRequests.delete(intervention.interventionId);
       if (token === generation) onError(error);
+    } finally {
+      interventionRequests.delete(intervention.interventionId);
     }
   }
 
-  player.on('play', () => { void sendProgress('playing'); });
+  player.on('seeking', () => { seeking = true; });
+  player.on('seeked', () => { seeking = false; void checkInterventions(); });
+  player.on('play', () => { void checkInterventions(); void sendProgress('playing'); });
   player.on('pause', () => {
     if (suppressNextPause) {
       suppressNextPause = false;
@@ -209,10 +250,11 @@ export function createInSessionController({
     if (!answer || !state?.sessionId) return;
     const token = generation;
     try {
-      const next = await post('respond', {
+      const next = await post('input', {
         sessionId: state.sessionId,
         requestId: requestId(),
-        response: answer,
+        text: answer,
+        intent: 'answer',
         positionMs: positionMs(),
       });
       if (token === generation) await accept(next);
@@ -222,33 +264,54 @@ export function createInSessionController({
   return {
     restore,
     activate,
-    async ask(text, speechInput) {
+    async ask(text, speechInput, intent = 'message') {
       if (!state?.sessionId) throw new Error('视频尚未进入课中 Session');
       suppressNextPause = true;
       player.pause();
       const token = generation;
       const controller = new AbortController();
       requestController = controller;
-      const next = await post('question', {
+      const body = {
         sessionId: state.sessionId,
         requestId: requestId(),
         text,
+        intent,
         positionMs: positionMs(),
         ...(speechInput ? { speechInput } : {}),
-      }, { signal: controller.signal });
+      };
+      let next;
+      if (onAnswerStream && intent !== 'answer') {
+        onAnswerStream({ type: 'start' });
+        const response = await fetchImpl('/api/in-session/input', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          body: JSON.stringify(body), signal: controller.signal,
+        });
+        await readEvents(response, event => {
+          if (token !== generation) return;
+          if (event.type === 'complete') next = event.state;
+          else onAnswerStream(event);
+        });
+        if (token !== generation) return state;
+        if (next?.activeInteraction?.text) {
+          lastRenderedInteraction = `${next.activeInteraction.interactionId}:${next.activeInteraction.text}`;
+        }
+        onAnswerStream({ type: 'complete', state: next });
+      } else next = await post('input', body, { signal: controller.signal });
       if (token !== generation) return state;
       return accept(next);
     },
     async practice() {
       if (!state?.sessionId) throw new Error('视频尚未进入课中 Session');
       const token = generation;
+      const controller = new AbortController();
+      requestController = controller;
       suppressNextPause = true;
       player.pause();
       const next = await post('practice', {
         sessionId: state.sessionId,
         requestId: requestId(),
         positionMs: positionMs(),
-      });
+      }, { signal: controller.signal });
       return token === generation ? accept(next) : state;
     },
     async review(mediaSegmentId) {
@@ -272,6 +335,34 @@ export function createInSessionController({
       });
       return token === generation ? accept(next) : state;
     },
+    async respond(text, speechInput) {
+      if (!state?.sessionId) return;
+      const token = generation;
+      const next = await post('input', { sessionId: state.sessionId, requestId: requestId(), text, intent: 'answer',
+        positionMs: positionMs(), ...(speechInput ? { speechInput } : {}) });
+      return token === generation ? accept(next) : state;
+    },
+    async dialogue(action, dialogueId) {
+      if (!state?.sessionId) return;
+      const token = ++generation;
+      requestController?.abort();
+      requestController = undefined;
+      lastRenderedInteraction = undefined;
+      const next = await post('dialogue', { sessionId: state.sessionId, requestId: requestId(),
+        action, dialogueId, positionMs: positionMs() });
+      return token === generation ? accept(next) : state;
+    },
+    async dismiss({ playback = true, skipped = false } = {}) {
+      generation += 1;
+      requestController?.abort();
+      requestController = undefined;
+      lastRenderedInteraction = undefined;
+      lastOpenedInteraction = undefined;
+      if (!state?.sessionId) return;
+      const token = generation;
+      const next = await post('resume', { sessionId: state.sessionId, requestId: requestId(), positionMs: positionMs(), playback, skipped });
+      return token === generation ? accept(next) : state;
+    },
     hide() {
       elements.interaction.classList.add('hidden');
       elements.practice.classList.add('hidden');
@@ -279,12 +370,15 @@ export function createInSessionController({
       elements.text.textContent = '';
     },
     cancel() {
+      visitedQuestionWindows.clear();
+      seeking = false;
       generation += 1;
       requestController?.abort();
       requestController = undefined;
       state = undefined;
       interventionRequests.clear();
       lastRenderedInteraction = undefined;
+      lastOpenedInteraction = undefined;
     },
     get state() { return state; },
   };

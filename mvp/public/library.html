@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>课程库 · 视频课堂</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/library.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="eyebrow">本地视频课堂</span><h1>课程库</h1></div>
+    <div class="topbar-actions"><a class="text-button" href="/">返回课堂</a><button id="refresh" class="send-button">刷新目录</button></div>
+  </header>
+  <main class="library-layout">
+    <p class="mock-note">当前为模拟分析：字幕、知识点和问题均为演示数据，与视频内容无关，不计入学习记录。</p>
+    <p>将视频放入“课程目录 / 系列名称 / 视频文件”，刷新后即可分析。文件名决定播放顺序。</p>
+    <p id="root" class="resource-path"></p>
+    <p id="error" role="alert" class="library-error" hidden></p>
+    <div id="warnings"></div>
+    <div id="tree" aria-label="课程系列">正在读取目录…</div>
+  </main>
+  <dialog id="preview" aria-labelledby="previewTitle">
+    <div class="preview-heading"><h2 id="previewTitle">模拟课堂预览</h2><button id="closePreview" class="text-button">关闭</button></div>
+    <p class="mock-note">原视频正常播放；以下教学内容全部为模拟数据。</p>
+    <video id="video" controls playsinline preload="metadata"></video>
+    <label>播放速度 <select id="speed" aria-label="播放速度"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select> ×</label>
+    <p id="mediaError" role="alert" class="library-error" hidden>视频无法播放，可能是文件不可用或浏览器不支持该编码；当前未进行转码。</p>
+    <h3>模拟字幕</h3><p id="subtitle">播放视频后显示模拟字幕。</p>
+    <h3>模拟知识点与时间轴</h3><div id="concepts"></div>
+    <section id="question" hidden><p id="questionText"></p><button id="continue" class="send-button">继续播放</button></section>
+  </dialog>
+  <script type="module" src="/library.js"></script>
+</body>
+</html>

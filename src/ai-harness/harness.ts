@@ -169,11 +169,13 @@ export class AIHarness implements AIHarnessPort {
         providerAttempt += 1
       ) {
         const started = this.#now();
+        options.onStreamReset?.();
         const outcome = await this.#invokeOnce(
           provider,
           providerRequest,
           timeoutMs,
           options.signal,
+          options.onTextDelta,
         );
         const completed = this.#now();
         const baseAttempt = {
@@ -300,6 +302,7 @@ export class AIHarness implements AIHarnessPort {
     request: ModelProviderRequest,
     timeoutMs: number,
     externalSignal?: AbortSignal,
+    onTextDelta?: (text: string) => void,
   ): Promise<InvocationOutcome> {
     if (externalSignal?.aborted) return { kind: "cancelled" };
 
@@ -318,7 +321,12 @@ export class AIHarness implements AIHarnessPort {
         externalSignal.removeEventListener("abort", onAbort);
     });
     const providerInvocation = Promise.resolve()
-      .then(() => provider.invoke(request, { signal: controller.signal }))
+      .then(() => provider.invoke(request, {
+        signal: controller.signal,
+        ...(onTextDelta ? { onTextDelta: (text: string) => {
+          if (!controller.signal.aborted) onTextDelta(text);
+        } } : {}),
+      }))
       .then<InvocationOutcome>((result) => ({ kind: "completed", result }))
       .catch<InvocationOutcome>((error: unknown) => ({
         kind: "threw",
@@ -334,6 +342,7 @@ export class AIHarness implements AIHarnessPort {
     try {
       return await Promise.race([providerInvocation, timeout, cancellation]);
     } finally {
+      controller.abort();
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       removeExternalListener();
     }

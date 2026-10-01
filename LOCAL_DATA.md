@@ -125,3 +125,19 @@ npm run data -- restore --from D:/path/to/private-backups/learner-backup.sqlite 
 - 本地数据库、日志和缓存；
 - `HISTORY/`、`PROJECT_STATE.md`；
 - 学习者真实语音、聊天和学习记录。
+
+## 网页课程库
+
+`COURSE_LIBRARY_ROOT` 指向仓库外课程目录，默认 `../courses`；只读取「系列目录/视频文件」。`COURSE_LIBRARY_OUTPUT` 默认 `../output/course-library`，按稳定视频 ID 和任务版本保存模拟产物。`COURSE_LIBRARY_DB` 默认 `../runtime-data/course-library.sqlite`，保存目录身份与分析队列。网页入口为 `/library.html`；分析完成后可点击“播放”进入主播放页，在播放目录中切换视频。本阶段使用模拟内容，不更新真实学习记录。
+
+
+## Memory 本地数据边界（持久化与课中对话入口已实现）
+
+[Memory 模块](PRODUCT_ARCHITECTURE.md#memory) 的教学对话事件、本课摘要、暂定观察、未解决事项及来源/版本信息属于学习者运行数据，随现有本地数据层迁移与备份策略保存于仓库外。第 3 版迁移增加可从已接受动作事件重建的对话视图和追加式本课记忆版本；旧版备份恢复后可在打开时升级。不得提交真实对话或生成摘要；摘要压缩不等于删除事实记录。不新增音频留存或跨视频记忆采集。当前已实现存储接口及课中对话入口，材料与历史召回、自动整理和证据接线尚未完成。执行设计见 [开发细节](开发细节.md#memory-development)。
+
+
+## 真实视频接入的数据边界（待实现）
+
+[真实视频接入与连续教学](PRODUCT_ARCHITECTURE.md#real-video-teaching) 的原始转写、OCR、课中问题、复核修订、Course Package 和版本绑定均保留在仓库外。沿用现有课程库资源/输出路径与 learner 数据边界，不混用 mock 与真实学习数据。实际输入的视频与可选字幕/讲义需明确关联，不能仅因同目录就自动认定归属。
+
+Session 固定内容版本与媒体指纹；旧发布产物应保持可供原 Session 恢复，新分析失败不覆盖旧版。源视频被修改且旧媒体不可用时明确恢复限制，不默认复制大媒体或以新视频替换旧时间轴。课后题目准备仅为预留规划，本次不产生对应新数据管线。

@@ -107,6 +107,27 @@ export class DeterministicTutorRuntime implements TutorRuntimePort {
     }
 
     switch (command.kind) {
+      case "dialogue_opened":
+        if (!["playing", "listening"].includes(state.phase)) {
+          return failure("conflict", "A dialogue is already open", true);
+        }
+        return transition(state, "tutor_intervention", [
+          { kind: "player.pause" }, { kind: "event.append", event: command.event },
+        ], { activeInteractionId: command.interactionId, activeInteractionKind: "learner_question",
+          resumePhase: "playing", resumePositionMs: command.positionMs });
+      case "return_to_question": {
+        const interactionFailure = requireInteraction(state, command.interactionId);
+        if (interactionFailure) return interactionFailure;
+        if (!["tutor_intervention", "practice", "reviewing"].includes(state.phase)) {
+          return failure("conflict", "Cannot return to the question during an unfinished request", true);
+        }
+        if (command.assessmentId && !sessionPlan.assessmentPlan.some(item => item.assessmentId === command.assessmentId)) {
+          return failure("invalid_input", "Returned practice is outside the Session Plan");
+        }
+        return transition(state, command.assessmentId ? "practice" : "tutor_intervention", [
+          { kind: "player.pause" }, { kind: "event.append", event: command.event },
+        ], command.assessmentId ? { activeInteractionKind: "practice" } : {});
+      }
       case "record_event":
         if (state.phase === "completed") {
           return failure("conflict", "Completed Session cannot append runtime events");
@@ -148,6 +169,15 @@ export class DeterministicTutorRuntime implements TutorRuntimePort {
           { kind: "player.pause" },
         ]);
       case "learner_started_speaking":
+        if (
+          ["listening", "tutor_intervention", "practice", "reviewing"].includes(state.phase) &&
+          state.activeInteractionId === command.interactionId
+        ) {
+          return transition(state, state.phase, [
+            { kind: "player.pause" },
+            { kind: "speech.listen.start" },
+          ]);
+        }
         if (state.phase !== "playing" || state.activeInteractionId) {
           return failure("conflict", "Another Tutor interaction is already active", true);
         }
@@ -165,6 +195,9 @@ export class DeterministicTutorRuntime implements TutorRuntimePort {
       case "learner_cancelled_speaking": {
         const interactionFailure = requireInteraction(state, command.interactionId);
         if (interactionFailure) return interactionFailure;
+        if (["tutor_intervention", "practice", "reviewing"].includes(state.phase)) {
+          return transition(state, state.phase, [{ kind: "speech.listen.stop" }]);
+        }
         if (state.phase !== "listening") {
           return failure("conflict", "Tutor Runtime is not listening", true);
         }

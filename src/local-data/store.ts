@@ -8,6 +8,10 @@ import {
   type LearningEvent,
   type LearningEvidence,
   type SessionPlan,
+  type SessionMemory,
+  type TeachingDialogue,
+  type MemoryScope,
+  type MemorySource,
   type TutorProfile,
   validateContract,
 } from "../contracts/index.js";
@@ -17,6 +21,7 @@ import {
   type TutorRuntimeState,
 } from "../modules/index.js";
 import { LocalDataError } from "./errors.js";
+import { replayDialogueAction } from "./dialogue-actions.js";
 import {
   applyMigrations,
   type AppliedMigration,
@@ -72,6 +77,8 @@ type ContractValue =
   | LearningEvent
   | LearningEvidence
   | SessionPlan
+  | SessionMemory
+  | TeachingDialogue
   | TutorProfile;
 
 function assertContract(
@@ -81,6 +88,8 @@ function assertContract(
     | "learningEvent"
     | "learningEvidence"
     | "sessionPlan"
+    | "sessionMemory"
+    | "teachingDialogue"
     | "tutorProfile",
   value: unknown,
 ): asserts value is ContractValue {
@@ -101,6 +110,8 @@ function parseContract<T extends ContractValue>(
     | "learningEvent"
     | "learningEvidence"
     | "sessionPlan"
+    | "sessionMemory"
+    | "teachingDialogue"
     | "tutorProfile",
   serialized: unknown,
 ): T {
@@ -367,6 +378,10 @@ function referencedEvidenceIds(model: LearnerModel): Set<string> {
 
 function jsonEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function sameMemoryScope(left: MemoryScope, right: MemoryScope): boolean {
+  return (Object.keys(left) as Array<keyof MemoryScope>).every((key) => left[key] === right[key]);
 }
 
 export class LocalDataStore {
@@ -843,6 +858,12 @@ export class LocalDataStore {
     assertContract("learningEvent", event);
     try {
       this.#transaction(() => {
+        const last = this.#database.prepare(
+          "SELECT MAX(sequence) AS sequence FROM learning_events WHERE session_id = ?",
+        ).get(event.sessionId);
+        if (typeof last?.sequence === "number" && event.sequence <= last.sequence) {
+          throw new LocalDataError("conflict", "Learning Events must be appended in sequence order");
+        }
         const sessionRow = this.#database
           .prepare(
             `SELECT learner_id, lesson_id, course_id
@@ -877,7 +898,7 @@ export class LocalDataStore {
             );
           }
         }
-        for (const parentEventId of event.parentEventIds) {
+        for (const parentEventId of new Set([...event.parentEventIds, ...(event.correctsEventId ? [event.correctsEventId] : [])])) {
           const parent = this.#database
             .prepare(
               `SELECT session_id, learner_id FROM learning_events
@@ -931,6 +952,12 @@ export class LocalDataStore {
         for (const parentEventId of event.parentEventIds) {
           parentStatement.run(event.eventId, parentEventId);
         }
+        if (event.kind === "dialogue.action_accepted") {
+          const current = event.dialogueId ? this.readTeachingDialogue(event.sessionId, event.dialogueId) : undefined;
+          const next = replayDialogueAction(current, event);
+          this.#assertDialogueReferences(next);
+          this.#writeDialogueView(next, event.eventId);
+        }
       });
     } catch (error) {
       if (error instanceof LocalDataError) throw error;
@@ -956,6 +983,221 @@ export class LocalDataStore {
       .map((row) =>
         parseContract<LearningEvent>("learningEvent", row.event_json),
       );
+  }
+
+  readTeachingDialogue(sessionId: string, dialogueId: string): TeachingDialogue | undefined {
+    this.#assertOpen();
+    const row = this.#database.prepare(
+      "SELECT dialogue_json FROM teaching_dialogues WHERE session_id = ? AND dialogue_id = ?",
+    ).get(sessionId, dialogueId);
+    return row ? parseContract<TeachingDialogue>("teachingDialogue", row.dialogue_json) : undefined;
+  }
+
+  listTeachingDialogues(sessionId: string): TeachingDialogue[] {
+    this.#assertOpen();
+    return this.#database.prepare(
+      "SELECT dialogue_json FROM teaching_dialogues WHERE session_id = ? ORDER BY dialogue_id",
+    ).all(sessionId).map((row) => parseContract<TeachingDialogue>("teachingDialogue", row.dialogue_json));
+  }
+
+  rebuildTeachingDialogues(sessionId: string): TeachingDialogue[] {
+    this.#assertOpen();
+    return this.#transaction(() => {
+      const views = new Map<string, { dialogue: TeachingDialogue; eventId: string }>();
+      for (const event of this.listLearningEvents(sessionId)) {
+        if (event.kind !== "dialogue.action_accepted") continue;
+        const current = event.dialogueId ? views.get(event.dialogueId)?.dialogue : undefined;
+        const dialogue = replayDialogueAction(current, event);
+        views.set(dialogue.dialogueId, { dialogue, eventId: event.eventId });
+      }
+      this.#database.prepare("DELETE FROM teaching_dialogues WHERE session_id = ?").run(sessionId);
+      for (const { dialogue, eventId } of views.values()) this.#writeDialogueView(dialogue, eventId);
+      return this.listTeachingDialogues(sessionId);
+    });
+  }
+
+  commitTeachingMemory(input: {
+    events: LearningEvent[];
+    memory?: { snapshot: SessionMemory; expectedRevision: number | null };
+    progress?: { sessionId: string; runtimeState: TutorRuntimeState; positionMs: number; updatedAt: string };
+  }): void {
+    this.#assertOpen();
+    this.#transaction(() => {
+      const sessionIds = new Set(input.events.map((event) => event.sessionId));
+      if (input.memory) sessionIds.add(input.memory.snapshot.scope.sessionId);
+      if (input.progress) sessionIds.add(input.progress.sessionId);
+      if (sessionIds.size > 1) throw new LocalDataError("invalid_data", "Teaching commit spans multiple Sessions");
+      for (const event of input.events) this.appendLearningEvent(event);
+      if (input.memory) this.saveSessionMemory(input.memory.snapshot, input.memory.expectedRevision);
+      if (input.progress) this.updateSessionProgress(input.progress.sessionId, input.progress.runtimeState,
+        input.progress.positionMs, input.progress.updatedAt);
+    });
+  }
+
+  readSessionMemory(sessionId: string, revision?: number): SessionMemory | undefined {
+    this.#assertOpen();
+    const row = revision === undefined
+      ? this.#database.prepare(
+        "SELECT memory_json FROM session_memory_versions WHERE session_id = ? ORDER BY revision DESC LIMIT 1",
+      ).get(sessionId)
+      : this.#database.prepare(
+        "SELECT memory_json FROM session_memory_versions WHERE session_id = ? AND revision = ?",
+      ).get(sessionId, revision);
+    return row ? parseContract<SessionMemory>("sessionMemory", row.memory_json) : undefined;
+  }
+
+  saveSessionMemory(memory: SessionMemory, expectedRevision: number | null): void {
+    this.#assertOpen();
+    assertContract("sessionMemory", memory);
+    this.#transaction(() => {
+      this.#assertMemoryScope(memory.scope);
+      const current = this.readSessionMemory(memory.scope.sessionId);
+      if (expectedRevision !== (current?.revision ?? null) || memory.revision !== (current ? current.revision + 1 : 0)) {
+        throw new LocalDataError("conflict", "Session Memory revision has changed");
+      }
+      if (current && !sameMemoryScope(current.scope, memory.scope)) {
+        throw new LocalDataError("invalid_data", "Session Memory scope cannot change");
+      }
+      const learner = this.readLearner();
+      if (!learner || memory.learnerModelRevision > learner.revision) {
+        throw new LocalDataError("invalid_data", "Memory references an unavailable learner revision");
+      }
+      const ids = new Set<string>();
+      const events = new Map(this.listLearningEvents(memory.scope.sessionId).map((event) => [event.eventId, event]));
+      const history = this.#database.prepare(
+        "SELECT memory_json FROM session_memory_versions WHERE session_id = ? ORDER BY revision DESC",
+      ).all(memory.scope.sessionId).map((row) => parseContract<SessionMemory>("sessionMemory", row.memory_json));
+      for (const entry of memory.entries) {
+        if (ids.has(entry.memoryId)) throw new LocalDataError("invalid_data", "Duplicate memory entry");
+        ids.add(entry.memoryId);
+        this.#assertMemorySources(memory.scope, entry.sources);
+        this.#assertMemoryConcepts(memory.scope, entry.conceptIds);
+        if (entry.kind === "tentative_observation" && entry.certainty === "reported") {
+          throw new LocalDataError("invalid_data", "Tentative observations must retain uncertainty");
+        }
+        for (const dialogueId of entry.dialogueIds) {
+          this.#requireScopedDialogue(memory.scope, dialogueId);
+        }
+        for (const eventId of entry.coveredEventIds) {
+          if (!events.has(eventId)) throw new LocalDataError("invalid_data", "Memory coverage references an unavailable event");
+        }
+        for (const source of entry.sources) {
+          if (source.kind === "event" && !entry.coveredEventIds.includes(source.eventId)) {
+            throw new LocalDataError("invalid_data", "Memory source is outside its recorded coverage");
+          }
+        }
+        const previous = history.flatMap((version) => version.entries).find((item) => item.memoryId === entry.memoryId);
+        if (previous && !jsonEqual(previous, entry) && entry.revision !== previous.revision + 1) {
+          throw new LocalDataError("conflict", "Memory entry revision must advance exactly once");
+        }
+        if (!previous && entry.revision !== 0) throw new LocalDataError("invalid_data", "New memory entries start at revision zero");
+        if (entry.supersedes && !history.some((version) => version.entries.some((item) =>
+          item.memoryId === entry.supersedes!.memoryId && item.revision === entry.supersedes!.revision))) {
+          throw new LocalDataError("invalid_data", "Superseded memory version was not found");
+        }
+      }
+      for (const issue of memory.unresolvedIssues) {
+        const dialogue = this.#requireScopedDialogue(memory.scope, issue.dialogueId);
+        if (!dialogue.pendingIssues.some((item) => item.issueId === issue.issueId && item.status !== "resolved")) {
+          throw new LocalDataError("invalid_data", "Unresolved memory issue was not found in its dialogue");
+        }
+      }
+      this.#assertMemorySources(memory.scope, memory.evidenceIds.map((evidenceId) => ({ kind: "evidence", evidenceId })));
+      this.#database.prepare(
+        "INSERT INTO session_memory_versions (session_id, revision, memory_json) VALUES (?, ?, ?)",
+      ).run(memory.scope.sessionId, memory.revision, JSON.stringify(memory));
+    });
+  }
+
+  #writeDialogueView(dialogue: TeachingDialogue, eventId: string): void {
+    const result = this.#database.prepare(`
+      INSERT INTO teaching_dialogues (dialogue_id, session_id, revision, action_event_id, dialogue_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(dialogue_id) DO UPDATE SET revision = excluded.revision,
+        action_event_id = excluded.action_event_id, dialogue_json = excluded.dialogue_json
+      WHERE teaching_dialogues.session_id = excluded.session_id
+    `).run(dialogue.dialogueId, dialogue.scope.sessionId, dialogue.revision, eventId, JSON.stringify(dialogue));
+    if (Number(result.changes) !== 1) throw new LocalDataError("conflict", "Dialogue belongs to another Session");
+  }
+
+  #assertMemoryScope(scope: MemoryScope): void {
+    const session = this.readSession(scope.sessionId);
+    if (!session) throw new LocalDataError("not_found", "Memory Session was not found");
+    const plan = session.plan;
+    const course = this.readCoursePackage(scope.courseId);
+    const lesson = course?.lessons.find((item) => item.lessonId === scope.lessonId);
+    if (plan.learnerId !== scope.learnerId || plan.courseId !== scope.courseId || plan.lessonId !== scope.lessonId ||
+      !lesson?.materialIds.includes(scope.videoMaterialId) ||
+      !course?.materials.some((item) => item.materialId === scope.videoMaterialId && item.kind === "video")) {
+      throw new LocalDataError("invalid_data", "Memory scope does not match its Session and video");
+    }
+    const existingScope = this.listTeachingDialogues(scope.sessionId)[0]?.scope ?? this.readSessionMemory(scope.sessionId)?.scope;
+    if (existingScope && !sameMemoryScope(existingScope, scope)) {
+      throw new LocalDataError("invalid_data", "Memory cannot span different videos in one Session");
+    }
+  }
+
+  #assertMemoryConcepts(scope: MemoryScope, conceptIds: string[]): void {
+    const course = this.readCoursePackage(scope.courseId)!;
+    if (conceptIds.some((id) => !course.concepts.some((item) => item.conceptId === id))) {
+      throw new LocalDataError("invalid_data", "Memory concept is outside its course");
+    }
+  }
+
+  #requireScopedDialogue(scope: MemoryScope, dialogueId: string): TeachingDialogue {
+    const dialogue = this.readTeachingDialogue(scope.sessionId, dialogueId);
+    if (!dialogue || !sameMemoryScope(dialogue.scope, scope)) {
+      throw new LocalDataError("invalid_data", "Memory dialogue is outside its scope");
+    }
+    return dialogue;
+  }
+
+  #assertMemorySources(scope: MemoryScope, sources: MemorySource[]): void {
+    for (const source of sources) {
+      if (source.kind === "event") {
+        const row = this.#database.prepare(
+          "SELECT session_id, sequence FROM learning_events WHERE event_id = ?",
+        ).get(source.eventId);
+        if (!row || row.session_id !== scope.sessionId || row.sequence !== source.sequence) {
+          throw new LocalDataError("invalid_data", "Memory event source is unavailable or outside its Session");
+        }
+      } else if (source.kind === "evidence") {
+        const row = this.#database.prepare(
+          "SELECT session_id, learner_id FROM learning_evidence WHERE evidence_id = ?",
+        ).get(source.evidenceId);
+        if (!row || row.session_id !== scope.sessionId || row.learner_id !== scope.learnerId) {
+          throw new LocalDataError("invalid_data", "Memory evidence source is unavailable or outside its Session");
+        }
+      } else {
+        const course = this.readCoursePackage(scope.courseId)!;
+        const lesson = course.lessons.find((item) => item.lessonId === scope.lessonId)!;
+        const material = course.materials.find((item) => item.materialId === source.materialId);
+        if (!material || !lesson.materialIds.includes(source.materialId) ||
+          ![material.mediaRef, material.source.ref].includes(source.ref) ||
+          ![material.source.revision, material.source.contentHash].includes(source.revision)) {
+          throw new LocalDataError("invalid_data", "Memory material source or revision is unavailable");
+        }
+      }
+    }
+  }
+
+  #assertDialogueReferences(dialogue: TeachingDialogue): void {
+    this.#assertMemoryScope(dialogue.scope);
+    this.#assertMemoryConcepts(dialogue.scope, dialogue.conceptIds);
+    this.#assertMemorySources(dialogue.scope, [
+      ...dialogue.sources, ...dialogue.pendingIssues.flatMap((issue) => issue.sources),
+      ...(dialogue.originalQuestion?.assessmentBasis.status === "available" ? dialogue.originalQuestion.assessmentBasis.sources : []),
+    ]);
+    if (dialogue.relatedDialogueId) this.#requireScopedDialogue(dialogue.scope, dialogue.relatedDialogueId);
+    const eventIds = new Set(this.listLearningEvents(dialogue.scope.sessionId).map((event) => event.eventId));
+    const referencedIds = [...dialogue.helpProgress.presentationEventIds,
+      ...(dialogue.originalQuestion ? [dialogue.originalQuestion.presentedEventId] : [])];
+    if (referencedIds.some((eventId) => !eventIds.has(eventId))) {
+      throw new LocalDataError("invalid_data", "Dialogue refers to an unavailable presentation event");
+    }
+    if (new Set(dialogue.pendingIssues.map((issue) => issue.issueId)).size !== dialogue.pendingIssues.length) {
+      throw new LocalDataError("invalid_data", "Duplicate dialogue issue");
+    }
   }
 
   saveLearningEvidence(evidence: LearningEvidence): void {

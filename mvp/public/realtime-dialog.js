@@ -31,6 +31,7 @@ export function createRealtimeDialogController({
   onListeningCancelled = () => {},
   onUserText = () => {},
   onAssistantText = () => {},
+  onAssistantProgress = () => {},
 }) {
   let phase = 'idle';
   let generation = 0;
@@ -45,6 +46,8 @@ export function createRealtimeDialogController({
   let outputNextTime = 0;
   let outputQueue = Promise.resolve();
   let outputFinished = Promise.resolve();
+  let captionTimer;
+  let captionStart;
   let lastASRText = '';
   let assistantText = '';
 
@@ -73,6 +76,8 @@ export function createRealtimeDialogController({
     if (context) await context.close().catch(() => {});
   };
   const cleanupOutput = async () => {
+    clearInterval(captionTimer);
+    captionStart = undefined;
     const context = outputContext;
     outputContext = undefined;
     outputNextTime = 0;
@@ -114,6 +119,14 @@ export function createRealtimeDialogController({
     });
     outputNextTime = Math.max(outputNextTime, outputContext.currentTime);
     source.start(outputNextTime);
+    if (captionStart === undefined) {
+      captionStart = outputNextTime;
+      captionTimer = setInterval(() => {
+        if (token !== generation || !outputContext) return;
+        const count = Math.max(0, Math.floor((outputContext.currentTime - captionStart) * 5));
+        onAssistantProgress(assistantText.slice(0, count));
+      }, 60);
+    }
     outputNextTime += buffer.duration;
   }
 
@@ -157,6 +170,7 @@ export function createRealtimeDialogController({
     await outputQueue;
     await outputFinished;
     if (token !== generation) return;
+    if (assistantText) onAssistantText(assistantText);
     await cleanupOutput();
     if (token !== generation) return;
     await onListeningCancelled();
@@ -190,7 +204,6 @@ export function createRealtimeDialogController({
       assistantText += message.text || '';
     } else if (message.type === 'chat_end') {
       assistantText = message.text || assistantText;
-      if (assistantText) onAssistantText(assistantText);
     } else if (message.type === 'audio' && message.audio) {
       setStatus('正在播放豆包端到端语音回答');
       outputQueue = outputQueue.then(() => playAudio(token, message.audio)).catch(error => {

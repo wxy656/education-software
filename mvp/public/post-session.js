@@ -25,10 +25,12 @@ export function createPostSessionController({
   elements,
   fetchImpl = fetch,
   onError = () => {},
+  onPrompt = () => {},
 }) {
   let state;
   let generation = 0;
   let requestController;
+  let lastPrompt;
 
   const post = async (operation, body, { signal } = {}) => jsonResponse(await fetchImpl(
     `/api/post-session/${operation}`,
@@ -49,6 +51,7 @@ export function createPostSessionController({
     elements.summaryText.textContent = '';
     elements.suggestions.innerHTML = '';
     elements.failure.classList.add('hidden');
+    lastPrompt = undefined;
   }
 
   function render(next) {
@@ -89,6 +92,11 @@ export function createPostSessionController({
     const current = next.verification?.current;
     elements.practice.classList.toggle('hidden', !current);
     if (current) {
+      const promptKey = `${current.assessmentId}:${current.prompt}`;
+      if (promptKey !== lastPrompt) {
+        lastPrompt = promptKey;
+        onPrompt(current.prompt);
+      }
       elements.practicePrompt.textContent = current.prompt;
       elements.practiceCriteria.textContent = current.successCriteria;
       elements.practiceAnswer.disabled = current.answered;

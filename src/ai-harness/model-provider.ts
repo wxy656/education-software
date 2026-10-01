@@ -51,6 +51,6 @@ export interface ModelProvider {
   readonly modelRef: string;
   invoke(
     request: ModelProviderRequest,
-    options: { signal: AbortSignal },
+    options: { signal: AbortSignal; onTextDelta?: (text: string) => void },
   ): Promise<ModelProviderResult>;
 }

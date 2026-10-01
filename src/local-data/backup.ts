@@ -66,13 +66,13 @@ export function validateLocalDataDatabase(databasePath: string): void {
          FROM schema_migrations ORDER BY version`,
       )
       .all();
-    if (applied.length !== LOCAL_DATA_MIGRATIONS.length) {
+    if (applied.length === 0 || applied.length > LOCAL_DATA_MIGRATIONS.length) {
       throw new LocalDataError(
         "integrity_error",
         "Local data backup has an unsupported migration set",
       );
     }
-    for (const [index, migration] of LOCAL_DATA_MIGRATIONS.entries()) {
+    for (const [index, migration] of LOCAL_DATA_MIGRATIONS.slice(0, applied.length).entries()) {
       const row = applied[index];
       if (
         !row ||

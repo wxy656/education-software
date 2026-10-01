@@ -10,10 +10,12 @@
   <link href="/tts.css" rel="stylesheet" />
   <link href="/in-session.css" rel="stylesheet" />
   <link href="/post-session.css" rel="stylesheet" />
+  <link href="/assistant.css" rel="stylesheet" />
+  <link href="/course-tree.css" rel="stylesheet" />
 </head>
 <body>
-  <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><label for="courseSelect">课程</label><select id="courseSelect" aria-label="选择课程"></select><div id="modeBadge" class="badge">连接中</div></div></header>
-  <main class="layout">
+  <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><button id="toggleCourseTree" class="text-button" aria-controls="courseNavigation" aria-expanded="false">☰ 播放目录</button><a class="text-button" href="/library.html">课程库</a><div id="modeBadge" class="badge">连接中</div></div></header>
+  <main class="layout course-navigation-collapsed">
     <section id="preSession" class="pre-session" aria-live="polite">
       <div class="pre-session-head">
         <div><span class="section-kicker">开始前</span><strong id="preSessionStatus">正在准备本课</strong></div>
@@ -26,21 +28,44 @@
       </div>
       <div id="preSessionWarmup" class="pre-session-warmup hidden"><h2>先想一想</h2><div id="preSessionWarmupList"></div></div>
     </section>
+    <aside id="courseNavigation" class="course-navigation" aria-label="播放目录" hidden>
+      <div class="course-navigation-head"><h2>播放目录</h2><button id="refreshCourseTree" class="text-button">刷新</button><button id="collapseCourseTree" class="text-button" aria-label="收起播放目录">收起</button></div>
+      <p>选择视频播放；未分析的视频请先到<a href="/library.html">课程库</a>分析。</p>
+      <div id="courseTree"></div>
+    </aside>
     <section class="lesson-column">
+      <p id="courseSwitchError" class="course-switch-error hidden" role="alert"></p>
+      <p id="mockCourseNote" class="mock-course-note hidden">当前为模拟课程：字幕、知识点和问题均为演示数据，不计入学习记录。</p>
       <div class="player-shell"><video-js id="player" class="video-js vjs-big-play-centered" controls preload="metadata" playsinline></video-js></div>
       <div class="timeline-card"><div class="section-title"><span>本节知识点</span><span id="currentTime">00:00:00</span></div><div id="pointList" class="point-list"></div></div>
       <div class="subtitle-card"><div class="section-title"><span>当前字幕</span><button id="askAtTime" class="text-button">就这里提问</button></div><p id="subtitle">播放后显示当前字幕。</p></div>
+      <section id="mockQuestion" class="hidden"><p id="mockQuestionText"></p><button id="mockContinue" class="send-button">继续播放</button></section>
     </section>
+  </main>
+  <button id="assistantLauncher" class="assistant-launcher" aria-label="打开语音助手" aria-haspopup="dialog" aria-expanded="false" aria-controls="assistantDialog"><span aria-hidden="true">🤖</span><span>问问老师</span></button>
+  <dialog id="assistantDialog" class="assistant-dialog" aria-labelledby="assistantTitle">
     <aside class="coach-panel">
-      <div class="coach-head"><div class="avatar">AI</div><div><h2>小课老师</h2><p id="contextLabel">等待课程开始</p><p id="sessionPhase" class="session-phase">课中状态：pre_session</p></div></div>
+      <div class="coach-head"><div class="avatar" aria-hidden="true">🤖</div><div><h2 id="assistantTitle">小课老师</h2><p id="contextLabel">等待课程开始</p><p id="sessionPhase" class="session-phase">课中状态：pre_session</p></div><button id="assistantClose" class="text-button" aria-label="关闭助手">✕</button></div>
+      <nav class="assistant-nav" aria-label="助手页面"><button id="assistantBack" class="text-button hidden">← 返回</button><button id="questionHistory" class="text-button">历史问题</button><button id="chatHistory" class="text-button">聊天记录</button><button id="assistantMoreButton" class="text-button">更多</button></nav>
+      <p id="assistantHint" class="assistant-hint">有什么想和老师聊聊？</p>
+      <p id="assistantEmpty" class="assistant-empty hidden">这里还没有记录。</p>
+      <p id="assistantError" class="interaction-failure hidden" role="alert"></p>
       <div id="interrupt" class="interrupt hidden"><div><strong>这里是一个关键点</strong><span id="interruptText"></span></div><button id="startCoach">一起讲讲</button></div>
       <div id="chat" class="chat"></div>
+      <div id="assistantMore" class="hidden">
+      <div class="interaction-actions">
+        <button id="dialogueNew" class="text-button">换个话题</button>
+        <button id="dialogueResolve" class="text-button">这个疑问已解决</button>
+        <button id="dialogueDefer" class="text-button">留到本课稍后</button>
+      </div>
+      <label for="dialogueHistory">本课未完成的讨论</label>
+      <select id="dialogueHistory"></select><button id="dialogueRestore" class="text-button">继续这段讨论</button>
       <section id="inSessionInteraction" class="in-session-interaction hidden" aria-live="polite">
         <p id="inSessionText"></p>
         <p id="inSessionFailure" class="interaction-failure hidden">AI 暂时不可用，可以跳过本次互动继续视频。</p>
         <div id="inSessionPractice" class="interaction-practice hidden">
           <strong id="practicePrompt"></strong>
-          <textarea id="practiceAnswer" rows="2" maxlength="2000" placeholder="写下你的答案或想法"></textarea>
+          <textarea id="practiceAnswer" class="keyboard-field" rows="2" maxlength="2000" placeholder="写下你的答案或想法" aria-label="练习回答"></textarea>
           <div><button id="practiceHint" class="text-button">提示</button><button id="practiceSubmit" class="send-button">记录回答</button></div>
         </div>
         <div class="interaction-actions"><button id="interactionReview" class="text-button">回看这一段</button><button id="interactionResume" class="send-button">完成互动，继续视频</button></div>
@@ -53,7 +78,7 @@
         <div id="postSessionPractice" class="post-practice hidden">
           <strong id="postSessionPrompt"></strong>
           <p id="postSessionCriteria" class="post-criteria"></p>
-          <textarea id="postSessionAnswer" rows="2" maxlength="2000" placeholder="写下你的答案或想法"></textarea>
+          <textarea id="postSessionAnswer" class="keyboard-field hidden" rows="2" maxlength="2000" placeholder="写下你的答案或想法" aria-label="课后回答"></textarea>
           <div class="post-actions"><button id="postSessionHint" class="text-button">提示（0/0）</button><button id="postSessionSkip" class="text-button">跳过</button><button id="postSessionNext" class="text-button">下一题</button><button id="postSessionSubmit" class="send-button">记录回答</button></div>
           <p id="postSessionJudgment" class="post-judgment hidden"></p>
         </div>
@@ -64,23 +89,27 @@
         </div>
       </section>
       <div class="quick-actions"><button data-action="explain">换一种方式讲</button><button data-action="quiz">出一道小题</button><button data-action="resume">继续看视频</button></div>
+      <p class="privacy-note">麦克风仅在你点击后开启。语音会发送至所选识别或实时语音服务；普通回答使用浏览器朗读。</p>
+      </div>
       <div class="composer">
+        <div id="dialogueInputOptions" class="hidden"><label for="inputIntent">这次想说：</label><select id="inputIntent"><option value="message">讨论或追问</option><option value="answer">回答原题</option></select><button id="returnToQuestion" class="text-button">返回原题</button></div>
+        <div class="voice-primary"><button id="voice" class="voice-main" title="语音提问">🎙 开始说</button><button id="voiceCancel" class="text-button hidden">取消录音</button><button id="keyboardToggle" class="text-button" aria-expanded="false" aria-controls="keyboardInput">⌨ 键盘输入</button></div>
+        <p id="speechStatus" class="speech-status" role="status"></p>
         <div id="voiceReview" class="voice-review hidden" aria-live="polite">
           <strong id="voiceStatus">正在准备语音识别</strong>
           <textarea id="voiceCandidate" rows="2" aria-label="语音识别候选文字"></textarea>
           <p id="voiceReasons"></p>
           <div id="voiceActions" class="voice-actions hidden">
-            <button id="voiceConfirm" class="send-button">确认使用</button>
+            <button id="voiceConfirm" class="send-button">确认并发送</button>
             <button id="voiceRetry" class="icon-button">重说</button>
             <button id="voiceDiscard" class="text-button">取消</button>
           </div>
         </div>
-        <textarea id="question" rows="2" placeholder="直接问我：为什么这里要看十位？"></textarea>
-        <div class="compose-row"><div class="voice-controls"><button id="voice" class="icon-button" title="语音提问">🎙 开始说</button><button id="voiceCancel" class="text-button hidden">取消录音</button></div><button id="send" class="send-button">发送</button></div>
+        <div id="keyboardInput" class="hidden"><textarea id="question" rows="2" placeholder="输入你的问题或回答" aria-label="问题或回答"></textarea><div class="compose-row"><button id="send" class="send-button">发送</button></div></div>
       </div>
-      <p class="privacy-note">本地MVP：视频和讲义从本机读取；语音提问会使用转写服务，点击朗读会把对应 AI 回答文字交给 TTS Provider 或浏览器语音服务。</p>
+      <button id="assistantContinue" class="text-button assistant-continue">关闭并继续视频</button>
     </aside>
-  </main>
+  </dialog>
   <script src="https://vjs.zencdn.net/8.23.4/video.min.js"></script>
   <script type="module" src="/app.js"></script>
 </body>

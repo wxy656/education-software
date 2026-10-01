@@ -22,6 +22,7 @@ flowchart LR
 
     Harness --> Router["Capability Router"]
     Harness --> Context["Context Builder"]
+    Memory["Memory：记忆整理与召回"] --> Context
     Harness --> Tools["Tutor Tools"]
     Harness --> Validator["Structured Output Validator"]
     Harness --> Trace["Call Trace / Retry / Fallback"]
@@ -42,7 +43,7 @@ flowchart LR
 AI Harness 是教学系统与具体模型之间的控制层，负责：
 
 - 接收 Tutor Runtime 给出的教学任务，而不是接收任意聊天文本；
-- 根据 Tutor Profile、Session Plan、当前课程片段和 Learner Model 组装上下文；
+- 使用 Memory 提供的有界材料与教学记忆，结合 Tutor Profile、Session Plan 和相关 Learner Model 组装上下文；
 - 判断任务需要哪些能力，例如普通生成、结构化输出、长上下文、视觉理解或低延迟；
 - 选择满足能力要求的 Provider；
 - 统一流式输出、超时、取消、重试和降级；
@@ -52,6 +53,10 @@ AI Harness 是教学系统与具体模型之间的控制层，负责：
 - 防止 Provider 直接修改 Learner Model 或控制播放器。
 
 AI Harness 管理的是“如何使用 AI 完成教学任务”，Model Provider 管理的是“如何向某个模型发送请求并取得结果”。
+
+Memory 的层次、生命周期和本次单视频范围统一见 [产品架构第 15 节](PRODUCT_ARCHITECTURE.md#memory)。Harness 不拥有教学记忆存储；应用编排先取得 Memory 上下文，再调用教学任务。需要模型整理记忆时使用独立任务和校验，避免整理任务递归召回自身。端到端语音也必须通过同一课堂记忆与事件边界，供应商连接中的聊天状态不能替代本地记忆。端到端语音若不能提供所需上下文注入、转写确认、输出追溯和取消能力，课堂回退至 ASR → Harness → TTS，不将原生语音模式可用作为 Memory 完成的前提。
+
+真实视频分析到课堂的整体规划见 [产品架构第 16 节](PRODUCT_ARCHITECTURE.md#real-video-teaching)。课程内容生成任务只接收课程材料与处理配置，不为调用模型伪造学习者或教学 Session；仍沿用可替换 Provider、输出校验、取消与调用记录，Batch ASR 独立管理。课中问题准备属于本次真实接入；课后题目准备与验证本次不开发。
 
 ## 4. Model Provider 能力协议
 
@@ -243,6 +248,8 @@ ASR Provider 与 LLM Provider 分开管理。一个大模型供应商表现优�
 
 自然语调、角色音色和情感表现暂不作为 MVP 核心目标。
 
+课中回答通过 Provider 与 AI Harness 的可取消文本流进入前端；流式文本仅供展示与朗读，完整结构校验后才能执行动作或持久化教学结果。已展示/朗读的部分内容另记为呈现事实；即使取消，已透露的提示也不能从作答独立性判断中抹去。浏览器朗读先缓冲短句，再以朗读位置事件驱动文字展示；不支持位置事件时近似同步，语音不可用时直接展示文字。重试、关闭及打断必须隔离旧流和旧音频。
+
 ## 14. 当前不做的决定
 
 - 不决定最终 LLM 供应商；
@@ -251,4 +258,3 @@ ASR Provider 与 LLM Provider 分开管理。一个大模型供应商表现优�
 - 不承诺可以自动调用任意第三方 Chrome 侧边栏插件；
 - 不建设复杂多 Agent 系统；
 - 不把原始 ASR 文本直接作为高可信学习证据。
-

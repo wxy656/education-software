@@ -2,6 +2,8 @@
 
 ## Before changing code
 
+For development-time course-content analysis (such as selecting question timestamps from video, subtitles, or handouts), delegate to a `gpt-5.6-luna` subagent with `medium` reasoning. Keep code implementation on the model selected for the current turn. This does not configure the application's batch-processing or classroom API providers. If that subagent is unavailable, report the limitation instead of silently substituting another model.
+
 Read these files in order:
 
 1. `PRODUCT_ARCHITECTURE.md`

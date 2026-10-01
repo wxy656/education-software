@@ -47,6 +47,18 @@
       "minimum": 0,
       "type": "integer"
     },
+    "dialogueId": {
+      "pattern": "^dialogue_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "requestId": {
+      "pattern": "^request_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "correctsEventId": {
+      "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
     "kind": {
       "anyOf": [
         {
@@ -107,6 +119,18 @@
         },
         {
           "const": "ai.call_completed",
+          "type": "string"
+        },
+        {
+          "const": "dialogue.action_accepted",
+          "type": "string"
+        },
+        {
+          "const": "tutor.content_presented",
+          "type": "string"
+        },
+        {
+          "const": "learner.skipped",
           "type": "string"
         }
       ]

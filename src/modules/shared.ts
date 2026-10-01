@@ -19,6 +19,8 @@ export type ModuleResult<T> =
 
 export interface InvocationOptions {
   signal?: AbortSignal;
+  onTextDelta?: (text: string) => void;
+  onStreamReset?: () => void;
 }
 
 export interface LogicalSourceInput {

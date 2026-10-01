@@ -293,7 +293,8 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
           interventionId: `intervention-${concept.conceptId}`,
           mediaSegmentId,
           condition: `${trigger}; priority=${priority}; cooldownMs=${request.tutorProfile.interventionPolicy.cooldownMs}`,
-          action: `Check objective: ${concept.learningObjectives[0]!}`,
+          action: request.coursePackage.mediaSegments.find(item => item.mediaSegmentId === mediaSegmentId)?.questionCue?.question
+            ?? `Check objective: ${concept.learningObjectives[0]!}`,
         });
       }
 

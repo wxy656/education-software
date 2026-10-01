@@ -1,0 +1,546 @@
+{
+  "$id": "https://schemas.interactive-learning.local/contracts/v1/teaching-dialogue.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Teaching Dialogue",
+  "additionalProperties": false,
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "dialogueId",
+    "scope",
+    "revision",
+    "updatedAt",
+    "status",
+    "origin",
+    "goal",
+    "conceptIds",
+    "videoPositionMs",
+    "pendingIssues",
+    "helpProgress",
+    "sources"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0",
+      "type": "string"
+    },
+    "dialogueId": {
+      "pattern": "^dialogue_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "scope": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "sessionId",
+        "learnerId",
+        "courseId",
+        "lessonId",
+        "videoMaterialId"
+      ],
+      "properties": {
+        "sessionId": {
+          "pattern": "^session_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "learnerId": {
+          "pattern": "^learner_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "courseId": {
+          "pattern": "^course_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "lessonId": {
+          "pattern": "^lesson_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "videoMaterialId": {
+          "pattern": "^material_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        }
+      }
+    },
+    "revision": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "updatedAt": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "const": "active",
+          "type": "string"
+        },
+        {
+          "const": "paused",
+          "type": "string"
+        },
+        {
+          "const": "resolved",
+          "type": "string"
+        },
+        {
+          "const": "deferred",
+          "type": "string"
+        }
+      ]
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "const": "planned_question",
+          "type": "string"
+        },
+        {
+          "const": "learner_question",
+          "type": "string"
+        },
+        {
+          "const": "pre_session",
+          "type": "string"
+        },
+        {
+          "const": "post_session",
+          "type": "string"
+        },
+        {
+          "const": "explicit_topic_change",
+          "type": "string"
+        },
+        {
+          "const": "legacy_recovery",
+          "type": "string"
+        }
+      ]
+    },
+    "relatedDialogueId": {
+      "pattern": "^dialogue_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "goal": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "conceptIds": {
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "pattern": "^concept_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "type": "string"
+      }
+    },
+    "videoPositionMs": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "originalQuestion": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "questionId",
+        "revision",
+        "presentedEventId",
+        "responseOpportunityId",
+        "text",
+        "assessmentBasis",
+        "status"
+      ],
+      "properties": {
+        "questionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "presentedEventId": {
+          "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "responseOpportunityId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "assessmentBasis": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "status",
+                "criteria",
+                "sources"
+              ],
+              "properties": {
+                "status": {
+                  "const": "available",
+                  "type": "string"
+                },
+                "criteria": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "sources": {
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "eventId",
+                          "sequence"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "const": "event",
+                            "type": "string"
+                          },
+                          "eventId": {
+                            "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "sequence": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        }
+                      },
+                      {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "materialId",
+                          "ref",
+                          "revision"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "const": "material",
+                            "type": "string"
+                          },
+                          "materialId": {
+                            "pattern": "^material_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          },
+                          "ref": {
+                            "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+                            "type": "string"
+                          },
+                          "revision": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        }
+                      },
+                      {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "evidenceId"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "const": "evidence",
+                            "type": "string"
+                          },
+                          "evidenceId": {
+                            "pattern": "^evidence_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                            "type": "string"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "additionalProperties": false,
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "insufficient",
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "const": "awaiting_response",
+              "type": "string"
+            },
+            {
+              "const": "answered",
+              "type": "string"
+            },
+            {
+              "const": "skipped",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    "pendingIssues": {
+      "type": "array",
+      "items": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issueId",
+          "question",
+          "status",
+          "sources"
+        ],
+        "properties": {
+          "issueId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "question": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "open",
+                "type": "string"
+              },
+              {
+                "const": "explained",
+                "type": "string"
+              },
+              {
+                "const": "awaiting_verification",
+                "type": "string"
+              },
+              {
+                "const": "resolved",
+                "type": "string"
+              },
+              {
+                "const": "deferred",
+                "type": "string"
+              }
+            ]
+          },
+          "sources": {
+            "minItems": 1,
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "eventId",
+                    "sequence"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "event",
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "sequence": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  }
+                },
+                {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "materialId",
+                    "ref",
+                    "revision"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "material",
+                      "type": "string"
+                    },
+                    "materialId": {
+                      "pattern": "^material_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "ref": {
+                      "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+                      "type": "string"
+                    },
+                    "revision": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "evidenceId"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "evidence",
+                      "type": "string"
+                    },
+                    "evidenceId": {
+                      "pattern": "^evidence_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "helpProgress": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "presentationEventIds",
+        "completedHintLevels",
+        "presentationUncertain"
+      ],
+      "properties": {
+        "presentationEventIds": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "completedHintLevels": {
+          "uniqueItems": true,
+          "type": "array",
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "presentationUncertain": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sources": {
+      "minItems": 1,
+      "uniqueItems": true,
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "kind",
+              "eventId",
+              "sequence"
+            ],
+            "properties": {
+              "kind": {
+                "const": "event",
+                "type": "string"
+              },
+              "eventId": {
+                "pattern": "^event_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "sequence": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            }
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "kind",
+              "materialId",
+              "ref",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "const": "material",
+                "type": "string"
+              },
+              "materialId": {
+                "pattern": "^material_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "ref": {
+                "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+                "type": "string"
+              },
+              "revision": {
+                "minLength": 1,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": [
+              "kind",
+              "evidenceId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "evidence",
+                "type": "string"
+              },
+              "evidenceId": {
+                "pattern": "^evidence_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
