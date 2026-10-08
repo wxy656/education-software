@@ -3,14 +3,17 @@ import type {
   CoursePackage,
   LearnerModel,
   LearningEvidence,
+  MemoryContext,
   SessionPlan,
   TutorProfile,
+  TeachingDialogue,
 } from "../../contracts/index.js";
 import type { InvocationOptions, ModuleResult } from "../shared.js";
 
 export type TeachingTaskType =
   | "session_planning"
   | "in_session_question"
+  | "answer_review"
   | "practice_generation"
   | "evidence_proposal"
   | "session_summary";
@@ -23,6 +26,12 @@ export interface TeachingTaskRequest {
   tutorProfile: TutorProfile;
   contextRefs: string[];
   userInput?: string;
+  memoryContext?: MemoryContext;
+  answerContext?: {
+    question: NonNullable<TeachingDialogue["originalQuestion"]>;
+    answerEventId: string;
+    conceptIds: string[];
+  };
 }
 
 export type TutorActionProposal =
@@ -41,6 +50,11 @@ export interface TeachingTaskResult {
   content?: string;
   actionProposals: TutorActionProposal[];
   candidateEvidence: CandidateLearningEvidence[];
+  answerReview?: {
+    intent: "answer" | "question" | "mixed";
+    judgment: "correct" | "incorrect" | "partial" | "insufficient" | "not_answer";
+    rationale: string;
+  };
   trace: AICallTrace;
 }
 

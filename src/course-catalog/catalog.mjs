@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
@@ -204,5 +205,16 @@ export class CourseCatalog {
     const filePath = this.bindingByKind(courseId, kind, { required });
     if (!filePath) return undefined;
     return readJson(filePath, `${kind} binding for ${courseId}`);
+  }
+
+  async readMaterialContent(courseId, materialId) {
+    const material = this.loadCourse(courseId).materials.find(item => item.materialId === materialId);
+    if (!material || !['subtitle', 'handout'].includes(material.kind)) throw new Error('Unsupported teaching material');
+    const bytes = await fs.readFile(this.resolveBinding(courseId, material.mediaRef));
+    const revision = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    if (material.source.ref === material.mediaRef && material.source.contentHash && material.source.contentHash !== revision) {
+      throw new Error('Teaching material content no longer matches the Course Package');
+    }
+    return { ref: material.mediaRef, revision, content: JSON.parse(bytes.toString('utf8')) };
   }
 }

@@ -30,7 +30,7 @@ export type TutorRuntimeCommand =
   | { kind: "learner_started_speaking"; interactionId: string; positionMs: number }
   | { kind: "learner_cancelled_speaking"; interactionId: string }
   | {
-      kind: "learner_asked_question";
+      kind: "learner_asked_question" | "learner_answered";
       interactionId: string;
       positionMs: number;
       event: LearningEvent;

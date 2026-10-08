@@ -49,6 +49,23 @@ export const TEACHING_TASK_DEFINITIONS: Readonly<
       "Playback changes are proposals for Tutor Runtime, never direct effects.",
     ],
   },
+  answer_review: {
+    taskType: "answer_review",
+    requiredCapabilities: ["text_generation", "structured_output"],
+    outputMode: "structured",
+    requiredOutput: "content",
+    allowedActionKinds: ["present_prompt"],
+    allowsCandidateEvidence: true,
+    defaultTimeoutMs: 30_000,
+    instructions: [
+      "Review the answer to the exact supplied question using its recorded assessmentBasis only.",
+      "Return answerReview: {intent: answer|question|mixed, judgment: correct|incorrect|partial|insufficient|not_answer, rationale: string}.",
+      "A question is not a wrong answer: use question/not_answer; mixed input can contain both an answer and a question.",
+      "If assessmentBasis is insufficient, use insufficient or not_answer, explain the limitation and clarify instead of guessing correctness.",
+      "Explain feedback in content; use present_prompt for a follow-up without replacing the original question. Never claim mastery.",
+      "Candidate evidence is optional, must cite the presented question and answer events, and must remain unresolved. No durable state or memory writes.",
+    ],
+  },
   practice_generation: {
     taskType: "practice_generation",
     requiredCapabilities: ["structured_output"],

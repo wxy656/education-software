@@ -107,6 +107,12 @@ export class DemoModelProvider implements ModelProvider {
             candidateEvidence: [],
           },
         };
+      case "answer_review":
+        return { ok: true, output: {
+          content: "演示模式已记录回答，尚不能判断对错。可以说说你的思路吗？",
+          answerReview: { intent: "answer", judgment: "insufficient", rationale: "Demo provider does not grade answers." },
+          actionProposals: [], candidateEvidence: [],
+        } };
       case "practice_generation": {
         const assessment = firstArrayRecord(sessionPlan, "assessmentPlan");
         const assessmentRef = stringProperty(assessment, "assessmentId");

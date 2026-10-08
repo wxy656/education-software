@@ -14,7 +14,9 @@ export type TeachingContextSectionName =
   | "learner_snapshot"
   | "tutor_policy"
   | "session_plan"
-  | "live_input";
+  | "live_input"
+  | "teaching_memory"
+  | "answer_context";
 
 export interface TeachingContextSection {
   name: TeachingContextSectionName;

@@ -276,6 +276,34 @@
               "quote": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "assessmentBasis": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "revision",
+                  "criteria",
+                  "sourceRefs"
+                ],
+                "properties": {
+                  "revision": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "criteria": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sourceRefs": {
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "type": "array",
+                    "items": {
+                      "pattern": "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }

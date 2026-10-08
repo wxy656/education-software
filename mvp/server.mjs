@@ -380,10 +380,10 @@ const server = http.createServer(async (req, res) => {
       if (operation === 'dialogue') return send(res, 200, inSessionService.dialogue(body));
       if (operation === 'intervene') return send(res, 200, inSessionService.intervene(body));
       if (operation === 'hint') return send(res, 200, inSessionService.hint(body));
-      if (operation === 'respond') return send(res, 200, inSessionService.respond(body));
       if (operation === 'review') return send(res, 200, inSessionService.review(body));
       if (operation === 'resume') return send(res, 200, inSessionService.resume(body));
-      if (operation === 'input' || operation === 'question' || operation === 'practice') {
+      if (operation === 'respond') body.intent = 'answer';
+      if (operation === 'input' || operation === 'question' || operation === 'practice' || operation === 'respond') {
         const controller = new AbortController();
         const abortTask = () => controller.abort();
         req.once('aborted', abortTask);

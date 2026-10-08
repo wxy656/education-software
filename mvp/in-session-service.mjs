@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { consolidateTeachingMemory } from '../src/memory/consolidate.mjs';
+import { recallTeachingMemory } from '../src/memory/recall.mjs';
 import { currentDialogue, latestUnfinishedDialogue, dialogueScope, acceptedDialogueEvent, projectTeachingEvent, legacyDialogueEvent } from './teaching-dialogue.mjs';
 
 class InSessionServiceError extends Error {
@@ -169,7 +171,17 @@ export function createInSessionService({
       const event = legacyDialogueEvent({ context, createId, now });
       if (event) record(context, event, stored.playbackPositionMs);
     }
+    organize(context);
     return context;
+  }
+
+  function organize(context) {
+    try {
+      consolidateTeachingMemory({ store, scope: dialogueScope(context, context.stored.playbackPositionMs), createId, now });
+      context.memoryOrganizationFailed = false;
+    } catch {
+      context.memoryOrganizationFailed = true;
+    }
   }
 
   function persist(command, context, positionMs) {
@@ -205,7 +217,22 @@ export function createInSessionService({
     } });
     context.stored = { ...nextContext.stored, runtimeState: result.state };
     context.events = nextContext.events;
+    organize(context);
     return result.effects;
+  }
+
+  function questionBasis(context, basis) {
+    if (!basis) return { status: 'insufficient' };
+    const lesson = context.coursePackage.lessons.find(item => item.lessonId === context.stored.plan.lessonId);
+    const sources = basis.sourceRefs.map(ref => {
+      const material = context.coursePackage.materials.find(item => lesson.materialIds.includes(item.materialId) &&
+        (item.mediaRef === ref || item.source?.ref === ref));
+      const revision = material?.source?.revision || material?.source?.contentHash;
+      return material && revision ? { kind: 'material', materialId: material.materialId, ref, revision } : null;
+    });
+    return sources.length && sources.every(Boolean)
+      ? { status: 'available', criteria: basis.criteria, sources }
+      : { status: 'insufficient' };
   }
 
   function record(context, event, positionMs) {
@@ -220,6 +247,7 @@ export function createInSessionService({
       effectsForBrowser(effects),
     );
     const dialogue = currentDialogue(store, context);
+    state.memoryOrganizationFailed = Boolean(context.memoryOrganizationFailed);
     state.dialogue = dialogue || null;
     state.resumableDialogue = latestUnfinishedDialogue(store, context) || null;
     state.dialogues = store.listTeachingDialogues(context.stored.plan.sessionId)
@@ -289,14 +317,33 @@ export function createInSessionService({
     return model;
   }
 
-  async function runAI(context, taskType, userInput, contextRefs, signal, stream = {}) {
+  async function runAI(context, taskType, userInput, contextRefs, signal, stream = {}, answerContext) {
+    const dialogue = currentDialogue(store, context);
+    const memoryContext = await recallTeachingMemory({
+      scope: dialogue?.scope || dialogueScope(context, context.stored.playbackPositionMs),
+      positionMs: context.stored.playbackPositionMs, dialogue,
+      dialogues: store.listTeachingDialogues(context.stored.plan.sessionId),
+      events: context.events, sessionMemory: store.readSessionMemory(context.stored.plan.sessionId),
+      evidence: store.listLearningEvidence(context.stored.plan.sessionId),
+      coursePackage: context.coursePackage, userInput,
+      readMaterialContent: courseCatalog.readMaterialContent?.bind(courseCatalog),
+    });
+    signal?.throwIfAborted();
+    const selectedRefs = memoryContext.items.map(item => item.ref);
+    context.memoryRecall = { selectedRefs, materialSources: memoryContext.items
+      .filter(item => item.kind === 'subtitle' || item.kind === 'handout')
+      .map(item => ({ ref: item.ref, revision: item.value.revision })),
+      gaps: memoryContext.gaps, omitted: memoryContext.omitted, uncoveredEvents: memoryContext.uncoveredEvents,
+      budgetChars: memoryContext.budgetChars, usedChars: memoryContext.usedChars };
     return aiHarness.executeTeachingTask({
       taskType,
       sessionPlan: context.stored.plan,
       coursePackage: context.coursePackage,
       learnerModel: learner(),
       tutorProfile,
-      contextRefs,
+      contextRefs: [...new Set([...contextRefs, ...selectedRefs])],
+      memoryContext,
+      ...(answerContext ? { answerContext } : {}),
       ...(userInput ? { userInput } : {}),
     }, { signal, ...stream });
   }
@@ -527,6 +574,7 @@ export function createInSessionService({
         createId,
         now,
       });
+      aiEvent.payload.memoryRecall = context.memoryRecall;
       record(context, aiEvent, position);
       if (!ai.ok) {
         effects = persist(
@@ -593,6 +641,8 @@ export function createInSessionService({
           source: 'session_plan', interventionId: requestedId,
           mediaSegmentId: segment.mediaSegmentId, positionMs: position,
           condition: intervention.condition, content: segment.questionCue.question,
+          questionRevision: segment.questionCue.assessmentBasis?.revision || context.coursePackage.generatedAt,
+          assessmentBasis: questionBasis(context, segment.questionCue.assessmentBasis),
         },
         createId,
         now,
@@ -613,6 +663,8 @@ export function createInSessionService({
       const id = nonEmpty(requestId, '请求标识', 200);
       const position = integerPosition(positionMs);
       if (requestedBefore(context.events, id)) return { recorded: false, ...response(context) };
+      const assessment = context.stored.plan.assessmentPlan.find(item => !assessmentId || item.assessmentId === assessmentId);
+      if (!assessment?.preparedQuestion) throw new InSessionServiceError(409, '当前练习尚未准备具体题目，请先使用课程已准备的问题');
       const original = currentDialogue(store, context)?.originalQuestion;
       if (original && original.questionId !== assessmentId) {
         this.resume({ sessionId, requestId: `${id}:new-goal`, positionMs: position, playback: false });
@@ -636,10 +688,6 @@ export function createInSessionService({
       if (!interaction || context.stored.runtimeState.phase !== 'learner_question' && context.stored.runtimeState.phase !== 'tutor_intervention') {
         throw new InSessionServiceError(409, '当前互动不能开始练习');
       }
-      const assessment = context.stored.plan.assessmentPlan.find(
-        item => !assessmentId || item.assessmentId === assessmentId,
-      );
-      if (!assessment) throw new InSessionServiceError(400, '练习不属于本次 Session Plan');
       if (context.stored.runtimeState.phase === 'learner_question') {
         const ai = await runAI(context, 'practice_generation', undefined, [
           `session-plan://${context.stored.plan.sessionId}`,
@@ -657,6 +705,7 @@ export function createInSessionService({
             : { phase: 'in_session', interactionId: interaction, taskType: 'practice_generation', status: 'failed', failureCode: ai.error.code, recoverable: ai.error.recoverable },
           createId, now,
         });
+        aiEvent.payload.memoryRecall = context.memoryRecall;
         record(context, aiEvent, position);
         if (!ai.ok) {
           effects = persist({ kind: 'recoverable_failure', failureCode: ai.error.code }, context, position);
@@ -665,7 +714,7 @@ export function createInSessionService({
         const promptEvent = eventFor({
           stored: context.stored, events: context.events, kind: 'tutor.prompt', actor: 'tutor_runtime',
           conceptIds: [assessment.conceptId],
-          payload: { phase: 'in_session', interactionId: interaction, source: 'practice_generation', content: assessment.purpose, resultRef: ai.value.trace.outputRef || `ai-output://${ai.value.trace.traceId}` },
+          payload: { phase: 'in_session', interactionId: interaction, source: 'practice_generation', content: assessment.preparedQuestion.text, resultRef: ai.value.trace.outputRef || `ai-output://${ai.value.trace.traceId}` },
           createId, now,
         });
         effects.push(...persist({
@@ -678,7 +727,9 @@ export function createInSessionService({
         conceptIds: [assessment.conceptId],
         payload: {
           phase: 'in_session', interactionId: interaction, requestId: id,
-          assessmentId: assessment.assessmentId, prompt: assessment.purpose,
+          assessmentId: assessment.assessmentId, prompt: assessment.preparedQuestion.text,
+          questionRevision: assessment.preparedQuestion.basis.revision,
+          assessmentBasis: questionBasis(context, assessment.preparedQuestion.basis),
           successCriteria: assessment.successCriteria, maximumHints: assessment.maximumHints,
           eligibleForLearnerModelUpdate: false,
         },
@@ -723,7 +774,8 @@ export function createInSessionService({
       return { recorded: true, ...response(context, effects) };
     },
 
-    respond({ sessionId, requestId, response: rawResponse, text: rawText, positionMs, speechInput }) {
+    async respond({ sessionId, requestId, response: rawResponse, text: rawText, positionMs, speechInput }, { signal } = {}) {
+      signal?.throwIfAborted();
       const context = load(sessionId);
       const id = nonEmpty(requestId, '请求标识', 200);
       const text = nonEmpty(rawText || rawResponse, '回答');
@@ -747,12 +799,53 @@ export function createInSessionService({
           ...(speechInput ? { speechInput: { source: speechInput.source, confirmationStatus: speechInput.confirmationStatus,
             eligibleForHighWeightEvidence: false } } : {}),
           resultStatus: 'ungraded', eligibleForLearnerModelUpdate: false }, createId, now });
-      const effects = record(context, answer, position);
+      let effects = persist({ kind: 'learner_answered', interactionId: interaction, positionMs: position,
+        event: answer, taskRef: `answer-review://${answer.eventId}` }, context, position);
+      const dialogueRevision = currentDialogue(store, context).revision;
+      const basis = original.assessmentBasis;
+      const supported = basis.status === 'available' && basis.sources.every(source => {
+        if (source.kind !== 'material') return false;
+        const material = context.coursePackage.materials.find(item => item.materialId === source.materialId);
+        return material && (material.source?.revision || material.source?.contentHash) === source.revision &&
+          (material.mediaRef === source.ref || material.source?.ref === source.ref);
+      });
+      const ai = await runAI(context, 'answer_review', text,
+        [`learning-event://${answer.eventId}`, `learning-event://${original.presentedEventId}`], signal, {},
+        { question: { ...original, assessmentBasis: supported ? basis : { status: 'insufficient' } },
+          answerEventId: answer.eventId, conceptIds: dialogue.conceptIds });
+      const current = load(sessionId);
+      if (signal?.aborted || current.stored.runtimeState.activeInteractionId !== interaction ||
+          current.stored.runtimeState.phase !== 'learner_question' ||
+          currentDialogue(store, current)?.revision !== dialogueRevision) return response(current);
+      context.stored = current.stored;
+      context.events = current.events;
+      record(context, eventFor({ stored: context.stored, events: context.events,
+        kind: 'ai.call_completed', actor: 'ai_harness', conceptIds: dialogue.conceptIds,
+        payload: { phase: 'in_session', interactionId: interaction, taskType: 'answer_review',
+          memoryRecall: context.memoryRecall,
+          ...(ai.ok ? { status: 'completed', traceId: ai.value.trace.traceId, outcome: ai.value.trace.outcome }
+            : { status: 'failed', failureCode: ai.error.code }) }, createId, now }), position);
+      if (!ai.ok) {
+        effects = persist({ kind: 'recoverable_failure', failureCode: ai.error.code }, context, position);
+        return { recorded: true, ...response(context, effects) };
+      }
+      const followUps = ai.value.actionProposals.filter(item => item.kind === 'present_prompt').map(item => item.content);
+      const feedback = eventFor({ stored: context.stored, events: context.events,
+        kind: 'tutor.explanation', actor: 'tutor_runtime', conceptIds: dialogue.conceptIds,
+        payload: { phase: 'in_session', interactionId: interaction, source: 'answer_review',
+          text: [ai.value.content, ...followUps].join('\n'), answerReview: ai.value.answerReview,
+          learnerInput: text, answerEventId: answer.eventId, questionId: original.questionId,
+          questionRevision: original.revision, responseOpportunityId: original.responseOpportunityId,
+          candidateEvidence: ai.value.candidateEvidence, actionProposals: ai.value.actionProposals,
+          resultRef: ai.value.trace.outputRef || `ai-output://${ai.value.trace.traceId}`,
+          eligibleForLearnerModelUpdate: false }, createId, now });
+      effects.push(...persist({ kind: 'ai_result_received', interactionId: interaction,
+        resultRef: feedback.payload.resultRef, event: feedback }, context, position));
       return { recorded: true, ...response(context, effects) };
     },
 
     input(body, options = {}) {
-      if (body.intent === 'answer') return this.respond(body);
+      if (body.intent === 'answer') return this.respond(body, options);
       if (body.intent && body.intent !== 'message') throw new InSessionServiceError(400, '输入类型无效');
       return this.ask(body, options);
     },

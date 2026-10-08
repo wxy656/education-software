@@ -80,6 +80,12 @@ const Concept = StrictObject({
   sourceRefs: Type.Array(LogicalReference, { uniqueItems: true }),
 });
 
+const PreparedQuestionBasis = StrictObject({
+  revision: NonEmptyString,
+  criteria: NonEmptyString,
+  sourceRefs: Type.Array(LogicalReference, { minItems: 1, uniqueItems: true }),
+});
+
 const MediaSegment = StrictObject({
   mediaSegmentId: Id("segment"),
   lessonId: Id("lesson"),
@@ -95,6 +101,7 @@ const MediaSegment = StrictObject({
     evidenceStartMs: Type.Integer({ minimum: 0 }),
     evidenceEndMs: Type.Integer({ minimum: 1 }),
     quote: NonEmptyString,
+    assessmentBasis: Type.Optional(PreparedQuestionBasis),
   })),
 });
 
@@ -347,6 +354,7 @@ const PlannedAssessment = StrictObject({
   purpose: NonEmptyString,
   successCriteria: NonEmptyString,
   maximumHints: Type.Integer({ minimum: 0 }),
+  preparedQuestion: Type.Optional(StrictObject({ text: NonEmptyString, basis: PreparedQuestionBasis })),
 });
 
 export const SessionPlanSchema = StrictObject(
@@ -500,6 +508,7 @@ export const AICallTraceSchema = StrictObject(
     taskType: Type.Union([
       Type.Literal("session_planning"),
       Type.Literal("in_session_question"),
+      Type.Literal("answer_review"),
       Type.Literal("practice_generation"),
       Type.Literal("evidence_proposal"),
       Type.Literal("session_summary"),

@@ -65,6 +65,7 @@ function isModelProviderRequest(value: unknown): value is ModelProviderRequest {
   const taskTypes = new Set([
     "session_planning",
     "in_session_question",
+    "answer_review",
     "practice_generation",
     "evidence_proposal",
     "session_summary",

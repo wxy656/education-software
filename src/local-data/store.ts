@@ -958,6 +958,21 @@ export class LocalDataStore {
           this.#assertDialogueReferences(next);
           this.#writeDialogueView(next, event.eventId);
         }
+        if (event.correctsEventId) {
+          const memory = this.readSessionMemory(event.sessionId);
+          if (memory?.entries.some(entry => entry.validity === "valid" && entry.coveredEventIds.includes(event.correctsEventId!))) {
+            const snapshot = structuredClone(memory);
+            snapshot.revision++;
+            snapshot.updatedAt = event.occurredAt;
+            for (const entry of snapshot.entries) {
+              if (entry.validity === "valid" && entry.coveredEventIds.includes(event.correctsEventId)) {
+                entry.validity = "stale";
+                entry.revision++;
+              }
+            }
+            this.saveSessionMemory(snapshot, memory.revision);
+          }
+        }
       });
     } catch (error) {
       if (error instanceof LocalDataError) throw error;
@@ -1070,6 +1085,10 @@ export class LocalDataStore {
       for (const entry of memory.entries) {
         if (ids.has(entry.memoryId)) throw new LocalDataError("invalid_data", "Duplicate memory entry");
         ids.add(entry.memoryId);
+        if (entry.validity === "valid" && [...events.values()].some(event =>
+          event.correctsEventId && entry.coveredEventIds.includes(event.correctsEventId))) {
+          throw new LocalDataError("invalid_data", "Valid memory cannot cover corrected events");
+        }
         this.#assertMemorySources(memory.scope, entry.sources);
         this.#assertMemoryConcepts(memory.scope, entry.conceptIds);
         if (entry.kind === "tentative_observation" && entry.certainty === "reported") {

@@ -62,20 +62,37 @@ export function projectTeachingEvent({ store, context, event, createId, now }) {
   if (event.kind === 'learner.question' && event.payload.text !== 'request_practice') {
     next.goal ||= event.payload.text;
     next.conceptIds = [...new Set([...next.conceptIds, ...event.conceptIds])];
-    next.pendingIssues.push({ issueId: event.eventId, question: event.payload.text, status: 'open', sources: [source] });
+    const correctedIssue = event.correctsEventId && next.pendingIssues.find(issue =>
+      issue.sources.some(item => item.kind === 'event' && item.eventId === event.correctsEventId));
+    if (correctedIssue) {
+      if (next.goal === correctedIssue.question) next.goal = event.payload.revisedText || event.payload.text;
+      correctedIssue.question = event.payload.revisedText || event.payload.text;
+      correctedIssue.status = 'open';
+      correctedIssue.sources.push(source);
+    } else {
+      next.pendingIssues.push({ issueId: event.eventId, question: event.payload.text, status: 'open', sources: [source] });
+    }
   }
   if ((event.kind === 'tutor.prompt' && event.payload.source === 'session_plan') || event.kind === 'assessment.presented') {
     next.originalQuestion = {
       questionId: event.payload.assessmentId || event.payload.interventionId,
-      revision: context.coursePackage.generatedAt, presentedEventId: event.eventId,
+      revision: event.payload.questionRevision || context.coursePackage.generatedAt, presentedEventId: event.eventId,
       responseOpportunityId: event.eventId, text: event.payload.prompt || event.payload.content,
-      assessmentBasis: { status: 'insufficient' }, status: 'awaiting_response',
+      assessmentBasis: event.payload.assessmentBasis || { status: 'insufficient' }, status: 'awaiting_response',
     };
   }
   if (event.kind === 'learner.response' && next.originalQuestion) next.originalQuestion.status = 'answered';
   if (event.kind === 'learner.skipped' && next.originalQuestion) next.originalQuestion.status = 'skipped';
   if (event.kind === 'tutor.explanation') {
-    const issue = next.pendingIssues.findLast(item => item.status === 'open');
+    if (event.payload.answerReview && next.originalQuestion) {
+      const review = event.payload.answerReview;
+      if (review.intent === 'question') next.originalQuestion.status = 'awaiting_response';
+      if (review.intent === 'question' || review.intent === 'mixed') {
+        next.pendingIssues.push({ issueId: event.payload.answerEventId, question: event.payload.learnerInput,
+          status: 'explained', sources: [source] });
+      }
+    }
+    const issue = !event.payload.answerReview && next.pendingIssues.findLast(item => item.status === 'open');
     if (issue) { issue.status = 'explained'; issue.sources.push(source); }
     next.helpProgress.presentationUncertain = true;
   }

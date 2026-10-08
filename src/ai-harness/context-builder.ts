@@ -13,6 +13,15 @@ export function buildTeachingContext(
     request.sessionPlan.learningObjectives.map(({ conceptId }) => conceptId),
   );
   const focusSegmentIds = new Set(request.sessionPlan.focusMediaSegmentIds);
+  if (request.memoryContext) {
+    for (const segment of request.coursePackage.mediaSegments) {
+      if (segment.lessonId === request.memoryContext.scope.lessonId && segment.materialId === request.memoryContext.scope.videoMaterialId &&
+          request.memoryContext.positionMs >= segment.startMs && request.memoryContext.positionMs <= segment.endMs) {
+        focusSegmentIds.add(segment.mediaSegmentId);
+        for (const conceptId of segment.conceptIds) objectiveConceptIds.add(conceptId);
+      }
+    }
+  }
   const lesson = request.coursePackage.lessons.find(
     ({ lessonId }) => lessonId === request.sessionPlan.lessonId,
   );
@@ -27,7 +36,9 @@ export function buildTeachingContext(
           objectiveConceptIds.has(conceptId),
         ),
         mediaSegments: request.coursePackage.mediaSegments.filter(
-          ({ mediaSegmentId }) => focusSegmentIds.has(mediaSegmentId),
+          ({ mediaSegmentId, materialId, lessonId }) => focusSegmentIds.has(mediaSegmentId) &&
+            (!request.memoryContext || (materialId === request.memoryContext.scope.videoMaterialId &&
+              lessonId === request.memoryContext.scope.lessonId)),
         ),
       },
     },
@@ -46,6 +57,8 @@ export function buildTeachingContext(
     { name: "session_plan", value: request.sessionPlan },
   ];
 
+  if (request.answerContext) sections.push({ name: "answer_context", value: request.answerContext });
+  if (request.memoryContext) sections.push({ name: "teaching_memory", value: request.memoryContext });
   if (request.userInput !== undefined) {
     sections.push({ name: "live_input", value: request.userInput });
   }

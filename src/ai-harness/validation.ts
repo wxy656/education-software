@@ -50,6 +50,7 @@ export function validateTeachingTaskRequest(
   const taskTypes = new Set([
     "session_planning",
     "in_session_question",
+    "answer_review",
     "practice_generation",
     "evidence_proposal",
     "session_summary",
@@ -81,14 +82,41 @@ export function validateTeachingTaskRequest(
     );
   }
   if (
-    request.taskType === "in_session_question" &&
+    ["in_session_question", "answer_review"].includes(request.taskType) &&
     !isNonEmptyString(request.userInput)
   ) {
     errors.push("/userInput is required for an in-session question");
   }
 
+  if (request.taskType === "answer_review") {
+    const answer = request.answerContext;
+    if (!answer || !isNonEmptyString(answer.question?.text) || !isNonEmptyString(answer.question?.revision) ||
+        !request.contextRefs.includes(`learning-event://${answer.answerEventId}`) ||
+        !request.contextRefs.includes(`learning-event://${answer.question.presentedEventId}`) ||
+        !["available", "insufficient"].includes(answer.question.assessmentBasis.status) ||
+        (answer.question.assessmentBasis.status === "available" &&
+          (!isNonEmptyString(answer.question.assessmentBasis.criteria) || !answer.question.assessmentBasis.sources.length))) {
+      errors.push("/answerContext requires a recorded question, answer and assessment basis");
+    }
+  }
   const course = request.coursePackage;
   const plan = request.sessionPlan;
+  if (request.memoryContext) {
+    const memory = request.memoryContext;
+    const scope = memory.scope;
+    if (!scope || scope.sessionId !== plan.sessionId || scope.learnerId !== plan.learnerId ||
+        scope.courseId !== plan.courseId || scope.lessonId !== plan.lessonId ||
+        !course.lessons.find(item => item.lessonId === plan.lessonId)?.materialIds.includes(scope.videoMaterialId) ||
+        !course.materials.some(item => item.materialId === scope.videoMaterialId && item.kind === "video")) {
+      errors.push("/memoryContext is outside this Session/video");
+    }
+    if (!Number.isInteger(memory.budgetChars) || memory.budgetChars < 1024 || memory.budgetChars > 100000 ||
+        !Number.isInteger(memory.positionMs) || memory.positionMs < 0 ||
+        JSON.stringify(memory).length > memory.budgetChars || memory.usedChars !== JSON.stringify(memory).length ||
+        !Array.isArray(memory.items) || memory.items.some(item => !LOGICAL_REFERENCE_PATTERN.test(item.ref) || !request.contextRefs.includes(item.ref))) {
+      errors.push("/memoryContext has invalid bounds or source references");
+    }
+  }
   if (plan.courseId !== course.course.courseId) {
     errors.push("/sessionPlan/courseId does not match Course Package");
   }
@@ -246,7 +274,7 @@ export function validateTeachingTaskOutput(
 ): HarnessValidation<Omit<TeachingTaskResult, "trace">> {
   if (
     !isRecord(output) ||
-    !hasExactKeys(output, ["content", "actionProposals", "candidateEvidence"])
+    !hasExactKeys(output, ["content", "actionProposals", "candidateEvidence", ...(request.taskType === "answer_review" ? ["answerReview"] : [])])
   ) {
     return {
       ok: false,
@@ -262,6 +290,27 @@ export function validateTeachingTaskOutput(
   }
 
   const errors: string[] = [];
+  if (request.taskType === "answer_review") {
+    const review = output.answerReview;
+    if (!isRecord(review) || !hasExactKeys(review, ["intent", "judgment", "rationale"]) ||
+        !["answer", "question", "mixed"].includes(String(review.intent)) ||
+        !["correct", "incorrect", "partial", "insufficient", "not_answer"].includes(String(review.judgment)) ||
+        !isNonEmptyString(review.rationale)) {
+      errors.push("Answer review has an invalid shape");
+    } else {
+      if ((review.intent === "question") !== (review.judgment === "not_answer")) errors.push("Questions must not be graded as answers");
+      if (request.answerContext?.question.assessmentBasis.status !== "available" &&
+          !["insufficient", "not_answer"].includes(String(review.judgment))) errors.push("Cannot grade without a supported assessment basis");
+      if (["insufficient", "not_answer"].includes(String(review.judgment)) && output.candidateEvidence.length) {
+        errors.push("Unassessed input cannot propose learning evidence");
+      }
+      const expected = { correct: "supports_mastery", incorrect: "shows_misconception", partial: "shows_partial_understanding" };
+      if (output.candidateEvidence.some(evidence => isRecord(evidence) && evidence.judgment !== "inconclusive" &&
+          evidence.judgment !== expected[review.judgment as keyof typeof expected])) {
+        errors.push("Candidate evidence contradicts the answer review");
+      }
+    }
+  }
   const actionProposals: TutorActionProposal[] = [];
   for (const action of output.actionProposals) {
     const result = validateAction(action, request, definition);
@@ -275,7 +324,16 @@ export function validateTeachingTaskOutput(
   } else {
     for (const evidence of output.candidateEvidence) {
       const result = validateCandidateEvidence(evidence, request);
-      if (result.ok) candidateEvidence.push(result.value);
+      if (result.ok) {
+        const answer = request.answerContext;
+        if (request.taskType === "answer_review" && answer &&
+            (!result.value.eventIds.includes(answer.answerEventId) ||
+             !result.value.eventIds.includes(answer.question.presentedEventId) ||
+             result.value.eventIds.some(id => !request.contextRefs.includes(`learning-event://${id}`)) ||
+             !answer.conceptIds.includes(result.value.conceptId))) {
+          errors.push("Candidate evidence must reference this question, answer and concept");
+        } else candidateEvidence.push(result.value);
+      }
       else errors.push(...result.errors);
     }
   }
@@ -302,5 +360,6 @@ export function validateTeachingTaskOutput(
     candidateEvidence,
   };
   if (output.content !== undefined) value.content = output.content;
+  if (request.taskType === "answer_review") value.answerReview = output.answerReview as NonNullable<TeachingTaskResult["answerReview"]>;
   return { ok: true, value };
 }

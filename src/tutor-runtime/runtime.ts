@@ -214,7 +214,13 @@ export class DeterministicTutorRuntime implements TutorRuntimePort {
           ],
         );
       }
+      case "learner_answered":
       case "learner_asked_question":
+        if (command.kind === "learner_answered" &&
+            (command.event.kind !== "learner.response" || !state.activeInteractionId ||
+              !["tutor_intervention", "practice", "reviewing"].includes(state.phase))) {
+          return failure("conflict", "Answer review requires an active question", true);
+        }
         if (
           ![
             "playing",

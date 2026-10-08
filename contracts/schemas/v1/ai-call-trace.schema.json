@@ -38,6 +38,10 @@
           "type": "string"
         },
         {
+          "const": "answer_review",
+          "type": "string"
+        },
+        {
           "const": "practice_generation",
           "type": "string"
         },
