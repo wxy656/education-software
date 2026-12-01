@@ -1,0 +1,400 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #17212b;
+  background: #f7f8fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.page {
+  min-height: 100dvh;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+
+/* 练习页固定一屏，头部和底部不动。iPad 上旋钮发出的滚轮事件不能取消，
+   Safari 只原生滚动指针正下方的元素；旋钮指针默认停在左上角头部，所以
+   iPad 必须让 document 整体滚动，再用 sticky 把头部和底部钉在视口边缘。
+   这是实机验证过唯一能生效的方式（构建 2892f7998d19 / commit 24f89ea）。
+   后续修改旋钮逻辑前先读 src/ui/index.js 的 readingScroller，并在真实 iPad
+   上用旋钮验证，不要只靠本地浏览器模拟。 */
+.practice-page {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right))
+    max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
+}
+
+.practice-footer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 0.35rem;
+}
+
+/* iPad：整页（document）是滚动容器，指针停在页面任何位置都能滚；
+   头部和底部 sticky 在视口边缘，看起来仍然固定不动。 */
+.practice-document {
+  height: auto;
+}
+
+.practice-document .practice-body {
+  flex: 1 0 auto;
+}
+
+.practice-document .practice-content {
+  overflow: visible;
+}
+
+.practice-document .practice-header,
+.practice-document .practice-footer {
+  position: sticky;
+  z-index: 1;
+  background: #f7f8fa;
+}
+
+.practice-document .practice-header {
+  top: env(safe-area-inset-top);
+}
+
+.practice-document .practice-footer {
+  bottom: env(safe-area-inset-bottom);
+}
+
+.app-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+h2, h3 {
+  margin-block: 0.4rem 0.8rem;
+}
+
+p {
+  line-height: 1.5;
+}
+
+.bank-card {
+  border: 1px solid #c6cdd4;
+  border-radius: 0.75rem;
+  padding: 1rem;
+  margin-block: 1rem;
+  background: white;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem;
+  background: #eef3f7;
+  border-radius: 0.5rem;
+}
+
+.stat strong {
+  font-size: 1.4rem;
+}
+
+.jump-form, .button-row, .practice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.jump-form {
+  margin-top: 1rem;
+}
+
+.jump-form input {
+  min-height: 44px;
+  padding: 0.6rem;
+  font: inherit;
+}
+
+.token-dialog input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.6rem;
+  margin-block: 0.5rem;
+  font: inherit;
+}
+
+.audio-settings {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.settings {
+  margin-block: 1rem;
+}
+
+.online-resources-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  border: 1px solid #c6cdd4;
+  border-radius: 0.75rem;
+  padding: 1rem;
+}
+
+.online-resources-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.online-resource {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid #c6cdd4;
+}
+
+.settings progress {
+  display: block;
+  width: min(100%, 28rem);
+  margin-top: 0.75rem;
+}
+
+.key-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.5rem;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem;
+  background: #eef3f7;
+  border-radius: 0.5rem;
+}
+
+.wrong-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.wrong-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: white;
+  border: 1px solid #c6cdd4;
+  border-radius: 0.5rem;
+}
+
+.wrong-item input {
+  width: 1.3rem;
+  height: 1.3rem;
+  flex: none;
+}
+
+.offline-failure {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+
+.update-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: #e4f0fa;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.setting-row input {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+select {
+  min-height: 44px;
+  padding: 0.6rem;
+  font: inherit;
+  max-width: 100%;
+}
+
+.practice-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.practice-location {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.practice-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 0.75rem;
+}
+
+.practice-content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background: white;
+  border-radius: 0.75rem;
+  padding: clamp(0.75rem, 1.5vw, 1.25rem);
+}
+
+.practice-status {
+  display: flex;
+  gap: 0.25rem 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.action-hint {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.practice-message {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.question-stem {
+  white-space: pre-wrap;
+  margin-top: 0;
+}
+
+.question-options {
+  padding: 0;
+  list-style: none;
+}
+
+.question-options li {
+  margin-block: 0.35em;
+}
+
+.question-option {
+  width: 100%;
+  padding: 0.35em 0.5em;
+  text-align: left;
+  white-space: pre-wrap;
+  line-height: 1.3;
+}
+
+.question-option.selected {
+  border-color: #1261a0;
+  background: #dceeff;
+  font-weight: 700;
+}
+
+.question-option.cursor {
+  outline: 3px solid #e08b12;
+  outline-offset: 2px;
+}
+
+.practice-actions {
+  justify-content: space-between;
+}
+
+.practice-actions button {
+  padding: 0.4rem 0.6rem;
+  font-size: 0.9rem;
+}
+
+.result-view h3 {
+  margin-top: 0;
+}
+
+.result-view p {
+  margin-block: 0.35em;
+}
+
+.result-view.correct {
+  background: #e5f6e9;
+}
+
+.result-view.incorrect {
+  background: #fff0e8;
+}
+
+.explanation {
+  white-space: pre-wrap;
+  line-height: 1.4;
+}
+
+.result-view .explanation {
+  margin-top: 0.75em;
+}
+
+.error {
+  color: #a32b24;
+}
+
+.hint {
+  color: #5b626a;
+}
+
+button {
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border: 1px solid #8a99a7;
+  border-radius: 0.5rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.primary {
+  border-color: #125a92;
+  background: #125a92;
+  color: white;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (orientation: portrait) {
+  .practice-header {
+    align-items: flex-start;
+  }
+
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

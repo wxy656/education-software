@@ -1,0 +1,13 @@
+{
+  "banks": [
+    {
+      "bankId": "sample-50",
+      "name": "样题库",
+      "description": "内置 50 道样题，可离线练习。",
+      "version": "v1",
+      "questionCount": 50,
+      "dataPath": "banks/sample/shanghai-poetry/v1/questions.json",
+      "resources": ["banks/sample/shanghai-poetry/v1/questions.json"]
+    }
+  ]
+}

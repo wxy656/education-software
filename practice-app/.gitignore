@@ -1,0 +1,9 @@
+node_modules/
+dist/
+releases/
+/public/banks/*
+!/public/banks/index.json
+!/public/banks/sample/
+.env
+.env.local
+*.log
