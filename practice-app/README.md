@@ -25,7 +25,7 @@ npm run dev
 
 管理页“运行日志”保留最近的少量关键记录（最多约 24 KB），只包含题库加载、进入题目、提交判题、保存结果、音频失败和页面错误等节点，不保存题干、音频内容或每次按键。日志只存在当前浏览器，可复制或清除；清除浏览器数据或更换域名只会丢失本机日志，不影响已上传的 Issue。
 
-不填写 Token 也能正常刷题，日志会一直记录在本机。第一次点击“上传运行日志”时才弹出 Token 填写框；也可以在“运行日志 → 设置 Token”提前填写。Token 需要是 fine-grained token：在 https://github.com/settings/personal-access-tokens/new 创建，Repository access 只选 `wxy656/shuati-code`，Permissions → Issues 设为 Read and write。Token 只保存在本机浏览器，不进入代码或日志。
+不填写 Token 也能正常刷题，日志会一直记录在本机。第一次点击“上传运行日志”时才弹出 Token 填写框；也可以在“运行日志 → 设置 Token”提前填写。Token 需要是 fine-grained token：在 https://github.com/settings/personal-access-tokens/new 创建，Repository access 只选 `wxy656/education-software`，Permissions → Issues 设为 Read and write。Token 只保存在本机浏览器，不进入代码或日志。
 
 点击“上传运行日志”后，同一用户、同一构建版本共用一个公开 Issue。版本号为 `package.json` 版本加提交短哈希（如 `0.1.0+e206192`），标题形如 `[0.1.0+e206192][wxy656] 运行日志`；同版本重复上传追加评论。用户号目前默认 `wxy656`，上传函数已保留用户参数，以后接入用户系统时直接传入。读取示例：`gh issue list --search '运行日志'`，再 `gh issue view <编号> --comments`。
 
@@ -37,9 +37,9 @@ npm run dev
 
 ## 发布
 
-在仓库 Settings → Pages 将 Source 设为 GitHub Actions 后，推送到 `main` 会运行 `Publish GitHub Pages` 工作流；也可在 Actions 手动运行。访问地址为 `https://wxy656.github.io/shuati-code/`。
+在仓库 Settings → Pages 将 Source 设为 GitHub Actions 后，推送到 `main` 会运行 `Publish GitHub Pages` 工作流；也可在 Actions 手动运行。访问地址为 `https://wxy656.github.io/education-software/`。
 
-50 道样例题和音频已发布到 GitHub Pages；正式完整题库不随网页发布。[正式题库 v1 ZIP](https://github.com/wxy656/shuati-code/releases/download/shanghai-poetry-v1/shanghai-poetry-v1.zip) 已作为 GitHub Release 附件发布，包含 1499 题和 2998 段音频。下载到 iPad“文件”后，在管理页选择该 ZIP 导入，无需解压。
+50 道样例题和音频已发布到 GitHub Pages；正式完整题库不随网页发布。[正式题库 v1 ZIP](https://github.com/wxy656/education-software/releases/download/shanghai-poetry-v1/shanghai-poetry-v1.zip) 已作为 GitHub Release 附件发布，包含 1499 题和 2998 段音频。下载到 iPad“文件”后，在管理页选择该 ZIP 导入，无需解压。
 
 ## 本地浏览器验证
 

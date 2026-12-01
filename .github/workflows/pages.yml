@@ -1,8 +1,11 @@
-name: Publish GitHub Pages
+name: Publish Practice App GitHub Pages
 
 on:
   push:
     branches: [main]
+    paths:
+      - 'practice-app/**'
+      - '.github/workflows/pages.yml'
   release:
     types: [published]
   workflow_dispatch:
@@ -13,6 +16,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: practice-app
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,13 +27,14 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: practice-app/package-lock.json
       - run: npm ci
       - run: npm run build
       - run: node scripts/stage-online-banks.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: dist
+          path: practice-app/dist
 
   deploy:
     needs: build

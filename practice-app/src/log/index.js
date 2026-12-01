@@ -4,7 +4,7 @@ const ISSUE_KEY = 'shuati-log-issues';
 const MAX_ENTRIES = 120;
 const MAX_CHARS = 24000;
 const UPLOAD_CHARS = 20000;
-const REPO = 'wxy656/shuati-code';
+const REPO = 'wxy656/education-software';
 export const DEFAULT_USER_ID = 'wxy656';
 const API = 'https://api.github.com';
 

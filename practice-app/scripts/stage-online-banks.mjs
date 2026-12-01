@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const directory = new URL('../dist/online-banks/', import.meta.url);
-const response = await fetch('https://api.github.com/repos/wxy656/shuati-code/releases?per_page=100');
+const response = await fetch('https://api.github.com/repos/wxy656/education-software/releases?per_page=100');
 if (!response.ok) throw new Error(`读取 Release 失败：HTTP ${response.status}`);
 
 await mkdir(directory, { recursive: true });

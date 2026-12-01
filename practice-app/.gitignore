@@ -1,6 +1,6 @@
 node_modules/
 dist/
-releases/
+releases
 /public/banks/*
 !/public/banks/index.json
 !/public/banks/sample/

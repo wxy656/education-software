@@ -1,0 +1,14 @@
+# Monorepo local-only directories
+_local-data/
+_backup/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# Logs and temporary files
+*.log
+rollout-*.jsonl
