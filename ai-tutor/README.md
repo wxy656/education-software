@@ -41,10 +41,12 @@
 ├── tests/model-providers/        # Provider 故障、降级、探测与 Bridge 协议测试
 ├── tests/session-planner/         # 个性化计划、Evidence 调整与持久化测试
 ├── scripts/                     # 协议导出等开发脚本
-├── process_course.py            # PDF OCR、视频转写与课程包生成工具
-├── course_package.py            # 旧课程产物到 Course Package v1 的迁移
+├── src/course-processing/       # TypeScript 课程处理、迁移与索引
+├── process_course.py            # 归档的本地 Whisper/OCR 入口
+├── batch_asr.py                 # 归档的本地批量转写和复核
+├── course_package.py            # 归档的 Python 课程包生成器
 ├── package.json                 # TypeScript 合同层依赖与验证命令
-├── requirements.txt             # Python 内容处理依赖
+├── requirements.txt             # 归档的 Python 工具依赖
 ├── PRODUCT_ARCHITECTURE.md      # 产品理念与总体架构
 ├── AI_HARNESS_AND_SPEECH.md     # AI 与语音架构
 ├── TODO.md                      # 分阶段开发清单
@@ -115,33 +117,32 @@ npm run data -- restore --from /path/to/backup.sqlite --replace
 
 ## 本地运行
 
-安装 Python 内容处理依赖：
+在 monorepo 根目录安装依赖并构建共享包后，使用 TypeScript CLI 处理课程：
 
-```powershell
-python -m pip install -r requirements.txt
+```bash
+npm --workspace=ai-tutor run course:process
 ```
 
-处理本地课程：
+CLI 自动读取 `ai-tutor/.env`，已有环境变量优先。配置 `COURSE_SCAN_ROOT`、`COURSE_OUTPUT_ROOT`、`COURSE_INDEX_FILE` 和 `OPENAI_API_KEY`。默认通过 `OPENAI_BASE_URL` 下的兼容接口转写音频和分析讲义，转写模型由 `OPENAI_TRANSCRIBE_MODEL` 指定，讲义模型由 `OPENAI_MODEL` 指定。视频使用 FFmpeg 提取音频，音频文件可直接上传。支持 PDF、纯文本、Markdown 和 JSON 讲义。
 
-```powershell
-python process_course.py
+用 `--input PATH` 选择扫描目录或媒体文件，用 `--course-dir PATH` 处理单个课程目录。`--skip-video` 和 `--skip-pdf` 可跳过相应云服务并复用已有产物。处理器写出字幕 JSON/TXT/SRT、讲义页 `handout_ocr.json`、`course_context.json`、Course Package 和稳定身份映射，并合并更新课程索引。
+
+已有产物使用 `COURSE_PACKAGE_DIR` 指定目标。两种离线模式均更新课程包和索引：
+
+```bash
+npm --workspace=ai-tutor run course:process -- --migrate-existing
+npm --workspace=ai-tutor run course:process -- --normalize-only
 ```
 
-处理器会为每个课程目录生成 `course-package.v1.json`，并刷新 `COURSE_INDEX_FILE`。只迁移已有的当前课程产物：
-
-```powershell
-python process_course.py --migrate-existing
-```
+`--normalize-only` 按 `COURSE_TRANSCRIPT_CORRECTIONS_FILE` 校正已有字幕并保留原始识别文本。可用 `--help` 查看参数，详细配置见 [本地课程与运行数据](LOCAL_DATA.md)。`process_course.py`、`batch_asr.py` 和 `course_package.py` 已归档，可选用于本地 Whisper/OCR。
 
 运行当前 MVP：
 
-```powershell
-npm run dev
+```bash
+npm --workspace=ai-tutor run dev
 ```
 
 然后打开 `http://127.0.0.1:4173`。
-
-两个程序都会自动读取仓库根目录的 `.env`。当前测试课程路径已经配置完成；换课程或换电脑时修改 `.env` 即可，具体变量见 `LOCAL_DATA.md`。
 
 课程视频、PDF、生成字幕和学习者数据不属于 Git 仓库。
 

@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "data": "tsx scripts/local-data.ts",
     "asr:eval": "tsx scripts/asr-eval.ts",
+    "course:process": "tsx scripts/process-course.ts",
     "test": "tsx --test tests/**/*.test.ts tests/**/*.test.mjs",
     "test:python": "python3 -m unittest discover -s tests/python -p 'test_*.py'",
     "verify": "npm run build && npm run check:browser && npm test && npm run test:python",

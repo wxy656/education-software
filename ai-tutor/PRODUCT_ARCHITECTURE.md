@@ -308,7 +308,7 @@ flowchart TB
 
 - 前端：React + TypeScript + Vite；继续使用 Video.js。
 - 应用服务：Node.js + TypeScript + Fastify，保持模块化单体。
-- 内容处理：Python，作为独立离线处理器。
+- 内容处理：独立的 TypeScript CLI，使用云端 ASR 和讲义分析，支持离线迁移和字幕纠错。Python 本地 Whisper/OCR 工具作为归档备选。
 - 数据：SQLite 起步；需要多用户和高并发时再迁移 PostgreSQL。
 - 文本检索：时间索引、知识点映射和 SQLite FTS5 起步；暂不上独立向量数据库。
 - AI：AI Harness 与 Model Provider 分离，不先使用重型 Agent 框架。

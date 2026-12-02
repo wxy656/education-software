@@ -1,14 +1,12 @@
 # 本地课程与运行数据
 
-本代码仓库不保存课程视频、PDF、音频、OCR 图片、完整字幕、学习者真实数据或 API Key。所有本地路径统一配置在仓库根目录的 `.env` 中。
+本代码仓库不保存课程视频、PDF、音频、OCR 图片、完整字幕、学习者真实数据或 API Key。本地路径统一配置在 `ai-tutor/.env` 中。
 
-## 已为当前电脑配置
+## 本机配置
 
-`code/.env` 已写入当前测试课程的真实路径，可以直接从 `code/` 运行现有工具和 MVP。
+首次配置时，将 `ai-tutor/.env.example` 复制为 `ai-tutor/.env` 并填写课程路径和 API 密钥。
 
 该文件被 `.gitignore` 排除，不会进入 Git。可以安全写入本机路径和测试密钥，但仍不要将它发送给其他人。
-
-可提交 Git 的变量模板位于 `.env.example`。换电脑后，复制模板为 `.env` 并修改路径即可。
 
 ## 目录位置
 
@@ -36,7 +34,7 @@ interactive-learning/
 ### 当前课程
 
 - `COURSE_ID`：MVP 首选的稳定 course ID；为空或在索引中不存在时选择第一门课程；
-- `COURSE_SCAN_ROOT`：Python 课程处理工具扫描课程目录的位置；
+- `COURSE_SCAN_ROOT`：TypeScript CLI 扫描课程目录的位置；
 - `COURSE_SUBJECT`、`COURSE_LEVEL`、`COURSE_LANGUAGE`：课程处理时写入 Course Profile 的中立课程元数据。
 
 ### Course Package
@@ -46,8 +44,8 @@ interactive-learning/
 - `COURSE_INDEX_FILE`：版本化本地课程索引，MVP 从该文件列出和选择 Course Package；
 - `COURSE_ASR_LANGUAGE`：课程语音语言代码；为空时由 ASR 自动检测；
 - `COURSE_ASR_INITIAL_PROMPT`：当前课程专用的 ASR 术语提示，可为空；
-- `COURSE_ASR_LOW_CONFIDENCE_THRESHOLD`：课程批量转写进入人工复核的置信阈值；
-- `COURSE_ASR_PREPROCESS`：是否在 Batch ASR 前使用 FFmpeg 生成单声道 16kHz 规范化音频；
+- `COURSE_ASR_LOW_CONFIDENCE_THRESHOLD`：归档 Python 批量转写进入人工复核的置信阈值；
+- `COURSE_ASR_PREPROCESS`：是否也对已有音频使用 FFmpeg 转换为单声道 16 kHz；视频输入始终提取音频；
 - `FFMPEG_PATH`：可选 FFmpeg 可执行文件位置；
 - `COURSE_TRANSCRIPT_CORRECTIONS_FILE`：课程专用 ASR 配置，保存术语表以及课程术语、讲义来源、数字/符号修订规则；仍兼容旧字符串纠错映射，文件保存在仓库外；
 - `COURSE_KNOWLEDGE_SEED_FILE`：人工审核的知识点 seed JSON，保存在仓库外；
@@ -65,9 +63,9 @@ interactive-learning/
 
 ### AI 与语音
 
-- `OPENAI_API_KEY`：为空时使用演示模式；
+- `OPENAI_API_KEY`：云端课程处理需要密钥，MVP 教学在密钥为空时使用演示模式；
 - `OPENAI_BASE_URL`、`OPENAI_MODEL`：兼容接口地址和模型；
-- `OPENAI_TRANSCRIBE_MODEL`：实时语音转写模型；
+- `OPENAI_TRANSCRIBE_MODEL`：语音转写模型；课程 CLI 需要支持时间戳的模型，如 `whisper-1`。参见 [转写接口](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)。
 - `OPENAI_TTS_MODEL`、`OPENAI_TTS_VOICE`：朗读模型和声音。
 
 课程 ASR 提示、转写纠错和知识点 seed 属于 Course Understanding 输入，不属于全局程序常量。Tutor Profile 只描述教学行为，不保存课程字幕、媒体路径或学习者记录。
@@ -76,32 +74,31 @@ ASR 评测目录可通过 `npm run asr:eval -- init` 创建本地模板。完成
 
 ## 运行方式
 
-在 `code/` 目录执行：
+在 monorepo 根目录执行：
 
-```powershell
-python process_course.py
-npm run dev
+```bash
+npm --workspace=ai-tutor run course:process
+npm --workspace=ai-tutor run dev
 ```
 
-两个程序都会自动读取 `code/.env`。操作系统中已经设置的同名环境变量优先于 `.env`，因此仍可在单次运行时临时覆盖配置。
+CLI 自动读取 `ai-tutor/.env`，已有环境变量优先。环境配置中的相对路径以 `ai-tutor/` 为基准，命令行路径以当前工作目录为基准。默认扫描 `COURSE_SCAN_ROOT` 及其一级子目录，也可用 `--input` 指定目录或媒体文件，或用 `--course-dir` 指定单个课次。
 
-Python 处理器会在每个课程产物目录生成 `course-package.v1.json` 和不可提交的稳定身份映射，并在 `COURSE_INDEX_FILE` 生成课程目录。输入目录中新增第二门课程后重新执行处理器，MVP 即可从课程选择器加载，无需修改服务端代码。
+每个课次需要视频或音频，可附带 PDF、TXT、Markdown 或 JSON 讲义。可用 `--skip-video` 或 `--skip-pdf` 复用相应已有产物。处理器保存 `transcript.json`、`transcript.txt`、`transcript.srt`、`handout_ocr.json`（有讲义分析时）和 `course_context.json`。处理后生成 `course-package.v1.json` 和 `course-package.identity.v1.json`，并合并更新 `COURSE_INDEX_FILE`。知识点优先使用人工审核的 seed 或现有 `knowledge_points.json`；只有转写时，处理器按实际时长生成课程概览。
 
-课程 Batch ASR 同时生成 `asr-transcript.v1.json`、`asr-review.v1.json` 和旧播放器兼容字幕。编辑复核文件中的 `reviewedAt`、`reviewStatus` 与可选 `humanText` 后，可执行：
+处理 PDF 时，`OPENAI_MODEL` 和服务端需支持 Chat Completions 的 PDF 文件输入。参见 [PDF 输入接口](https://developers.openai.com/api/docs/guides/file-inputs)。
 
-```powershell
-python process_course.py --apply-asr-review --package-dir D:/path/to/private-course-output
+已有产物的离线操作使用 `COURSE_PACKAGE_DIR` 和 `COURSE_INDEX_FILE`：
+
+```bash
+npm --workspace=ai-tutor run course:process -- --migrate-existing
+npm --workspace=ai-tutor run course:process -- --normalize-only
 ```
 
-该命令校验复核文件与自动转写版本，追加人工修订并重新生成兼容字幕；Provider 原始文本始终保留。真实转写、复核文件、预处理音频和字幕投影全部属于仓库外生成课程数据。
+迁移复用已有稳定身份和文件绑定。字幕纠错使用 `COURSE_TRANSCRIPT_CORRECTIONS_FILE` 的字符串映射或 v1 规则配置，以 `original_text` 为原文，保留人工确认文本，并更新字幕投影及课程包中的内容哈希。
 
-只迁移已有单课产物时可执行：
+### 归档备选
 
-```powershell
-python process_course.py --migrate-existing
-```
-
-该命令使用 `COURSE_PACKAGE_DIR` 与 `COURSE_INDEX_FILE`，不重新运行 OCR 或 ASR。
+`process_course.py`、`batch_asr.py` 和 `course_package.py` 仅供可选的本地 Whisper/OCR 流程使用。该流程另有 `asr-transcript.v1.json`、`asr-review.v1.json` 和 `process_course.py --apply-asr-review` 复核入口。真实转写、复核文件、预处理音频和字幕投影均保存在仓库外。
 
 ## 本地数据库命令
 

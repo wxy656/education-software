@@ -140,6 +140,8 @@
 
 实现位置：`batch_asr.py`、`process_course.py`、`course_package.py` 和 ASR Transcript 合同。课程处理器通过可替换 Batch ASR Provider 生成中立转写、低置信复核、可追溯自动/人工修订及旧播放器兼容投影；合成 Provider、FFmpeg 参数、时间轴错误、关键术语/数字修订、人工复核幂等和 Course Package 双绑定均已自动验收。
 
+Monorepo Stage 4 将主入口切换为 `npm --workspace=ai-tutor run course:process`。验收覆盖已有产物的稳定 ID 迁移、保留原文的字幕纠错、模拟云端转写和讲义分析，以及源码与编译版 CLI。上述本地 Whisper/OCR 和复核工具作为归档备选保留。
+
 ### 3.3 Live Learner ASR
 
 - [x] 将实时语音识别抽象为 Streaming ASR Provider。

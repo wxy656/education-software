@@ -24,19 +24,20 @@
 
 ## 启动
 
-在 `ai-tutor/` 中执行：
+在 monorepo 根目录用 TypeScript CLI 生成课程索引，然后启动 MVP：
 
-```powershell
-npm run dev
+```bash
+npm --workspace=ai-tutor run course:process
+npm --workspace=ai-tutor run dev
 ```
 
-启动前需先用 `python process_course.py` 生成课程索引，或用 `python process_course.py --migrate-existing` 迁移已有产物。
+默认课程处理调用云端转写和讲义分析接口。已有产物可用 `npm --workspace=ai-tutor run course:process -- --migrate-existing` 离线迁移，或用 `--normalize-only` 应用字幕纠错并刷新索引。配置见 [本地课程与运行数据](../LOCAL_DATA.md)。`process_course.py`、`batch_asr.py` 和 `course_package.py` 已归档，可选用于本地 Whisper/OCR。
 
-然后打开 `http://127.0.0.1:4173`。编译启动使用 `npm run build`，然后运行 `npm start`。
+然后打开 `http://127.0.0.1:4173`。在 `ai-tutor/` 中可用 `npm run build` 编译，再用 `npm start` 启动。
 
 ## 接入真实AI
 
-编辑项目根目录的 `.env`：
+编辑 `ai-tutor/.env`：
 
 ```dotenv
 OPENAI_API_KEY=你的API密钥
