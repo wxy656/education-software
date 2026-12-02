@@ -1,15 +1,25 @@
 import { AsyncUnzipInflate, Unzip } from 'fflate';
-import { loadBank, resourceUrl } from './index.js';
+import { loadBank, resourceUrl } from './index';
+import type { AudioKind, BankData, LocalBankEntry } from './index';
+import type { Storage } from '../storage/index';
+
+interface BankManifest {
+  formatVersion: number;
+  bankId: string;
+  version: string;
+  name: string;
+  description?: string;
+}
 
 const textDecoder = new TextDecoder();
 
-async function* zipChunks(source) {
+async function* zipChunks(source: Blob | Response) {
   if (source instanceof Blob) {
     for (let offset = 0; offset < source.size; offset += 1024 * 1024) {
       yield new Uint8Array(await source.slice(offset, offset + 1024 * 1024).arrayBuffer());
     }
   } else {
-    const reader = source.body.getReader();
+    const reader = source.body!.getReader();
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -22,15 +32,17 @@ async function* zipChunks(source) {
   }
 }
 
-export async function importBankZip(source, storage, onProgress) {
+export async function importBankZip(
+  source: Blob | Response, storage: Pick<Storage, 'saveCatalog'>, onProgress: (count: number) => void,
+) {
   const installId = crypto.randomUUID();
   const cacheName = `shuati-local-${installId}`;
   const cache = await caches.open(cacheName);
-  const files = new Set();
-  const documents = new Map();
-  const pending = new Set();
-  const completions = [];
-  let failure = null;
+  const files = new Set<string>();
+  const documents = new Map<string, Blob>();
+  const pending = new Set<Promise<void>>();
+  const completions: Promise<void>[] = [];
+  let failure: unknown = null;
   let count = 0;
   const base = `_local-banks/${installId}/`;
   const archive = new Unzip((entry) => {
@@ -48,9 +60,9 @@ export async function importBankZip(source, storage, onProgress) {
       entry.start();
       return;
     }
-    const chunks = [];
-    let completed;
-    completions.push(new Promise((resolve) => { completed = resolve; }));
+    const chunks: BlobPart[] = [];
+    let completed!: () => void;
+    completions.push(new Promise<void>((resolve) => { completed = resolve; }));
     entry.ondata = (error, chunk, final) => {
       if (error) { failure = error; completed(); return; }
       chunks.push(chunk);
@@ -80,8 +92,8 @@ export async function importBankZip(source, storage, onProgress) {
     const manifestBlob = documents.get('bank-manifest.json');
     const questionsBlob = documents.get('questions.json');
     if (!manifestBlob || !questionsBlob) throw new Error('题库包缺少 manifest 或题目');
-    const manifest = JSON.parse(textDecoder.decode(await manifestBlob.arrayBuffer()));
-    const data = JSON.parse(textDecoder.decode(await questionsBlob.arrayBuffer()));
+    const manifest: BankManifest = JSON.parse(textDecoder.decode(await manifestBlob.arrayBuffer()));
+    const data: BankData = JSON.parse(textDecoder.decode(await questionsBlob.arrayBuffer()));
     if (manifest.formatVersion !== 1 || !/^[a-z0-9][a-z0-9-]*$/.test(manifest.bankId) ||
         !/^[A-Za-z0-9._-]+$/.test(manifest.version) ||
         data.bankId !== manifest.bankId || data.version !== manifest.version ||
@@ -94,13 +106,13 @@ export async function importBankZip(source, storage, onProgress) {
       for (const [kind, oldPath] of Object.entries(question.audio ?? {})) {
         const name = `audio/${oldPath.split('/').at(-1)}`;
         if (!files.has(name)) throw new Error(`缺少音频：${name}`);
-        question.audio[kind] = `${base}${name}`;
+        question.audio![kind as AudioKind] = `${base}${name}`;
       }
     }
     await cache.put(resourceUrl(`${base}questions.json`), new Response(JSON.stringify(data), {
       headers: { 'Content-Type': 'application/json' },
     }));
-    const entry = {
+    const entry: LocalBankEntry = {
       bankId: manifest.bankId, version: manifest.version, name: manifest.name,
       description: manifest.description ?? '本机导入的完整题库',
       questionCount: data.questions.length, dataPath: `${base}questions.json`,

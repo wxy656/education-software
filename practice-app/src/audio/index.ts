@@ -1,12 +1,32 @@
-import { debugLog } from '../debug.js';
-import { recordLog } from '../log/index.js';
+import { debugLog } from '../debug';
+import { recordLog } from '../log/index';
+import type { AudioKind } from '../banks/index';
 
-export function createAudioPlayer(onStatus) {
+interface AudioRequest {
+  bankId: string;
+  questionId: string;
+  kind: AudioKind;
+  url: string | null;
+  rate: number;
+  automatic: boolean;
+}
+
+type PlaybackRequest = AudioRequest & { sequence: number };
+type PlaybackStatus = 'unavailable' | 'loading' | 'playing' | 'stopped' | 'failed';
+type PlaybackDetails = PlaybackRequest & { status: PlaybackStatus; message: string };
+
+export interface AudioState {
+  status: PlaybackStatus | 'idle';
+  kind: AudioKind | null;
+  message: string;
+}
+
+export function createAudioPlayer(onStatus: (details: PlaybackDetails) => void) {
   const audio = new Audio();
-  let current = null;
+  let current: PlaybackRequest | null = null;
   let sequence = 0;
 
-  function report(status, message = '') {
+  function report(status: PlaybackStatus, message = '') {
     if (!current) return;
     const details = { ...current, status, message };
     debugLog('音频', details);
@@ -31,7 +51,7 @@ export function createAudioPlayer(onStatus) {
     onStatus({ ...previous, status: 'stopped', message: '' });
   }
 
-  function play({ bankId, questionId, kind, url, rate, automatic }) {
+  function play({ bankId, questionId, kind, url, rate, automatic }: AudioRequest) {
     stop();
     const request = { bankId, questionId, kind, url, rate, automatic, sequence: ++sequence };
     current = request;
@@ -61,7 +81,7 @@ export function createAudioPlayer(onStatus) {
     }
   });
 
-  function setRate(rate) {
+  function setRate(rate: number) {
     audio.playbackRate = rate;
   }
 

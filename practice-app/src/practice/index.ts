@@ -1,12 +1,48 @@
-import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index.js';
-import { createAudioPlayer } from '../audio/index.js';
-import { gradeQuestion } from '../grading/index.js';
-import { createStorage } from '../storage/index.js';
-import { debugLog } from '../debug.js';
-import { recordLog } from '../log/index.js';
-import { importBankZip } from '../banks/import.js';
+import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
+import { createAudioPlayer } from '../audio/index';
+import { gradeQuestion } from '../grading/index';
+import { createStorage } from '../storage/index';
+import { debugLog } from '../debug';
+import { recordLog } from '../log/index';
+import { importBankZip } from '../banks/import';
+import type { AudioKind, Bank, BankEntry, LocalBankEntry, Question } from '../banks/index';
+import type { AudioState } from '../audio/index';
+import type { Attempt, KeyAction, QuestionState, Settings, WrongItem } from '../storage/index';
+import type { Offline, OfflineState } from '../offline/index';
 
-const defaultSettings = {
+interface Draft {
+  revision: Question['revision'];
+  selectedOptionIds: string[];
+}
+
+export interface PracticeState {
+  banks: BankEntry[];
+  bank: Bank | null;
+  screen: 'home' | 'practice' | 'wrongBook';
+  position: number;
+  optionCursor: number;
+  results: Map<string, QuestionState>;
+  wrong: Map<string, WrongItem>;
+  drafts: Record<string, Draft>;
+  sessionResult: Attempt | null;
+  stats: ReturnType<typeof calculateStats> | null;
+  savedQuestionId?: string | null;
+  importing: boolean;
+  importOnline: boolean;
+  importCount: number;
+  storageStatus: string;
+  settings: Settings;
+  loading: boolean;
+  submitting: boolean;
+  error: string;
+  notice: string;
+  audio: AudioState;
+  offline: OfflineState;
+}
+
+export type Practice = ReturnType<typeof createPractice>;
+
+const defaultSettings: Settings = {
   fontSize: 42,
   autoQuestion: true,
   autoExplanation: true,
@@ -22,7 +58,7 @@ const defaultSettings = {
   },
 };
 
-function calculateStats(bank, results) {
+function calculateStats(bank: Bank, results: Map<string, QuestionState>) {
   let correct = 0;
   let incorrect = 0;
   for (const question of bank.questions) {
@@ -42,10 +78,10 @@ function calculateStats(bank, results) {
   };
 }
 
-export function createPractice(offline) {
+export function createPractice(offline: Offline) {
   const storage = createStorage();
-  const listeners = new Set();
-  const state = {
+  const listeners = new Set<(state: PracticeState) => void>();
+  const state: PracticeState = {
     banks: [], bank: null, screen: 'home', position: 0, optionCursor: 0,
     results: new Map(), wrong: new Map(), drafts: {}, sessionResult: null, stats: null,
     importing: false, importOnline: false, importCount: 0, storageStatus: '',
@@ -82,18 +118,18 @@ export function createPractice(offline) {
     if (document.hidden) player.stop();
   });
 
-  function playAudio(kind, automatic = false) {
+  function playAudio(kind: AudioKind, automatic = false) {
     const question = currentQuestion();
     if (!question || state.screen !== 'practice') return;
     const path = question.audio?.[kind];
     player.play({
-      bankId: state.bank.bankId, questionId: question.id, kind,
+      bankId: state.bank!.bankId, questionId: question.id, kind,
       url: path ? resourceUrl(path).href : null, rate: state.settings.rate, automatic,
     });
   }
 
   function progressSnapshot() {
-    return { bankId: state.bank.bankId, questionId: currentQuestion()?.id ?? null };
+    return { bankId: state.bank!.bankId, questionId: currentQuestion()?.id ?? null };
   }
 
   function saveProgress() {
@@ -109,7 +145,7 @@ export function createPractice(offline) {
     });
   }
 
-  async function loadSelectedBank(entry) {
+  async function loadSelectedBank(entry: BankEntry) {
     const bank = await loadBank(entry);
     const saved = await storage.readBankState(entry.bankId);
     state.bank = bank;
@@ -158,15 +194,16 @@ export function createPractice(offline) {
       if (entry) await loadSelectedBank(entry);
       state.error = '';
     } catch (error) {
-      state.error = `加载失败：${error.message}`;
-      recordLog('初始化失败', { error: error.message });
+      const { message } = error as Error;
+      state.error = `加载失败：${message}`;
+      recordLog('初始化失败', { error: message });
     } finally {
       state.loading = false;
       notify();
     }
   }
 
-  async function selectBank(bankId) {
+  async function selectBank(bankId: string) {
     if (state.loading || state.submitting) return;
     const entry = state.banks.find((bank) => bank.bankId === bankId);
     if (!entry) return;
@@ -182,15 +219,16 @@ export function createPractice(offline) {
       settingsWrites = settingsWrites.catch(() => {}).then(() => storage.saveSettings(snapshot));
       await settingsWrites;
     } catch (error) {
-      state.error = `切换题库失败：${error.message}`;
-      recordLog('切换题库失败', { bankId, error: error.message });
+      const { message } = error as Error;
+      state.error = `切换题库失败：${message}`;
+      recordLog('切换题库失败', { bankId, error: message });
     } finally {
       state.loading = false;
       notify();
     }
   }
 
-  function enterQuestion(position) {
+  function enterQuestion(position: number) {
     if (!state.bank?.questions[position] || state.submitting) return;
     player.stop();
     state.position = position;
@@ -200,20 +238,21 @@ export function createPractice(offline) {
     state.sessionResult = null;
     state.error = '';
     state.audio = { status: 'idle', kind: null, message: '' };
-    state.savedQuestionId = currentQuestion().id;
+    const question = currentQuestion()!;
+    state.savedQuestionId = question.id;
     saveProgress();
     debugLog('进入题目', {
       bankId: state.bank.bankId,
       version: state.bank.version,
-      questionId: currentQuestion().id,
-      type: currentQuestion().type,
+      questionId: question.id,
+      type: question.type,
       selectedOptionIds: [],
       submitted: false,
     });
     recordLog('进入题目', {
       bankId: state.bank.bankId,
-      questionId: currentQuestion().id,
-      type: currentQuestion().type,
+      questionId: question.id,
+      type: question.type,
     });
     notify();
     if (state.settings.autoQuestion) playAudio('question', true);
@@ -221,7 +260,7 @@ export function createPractice(offline) {
 
   function start() {
     if (!state.bank?.questions.length) return;
-    const savedPosition = state.bank.positionById.get(state.savedQuestionId);
+    const savedPosition = state.bank.positionById.get(state.savedQuestionId!);
     state.notice = state.savedQuestionId && savedPosition === undefined
       ? '上次浏览的题目已移除，已从第一题开始。' : '';
     enterQuestion(savedPosition ?? 0);
@@ -243,14 +282,14 @@ export function createPractice(offline) {
       state.notice = '';
       enterQuestion(0);
     } catch (error) {
-      state.error = `从头开始失败：${error.message}`;
+      state.error = `从头开始失败：${(error as Error).message}`;
     } finally {
       state.loading = false;
       notify();
     }
   }
 
-  function jumpToNumber(displayNumber) {
+  function jumpToNumber(displayNumber: string) {
     if (!state.bank || state.submitting) return;
     const position = findQuestionPosition(state.bank, displayNumber.trim());
     if (position < 0) {
@@ -262,7 +301,7 @@ export function createPractice(offline) {
     enterQuestion(position);
   }
 
-  function move(offset) {
+  function move(offset: number) {
     if (state.submitting) return;
     const position = state.position + offset;
     if (!state.bank?.questions[position]) {
@@ -299,10 +338,10 @@ export function createPractice(offline) {
     notify();
   }
 
-  async function removeWrong(questionIds) {
+  async function removeWrong(questionIds: string[]) {
     const updatedAt = new Date().toISOString();
     const items = questionIds.map((questionId) => state.wrong.get(questionId))
-      .filter((item) => item?.active)
+      .filter((item): item is WrongItem => Boolean(item?.active))
       .map((item) => ({ ...item, active: false, updatedAt }));
     if (!items.length) return;
     try {
@@ -311,13 +350,13 @@ export function createPractice(offline) {
       notify();
       return true;
     } catch (error) {
-      state.error = `移除错题失败：${error.message}`;
+      state.error = `移除错题失败：${(error as Error).message}`;
       notify();
       return false;
     }
   }
 
-  function selectOption(optionId) {
+  function selectOption(optionId: string) {
     const question = currentQuestion();
     if (currentResult() || !question?.options.some((option) => option.id === optionId) || state.submitting) return;
     const draft = currentDraft() ?? { revision: question.revision, selectedOptionIds: [] };
@@ -338,8 +377,8 @@ export function createPractice(offline) {
     if (!question || !draft?.selectedOptionIds.length || state.submitting) return;
     player.stop();
     const graded = gradeQuestion(question, draft.selectedOptionIds);
-    const attempt = {
-      bankId: state.bank.bankId,
+    const attempt: Attempt = {
+      bankId: state.bank!.bankId,
       questionId: question.id, revision: question.revision,
       selectedOptionIds: graded.selectedOptionIds,
       isCorrect: graded.isCorrect, submittedAt: new Date().toISOString(),
@@ -372,7 +411,7 @@ export function createPractice(offline) {
         bankId: attempt.bankId, questionId: question.id, revision: question.revision,
         active: true, updatedAt: attempt.submittedAt,
       });
-      state.stats = calculateStats(state.bank, state.results);
+      state.stats = calculateStats(state.bank!, state.results);
       saved = true;
       debugLog('作答已保存', {
         bankId: attempt.bankId,
@@ -385,9 +424,10 @@ export function createPractice(offline) {
         completed: state.stats.completed, correct: state.stats.correct, incorrect: state.stats.incorrect,
       });
     } catch (error) {
-      state.error = `保存失败，请重试：${error.message}`;
-      debugLog('作答保存失败', { questionId: question.id, error: error.message });
-      recordLog('作答保存失败', { questionId: question.id, error: error.message });
+      const { message } = error as Error;
+      state.error = `保存失败，请重试：${message}`;
+      debugLog('作答保存失败', { questionId: question.id, error: message });
+      recordLog('作答保存失败', { questionId: question.id, error: message });
     } finally {
       state.submitting = false;
       notify();
@@ -406,7 +446,7 @@ export function createPractice(offline) {
     notify();
   }
 
-  function updateSettings(changes) {
+  function updateSettings(changes: Partial<Settings>) {
     state.settings = { ...state.settings, ...changes };
     const snapshot = state.settings;
     settingsWrites = settingsWrites.catch(() => {}).then(() => storage.saveSettings(snapshot));
@@ -418,21 +458,21 @@ export function createPractice(offline) {
     notify();
   }
 
-  function changeFontSize(delta) {
+  function changeFontSize(delta: number) {
     updateSettings({ fontSize: Math.max(32, Math.min(80, state.settings.fontSize + delta)) });
   }
 
-  function setKeyBinding(action, code) {
+  function setKeyBinding(action: KeyAction, code: string) {
     if (!(action in defaultSettings.keyMap) && !['back', 'redo'].includes(action)) return;
     const keyMap = { ...state.settings.keyMap };
-    for (const name of Object.keys(keyMap)) {
+    for (const name of Object.keys(keyMap) as KeyAction[]) {
       if (keyMap[name] === code) keyMap[name] = null;
     }
     keyMap[action] = code;
     updateSettings({ keyMap });
   }
 
-  function performAction(action) {
+  function performAction(action: string) {
     if (state.screen !== 'practice') return;
     if (action.startsWith('option') && action.length === 7) {
       const index = action.charCodeAt(6) - 65;
@@ -464,16 +504,16 @@ export function createPractice(offline) {
     }
   }
 
-  function setAutoPlay(kind, enabled) {
+  function setAutoPlay(kind: AudioKind, enabled: boolean) {
     updateSettings({ [kind === 'question' ? 'autoQuestion' : 'autoExplanation']: enabled });
   }
 
-  function changeRate(rate) {
+  function changeRate(rate: number) {
     player.setRate(rate);
     updateSettings({ rate });
   }
 
-  async function installBank(fileOrUrl) {
+  async function installBank(fileOrUrl: Blob | string) {
     if (state.screen !== 'home' || state.importing || state.submitting) return;
     state.importing = true;
     state.importOnline = typeof fileOrUrl === 'string';
@@ -487,7 +527,7 @@ export function createPractice(offline) {
         state.importCount = count;
         notify();
       });
-      const previous = state.banks.find((item) => item.bankId === entry.bankId && item.local);
+      const previous = state.banks.find((item): item is LocalBankEntry => item.bankId === entry.bankId && Boolean(item.local));
       const builtIn = await loadBankIndex().catch(() => []);
       const catalog = await storage.readCatalog();
       state.banks = [...builtIn.filter((item) => !catalog.some((local) => local.bankId === item.bankId)), ...catalog];
@@ -502,8 +542,9 @@ export function createPractice(offline) {
       });
       if (previous && previous.cacheName !== entry.cacheName) await caches.delete(previous.cacheName);
     } catch (error) {
-      state.error = `导入题库失败：${error.message}`;
-      recordLog('题库导入失败', { error: error.message });
+      const { message } = error as Error;
+      state.error = `导入题库失败：${message}`;
+      recordLog('题库导入失败', { error: message });
     } finally {
       state.importing = false;
       notify();
@@ -520,13 +561,13 @@ export function createPractice(offline) {
       state.notice = '本机题库资源已删除，学习记录仍保留。';
       notify();
     } catch (error) {
-      state.error = `删除题库失败：${error.message}`;
+      state.error = `删除题库失败：${(error as Error).message}`;
       notify();
     }
   }
 
   return {
-    state, subscribe: (listener) => listeners.add(listener), currentQuestion, currentResult, currentDraft,
+    state, subscribe: (listener: (state: PracticeState) => void) => listeners.add(listener), currentQuestion, currentResult, currentDraft,
     initialize, selectBank, start, resetFromStart, jumpToNumber, move, backToBanks,
     openWrongBook, closeWrongBook, removeWrong,
     selectOption, submit, redo, changeFontSize,

@@ -1,3 +1,28 @@
+import type { Bank } from '../banks/index';
+
+type LogDetails = Record<string, unknown>;
+
+interface LogEntry {
+  t: number;
+  e: string;
+  d?: LogDetails;
+  n?: number;
+}
+
+interface LogConfig {
+  token?: string;
+}
+
+interface GitHubComment {
+  html_url: string;
+}
+
+interface GitHubIssue extends GitHubComment {
+  number: number;
+  title: string;
+  pull_request?: object;
+}
+
 const LOG_KEY = 'shuati-runtime-log';
 const CONFIG_KEY = 'shuati-log-upload';
 const ISSUE_KEY = 'shuati-log-issues';
@@ -12,9 +37,9 @@ export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__
 
 let entries = readEntries();
 
-function readEntries() {
+function readEntries(): LogEntry[] {
   try {
-    const stored = JSON.parse(localStorage.getItem(LOG_KEY));
+    const stored = JSON.parse(localStorage.getItem(LOG_KEY)!);
     return Array.isArray(stored) ? stored.slice(-MAX_ENTRIES) : [];
   } catch {
     return [];
@@ -29,9 +54,9 @@ function persist() {
   }
 }
 
-function compact(details) {
+function compact(details?: LogDetails) {
   if (!details) return undefined;
-  const result = {};
+  const result: LogDetails = {};
   for (const [key, value] of Object.entries(details)) {
     if (value === undefined || value === null || value === '') continue;
     if (typeof value === 'string' && value.length > 300) {
@@ -51,7 +76,7 @@ function trim() {
   }
 }
 
-export function recordLog(event, details) {
+export function recordLog(event: string, details?: LogDetails) {
   const now = Date.now();
   const data = compact(details);
   const last = entries.at(-1);
@@ -84,11 +109,11 @@ export function installLogCapture() {
   });
 }
 
-function two(value) {
+function two(value: number) {
   return String(value).padStart(2, '0');
 }
 
-function stamp(time) {
+function stamp(time: number) {
   const date = new Date(time);
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} `
     + `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
@@ -97,7 +122,7 @@ function stamp(time) {
 export function logText() {
   return entries.map(({ t, e, d, n }) => {
     const detail = d === undefined ? '' : ` ${JSON.stringify(d)}`;
-    return `[${stamp(t)}] ${e}${detail}${n > 1 ? ` ×${n}` : ''}`;
+    return `[${stamp(t)}] ${e}${detail}${n! > 1 ? ` ×${n}` : ''}`;
   }).join('\n');
 }
 
@@ -111,15 +136,15 @@ export function clearRuntimeLog() {
   persist();
 }
 
-export function readLogConfig() {
+export function readLogConfig(): LogConfig {
   try {
-    return JSON.parse(localStorage.getItem(CONFIG_KEY)) ?? {};
+    return JSON.parse(localStorage.getItem(CONFIG_KEY)!) ?? {};
   } catch {
     return {};
   }
 }
 
-export function saveLogConfig(config) {
+export function saveLogConfig(config: LogConfig) {
   try {
     localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
   } catch {
@@ -135,15 +160,15 @@ export function clearLogConfig() {
   }
 }
 
-function readIssueNumbers() {
+function readIssueNumbers(): Record<string, number | undefined> {
   try {
-    return JSON.parse(localStorage.getItem(ISSUE_KEY)) ?? {};
+    return JSON.parse(localStorage.getItem(ISSUE_KEY)!) ?? {};
   } catch {
     return {};
   }
 }
 
-function rememberIssueNumber(key, number) {
+function rememberIssueNumber(key: string, number: number) {
   const map = readIssueNumbers();
   map[key] = number;
   try {
@@ -153,7 +178,7 @@ function rememberIssueNumber(key, number) {
   }
 }
 
-async function github(path, token, options = {}) {
+async function github<T = unknown>(path: string, token: string, options: RequestInit = {}): Promise<T | null> {
   let response;
   try {
     response = await fetch(`${API}${path}`, {
@@ -186,11 +211,11 @@ async function github(path, token, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
-export async function verifyLogToken(token) {
+export async function verifyLogToken(token: string) {
   await github(`/repos/${REPO}/issues?state=all&per_page=1`, token);
 }
 
-function deviceSummary(bank, userId) {
+function deviceSummary(bank: Bank | null, userId: string) {
   return [
     `- 用户：${userId}`,
     `- 版本：${APP_VERSION}`,
@@ -199,13 +224,13 @@ function deviceSummary(bank, userId) {
     `- 设备：${navigator.userAgent}`,
     `- 屏幕：${screen.width}x${screen.height} @${devicePixelRatio}x`
       + ` · 主屏幕模式：${matchMedia('(display-mode: standalone)').matches
-        || navigator.standalone === true ? '是' : '否'}`,
+        || (navigator as Navigator & { standalone?: boolean }).standalone === true ? '是' : '否'}`,
     `- 网络：${navigator.onLine ? '在线' : '离线'}`,
     `- 题库：${bank ? `${bank.bankId}@${bank.version}` : '未选择题库'}`,
   ].join('\n');
 }
 
-function uploadBody(bank, userId) {
+function uploadBody(bank: Bank | null, userId: string) {
   const stats = logStats();
   const header = [
     '## iPad 运行日志',
@@ -223,7 +248,7 @@ function uploadBody(bank, userId) {
   return `${header}\n${body}${footer}`;
 }
 
-export async function uploadRuntimeLog(token, bank, userId = DEFAULT_USER_ID) {
+export async function uploadRuntimeLog(token: string, bank: Bank | null, userId = DEFAULT_USER_ID) {
   if (!entries.length) throw new Error('本机暂无日志');
   const title = `[${APP_VERSION}][${userId}] 运行日志`;
   const body = uploadBody(bank, userId);
@@ -233,28 +258,28 @@ export async function uploadRuntimeLog(token, bank, userId = DEFAULT_USER_ID) {
   const remembered = readIssueNumbers()[issueKey];
   if (remembered) {
     try {
-      const comment = await github(`/repos/${REPO}/issues/${remembered}/comments`, token, {
+      const comment = await github<GitHubComment>(`/repos/${REPO}/issues/${remembered}/comments`, token, {
         method: 'POST', body: JSON.stringify({ body }),
       });
-      return { number: remembered, created: false, url: comment.html_url };
+      return { number: remembered, created: false, url: comment!.html_url };
     } catch {
       // Issue 被删除或编号失效时，继续按标题查找。
     }
   }
-  const issues = await github(
+  const issues = await github<GitHubIssue[]>(
     `/repos/${REPO}/issues?state=all&per_page=100&sort=created&direction=desc`, token,
   );
-  const existing = issues.find((issue) => issue.title === title && !issue.pull_request);
+  const existing = issues!.find((issue) => issue.title === title && !issue.pull_request);
   if (existing) {
     rememberIssueNumber(issueKey, existing.number);
-    const comment = await github(`/repos/${REPO}/issues/${existing.number}/comments`, token, {
+    const comment = await github<GitHubComment>(`/repos/${REPO}/issues/${existing.number}/comments`, token, {
       method: 'POST', body: JSON.stringify({ body }),
     });
-    return { number: existing.number, created: false, url: comment.html_url };
+    return { number: existing.number, created: false, url: comment!.html_url };
   }
-  const issue = await github(`/repos/${REPO}/issues`, token, {
+  const issue = await github<GitHubIssue>(`/repos/${REPO}/issues`, token, {
     method: 'POST', body: JSON.stringify({ title, body }),
   });
-  rememberIssueNumber(issueKey, issue.number);
-  return { number: issue.number, created: true, url: issue.html_url };
+  rememberIssueNumber(issueKey, issue!.number);
+  return { number: issue!.number, created: true, url: issue!.html_url };
 }

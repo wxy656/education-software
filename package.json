@@ -1,0 +1,21 @@
+{
+  "name": "education-software",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "workspaces": ["ai-tutor", "practice-app"],
+  "scripts": {
+    "build": "npm run build:tutor && npm run build:practice",
+    "build:tutor": "npm --workspace=ai-tutor run build",
+    "build:practice": "npm --workspace=practice-app run build",
+    "typecheck:practice": "npm --workspace=practice-app run typecheck",
+    "dev:practice": "npm --workspace=practice-app run dev --",
+    "test:tutor": "npm --workspace=ai-tutor run test",
+    "verify": "npm run typecheck:practice && npm run build && npm run test:tutor"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

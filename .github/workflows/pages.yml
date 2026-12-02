@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'practice-app/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.base.json'
       - '.github/workflows/pages.yml'
   release:
     types: [published]
@@ -16,9 +20,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: practice-app
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,10 +28,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: practice-app/package-lock.json
       - run: npm ci
-      - run: npm run build
-      - run: node scripts/stage-online-banks.mjs
+      - run: npm --workspace=practice-app run typecheck
+      - run: npm --workspace=practice-app run build
+      - run: node practice-app/scripts/stage-online-banks.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -1,17 +1,29 @@
-import { resourceUrl } from '../banks/index.js';
+import { resourceUrl } from '../banks/index';
 import {
   APP_VERSION, clearLogConfig, clearRuntimeLog, logStats, logText,
   readLogConfig, saveLogConfig, uploadRuntimeLog, verifyLogToken,
-} from '../log/index.js';
+} from '../log/index';
+import type { Question } from '../banks/index';
+import type { Practice, PracticeState } from '../practice/index';
+import type { KeyAction } from '../storage/index';
 
-function element(tag, text, className) {
+interface OnlineResource {
+  name: string;
+  fileName: string;
+  size: number;
+  path: string;
+}
+
+type TokenDialogMode = 'save' | 'upload';
+
+function element<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, text: string, className?: string) {
   const node = document.createElement(tag);
   node.textContent = text;
   if (className) node.className = className;
   return node;
 }
 
-function button(text, onClick, { disabled = false, className = '' } = {}) {
+function button(text: string, onClick: (event: MouseEvent) => void, { disabled = false, className = '' } = {}) {
   const node = element('button', text, className);
   node.type = 'button';
   node.disabled = disabled;
@@ -20,11 +32,11 @@ function button(text, onClick, { disabled = false, className = '' } = {}) {
   return node;
 }
 
-function answerLabels(question, ids) {
+function answerLabels(question: Question, ids: string[]) {
   return ids.map((id) => question.options.find((option) => option.id === id)?.label ?? id).join('、');
 }
 
-const keyActions = [
+const keyActions: [KeyAction, string][] = [
   ['optionA', '选择 A'], ['optionB', '选择 B'], ['optionC', '选择 C'],
   ['optionD', '选择 D'], ['optionE', '选择 E'], ['optionF', '选择 F'],
   ['previous', '上一题'], ['next', '下一题'], ['replay', '重读'],
@@ -35,20 +47,20 @@ const keyActions = [
   ['back', '返回题库'], ['redo', '重新作答'],
 ];
 
-function keyName(code) {
+function keyName(code: string | null | undefined) {
   if (!code) return '未设置';
   return code.startsWith('Key') ? code.slice(3) : code;
 }
 
-export function mountUi(root, practice) {
+export function mountUi(root: HTMLElement, practice: Practice) {
   const isIPad = /iPad/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  let capturingAction = null;
+  let capturingAction: KeyAction | null = null;
   let keyFeedback = '';
   let jumpOpen = false;
   let jumpValue = '';
   let onlineDialogOpen = false;
-  let onlineResources = null;
+  let onlineResources: OnlineResource[] | null = null;
   let onlineError = '';
   let logBusy = false;
   let logMessage = '';
@@ -56,10 +68,10 @@ export function mountUi(root, practice) {
   let tokenDialogOpen = false;
   let tokenDialogDraft = '';
   let tokenDialogError = '';
-  let tokenDialogMode = 'save';
+  let tokenDialogMode: TokenDialogMode = 'save';
   let logTokenSaved = Boolean(readLogConfig().token);
   let logResultUrl = '';
-  const selectedWrongIds = new Set();
+  const selectedWrongIds = new Set<string>();
 
   // 旋钮滚动逻辑（iPad）：实机反复试错后唯一有效的方案，对应构建 2892f7998d19
   // （commit 24f89ea）。iPad 上旋钮发出的滚轮事件不可取消，Safari 只原生滚动指针
@@ -99,9 +111,10 @@ export function mountUi(root, practice) {
       logResultUrl = result.url;
       logMessage = `已上传到 Issue #${result.number}${result.created ? '（新建）' : '（追加评论）'}。`;
     } catch (error) {
-      logError = `上传失败：${error.message}`;
-      if (/Token|权限|仓库/.test(error.message)) {
-        openTokenDialog('upload', `上传失败：${error.message}`);
+      const { message } = error as Error;
+      logError = `上传失败：${message}`;
+      if (/Token|权限|仓库/.test(message)) {
+        openTokenDialog('upload', `上传失败：${message}`);
       }
     } finally {
       logBusy = false;
@@ -116,7 +129,7 @@ export function mountUi(root, practice) {
       logMessage = '日志已复制，可粘贴发送。';
       logError = '';
     } catch (error) {
-      logError = `复制失败：${error.message}`;
+      logError = `复制失败：${(error as Error).message}`;
     }
     rerender();
   }
@@ -129,7 +142,7 @@ export function mountUi(root, practice) {
     rerender();
   }
 
-  function openTokenDialog(mode, error = '') {
+  function openTokenDialog(mode: TokenDialogMode, error = '') {
     tokenDialogMode = mode;
     tokenDialogOpen = true;
     tokenDialogDraft = '';
@@ -165,7 +178,7 @@ export function mountUi(root, practice) {
       logError = '';
       saved = true;
     } catch (error) {
-      tokenDialogError = `Token 验证失败：${error.message}`;
+      tokenDialogError = `Token 验证失败：${(error as Error).message}`;
     } finally {
       logBusy = false;
       rerender();
@@ -225,7 +238,7 @@ export function mountUi(root, practice) {
     return dialog;
   }
 
-  function renderLogTools(main, state) {
+  function renderLogTools(main: HTMLElement, state: PracticeState) {
     const stats = logStats();
     const section = element('section', '', 'settings');
     section.append(element('h3', '运行日志'));
@@ -270,12 +283,12 @@ export function mountUi(root, practice) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       onlineResources = await response.json();
     } catch (error) {
-      onlineError = `无法读取线上资源：${error.message}`;
+      onlineError = `无法读取线上资源：${(error as Error).message}`;
     }
     if (onlineDialogOpen) render(practice.state);
   }
 
-  function renderDataTools(main, state) {
+  function renderDataTools(main: HTMLElement, state: PracticeState) {
     const tools = element('section', '', 'settings');
     const row = element('div', '', 'button-row');
     row.append(button('线上资源', openOnlineResources, { disabled: state.importing }));
@@ -286,7 +299,7 @@ export function mountUi(root, practice) {
     bankFile.hidden = true;
     bankFile.disabled = state.importing;
     bankFile.addEventListener('change', () => {
-      if (bankFile.files[0]) practice.installBank(bankFile.files[0]);
+      if (bankFile.files![0]) practice.installBank(bankFile.files![0]);
     });
     row.append(button('本地导入', () => bankFile.click(), { disabled: state.importing }), bankFile);
     if (state.bank?.local) row.append(button('删除本机题库资源', practice.deleteLocalBank, { disabled: state.importing }));
@@ -328,7 +341,7 @@ export function mountUi(root, practice) {
     }
   }
 
-  function renderHome(main, state) {
+  function renderHome(main: HTMLElement, state: PracticeState) {
     main.append(element('h2', '题库导入'));
     renderDataTools(main, state);
     if (!state.banks.length) {
@@ -353,29 +366,30 @@ export function mountUi(root, practice) {
       renderLogTools(main, state);
       return;
     }
+    const bankStats = state.stats!;
     const card = element('section', '', 'bank-card');
     card.append(element('h3', state.bank.name));
     card.append(element('p', state.bank.description));
-    card.append(element('p', `版本 ${state.bank.version} · ${state.stats.total} 题`));
+    card.append(element('p', `版本 ${state.bank.version} · ${bankStats.total} 题`));
     const stats = element('div', '', 'stats');
     for (const [label, value] of [
-      ['总题数', state.stats.total], ['已完成', state.stats.completed],
-      ['未完成', state.stats.remaining], ['正确', state.stats.correct],
-      ['错误', state.stats.incorrect], ['正确率', state.stats.accuracy],
-    ]) {
+      ['总题数', bankStats.total], ['已完成', bankStats.completed],
+      ['未完成', bankStats.remaining], ['正确', bankStats.correct],
+      ['错误', bankStats.incorrect], ['正确率', bankStats.accuracy],
+    ] as const) {
       const item = element('div', '', 'stat');
       item.append(element('strong', String(value)), element('span', label));
       stats.append(item);
     }
     card.append(stats);
     card.append(button(state.savedQuestionId ? '继续练习' : '从第一题开始', practice.start, {
-      disabled: state.loading || !state.stats.total, className: 'primary',
+      disabled: state.loading || !bankStats.total, className: 'primary',
     }));
     card.append(button('从头开始', () => {
       if (window.confirm('清空当前题库的已完成、正确、错误计数，并从第一题开始？错题集会保留。')) {
         practice.resetFromStart();
       }
-    }, { disabled: state.loading || !state.stats.total }));
+    }, { disabled: state.loading || !bankStats.total }));
 
     const jumpDetails = document.createElement('details');
     jumpDetails.open = jumpOpen;
@@ -390,7 +404,7 @@ export function mountUi(root, practice) {
     input.addEventListener('input', () => { jumpValue = input.value; });
     const submit = element('button', '跳转');
     submit.type = 'submit';
-    submit.disabled = state.loading || !state.stats.total;
+    submit.disabled = state.loading || !bankStats.total;
     jump.append(input, submit);
     jump.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -429,7 +443,8 @@ export function mountUi(root, practice) {
         try {
           if (document.fullscreenElement) await document.exitFullscreen();
           else {
-            await document.documentElement.requestFullscreen(isIPad ? { keyboardLock: 'browser' } : undefined);
+            const options: FullscreenOptions & { keyboardLock: 'browser' } = { keyboardLock: 'browser' };
+            await document.documentElement.requestFullscreen(isIPad ? options : undefined);
             root.tabIndex = -1;
             root.focus({ preventScroll: true });
           }
@@ -444,7 +459,7 @@ export function mountUi(root, practice) {
     for (const [kind, label, checked] of [
       ['question', '进入题目自动朗读', state.settings.autoQuestion],
       ['explanation', '提交后自动朗读解析', state.settings.autoExplanation],
-    ]) {
+    ] as const) {
       const row = element('label', '', 'setting-row');
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -485,8 +500,8 @@ export function mountUi(root, practice) {
     renderLogTools(main, state);
   }
 
-  function renderWrongBook(main, state) {
-    const questions = state.bank.questions.filter((question) => {
+  function renderWrongBook(main: HTMLElement, state: PracticeState) {
+    const questions = state.bank!.questions.filter((question) => {
       const item = state.wrong.get(question.id);
       return item?.active && item.revision === question.revision;
     });
@@ -534,22 +549,23 @@ export function mountUi(root, practice) {
     }, { disabled: !selectedCount, className: 'primary' }));
   }
 
-  function renderPractice(main, state) {
+  function renderPractice(main: HTMLElement, state: PracticeState) {
+    const bank = state.bank!;
     const question = practice.currentQuestion();
     if (!question) return;
     const result = practice.currentResult();
     const draft = practice.currentDraft();
-    const showResult = Boolean(result);
+    const showResult = !!result;
 
     const header = element('header', '', 'practice-header');
     header.append(button('返回题库', practice.backToBanks, { disabled: state.submitting }));
-    header.append(element('span', `第 ${question.displayNumber} 题 · ${state.position + 1}/${state.bank.questions.length} · ${question.type === 'multiple' ? '多选' : '单选'} · ${state.bank.name}`, 'practice-location'));
+    header.append(element('span', `第 ${question.displayNumber} 题 · ${state.position + 1}/${bank.questions.length} · ${question.type === 'multiple' ? '多选' : '单选'} · ${bank.name}`, 'practice-location'));
     main.append(header);
 
     const content = element('section', '', `practice-content ${showResult
       ? `result-view ${result.isCorrect ? 'correct' : 'incorrect'}` : 'question-view'}`);
     content.tabIndex = 0;
-    content.dataset.contentKey = `${state.bank.bankId}/${question.id}/${showResult ? 'result' : 'question'}`;
+    content.dataset.contentKey = `${bank.bankId}/${question.id}/${showResult ? 'result' : 'question'}`;
     content.style.fontSize = `${state.settings.fontSize}px`;
     if (showResult) {
       content.append(element('h3', result.isCorrect ? '回答正确' : '回答错误'));
@@ -609,18 +625,18 @@ export function mountUi(root, practice) {
       : button(state.submitting ? '保存中…' : '提交答案', practice.submit, {
         disabled: state.submitting || !draft?.selectedOptionIds.length, className: 'primary',
       }));
-    actions.append(button(state.position === state.bank.questions.length - 1 ? '已到末题' : '下一题', () => practice.move(1), {
-      disabled: state.submitting || state.position === state.bank.questions.length - 1,
+    actions.append(button(state.position === bank.questions.length - 1 ? '已到末题' : '下一题', () => practice.move(1), {
+      disabled: state.submitting || state.position === bank.questions.length - 1,
     }));
     footer.append(actions);
     main.append(footer);
   }
 
-  function render(state) {
-    const previousContent = root.querySelector('.practice-content');
+  function render(state: PracticeState) {
+    const previousContent = root.querySelector<HTMLElement>('.practice-content');
     const scrollKey = previousContent?.dataset.contentKey;
     const scrollTop = readingScroller()?.scrollTop ?? 0;
-    const focusedKey = root.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
+    const focusedKey = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : null;
     const main = element('main', '', 'page');
     if (state.screen === 'practice') {
       main.classList.add('practice-page');
@@ -641,12 +657,12 @@ export function mountUi(root, practice) {
     else if (state.screen === 'wrongBook' && state.bank) renderWrongBook(main, state);
     else renderHome(main, state);
     root.replaceChildren(main);
-    root.querySelector('.online-resources-dialog:not(.token-dialog)')?.showModal();
-    root.querySelector('.token-dialog')?.showModal();
-    const content = root.querySelector('.practice-content');
+    root.querySelector<HTMLDialogElement>('.online-resources-dialog:not(.token-dialog)')?.showModal();
+    root.querySelector<HTMLDialogElement>('.token-dialog')?.showModal();
+    const content = root.querySelector<HTMLElement>('.practice-content');
     // 同一题内保留阅读位置；换题或提交后从题目顶部开始。
     // iPad 滚的是 document，所以位置也要存回 document.scrollingElement。
-    if (content) readingScroller().scrollTop = content.dataset.contentKey === scrollKey ? scrollTop : 0;
+    if (content) readingScroller()!.scrollTop = content.dataset.contentKey === scrollKey ? scrollTop : 0;
     else if (isIPad && previousContent) window.scrollTo(0, 0);
     if (focusedKey) {
       const focused = [...root.querySelectorAll('button')].find((item) => item.dataset.focusKey === focusedKey);
@@ -688,7 +704,7 @@ export function mountUi(root, practice) {
     if (event.repeat) return;
     practice.performAction(action);
   });
-  function scrollReading(event) {
+  function scrollReading(event: WheelEvent) {
     if (practice.state.screen !== 'practice' || event.ctrlKey || !event.deltaY) return;
     if (!event.cancelable) return;
     const content = root.querySelector('.practice-content');

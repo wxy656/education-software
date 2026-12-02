@@ -1,13 +1,62 @@
-import { debugLog } from '../debug.js';
-import { recordLog } from '../log/index.js';
+import { debugLog } from '../debug';
+import { recordLog } from '../log/index';
 
-const loadedBanks = new Map();
+export type AudioKind = 'question' | 'explanation';
 
-export function resourceUrl(path) {
+interface QuestionOption {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export interface Question {
+  id: string;
+  revision: number;
+  displayNumber: string;
+  type: 'single' | 'multiple';
+  stem: string;
+  options: QuestionOption[];
+  correctOptionIds: string[];
+  explanation?: string;
+  audio?: Partial<Record<AudioKind, string>>;
+}
+
+interface BankMetadata {
+  bankId: string;
+  version: string;
+  name: string;
+  description: string;
+  questionCount: number;
+  dataPath: string;
+}
+
+export interface LocalBankEntry extends BankMetadata {
+  local: true;
+  installId: string;
+  cacheName: string;
+}
+
+export type BankEntry = (BankMetadata & { local?: false }) | LocalBankEntry;
+
+export interface BankData {
+  bankId: string;
+  version: string;
+  questions: Question[];
+}
+
+export type Bank = BankEntry & {
+  questions: Question[];
+  positionById: Map<string, number>;
+  positionByDisplayNumber: Map<string, number>;
+};
+
+const loadedBanks = new Map<string, Bank>();
+
+export function resourceUrl(path: string) {
   return new URL(path, new URL(import.meta.env.BASE_URL, document.baseURI));
 }
 
-async function readJson(path) {
+async function readJson<T>(path: string): Promise<T> {
   const response = path.startsWith('_local-banks/')
     ? await caches.match(resourceUrl(path))
     : await fetch(resourceUrl(path));
@@ -19,15 +68,16 @@ async function readJson(path) {
 }
 
 export async function loadBankIndex() {
-  const index = await readJson('banks/index.json');
+  const index = await readJson<{ banks: BankEntry[] }>('banks/index.json');
   return index.banks;
 }
 
-export async function loadBank(entry) {
+export async function loadBank(entry: BankEntry): Promise<Bank> {
   const key = `${entry.bankId}@${entry.version}@${entry.dataPath}`;
-  if (loadedBanks.has(key)) return loadedBanks.get(key);
+  const cached = loadedBanks.get(key);
+  if (cached) return cached;
 
-  const data = await readJson(entry.dataPath);
+  const data = await readJson<BankData>(entry.dataPath);
   if (data.bankId !== entry.bankId || data.version !== entry.version) {
     throw new Error(`题库「${entry.name}」的 ID 或版本与索引不一致`);
   }
@@ -35,8 +85,8 @@ export async function loadBank(entry) {
     throw new Error(`题库「${entry.name}」缺少题目列表`);
   }
 
-  const positionById = new Map();
-  const positionByDisplayNumber = new Map();
+  const positionById = new Map<string, number>();
+  const positionByDisplayNumber = new Map<string, number>();
   for (const [position, question] of data.questions.entries()) {
     const label = question.displayNumber || question.id || position + 1;
     if (!question.id || !question.displayNumber || !question.stem?.trim() ||
@@ -64,11 +114,11 @@ export async function loadBank(entry) {
   return bank;
 }
 
-export function findQuestionById(bank, questionId) {
+export function findQuestionById(bank: Bank, questionId: string) {
   const position = bank.positionById.get(questionId);
   return position === undefined ? null : bank.questions[position];
 }
 
-export function findQuestionPosition(bank, displayNumber) {
+export function findQuestionPosition(bank: Bank, displayNumber: string) {
   return bank.positionByDisplayNumber.get(displayNumber) ?? -1;
 }

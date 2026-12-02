@@ -1,39 +1,58 @@
-import { resourceUrl } from '../banks/index.js';
-import { debugLog } from '../debug.js';
-import { recordLog } from '../log/index.js';
+import { resourceUrl } from '../banks/index';
+import { debugLog } from '../debug';
+import { recordLog } from '../log/index';
+import type { Bank } from '../banks/index';
+
+export interface OfflineState {
+  available: boolean;
+  questionReady: boolean;
+  audioReadyCount: number;
+  audioTotal: number;
+  error: string;
+  updateAvailable: boolean;
+}
+
+interface Inspection {
+  questionReady: boolean;
+  missingAudio: string[];
+}
+
+type InspectionReply = { requestId: string } & (Inspection & { error?: never } | { error: string });
+
+export type Offline = ReturnType<typeof createOffline>;
 
 export function createOffline() {
-  const listeners = new Set();
-  const state = {
+  const listeners = new Set<(state: OfflineState) => void>();
+  const state: OfflineState = {
     available: false, questionReady: false,
     audioReadyCount: 0, audioTotal: 0, error: '', updateAvailable: false,
   };
-  let registration = null;
-  let currentBank = null;
+  let registration: ServiceWorkerRegistration | null = null;
+  let currentBank: Bank | null = null;
   let selection = 0;
   let updating = false;
   const notify = () => listeners.forEach((listener) => listener({ ...state }));
-  const audioPaths = (bank) => [...new Set(bank.questions.flatMap((question) =>
-    [question.audio?.question, question.audio?.explanation].filter(Boolean)))];
+  const audioPaths = (bank: Bank) => [...new Set(bank.questions.flatMap((question) =>
+    [question.audio?.question, question.audio?.explanation].filter((path): path is string => Boolean(path))))];
 
-  function request(type, bank, payload = {}) {
+  function request(type: 'INSPECT', bank: Bank, payload: { audioPaths?: string[] } = {}) {
     const worker = navigator.serviceWorker.controller || registration?.active;
     if (!worker) return Promise.reject(new Error('离线服务尚未就绪'));
     const requestId = crypto.randomUUID();
-    return new Promise((resolve, reject) => {
+    return new Promise<Inspection>((resolve, reject) => {
       const channel = new MessageChannel();
-      channel.port1.onmessage = ({ data }) => {
+      channel.port1.onmessage = ({ data }: MessageEvent<InspectionReply>) => {
         channel.port1.close();
         if (data.requestId !== requestId) return reject(new Error('离线请求标识不匹配'));
         if (data.error) return reject(new Error(data.error));
-        resolve(data);
+        resolve(data as Inspection);
       };
       worker.postMessage({ type, requestId, bankId: bank.bankId, version: bank.version,
         dataPath: bank.dataPath, ...payload }, [channel.port2]);
     });
   }
 
-  async function inspect(bank = currentBank) {
+  async function inspect(bank: Bank | null = currentBank) {
     if (!bank) return null;
     if (bank.local) {
       const cache = await caches.open(bank.cacheName);
@@ -67,16 +86,17 @@ export function createOffline() {
       return result;
     } catch (error) {
       if (selected === selection) {
-        state.error = `检查离线资源失败：${error.message}`;
-        debugLog('离线资源检查失败', { bankId: bank.bankId, version: bank.version, error: error.message });
-        recordLog('离线资源检查失败', { bankId: bank.bankId, version: bank.version, error: error.message });
+        const { message } = error as Error;
+        state.error = `检查离线资源失败：${message}`;
+        debugLog('离线资源检查失败', { bankId: bank.bankId, version: bank.version, error: message });
+        recordLog('离线资源检查失败', { bankId: bank.bankId, version: bank.version, error: message });
         notify();
       }
       return null;
     }
   }
 
-  function selectBank(bank) {
+  function selectBank(bank: Bank) {
     currentBank = bank;
     selection += 1;
     Object.assign(state, {
@@ -95,11 +115,11 @@ export function createOffline() {
         updateViaCache: 'none',
       });
       const updateStatus = () => {
-        state.updateAvailable = Boolean(registration.waiting);
+        state.updateAvailable = Boolean(registration!.waiting);
         notify();
       };
       registration.addEventListener('updatefound', () => {
-        registration.installing?.addEventListener('statechange', updateStatus);
+        registration!.installing?.addEventListener('statechange', updateStatus);
       });
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (updating) window.location.reload();
@@ -110,8 +130,9 @@ export function createOffline() {
       updateStatus();
       inspect();
     } catch (error) {
-      state.error = `离线服务启用失败：${error.message}`;
-      recordLog('离线服务启用失败', { error: error.message });
+      const { message } = error as Error;
+      state.error = `离线服务启用失败：${message}`;
+      recordLog('离线服务启用失败', { error: message });
       notify();
     }
   }
@@ -122,6 +143,6 @@ export function createOffline() {
     registration.waiting.postMessage({ type: 'SKIP_WAITING' });
   }
 
-  return { state, subscribe: (listener) => listeners.add(listener), initialize,
+  return { state, subscribe: (listener: (state: OfflineState) => void) => listeners.add(listener), initialize,
     selectBank, activateUpdate };
 }

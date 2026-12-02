@@ -1,4 +1,6 @@
-export function gradeQuestion(question, selectedOptionIds) {
+import type { Question } from '../banks/index';
+
+export function gradeQuestion(question: Question, selectedOptionIds: string[]) {
   const selected = [...new Set(selectedOptionIds)];
   const correct = [...new Set(question.correctOptionIds)];
   return {
