@@ -12,3 +12,6 @@ Desktop.ini
 # Logs and temporary files
 *.log
 rollout-*.jsonl
+
+# Local agent settings
+.claude/
