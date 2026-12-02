@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeSpeechInput } from './speech-input.mjs';
 
 class PostSessionServiceError extends Error {
   constructor(statusCode, message) {
@@ -408,10 +409,11 @@ export function createPostSessionService({
       return { recorded: true, ...publicState(context) };
     },
 
-    async respond({ sessionId, requestId, response: rawResponse }, { signal } = {}) {
+    async respond({ sessionId, requestId, response: rawResponse, speechInput }, { signal } = {}) {
       const context = load(sessionId);
       const id = nonEmpty(requestId, '请求标识', 200);
       const text = nonEmpty(rawResponse, '验证回答');
+      speechInput = normalizeSpeechInput(speechInput, text);
       if (requestedBefore(context.events, id)) return { recorded: false, ...publicState(context) };
       resumeFromFailureIfNeeded(context);
       const { interaction, related, presented, item } = currentInteraction(context);
@@ -431,6 +433,23 @@ export function createPostSessionService({
         response: text,
         hintCount,
       }));
+      if (speechInput) {
+        const created = { ...answer, eventId: `event_${createId()}`, kind: 'asr.transcript_created', actor: 'speech_runtime',
+          payload: { ...speechInput, interactionId: interaction, eligibleForLearnerModelUpdate: false } };
+        persist({ kind: 'record_event', event: created }, context);
+        const sourceEventIds = [created.eventId];
+        if (speechInput.corrected) {
+          const corrected = { ...created, eventId: `event_${createId()}`, kind: 'asr.transcript_corrected', actor: 'learner',
+            sequence: context.stored.runtimeState.sequence, parentEventIds: [created.eventId], correctsEventId: created.eventId,
+            payload: { ...created.payload, previousText: speechInput.originalText, revisedText: text } };
+          persist({ kind: 'record_event', event: corrected }, context);
+          sourceEventIds.push(corrected.eventId);
+        }
+        answer.sequence = context.stored.runtimeState.sequence;
+        answer.parentEventIds = [sourceEventIds.at(-1)];
+        answer.payload.inputMode = 'confirmed_voice';
+        answer.payload.speechInput = { ...speechInput, sourceEventIds };
+      }
       persist({ kind: 'practice_response_recorded', interactionId: interaction, event: answer }, context);
 
       const ai = await runAI(

@@ -17,6 +17,8 @@ import type {
 const DEFAULT_MASTERY_CONFIDENCE_THRESHOLD = 0.8;
 const DEFAULT_REVIEW_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
+const RULE_SPEECH_QUALITY_BLOCKED = "speech-quality-blocked-v1";
+
 const RULE_SOURCE_EVENTS_INCOMPLETE = "source-events-incomplete-v1";
 const RULE_EVIDENCE_TYPE_NOT_ACCEPTED = "evidence-type-not-accepted-v1";
 const RULE_EVIDENCE_CHAIN_UNSUPPORTED = "evidence-chain-unsupported-v1";
@@ -68,6 +70,15 @@ function unique(values: string[]): string[] {
 function assessmentIdOf(event: LearningEvent): string | undefined {
   const value = event.payload?.assessmentId;
   return isNonEmptyString(value) ? value : undefined;
+}
+
+function hasSpeechSource(events: LearningEvent[], sourceEvents: LearningEvent[]): boolean {
+  return events.some(event =>
+      event.kind.startsWith("asr.") || event.payload.inputMode === "confirmed_voice" ||
+      event.payload.inputMode === "voice" || event.payload.speechInput !== undefined ||
+      event.payload.source === "live_asr" || event.payload.source === "learner_confirmation" ||
+      sourceEvents.some(source => source.sessionId === event.sessionId && source.learnerId === event.learnerId &&
+        source.kind.startsWith("asr.") && (event.parentEventIds.includes(source.eventId) || event.correctsEventId === source.eventId)));
 }
 
 function sortEvidence(evidence: LearningEvidence[]): LearningEvidence[] {
@@ -143,6 +154,11 @@ export class DeterministicEvidenceEngine implements EvidenceEnginePort {
         RULE_SOURCE_EVENTS_INCOMPLETE,
         "Every referenced event must exist in this Session and cover the evidence concept",
       );
+    }
+
+    if (hasSpeechSource(referenced, sourceEvents)) {
+      return rejected(RULE_SPEECH_QUALITY_BLOCKED,
+        "The real-ASR quality gate is closed; confirmation or text correction cannot authorize learner-state evidence");
     }
 
     if (!tutorProfile.masteryPolicy.acceptedEvidenceTypes.includes(candidate.evidenceType)) {
@@ -270,6 +286,11 @@ export class DeterministicEvidenceEngine implements EvidenceEnginePort {
     }
     if (acceptedEvidence.length === 0) {
       return { ok: true, value: structuredClone(learnerModel) };
+    }
+
+    if (acceptedEvidence.some(evidence => hasSpeechSource(
+      sourceEvents.filter(event => evidence.eventIds.includes(event.eventId)), sourceEvents))) {
+      return failure("invalid_input", "Speech quality gate blocks this learner revision");
     }
 
     const policy = tutorProfile.masteryPolicy;

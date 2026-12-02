@@ -473,6 +473,8 @@ export function createLiveASRController({
       confirmedAt: new Date().toISOString(),
       corrected: text !== activeCandidate.originalText,
       originalText: activeCandidate.originalText,
+      confidence: activeCandidate.confidence,
+      confirmationReasons: activeCandidate.confirmationReasons,
       finalText: text,
       eligibleForHighWeightEvidence: highWeightEvidenceEnabled,
       evidenceEligibilityBlockers: highWeightEvidenceEnabled ? [] : ['asr_quality_gate_incomplete'],

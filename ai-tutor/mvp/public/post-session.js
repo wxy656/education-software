@@ -190,7 +190,7 @@ export function createPostSessionController({
     return accept(next);
   }
 
-  async function submit(responseText) {
+  async function submit(responseText, speechInput) {
     const text = (responseText ?? elements.practiceAnswer.value).trim();
     if (!text || !state?.sessionId) throw new Error('请先写下你的回答');
     const token = generation;
@@ -198,6 +198,7 @@ export function createPostSessionController({
       sessionId: state.sessionId,
       requestId: requestId(),
       response: text,
+      ...(speechInput ? { speechInput } : {}),
     });
     if (token !== generation) return state;
     elements.practiceAnswer.value = '';

@@ -245,7 +245,7 @@ async function ask(question) {
       answerPending = false;
     }
     if (postSessionController.state?.verification?.current && !postSessionController.state.verification.current.answered) {
-      await postSessionController.submit(text);
+      await postSessionController.submit(text, speechInput);
       if (token === uiGeneration) speakTutor('你的回答已记录，可以继续下一题。');
     } else {
       const intent = $('inputIntent').value;
@@ -466,7 +466,10 @@ function setupVoice(capabilities) {
     void voiceController.start();
   };
   $('voiceCancel').onclick = () => voiceController.cancel();
-  $('question').addEventListener('input', () => { speechInputMetadata = undefined; });
+  $('question').addEventListener('input', () => {
+    if (speechInputMetadata) speechInputMetadata = { ...speechInputMetadata,
+      finalText: $('question').value, corrected: $('question').value !== speechInputMetadata.originalText };
+  });
 }
 
 function setupTTS(capabilities) {

@@ -53,7 +53,7 @@ export async function recallTeachingMemory({ scope, positionMs, dialogue, dialog
     typeof textOf(event) === 'string');
   const eventItem = event => ({ kind: 'event', ref: `learning-event://${event.eventId}`,
     value: { kind: event.kind, actor: event.actor, sequence: event.sequence, dialogueId: event.dialogueId,
-      text: textOf(event), inputMode: event.payload.inputMode,
+      text: textOf(event), inputMode: event.payload.inputMode, speechInput: event.payload.speechInput || (event.kind.startsWith('asr.') ? event.payload : undefined),
       correctsEventId: event.correctsEventId, resultStatus: event.payload.resultStatus } });
   const recentCeiling = Math.max(JSON.stringify(result).length, budgetChars - 512 - Math.min(8000, Math.floor(budgetChars / 2)));
   for (const event of history.filter(item => item.dialogueId === dialogue?.dialogueId).slice(-6).reverse()) add(eventItem(event), false, recentCeiling);
@@ -121,7 +121,10 @@ export async function recallTeachingMemory({ scope, positionMs, dialogue, dialog
       if (entry.coveredEventIds.some(id => selected.has(`learning-event://${id}`))) continue;
       if (!entry.conceptIds.some(id => conceptIds.has(id)) && !relevance(entry.text)) { result.omitted.unrelated++; continue; }
       if (add({ kind: 'session_memory', ref: `session-memory://${scope.sessionId}/${entry.memoryId}?revision=${entry.revision}`,
-        value: entry })) for (const id of entry.coveredEventIds) covered.add(id);
+        value: { ...entry, speechSources: entry.coveredEventIds.flatMap(id => {
+          const event = byId.get(id);
+          return event?.payload.speechInput ? [{ eventId: id, ...event.payload.speechInput }] : [];
+        }) } })) for (const id of entry.coveredEventIds) covered.add(id);
     }
   }
   for (const other of scopedDialogues.filter(item => item.dialogueId !== dialogue?.dialogueId)) {

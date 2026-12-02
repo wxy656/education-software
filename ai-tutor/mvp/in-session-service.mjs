@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { normalizeSpeechInput } from './speech-input.mjs';
 import { consolidateTeachingMemory } from '../src/memory/consolidate.mjs';
 import { recallTeachingMemory } from '../src/memory/recall.mjs';
 import { currentDialogue, latestUnfinishedDialogue, dialogueScope, acceptedDialogueEvent, projectTeachingEvent, legacyDialogueEvent } from './teaching-dialogue.mjs';
@@ -284,31 +285,26 @@ export function createInSessionService({
     return persist({ kind: 'dialogue_opened', interactionId: dialogue.dialogueId, positionMs: position, event }, context, position);
   }
 
-  function validateSpeech(speechInput) {
-    if (speechInput && (speechInput.source !== 'live_asr' || speechInput.confirmationStatus !== 'learner_confirmed')) {
-      throw new InSessionServiceError(400, '语音候选必须由学习者确认后才能发送');
-    }
-  }
-
   function recordSpeech(context, speechInput, text, conceptIds, interaction, position) {
     if (!speechInput) return;
+    const sourceEventIds = [];
     const created = eventFor({ stored: context.stored, events: context.events,
       kind: 'asr.transcript_created', actor: 'speech_runtime', conceptIds,
       payload: { phase: 'in_session', interactionId: interaction,
-        source: speechInput.source, providerMode: speechInput.providerMode,
-        confirmationStatus: speechInput.confirmationStatus,
-        evidenceEligibilityBlockers: speechInput.evidenceEligibilityBlockers || [],
-        originalText: speechInput.originalText || text, finalText: text,
+        ...speechInput,
         eligibleForHighWeightEvidence: false, eligibleForLearnerModelUpdate: false }, createId, now });
     record(context, created, position);
+    sourceEventIds.push(created.eventId);
     if (speechInput.corrected) {
       const corrected = eventFor({ stored: context.stored, events: context.events,
         kind: 'asr.transcript_corrected', actor: 'learner', conceptIds,
-        payload: { phase: 'in_session', interactionId: interaction, previousText: speechInput.originalText || text,
+        payload: { ...speechInput, phase: 'in_session', interactionId: interaction, previousText: speechInput.originalText,
           revisedText: text, source: 'learner_confirmation', eligibleForLearnerModelUpdate: false }, createId, now });
       corrected.correctsEventId = created.eventId;
       record(context, corrected, position);
+      sourceEventIds.push(corrected.eventId);
     }
+    return { ...speechInput, sourceEventIds };
   }
 
   function learner() {
@@ -493,7 +489,7 @@ export function createInSessionService({
       const question = nonEmpty(text, '问题');
       const position = integerPosition(positionMs);
       if (requestedBefore(context.events, id)) return { recorded: false, ...response(context) };
-      validateSpeech(speechInput);
+      speechInput = normalizeSpeechInput(speechInput, question);
       openDialogue(context, position);
       const interaction = context.stored.runtimeState.activeInteractionId || interactionId(createId);
       if (!interaction) throw new InSessionServiceError(409, '倾听状态缺少互动标识');
@@ -506,7 +502,7 @@ export function createInSessionService({
         ? currentSegment.conceptIds
         : context.stored.plan.learningObjectives.map(item => item.conceptId);
 
-      recordSpeech(context, speechInput, question, conceptIds, interaction, position);
+      speechInput = recordSpeech(context, speechInput, question, conceptIds, interaction, position);
 
       const questionEvent = eventFor({
         stored: context.stored,
@@ -522,6 +518,7 @@ export function createInSessionService({
           positionMs: position,
           inputMode: speechInput ? 'confirmed_voice' : 'text',
           inputIntent: 'message',
+          ...(speechInput ? { speechInput } : {}),
           eligibleForLearnerModelUpdate: false,
         },
         createId,
@@ -780,7 +777,7 @@ export function createInSessionService({
       const id = nonEmpty(requestId, '请求标识', 200);
       const text = nonEmpty(rawText || rawResponse, '回答');
       const position = integerPosition(positionMs);
-      validateSpeech(speechInput);
+      speechInput = normalizeSpeechInput(speechInput, text);
       if (requestedBefore(context.events, id)) return { recorded: false, ...response(context) };
       openDialogue(context, position);
       const dialogue = currentDialogue(store, context);
@@ -790,14 +787,13 @@ export function createInSessionService({
       const original = dialogue?.originalQuestion;
       if (!original) throw new InSessionServiceError(409, '当前没有待回答的原题，可以直接和老师讨论');
       const interaction = context.stored.runtimeState.activeInteractionId;
-      recordSpeech(context, speechInput, text, dialogue.conceptIds, interaction, position);
+      speechInput = recordSpeech(context, speechInput, text, dialogue.conceptIds, interaction, position);
       const answer = eventFor({ stored: context.stored, events: context.events,
         kind: 'learner.response', actor: 'learner', conceptIds: dialogue.conceptIds,
         payload: { phase: 'in_session', interactionId: interaction, requestId: id,
           assessmentId: original.questionId, responseOpportunityId: original.responseOpportunityId,
           response: text, inputIntent: 'answer', inputMode: speechInput ? 'confirmed_voice' : 'text',
-          ...(speechInput ? { speechInput: { source: speechInput.source, confirmationStatus: speechInput.confirmationStatus,
-            eligibleForHighWeightEvidence: false } } : {}),
+          ...(speechInput ? { speechInput } : {}),
           resultStatus: 'ungraded', eligibleForLearnerModelUpdate: false }, createId, now });
       let effects = persist({ kind: 'learner_answered', interactionId: interaction, positionMs: position,
         event: answer, taskRef: `answer-review://${answer.eventId}` }, context, position);

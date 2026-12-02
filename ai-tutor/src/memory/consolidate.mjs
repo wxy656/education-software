@@ -36,7 +36,7 @@ export function consolidateTeachingMemory({ store, scope, force = false,
       kind: 'discussion_summary', certainty: 'reported', validity: 'valid',
       text: selected.map(event => {
         const text = String(textOf(event) || event.kind);
-        return `${event.actor} / ${event.kind}: ${text.slice(0, 800)}${text.length > 800 ? ' [摘录截断，完整内容见来源事件]' : ''}`;
+        return `${event.actor} / ${event.kind}${event.payload.speechInput ? ' [语音确认/修正文本；质量资格见来源事件，不等于可信学习证据]' : ''}: ${text.slice(0, 800)}${text.length > 800 ? ' [摘录截断，完整内容见来源事件]' : ''}`;
       }).join('\n'),
       dialogueIds: [...new Set(selected.map(event => event.dialogueId).filter(Boolean))],
       conceptIds: [...new Set(selected.flatMap(event => event.conceptIds))],
