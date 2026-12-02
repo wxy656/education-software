@@ -1,50 +1,10 @@
 import { debugLog } from '../debug';
-import type { LocalBankEntry, Question } from '../banks/index';
+import type {
+  LocalBankEntry, PracticeBackupSnapshot, Progress, QuestionState, Settings, WrongItem,
+} from '@education-software/contracts/practice';
 
 const DB_NAME = 'shuati-learning';
 const DB_VERSION = 2;
-
-export type KeyAction = 'optionA' | 'optionB' | 'optionC' | 'optionD' | 'optionE' | 'optionF'
-  | 'previous' | 'next' | 'replay' | 'submit' | 'scrollUp' | 'scrollDown'
-  | 'optionPrevious' | 'optionNext' | 'optionToggle' | 'back' | 'redo';
-
-export interface Settings {
-  fontSize: number;
-  autoQuestion: boolean;
-  autoExplanation: boolean;
-  rate: number;
-  lastBankId: string | null;
-  keyMap: Partial<Record<KeyAction, string | null>>;
-}
-
-type SavedSettings = Partial<Omit<Settings, 'keyMap'>> & {
-  keyMap?: Settings['keyMap'] & { cancel?: string | null };
-};
-
-interface QuestionRecord {
-  bankId: string;
-  questionId: string;
-  revision: Question['revision'];
-}
-
-export interface QuestionState extends QuestionRecord {
-  isCorrect: boolean;
-  submittedAt: string;
-}
-
-export interface Attempt extends QuestionState {
-  selectedOptionIds: string[];
-}
-
-export interface Progress {
-  bankId: string;
-  questionId: string | null;
-}
-
-export interface WrongItem extends QuestionRecord {
-  active: boolean;
-  updatedAt: string;
-}
 
 export type Storage = ReturnType<typeof createStorage>;
 
@@ -128,7 +88,7 @@ export function createStorage() {
 
   async function readSettings() {
     const transaction = await openTransaction('settings');
-    const item = await requestResult<{ key: 'app'; value: SavedSettings } | undefined>(
+    const item = await requestResult<PracticeBackupSnapshot['settings'][number] | undefined>(
       transaction.objectStore('settings').get('app'),
     );
     return item?.value ?? null;

@@ -1,48 +1,7 @@
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 
-export type AudioKind = 'question' | 'explanation';
-
-interface QuestionOption {
-  id: string;
-  label: string;
-  text: string;
-}
-
-export interface Question {
-  id: string;
-  revision: number;
-  displayNumber: string;
-  type: 'single' | 'multiple';
-  stem: string;
-  options: QuestionOption[];
-  correctOptionIds: string[];
-  explanation?: string;
-  audio?: Partial<Record<AudioKind, string>>;
-}
-
-interface BankMetadata {
-  bankId: string;
-  version: string;
-  name: string;
-  description: string;
-  questionCount: number;
-  dataPath: string;
-}
-
-export interface LocalBankEntry extends BankMetadata {
-  local: true;
-  installId: string;
-  cacheName: string;
-}
-
-export type BankEntry = (BankMetadata & { local?: false }) | LocalBankEntry;
-
-export interface BankData {
-  bankId: string;
-  version: string;
-  questions: Question[];
-}
+import type { BankData, BankEntry, Question } from '@education-software/contracts/practice';
 
 export type Bank = BankEntry & {
   questions: Question[];

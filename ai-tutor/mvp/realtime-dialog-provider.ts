@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
-import { asRecord } from '../src/contracts/json.js';
+import { asRecord } from '@education-software/contracts/primitives';
 
 export const DOUBAO_REALTIME_DEFAULT_URL = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue';
 export const DOUBAO_REALTIME_DEFAULT_MODEL = '1.2.6.1';

@@ -1,7 +1,7 @@
 import type {
   LearningEvent,
   SessionPlan,
-} from "../../contracts/index.js";
+} from "@education-software/contracts";
 import type { TutorSessionPhase } from "./session-phases.js";
 
 export interface TutorRuntimeState {

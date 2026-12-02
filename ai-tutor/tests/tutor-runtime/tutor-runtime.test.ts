@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import type { LearningEvent, SessionPlan } from "../../src/contracts/index.js";
+import type { LearningEvent, SessionPlan } from "@education-software/contracts";
 import type { TutorRuntimeState } from "../../src/modules/index.js";
 import { DeterministicTutorRuntime } from "../../src/tutor-runtime/index.js";
 

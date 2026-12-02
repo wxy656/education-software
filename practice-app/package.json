@@ -13,6 +13,8 @@
     "vite": "8.3.5"
   },
   "dependencies": {
+    "@education-software/contracts": "0.1.0",
+    "@education-software/learner-engine": "0.1.0",
     "fflate": "^0.8.3"
   }
 }

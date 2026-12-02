@@ -2,6 +2,7 @@
 _local-data/
 _backup/
 /node_modules/
+/packages/*/dist/
 
 # OS & editor files
 .DS_Store

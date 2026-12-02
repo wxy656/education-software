@@ -12,7 +12,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { validateContract } from "../../src/contracts/index.js";
+import { validateContract } from "@education-software/contracts";
 import {
   TUTOR_SESSION_PHASES,
   canTransitionSession,
@@ -20,14 +20,15 @@ import {
 } from "../../src/modules/index.js";
 
 const execFileAsync = promisify(execFile);
+const harnessPortFile = "../packages/ai-core/src/ai-harness/port.ts";
 
 const genericModuleFiles = [
-  "src/modules/shared.ts",
+  "../packages/contracts/src/module-result.ts",
   "src/modules/session-planner/types.ts",
   "src/modules/tutor-runtime/types.ts",
   "src/modules/tutor-runtime/session-phases.ts",
-  "src/modules/evidence-engine/types.ts",
-  "src/modules/ai-harness/port.ts",
+  "../packages/learner-engine/src/types.ts",
+  harnessPortFile,
   "src/modules/speech-runtime/types.ts",
 ];
 
@@ -84,7 +85,7 @@ test("post-session orchestration preserves deterministic ownership boundaries", 
 });
 
 test("evidence engine decides evidence without touching storage or providers", async () => {
-  const source = await loadText("src/evidence-engine/engine.ts");
+  const source = await loadText("../packages/learner-engine/src/engine.ts");
   assert.doesNotMatch(source, /小学|儿童|孩子|数学/);
   assert.doesNotMatch(source, /node:|LocalDataStore|applyLearnerRevision|model-providers|ai-harness/);
 });
@@ -106,7 +107,7 @@ test("shared domain types depend only on contracts and shared types", async () =
     for (const importPath of imports) {
       assert.match(
         importPath ?? "",
-        /^(\.\.\/\.\.\/contracts\/index\.js|\.\.\/shared\.js|\.\/session-phases\.js)$/,
+        /^(@education-software\/contracts|\.\/session-phases\.js)$/,
         `${filePath} imports disallowed dependency ${importPath}`,
       );
     }
@@ -114,14 +115,14 @@ test("shared domain types depend only on contracts and shared types", async () =
 });
 
 test("model orchestration and speech runtime use separate types", async () => {
-  const aiHarness = await loadText("src/modules/ai-harness/port.ts");
+  const aiHarness = await loadText(harnessPortFile);
   const speechRuntime = await loadText("src/modules/speech-runtime/types.ts");
   assert.doesNotMatch(aiHarness, /transcribeCourse|startLiveTranscription|synthesize/);
   assert.doesNotMatch(speechRuntime, /TeachingTask|TutorActionProposal|LearnerModel/);
 });
 
 test("Tutor Runtime exposes requests, while AI only proposes actions", async () => {
-  const aiHarness = await loadText("src/modules/ai-harness/port.ts");
+  const aiHarness = await loadText(harnessPortFile);
   assert.match(aiHarness, /request_pause/);
   assert.match(aiHarness, /CandidateLearningEvidence/);
   assert.doesNotMatch(aiHarness, /player\.play|player\.pause|applyRevision/);

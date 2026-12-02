@@ -12,7 +12,7 @@
 | AI Harness | typed teaching task and bounded context | content, action proposals, candidate evidence, call trace | task orchestration and Provider routing | write Learner Model or mutate Runtime state |
 | Speech Runtime | audio/text task and speech profile refs | ASR Transcript or non-blocking TTS playback outcome | batch ASR, live ASR and TTS lifecycle | depend on an LLM Provider interface |
 
-Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these shared types.
+Module contracts and result types come from `@education-software/contracts`. The AI Harness port and evidence engine types come from their respective shared packages. Profile data and Provider implementations stay outside these shared types.
 
 The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; the planner owns both plan creation and evidence-based adjustments.
 
@@ -21,7 +21,7 @@ The Phase 4.3 deterministic Tutor Runtime lives in `src/tutor-runtime/`; the MVP
 
 ## Memory contracts, persistence, dialogue inputs and retrieval (Phase 4.5, first four subtasks)
 
-The contracts are defined in `src/contracts/schemas.ts`; `src/local-data/` persists accepted dialogue actions, rebuildable dialogue views and immutable Session Memory versions. Accepted action events carry an action name, expected revision and the accepted next dialogue view; replay applies these recorded decisions without a model. The in-session application service now connects text and confirmed speech to these views, with explicit answer intent and dialogue lifecycle operations; event/view/progress writes share a transaction. The application requests bounded, source-backed material and Session-history retrieval from `src/memory/` before calling Harness. Missing content, transcription uncertainty and omissions remain explicit; automatic memory consolidation is not implemented yet. Memory owns dialogue/session working views and validation of proposed memory changes. Runtime retains dialogue assignment, accepted actions, Session transitions and player control; AI Harness retains model invocation and prompt assembly; Evidence Engine and Learner Model retain evidence decisions and durable learner-state ownership.
+The contracts are defined in `packages/contracts/src/schemas.ts`; `src/local-data/` persists accepted dialogue actions, rebuildable dialogue views and immutable Session Memory versions. Accepted action events carry an action name, expected revision and the accepted next dialogue view; replay applies these recorded decisions without a model. The in-session application service now connects text and confirmed speech to these views, with explicit answer intent and dialogue lifecycle operations; event/view/progress writes share a transaction. The application requests bounded, source-backed material and Session-history retrieval from `src/memory/` before calling Harness. Missing content, transcription uncertainty and omissions remain explicit; automatic memory consolidation is not implemented yet. Memory owns dialogue/session working views and validation of proposed memory changes. Runtime retains dialogue assignment, accepted actions, Session transitions and player control; AI Harness retains model invocation and prompt assembly; Evidence Engine and Learner Model retain evidence decisions and durable learner-state ownership.
 
 | Record | Meaning and ownership |
 |---|---|

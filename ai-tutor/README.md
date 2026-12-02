@@ -26,16 +26,12 @@
 │   ├── public/                  # 浏览器页面
 │   ├── server.ts                # 本地服务
 │   └── README.md                # MVP 运行说明
-├── src/contracts/               # 通用核心对象协议、类型与校验
 ├── src/modules/                 # 通用模块共享类型与 Session 阶段边界
 ├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
 ├── src/course-catalog/          # 课程索引与 Course Package 加载器
-├── src/ai-harness/              # 教学任务编排、Provider 路由、校验与调用追踪
-├── src/model-providers/          # Demo、Remote、本地 transport 与浏览器 Provider 适配
 ├── src/session-planner/          # 课程底稿、个性化 Session Plan 与调整
 ├── src/pre-session/              # 课前备课、热身与开课事件协调
 ├── src/tutor-runtime/             # 确定性课中状态机与播放器/事件 effect
-├── src/evidence-engine/           # 候选证据判定、Learner Model 更新与复习建议
 ├── src/post-session/              # 课后验证、事实摘要与事件构造协调
 ├── experiments/                 # 受控 Chrome Extension Bridge smoke test
 ├── contracts/                   # JSON Schema、协议文档和合成示例
@@ -85,11 +81,12 @@
 
 ## 核心协议验证
 
-安装 Node.js 依赖并验证 TypeScript、JSON Schema 导出、合成示例和证据链：
+共享协议、确定性证据引擎及 AI 与语音编排位于 Monorepo 的 `packages/`。在仓库根目录安装依赖、构建共享包，再验证 TypeScript、JSON Schema、合成示例和证据链：
 
 ```bash
-npm install
-npm run verify
+npm ci
+npm run build:packages
+npm --workspace=ai-tutor run verify
 ```
 
 协议规则和版本策略见 [Core Contracts v1](contracts/README.md)。

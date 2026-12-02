@@ -4,8 +4,12 @@
 
 ## 本地运行
 
+从仓库根目录运行：
+
 ```bash
 npm ci
+npm run build:packages
+cd practice-app
 npm run dev
 ```
 

@@ -315,6 +315,8 @@ flowchart TB
 - 语音：独立 Speech Runtime；课程批量 ASR 与实时 ASR 分开优化。
 - 文件：本地文件起步；未来可替换为对象存储/CDN。
 
+Monorepo 的 `packages/` 提供浏览器可用的共享层。`contracts` 持有协议，`learner-engine` 持有确定性证据判定和刷题判分，`ai-core` 持有 Harness、模型适配以及实时语音编排。Node 服务继续持有本地存储、批量语音评测和服务端语音代理，刷题应用通过独立入口使用类型和判分逻辑。
+
 ## 11. MVP 开发范围
 
 MVP 必须验证：

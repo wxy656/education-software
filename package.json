@@ -5,15 +5,16 @@
   "engines": {
     "node": ">=22.16.0"
   },
-  "workspaces": ["ai-tutor", "practice-app"],
+  "workspaces": ["packages/*", "ai-tutor", "practice-app"],
   "scripts": {
-    "build": "npm run build:tutor && npm run build:practice",
+    "build": "npm run build:packages && npm run build:tutor && npm run build:practice",
+    "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build",
     "build:tutor": "npm --workspace=ai-tutor run build",
     "build:practice": "npm --workspace=practice-app run build",
     "typecheck:practice": "npm --workspace=practice-app run typecheck",
     "dev:practice": "npm --workspace=practice-app run dev --",
     "test:tutor": "npm --workspace=ai-tutor run test",
-    "verify": "npm run typecheck:practice && npm run build && npm run test:tutor"
+    "verify": "npm run build:packages && npm run typecheck:practice && npm run build:tutor && npm run build:practice && npm run test:tutor"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

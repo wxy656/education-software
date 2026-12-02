@@ -1,6 +1,6 @@
 import { AsyncUnzipInflate, Unzip } from 'fflate';
 import { loadBank, resourceUrl } from './index';
-import type { AudioKind, BankData, LocalBankEntry } from './index';
+import type { AudioKind, BankData, LocalBankEntry } from '@education-software/contracts/practice';
 import type { Storage } from '../storage/index';
 
 interface BankManifest {

@@ -14,7 +14,7 @@ import {
   type LearningEvidence,
   type SessionPlan,
   type TutorProfile,
-} from "../../src/contracts/index.js";
+} from "@education-software/contracts";
 import {
   LocalDataError,
   LocalDataStore,

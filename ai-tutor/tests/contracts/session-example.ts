@@ -13,7 +13,7 @@ import {
   type ProviderCapability,
   type SessionPlan,
   type TutorProfile,
-} from "../../src/contracts/index.js";
+} from "@education-software/contracts";
 
 export interface SessionExampleBundle {
   exampleId: string;

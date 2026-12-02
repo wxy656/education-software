@@ -8,7 +8,7 @@ import {
   createEntityId,
   isEntityId,
   validateContract,
-} from "../../src/contracts/index.js";
+} from "@education-software/contracts";
 
 import { validateSessionExampleBundle } from "./session-example.js";
 

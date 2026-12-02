@@ -1,4 +1,4 @@
-import type { LearningEvent, TutorProfile } from '../src/contracts/index.js';
+import type { LearningEvent, TutorProfile } from '@education-software/contracts';
 import type { CourseCatalog } from '../src/course-catalog/catalog.js';
 import type { LocalDataStore } from '../src/local-data/index.js';
 import type { ModuleResult } from '../src/modules/index.js';

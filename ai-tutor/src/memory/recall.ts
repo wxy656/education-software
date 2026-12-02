@@ -1,5 +1,5 @@
-import { asRecord } from '../contracts/json.js';
-import type { CoursePackage, LearningEvent, LearningEvidence, MemoryContext, MemoryScope, SessionMemory, TeachingDialogue } from '../contracts/index.js';
+import { asRecord } from '@education-software/contracts/primitives';
+import type { CoursePackage, LearningEvent, LearningEvidence, MemoryContext, MemoryScope, SessionMemory, TeachingDialogue } from '@education-software/contracts';
 import type { CourseCatalog } from '../course-catalog/catalog.js';
 
 type SubtitleItem = { kind: 'subtitle'; ref: string; value: {

@@ -1,7 +1,7 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { asRecord } from '../src/contracts/json.js';
+import { asRecord } from '@education-software/contracts/primitives';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
 export const MAX_LIVE_ASR_AUDIO_BYTES = 16 * 1024 * 1024;

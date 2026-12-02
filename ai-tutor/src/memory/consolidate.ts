@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { LearningEvent, MemoryScope, SessionMemory } from '../contracts/index.js';
+import type { LearningEvent, MemoryScope, SessionMemory } from '@education-software/contracts';
 import type { LocalDataStore } from '../local-data/index.js';
 import { sameScope, teachingEventText } from './recall.js';
 

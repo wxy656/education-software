@@ -11,12 +11,12 @@ import {
   type ModelProvider,
   type ModelProviderRequest,
   type ModelProviderResult,
-} from "../../src/ai-harness/index.js";
+} from "@education-software/ai-core";
 import {
   validateContract,
   type AICallTrace,
   type ProviderCapability,
-} from "../../src/contracts/index.js";
+} from "@education-software/contracts";
 import type {
   AIHarnessPort,
   TeachingTaskRequest,

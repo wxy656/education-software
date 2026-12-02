@@ -1,4 +1,4 @@
-import type { CoursePackage } from "../contracts/index.js";
+import type { CoursePackage } from "@education-software/contracts";
 import type {
   CoursePlanDraft,
   ModuleFailure,

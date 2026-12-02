@@ -3,15 +3,15 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import { AIHarness } from "../../src/ai-harness/index.js";
+import { AIHarness } from "@education-software/ai-core";
 import {
   type CoursePackage,
   type LearnerModel,
   type SessionPlan,
   type TutorProfile,
   validateContract,
-} from "../../src/contracts/index.js";
-import { DemoModelProvider } from "../../src/model-providers/index.js";
+} from "@education-software/contracts";
+import { DemoModelProvider } from "@education-software/ai-core";
 import type { AIHarnessPort } from "../../src/modules/index.js";
 import { PreSessionCoordinator } from "../../src/pre-session/index.js";
 import { DeterministicSessionPlanner } from "../../src/session-planner/index.js";

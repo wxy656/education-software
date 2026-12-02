@@ -8,7 +8,7 @@ import {
   buildModelProviderRequest,
   getTeachingTaskDefinition,
   type ModelProviderRequest,
-} from "../../src/ai-harness/index.js";
+} from "@education-software/ai-core";
 import type { SessionExampleBundle } from "../contracts/session-example.js";
 import {
   ChromeExtensionRuntimeTransport,
@@ -23,7 +23,7 @@ import {
   probeChromeBuiltInAI,
   type ChromeBuiltInAvailability,
   type ChromeExternalRuntime,
-} from "../../src/model-providers/index.js";
+} from "@education-software/ai-core";
 import type {
   TeachingTaskRequest,
   TeachingTaskType,
@@ -600,6 +600,7 @@ test("controlled extension manifest is origin-limited and contains no UI automat
 test("Model Provider implementations remain outside Runtime, persistence, and speech", async () => {
   const providerFiles = [
     "capabilities.ts",
+    "chat-stream.ts",
     "chrome-built-in-ai.ts",
     "chrome-extension-transport.ts",
     "controlled-extension-handler.ts",
@@ -613,7 +614,7 @@ test("Model Provider implementations remain outside Runtime, persistence, and sp
   ];
   for (const fileName of providerFiles) {
     const source = await readFile(
-      path.resolve("src/model-providers", fileName),
+      path.resolve("../packages/ai-core/src/model-providers", fileName),
       "utf8",
     );
     assert.doesNotMatch(source, /local-data|speech-runtime|tutor-runtime|mvp\//);

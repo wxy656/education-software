@@ -37,7 +37,7 @@
 
 验收条件：不引用具体 UI 或模型供应商，也能完整描述一次学习会话的数据输入、事件、结果和状态变化。
 
-实现位置：`src/contracts/` 和 `contracts/examples/`。两套合成 Session 示例及证据链校验已通过自动测试。
+实现位置：`packages/contracts/src/` 和 `contracts/examples/`。两套合成 Session 示例及证据链校验已通过自动测试。
 
 ### 0.2 模块边界
 
@@ -86,7 +86,7 @@
 
 验收条件：相同 Tutor Runtime 可以在不修改业务代码的情况下切换两个 Model Provider。
 
-实现位置：`src/ai-harness/`。五类任务、分层上下文、提议式 Tutor Tools、能力路由、输出校验、重试/超时/取消/降级和 AI Call Trace 已实现；两个合成 Provider 在不修改调用方的情况下完成切换与故障降级验收。
+实现位置：`packages/ai-core/src/ai-harness/`。五类任务、分层上下文、提议式 Tutor Tools、能力路由、输出校验、重试/超时/取消/降级和 AI Call Trace 已实现；两个合成 Provider 在不修改调用方的情况下完成切换与故障降级验收。
 
 上下文材料解析和会话历史召回统一归入 [Phase 4.5 Memory](#memory-mvp)，不在此重复安排。
 
@@ -101,7 +101,7 @@
 
 验收条件：Provider 不可用时能自动选择备用方案，并向 Tutor Runtime 返回明确的可恢复状态。
 
-实现位置：`src/model-providers/` 和 `experiments/ai-tutor-bridge-extension/`。Demo、Remote API、本地 transport、Chrome Prompt API 探测及版本化 Extension Bridge 已实现；无凭据、鉴权失败、限流、服务故障、浏览器能力缺失、错误 origin/协议/响应均由合成测试验证降级或明确失败。
+实现位置：`packages/ai-core/src/model-providers/` 和 `experiments/ai-tutor-bridge-extension/`。Demo、Remote API、本地 transport、Chrome Prompt API 探测及版本化 Extension Bridge 已实现；无凭据、鉴权失败、限流、服务故障、浏览器能力缺失、错误 origin/协议/响应均由合成测试验证降级或明确失败。
 
 ## Phase 3：Speech Runtime 与 ASR 质量
 
@@ -151,7 +151,7 @@
 
 验收条件：错误识别不会在无提示情况下直接改变教学判断或 Learner Model。
 
-实现位置：`src/live-asr/`、`mvp/live-asr-provider.ts` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端适配器支持豆包双向流式 PCM 输入和中间结果，兼容保留 buffered 与浏览器识别降级路径。Phase 3.1 真实质量项仍延期，ASR 模块的独立质量闸门默认关闭；代码审查发现小测与课后提交仅传回答文本，尚不能据此宣称端到端证据路径受闸门保护。
+实现位置：`packages/ai-core/src/live-asr/`、`mvp/live-asr-provider.ts` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端适配器支持豆包双向流式 PCM 输入和中间结果，兼容保留 buffered 与浏览器识别降级路径。Phase 3.1 真实质量项仍延期，ASR 模块的独立质量闸门默认关闭；代码审查发现小测与课后提交仅传回答文本，尚不能据此宣称端到端证据路径受闸门保护。
 
 语音来源、确认/修正和质量资格传递，以及端到端语音统一上下文的任务，整体移入 [Phase 4.5 Memory](#memory-mvp)。ASR 质量评测仍由 Phase 3.1 负责。
 
@@ -164,7 +164,7 @@
 
 验收条件：任何 TTS 故障都不阻断文字学习流程。
 
-实现位置：`src/tts/`、`mvp/tts-provider.ts` 和 `mvp/public/tts.js`。确定性 Runtime 管理 Provider 顺序、合成/播放状态、取消、抢占、迟到结果隔离和临时音频释放；MVP 先展示 AI 文字，再按远端 TTS、浏览器 SpeechSynthesis、仅文字顺序降级。全部语音路径失败仍返回可用文字，不进入角色音色或情感优化。
+实现位置：`packages/ai-core/src/tts/`、`mvp/tts-provider.ts` 和 `mvp/public/tts.js`。确定性 Runtime 管理 Provider 顺序、合成/播放状态、取消、抢占、迟到结果隔离和临时音频释放；MVP 先展示 AI 文字，再按远端 TTS、浏览器 SpeechSynthesis、仅文字顺序降级。全部语音路径失败仍返回可用文字，不进入角色音色或情感优化。
 
 当前接线说明：`mvp/server.ts` 的 capabilities 将 `remoteTTS` 固定为 `false`，实际主路径使用浏览器朗读；已有远程 TTS 适配器不代表页面正在使用远程 TTS。
 
@@ -218,7 +218,7 @@
 
 验收条件：每次知识状态变化都能追溯到问题、回答、提示和判断依据。
 
-实现位置：`src/evidence-engine/`、`src/post-session/`、`mvp/post-session-service.ts` 和 `mvp/public/post-session.js`。课后服务按计划验证目标执行少量验证题：AI Harness 只能提议候选 Learning Evidence，确定性 Evidence Engine 按规则校验引用事件链、提示次数与独立性一致性和 Profile 允许的证据类型后才采纳或拒绝；只有已采纳 Evidence 才驱动 Learner Model 更新和复习建议，AI 失败时进入可恢复状态并输出确定性兜底总结。每次知识状态变化都可通过 SQLite 追溯到题目展示、提示、回答、AI 调用与规则判定；证据链追溯、拒绝/失败时不更新模型和重启恢复已由合成测试验收。
+实现位置：`packages/learner-engine/src/`、`src/post-session/`、`mvp/post-session-service.ts` 和 `mvp/public/post-session.js`。课后服务按计划验证目标执行少量验证题：AI Harness 只能提议候选 Learning Evidence，确定性 Evidence Engine 按规则校验引用事件链、提示次数与独立性一致性和 Profile 允许的证据类型后才采纳或拒绝；只有已采纳 Evidence 才驱动 Learner Model 更新和复习建议，AI 失败时进入可恢复状态并输出确定性兜底总结。每次知识状态变化都可通过 SQLite 追溯到题目展示、提示、回答、AI 调用与规则判定；证据链追溯、拒绝/失败时不更新模型和重启恢复已由合成测试验收。
 
 当前范围调整：以上勾选保留既有课后服务与合成流程的历史实现记录。具体课后题目准备、选题和真实验证体验仍未完成，现统一移入 [本次 MVP 不开发的预留模块](#post-assessment-deferred)，不再作为 Memory 后的下一任务。真实视频主流程只要求结束总结与 Session 完成，不展示内部目的字段作为题目。
 

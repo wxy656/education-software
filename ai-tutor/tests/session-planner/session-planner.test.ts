@@ -13,7 +13,7 @@ import {
   type SessionPlan,
   type TutorProfile,
   validateContract,
-} from "../../src/contracts/index.js";
+} from "@education-software/contracts";
 import { LocalDataStore } from "../../src/local-data/index.js";
 import {
   buildCoursePlanDraft,

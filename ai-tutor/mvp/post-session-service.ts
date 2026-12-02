@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { CoursePackage, LearnerModel, LearningEvent, SessionPlan, TutorProfile } from '../src/contracts/index.js';
+import type { CoursePackage, LearnerModel, LearningEvent, SessionPlan, TutorProfile } from '@education-software/contracts';
 import type { CourseCatalog } from '../src/course-catalog/catalog.js';
-import type { DeterministicEvidenceEngine } from '../src/evidence-engine/index.js';
+import type { DeterministicEvidenceEngine } from '@education-software/learner-engine';
 import type { LocalDataStore, SessionSummaryRecord } from '../src/local-data/index.js';
 import type { AIHarnessPort, InvocationOptions, ModuleResult, TeachingTaskRequest, TutorRuntimeCommand } from '../src/modules/index.js';
 import type { PostSessionCoordinator } from '../src/post-session/index.js';

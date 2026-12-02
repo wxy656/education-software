@@ -5,9 +5,9 @@ import path from 'node:path';
 import { mkdtemp } from 'node:fs/promises';
 import test from 'node:test';
 
-import { AIHarness } from '../../src/ai-harness/index.ts';
+import { AIHarness } from '@education-software/ai-core';
 import { LocalDataStore } from '../../src/local-data/index.ts';
-import { DemoModelProvider } from '../../src/model-providers/index.ts';
+import { DemoModelProvider } from '@education-software/ai-core';
 import { PreSessionCoordinator } from '../../src/pre-session/index.ts';
 import { DeterministicSessionPlanner } from '../../src/session-planner/index.ts';
 import { createPreSessionService } from '../../mvp/pre-session-service.js';

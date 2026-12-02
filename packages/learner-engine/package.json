@@ -1,0 +1,22 @@
+{
+  "name": "@education-software/learner-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./grading": {
+      "types": "./dist/grading.d.ts",
+      "default": "./dist/grading.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@education-software/contracts": "0.1.0"
+  }
+}

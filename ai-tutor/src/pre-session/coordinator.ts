@@ -2,7 +2,7 @@ import {
   createEntityId,
   type AICallTrace,
   type LearningEvent,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import type {
   AIHarnessPort,
   InvocationOptions,

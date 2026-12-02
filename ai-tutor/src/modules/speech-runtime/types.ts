@@ -1,5 +1,4 @@
-import type { ASRTranscript } from "../../contracts/index.js";
-import type { InvocationOptions, ModuleResult } from "../shared.js";
+import type { ASRTranscript, InvocationOptions, ModuleResult } from "@education-software/contracts";
 
 export interface LiveASRStartRequest {
   sessionId: string;

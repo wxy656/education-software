@@ -5,7 +5,7 @@ import type {
   LearningEvidence,
   SessionPlan,
   TutorProfile,
-} from "../../contracts/index.js";
+} from "@education-software/contracts";
 
 export interface CoursePlanDraftConcept {
   conceptId: string;

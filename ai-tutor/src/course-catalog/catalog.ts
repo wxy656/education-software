@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import catalogSchema from '../../contracts/course-catalog.schema.json' with { type: 'json' };
-import { compileJsonSchema, courseReferenceErrors, validateContract, type CoursePackage } from '../contracts/index.js';
+import { compileJsonSchema, courseReferenceErrors, validateContract, type CoursePackage } from '@education-software/contracts';
 
 interface CatalogBinding {
   ref: string;

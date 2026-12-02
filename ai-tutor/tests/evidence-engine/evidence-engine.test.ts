@@ -6,8 +6,8 @@ import {
   type LearningEvent,
   type LearningEvidence,
   type TutorProfile,
-} from "../../src/contracts/index.js";
-import { DeterministicEvidenceEngine } from "../../src/evidence-engine/index.js";
+} from "@education-software/contracts";
+import { DeterministicEvidenceEngine } from "@education-software/learner-engine";
 
 const NOW = "2026-02-01T08:00:00Z";
 const REVIEW_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;

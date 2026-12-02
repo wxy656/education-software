@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { AIHarness } from '../../src/ai-harness/index.ts';
-import { DeterministicEvidenceEngine } from '../../src/evidence-engine/index.ts';
+import { AIHarness } from '@education-software/ai-core';
+import { DeterministicEvidenceEngine } from '@education-software/learner-engine';
 import { LocalDataStore } from '../../src/local-data/index.ts';
-import { DemoModelProvider } from '../../src/model-providers/index.ts';
+import { DemoModelProvider } from '@education-software/ai-core';
 import { PostSessionCoordinator } from '../../src/post-session/index.ts';
 import { DeterministicTutorRuntime } from '../../src/tutor-runtime/index.ts';
 import {

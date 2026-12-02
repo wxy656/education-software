@@ -2,7 +2,7 @@ import type {
   AICallTrace,
   LearningEvent,
   SessionPlan,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import type {
   CreateSessionPlanRequest,
   TutorRuntimeState,

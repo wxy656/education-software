@@ -13,7 +13,7 @@ import {
   type MemoryScope,
   type MemorySource,
   type TutorProfile,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import {
   type ReviewSuggestion,
   type TutorRuntimeState,

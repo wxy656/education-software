@@ -8,7 +8,7 @@ import {
   type TTSAudio,
   type TTSProvider,
   type TTSRequest,
-} from "../../src/tts/index.js";
+} from "@education-software/ai-core";
 
 const request: TTSRequest = {
   sessionId: "session_synthetic",

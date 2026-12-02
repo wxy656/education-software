@@ -2,7 +2,7 @@ import type {
   LearningEvent,
   LearningEvidence,
   SessionPlan,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import type { ReviewSuggestion } from "../modules/index.js";
 
 export interface PostSessionVerificationItem {

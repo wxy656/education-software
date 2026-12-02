@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CoursePackage, LearningEvent, MemoryContext, MemorySource, TeachingDialogue, TutorProfile } from '../src/contracts/index.js';
+import type { CoursePackage, LearningEvent, MemoryContext, MemorySource, TeachingDialogue, TutorProfile } from '@education-software/contracts';
 import type { CourseCatalog } from '../src/course-catalog/catalog.js';
 import type { LocalDataStore } from '../src/local-data/index.js';
 import type { AIHarnessPort, InvocationOptions, ModuleResult, RuntimeEffect, TeachingTaskRequest, TutorRuntimeCommand } from '../src/modules/index.js';

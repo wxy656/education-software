@@ -29,6 +29,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: npm run build:packages
       - run: npm --workspace=practice-app run typecheck
       - run: npm --workspace=practice-app run build
       - run: node practice-app/scripts/stage-online-banks.mjs

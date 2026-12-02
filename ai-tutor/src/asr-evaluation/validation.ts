@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { asRecord } from "../contracts/json.js";
+import { asRecord } from "@education-software/contracts/primitives";
 import {
   ASR_EVALUATION_SCHEMA_VERSION,
   type ASREvaluationDataset,

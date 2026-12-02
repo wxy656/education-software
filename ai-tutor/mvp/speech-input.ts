@@ -1,4 +1,4 @@
-import { asRecord } from '../src/contracts/json.js';
+import { asRecord } from '@education-software/contracts/primitives';
 
 export function normalizeSpeechInput(value: unknown, text: string) {
   if (value == null) return undefined;

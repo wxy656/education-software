@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createEntityId, validateContract } from "../../src/contracts/index.js";
+import { createEntityId, validateContract } from "@education-software/contracts";
 import {
   DeterministicLiveSpeechRuntime,
   hasCriticalNumberUncertainty,
@@ -11,7 +11,7 @@ import {
   type StreamingASRProviderSession,
   type StreamingASRStartRequest,
   type StreamingASRUpdate,
-} from "../../src/live-asr/index.js";
+} from "@education-software/ai-core";
 
 const request: StreamingASRStartRequest = {
   sessionId: createEntityId("session"),

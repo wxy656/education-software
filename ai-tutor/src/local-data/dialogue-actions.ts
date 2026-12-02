@@ -1,4 +1,4 @@
-import type { LearningEvent, TeachingDialogue } from "../contracts/index.js";
+import type { LearningEvent, TeachingDialogue } from "@education-software/contracts";
 import { LocalDataError } from "./errors.js";
 
 export type AcceptedDialogueAction = {

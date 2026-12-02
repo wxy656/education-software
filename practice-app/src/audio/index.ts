@@ -1,6 +1,6 @@
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
-import type { AudioKind } from '../banks/index';
+import type { AudioKind } from '@education-software/contracts/practice';
 
 interface AudioRequest {
   bankId: string;

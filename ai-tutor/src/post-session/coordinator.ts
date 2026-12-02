@@ -3,7 +3,7 @@ import {
   type LearningEvent,
   type LearningEvidence,
   type SessionPlan,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import type {
   ModuleFailure,
   ModuleResult,

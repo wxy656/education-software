@@ -1,4 +1,4 @@
-import type { CoursePackage, LearningEvent, MemoryScope, MemorySource, TeachingDialogue } from '../src/contracts/index.js';
+import type { CoursePackage, LearningEvent, MemoryScope, MemorySource, TeachingDialogue } from '@education-software/contracts';
 import type { LocalDataStore, StoredSession } from '../src/local-data/index.js';
 import type { TeachingTaskResult, TutorRuntimeState } from '../src/modules/index.js';
 export interface SessionContext {

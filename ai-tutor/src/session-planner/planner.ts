@@ -1,11 +1,11 @@
-import { createEntityId } from "../contracts/ids.js";
+import { createEntityId } from "@education-software/contracts/primitives";
 import type {
   LearnerModel,
   LearningEvent,
   LearningEvidence,
   SessionPlan,
   TutorProfile,
-} from "../contracts/index.js";
+} from "@education-software/contracts";
 import type {
   AdjustSessionPlanRequest,
   CoursePlanDraft,

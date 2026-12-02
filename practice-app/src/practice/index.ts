@@ -1,13 +1,15 @@
 import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
 import { createAudioPlayer } from '../audio/index';
-import { gradeQuestion } from '../grading/index';
+import { gradeQuestion } from '@education-software/learner-engine/grading';
 import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 import { importBankZip } from '../banks/import';
-import type { AudioKind, Bank, BankEntry, LocalBankEntry, Question } from '../banks/index';
+import type {
+  Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, Question, QuestionState, Settings, WrongItem,
+} from '@education-software/contracts/practice';
+import type { Bank } from '../banks/index';
 import type { AudioState } from '../audio/index';
-import type { Attempt, KeyAction, QuestionState, Settings, WrongItem } from '../storage/index';
 import type { Offline, OfflineState } from '../offline/index';
 
 interface Draft {

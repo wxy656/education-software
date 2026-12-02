@@ -3,9 +3,8 @@ import {
   APP_VERSION, clearLogConfig, clearRuntimeLog, logStats, logText,
   readLogConfig, saveLogConfig, uploadRuntimeLog, verifyLogToken,
 } from '../log/index';
-import type { Question } from '../banks/index';
+import type { KeyAction, Question } from '@education-software/contracts/practice';
 import type { Practice, PracticeState } from '../practice/index';
-import type { KeyAction } from '../storage/index';
 
 interface OnlineResource {
   name: string;
