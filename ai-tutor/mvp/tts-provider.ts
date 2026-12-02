@@ -2,20 +2,21 @@ export const MAX_TTS_TEXT_CHARS = 4_000;
 export const MAX_TTS_AUDIO_BYTES = 16 * 1024 * 1024;
 
 export class TTSHTTPError extends Error {
-  constructor(statusCode, code, message) {
+  constructor(readonly statusCode: number, readonly code: string, message: string) {
     super(message);
     this.name = 'TTSHTTPError';
-    this.statusCode = statusCode;
-    this.code = code;
   }
 }
 
-function audioContentType(response) {
+function audioContentType(response: Response) {
   return String(response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
 }
 
-export async function synthesizeRemoteTTS(request, options) {
-  const text = String(request?.text || '').trim();
+export async function synthesizeRemoteTTS(request: { text?: unknown }, options: {
+  apiKey?: string; baseUrl: string; model: string; voice: string; fetchImpl: typeof fetch;
+  maxTextChars?: number; maxAudioBytes?: number; signal?: AbortSignal;
+}) {
+  const text = typeof request.text === 'string' ? request.text.trim() : '';
   if (!text) throw new TTSHTTPError(400, 'invalid_text', '朗读文字不能为空');
   if (text.length > (options.maxTextChars ?? MAX_TTS_TEXT_CHARS)) {
     throw new TTSHTTPError(413, 'text_too_long', '朗读文字超过长度限制');
@@ -41,7 +42,7 @@ export async function synthesizeRemoteTTS(request, options) {
       signal: options.signal,
     });
   } catch (error) {
-    if (error?.name === 'AbortError') {
+    if (error instanceof Error && error.name === 'AbortError') {
       throw new TTSHTTPError(499, 'cancelled', 'TTS 请求已取消');
     }
     throw new TTSHTTPError(502, 'provider_network_error', '远端 TTS Provider 连接失败');

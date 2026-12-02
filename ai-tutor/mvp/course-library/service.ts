@@ -1,17 +1,65 @@
+import type { Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { stages, stageLabels, processMockStage, validateMockResult } from './mock-processor.mjs';
+import { stages, stageLabels, processMockStage, validateMockResult, type MockStageResult } from './mock-processor.js';
 
 const extensions = new Set(['.mp4', '.m4v', '.webm', '.mov', '.mkv', '.avi']);
-const active = job => ['queued', 'running'].includes(job?.status);
-const signature = stat => `${stat.size}:${stat.mtimeMs}`;
-const sort = (a, b) => a.localeCompare(b, 'zh-CN', { numeric: true });
-const fault = message => Object.assign(new Error(message), { statusCode: 400 });
+type Stage = Exclude<typeof stages[number], 'publish'>;
+type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+interface Job {
+  id: string;
+  videoId: string;
+  batchId: string;
+  status: JobStatus;
+  stamp: string;
+  stage: number;
+  results: Partial<Record<Stage, MockStageResult>>;
+  error?: string;
+}
+interface SourceVideo {
+  relative: string;
+  series: string;
+  name: string;
+  stamp: string;
+  inode: string;
+  size: number;
+}
+interface Video extends SourceVideo {
+  id: string;
+  observedAt: number;
+  missing: boolean;
+  stable: boolean;
+  published?: { version: string; stamp: string; at: string };
+}
+interface LibraryOptions {
+  root: string;
+  output: string;
+  database: string;
+  processor?: typeof processMockStage;
+}
+type Selection = { videoId?: unknown; series?: unknown; force?: unknown };
+
+const active = (job?: Job) => job?.status === 'queued' || job?.status === 'running';
+const signature = (stat: Stats) => `${stat.size}:${stat.mtimeMs}`;
+const sort = (a: string, b: string) => a.localeCompare(b, 'zh-CN', { numeric: true });
+const fault = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
 
 export class CourseLibrary {
-  static async open(options) {
+  private readonly root: string;
+  private readonly output: string;
+  private readonly processor: typeof processMockStage;
+  private readonly db: DatabaseSync;
+  private readonly state: { videos: Video[]; jobs: Job[] };
+  private scanning?: Promise<ReturnType<CourseLibrary['view']>>;
+  private worker?: Promise<void>;
+  private runningId?: string;
+  private controller?: AbortController;
+  private series: string[] = [];
+  private warnings: string[] = [];
+
+  static async open(options: LibraryOptions) {
     await fs.mkdir(options.root, { recursive: true });
     await fs.mkdir(options.output, { recursive: true });
     await fs.mkdir(path.dirname(options.database), { recursive: true });
@@ -21,13 +69,13 @@ export class CourseLibrary {
     return service;
   }
 
-  constructor({ root, output, database, processor = processMockStage }) {
+  constructor({ root, output, database, processor = processMockStage }: LibraryOptions) {
     this.root = root;
     this.output = output;
     this.processor = processor;
     this.db = new DatabaseSync(database);
     this.db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS library_state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)');
-    this.state = JSON.parse(this.db.prepare('SELECT data FROM library_state WHERE id=1').get()?.data || '{"videos":[],"jobs":[]}');
+    this.state = JSON.parse(this.db.prepare('SELECT data FROM library_state WHERE id=1').get()?.data as string ?? '{"videos":[],"jobs":[]}');
     for (const job of this.state.jobs) if (job.status === 'running') job.status = 'queued';
     this.save();
   }
@@ -43,7 +91,7 @@ export class CourseLibrary {
   }
 
   async scanFiles() {
-    const found = [];
+    const found: SourceVideo[] = [];
     const warnings = [];
     const series = [];
     for (const folder of await fs.readdir(this.root, { withFileTypes: true })) {
@@ -66,7 +114,7 @@ export class CourseLibrary {
       let video = this.state.videos.find(v => v.relative === item.relative);
       if (!video) video = this.state.videos.find(v => v.missing && v.inode === item.inode && v.stamp === item.stamp);
       if (!video) {
-        video = { id: randomUUID(), observedAt: Date.now() };
+        video = { ...item, id: randomUUID(), observedAt: Date.now(), missing: false, stable: false };
         this.state.videos.push(video);
       }
       if (video.stamp !== item.stamp) video.observedAt = Date.now();
@@ -79,8 +127,8 @@ export class CourseLibrary {
     return this.view();
   }
 
-  latest(id) { return this.state.jobs.findLast(job => job.videoId === id); }
-  video(id) {
+  latest(id: string) { return this.state.jobs.findLast(job => job.videoId === id); }
+  video(id: unknown) {
     const video = this.state.videos.find(v => v.id === id);
     if (!video) throw fault('视频不存在');
     return video;
@@ -91,13 +139,13 @@ export class CourseLibrary {
       mode: 'mock', root: this.root, warnings: this.warnings || [], stages: stageLabels,
       series: (this.series || []).map(name => ({ name, videos: this.state.videos.filter(v => v.series === name).sort((a, b) => sort(a.name, b.name)).map(v => {
         const job = this.latest(v.id);
-        const status = v.missing ? 'missing' : !v.stable ? 'copying' : active(job) ? job.status : job?.status === 'failed' || job?.status === 'cancelled' ? job.status : v.published?.stamp === v.stamp ? 'ready' : v.published ? 'changed' : 'new';
+        const status = v.missing ? 'missing' : !v.stable ? 'copying' : job && active(job) ? job.status : job?.status === 'failed' || job?.status === 'cancelled' ? job.status : v.published?.stamp === v.stamp ? 'ready' : v.published ? 'changed' : 'new';
         return { id: v.id, name: v.name, status, playable: Boolean(v.published && !v.missing), job: job && { id: job.id, status: job.status, stage: job.stage, label: stageLabels[job.stage], error: job.error }, publishedAt: v.published?.at };
       }) })),
     };
   }
 
-  async enqueue({ videoId, series, force = false }) {
+  async enqueue({ videoId, series, force = false }: Selection) {
     await this.scan();
     if (!videoId && typeof series !== 'string') throw fault('请选择视频或课程系列');
     const videos = videoId ? [this.video(videoId)] : this.state.videos.filter(v => v.series === series);
@@ -109,8 +157,8 @@ export class CourseLibrary {
         continue;
       }
       const previous = this.latest(video.id);
-      if (active(previous) || (!force && video.published?.stamp === video.stamp && !['failed', 'cancelled'].includes(previous?.status))) continue;
-      const reusable = !force && previous?.stamp === video.stamp ? structuredClone(previous.results) : {};
+      if (active(previous) || (!force && video.published?.stamp === video.stamp && !['failed', 'cancelled'].includes(previous?.status ?? ''))) continue;
+      const reusable = !force && previous?.stamp === video.stamp ? structuredClone(previous?.results) : {};
       this.state.jobs.push({ id: randomUUID(), videoId: video.id, batchId, status: 'queued', stage: 0, stamp: video.stamp, results: reusable || {} });
     }
     this.save();
@@ -118,13 +166,13 @@ export class CourseLibrary {
     return this.view();
   }
 
-  cancel({ videoId, series }) {
+  cancel({ videoId, series }: Selection) {
     if (!videoId && typeof series !== 'string') throw fault('请选择视频或课程系列');
     const ids = new Set(videoId ? [this.video(videoId).id] : this.state.videos.filter(v => v.series === series).map(v => v.id));
     for (const job of this.state.jobs) {
       if (!ids.has(job.videoId) || !active(job)) continue;
       job.status = 'cancelled';
-      if (this.runningId === job.id) this.controller.abort();
+      if (this.runningId === job.id) this.controller?.abort();
     }
     this.save();
     return this.view();
@@ -138,7 +186,7 @@ export class CourseLibrary {
     });
   }
 
-  async checkedFile(video, stamp) {
+  async checkedFile(video: Video, stamp: string) {
     const file = await fs.realpath(path.join(this.root, video.relative));
     const root = await fs.realpath(this.root);
     if (!file.startsWith(root + path.sep)) throw fault('视频路径超出课程目录');
@@ -161,7 +209,7 @@ export class CourseLibrary {
           signal.throwIfAborted();
           job.stage = index;
           this.save();
-          const stage = stages[index];
+          const stage = stages[index] as Stage;
           if (!job.results[stage]) job.results[stage] = await this.processor(stage, { title: video.name, file, signal });
           signal.throwIfAborted();
           this.save();
@@ -182,20 +230,20 @@ export class CourseLibrary {
         job.status = 'completed';
       } catch (error) {
         if (signal.aborted) job.status = 'cancelled';
-        else { job.status = 'failed'; job.error = error.code === 'ENOENT' ? '视频文件不存在，请刷新目录' : error.message; }
+        else { job.status = 'failed'; job.error = error instanceof Error && 'code' in error && error.code === 'ENOENT' ? '视频文件不存在，请刷新目录' : String(error instanceof Error ? error.message : error); }
       }
       this.save();
     }
     this.runningId = undefined;
   }
 
-  async preview(id) {
+  async preview(id: string | null) {
     const video = this.video(id);
     if (!video.published) throw fault('请先完成分析');
-    return JSON.parse(await fs.readFile(path.join(this.output, id, `${video.published.version}.json`), 'utf8'));
+    return JSON.parse(await fs.readFile(path.join(this.output, video.id, `${video.published.version}.json`), 'utf8'));
   }
 
-  async media(id) {
+  async media(id: string | null) {
     const video = this.video(id);
     return this.checkedFile(video, video.stamp);
   }

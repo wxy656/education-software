@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 export const ENTITY_PREFIXES = [
   "course",
   "lesson",
@@ -31,7 +29,7 @@ export function entityIdPattern(prefix: EntityPrefix): string {
 }
 
 export function createEntityId<P extends EntityPrefix>(prefix: P): EntityId<P> {
-  return `${prefix}_${randomUUID()}`;
+  return `${prefix}_${crypto.randomUUID()}`;
 }
 
 export function isEntityId<P extends EntityPrefix>(

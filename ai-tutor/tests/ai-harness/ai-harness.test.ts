@@ -16,13 +16,13 @@ import {
   validateContract,
   type AICallTrace,
   type ProviderCapability,
-  type SessionExampleBundle,
 } from "../../src/contracts/index.js";
 import type {
   AIHarnessPort,
   TeachingTaskRequest,
   TeachingTaskType,
 } from "../../src/modules/index.js";
+import type { SessionExampleBundle } from "../contracts/session-example.js";
 
 const PROVIDER_A = "provider_21111111-1111-4111-8111-111111111111";
 const PROVIDER_B = "provider_22222222-2222-4222-8222-222222222222";
@@ -123,10 +123,11 @@ function failureTrace(result: Awaited<ReturnType<AIHarnessPort["executeTeachingT
   return trace;
 }
 
-test("five teaching tasks declare separate capability and output boundaries", () => {
+test("six teaching tasks declare separate capability and output boundaries", () => {
   assert.deepEqual(Object.keys(TEACHING_TASK_DEFINITIONS), [
     "session_planning",
     "in_session_question",
+    "answer_review",
     "practice_generation",
     "evidence_proposal",
     "session_summary",
@@ -201,29 +202,26 @@ test("recoverable failures are retried before falling back with a complete trace
   assert.equal(validateContract("aiCallTrace", result.value.trace).ok, true);
 });
 
-test("invalid or state-mutating output is rejected before provider fallback", async () => {
+test("provider output is normalized without forwarding unknown fields", async () => {
   const bundle = await loadBundle();
-  const unsafe = createProvider(PROVIDER_A, () => ({
+  const provider = createProvider(PROVIDER_A, () => ({
     ok: true,
     output: {
-      content: "unsafe",
-      actionProposals: [],
-      candidateEvidence: [],
-      runtimeEffect: { kind: "player.pause" },
+      content: "Teaching reply",
+      actionProposals: [{ kind: "request_pause", runtimeEffect: { kind: "player.pause" } }],
       learnerModelUpdate: { revision: 99 },
     },
   }));
-  const fallback = createProvider(PROVIDER_B, () => textOutput("safe"));
-  const result = await new AIHarness({
-    providers: [unsafe, fallback],
-    maxAttemptsPerProvider: 1,
-  }).executeTeachingTask(makeRequest(bundle));
-
+  const request = makeRequest(bundle);
+  request.contextRefs = ["internal course ref"];
+  const result = await new AIHarness({ providers: [provider] }).executeTeachingTask(request);
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(result.value.content, "safe");
-  assert.equal(result.value.trace.attempts[0]?.failureCode, "invalid_output");
-  assert.equal(result.value.trace.attempts[1]?.providerId, PROVIDER_B);
+  assert.equal(result.value.content, "Teaching reply");
+  assert.deepEqual(result.value.actionProposals, [{ kind: "request_pause", reason: "Tutor proposal" }]);
+  assert.deepEqual(result.value.candidateEvidence, []);
+  assert.equal("learnerModelUpdate" in result.value, false);
+  assert.equal(result.value.trace.attempts.length, 1);
 });
 
 test("candidate evidence is contract-checked and bound to Session, learner, and concept", async () => {

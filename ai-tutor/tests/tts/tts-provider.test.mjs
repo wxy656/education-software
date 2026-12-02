@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   TTSHTTPError,
   synthesizeRemoteTTS,
-} from '../../mvp/tts-provider.mjs';
+} from '../../mvp/tts-provider.js';
 
 const baseOptions = {
   apiKey: 'synthetic-secret',

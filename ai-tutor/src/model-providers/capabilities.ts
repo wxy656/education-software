@@ -1,6 +1,5 @@
 import {
   CONTRACT_SCHEMA_VERSION,
-  validateContract,
   type ProviderCapability,
 } from "../contracts/index.js";
 import type { ModelCapability } from "../ai-harness/index.js";
@@ -36,7 +35,7 @@ export interface ModelCapabilityOptions {
 export function createModelCapability(
   options: ModelCapabilityOptions,
 ): ProviderCapability {
-  const capability: ProviderCapability = {
+  return {
     schemaVersion: CONTRACT_SCHEMA_VERSION,
     providerId: options.providerId,
     providerDomain: "model",
@@ -58,11 +57,4 @@ export function createModelCapability(
     latencyClass: options.latencyClass,
     observedAt: options.observedAt ?? new Date().toISOString(),
   };
-  const validation = validateContract("providerCapability", capability);
-  if (!validation.ok) {
-    throw new Error(
-      `Model Provider capability is invalid: ${validation.errors.join("; ")}`,
-    );
-  }
-  return capability;
 }

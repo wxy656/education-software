@@ -1,25 +1,26 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
-import { WebSocket, WebSocketServer } from 'ws';
+import type { IncomingMessage } from 'node:http';
+import { asRecord } from '../src/contracts/json.js';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
 export const MAX_LIVE_ASR_AUDIO_BYTES = 16 * 1024 * 1024;
 export const DOUBAO_ASR_DEFAULT_URL = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
 export const DOUBAO_ASR_DEFAULT_RESOURCE_ID = 'volc.seedasr.sauc.duration';
 
 export class LiveASRHTTPError extends Error {
-  constructor(statusCode, message) {
+  constructor(readonly statusCode: number, message: string) {
     super(message);
     this.name = 'LiveASRHTTPError';
-    this.statusCode = statusCode;
   }
 }
 
-function header(req, name) {
+function header(req: IncomingMessage, name: string) {
   const value = req.headers?.[name];
   return Array.isArray(value) ? value[0] : value;
 }
 
-export async function readLiveASRAudio(req, maxBytes = MAX_LIVE_ASR_AUDIO_BYTES) {
+export async function readLiveASRAudio(req: IncomingMessage, maxBytes = MAX_LIVE_ASR_AUDIO_BYTES) {
   const contentType = String(header(req, 'content-type') || '').split(';', 1)[0].trim().toLowerCase();
   if (!contentType.startsWith('audio/')) {
     throw new LiveASRHTTPError(415, '语音转写只接受 audio/* 内容');
@@ -41,11 +42,11 @@ export async function readLiveASRAudio(req, maxBytes = MAX_LIVE_ASR_AUDIO_BYTES)
   return { bytes: Buffer.concat(chunks), contentType };
 }
 
-function numberTokens(text) {
+function numberTokens(text: string) {
   return String(text).match(/[+-]?\d+(?:[.,]\d+)?%?/gu) || [];
 }
 
-function hasNumberConflict(text, alternatives) {
+function hasNumberConflict(text: string, alternatives: string[]) {
   const primary = numberTokens(text);
   if (primary.length === 0) return false;
   return alternatives.some(alternative => {
@@ -54,14 +55,16 @@ function hasNumberConflict(text, alternatives) {
   });
 }
 
-export function remoteCandidateFromResponse(data, confidenceThreshold = 0.75) {
-  const text = String(data?.text || '').trim();
+export function remoteCandidateFromResponse(input: unknown, confidenceThreshold = 0.75) {
+  const data = asRecord(input);
+  const text = typeof data?.text === 'string' ? data.text.trim() : '';
   if (!text) throw new LiveASRHTTPError(502, '语音转写 Provider 返回了空结果');
-  const confidence = Number.isFinite(data?.confidence) && data.confidence >= 0 && data.confidence <= 1
+  const confidence = typeof data?.confidence === 'number' && data.confidence >= 0 && data.confidence <= 1
     ? Number(data.confidence)
     : null;
   const alternatives = Array.isArray(data?.alternatives)
-    ? [...new Set(data.alternatives.map(value => String(value).trim()).filter(value => value && value !== text))]
+    ? [...new Set(data.alternatives.filter((value): value is string => typeof value === 'string')
+      .map(value => value.trim()).filter(value => value && value !== text))]
     : [];
   const confirmationReasons = [];
   if (confidence === null) confirmationReasons.push('confidence_unavailable');
@@ -77,7 +80,10 @@ export function remoteCandidateFromResponse(data, confidenceThreshold = 0.75) {
   };
 }
 
-export async function transcribeBufferedLiveAudio(req, options) {
+export async function transcribeBufferedLiveAudio(req: IncomingMessage, options: {
+  apiKey?: string; baseUrl: string; model: string; language?: string; fetchImpl: typeof fetch;
+  maxBytes?: number; confidenceThreshold?: number;
+}) {
   if (!options.apiKey) throw new LiveASRHTTPError(503, '未配置远端语音转写 Provider');
   const { bytes, contentType } = await readLiveASRAudio(req, options.maxBytes);
   const blob = new Blob([bytes], { type: contentType });
@@ -116,11 +122,11 @@ const DOUBAO_MESSAGE = {
   negativeWithSequence: 0x3,
 };
 
-function doubaoHeader(messageType, flags) {
+function doubaoHeader(messageType: number, flags: number) {
   return Buffer.from([0x11, (messageType << 4) | flags, 0x11, 0x00]);
 }
 
-function doubaoFrame(messageType, flags, sequence, payload) {
+function doubaoFrame(messageType: number, flags: number, sequence: number, payload: Buffer) {
   const compressed = gzipSync(payload);
   const frame = Buffer.alloc(12 + compressed.length);
   doubaoHeader(messageType, flags).copy(frame, 0);
@@ -130,7 +136,7 @@ function doubaoFrame(messageType, flags, sequence, payload) {
   return frame;
 }
 
-function doubaoFullRequest(sequence, payload) {
+function doubaoFullRequest(sequence: number, payload: object) {
   return doubaoFrame(
     DOUBAO_MESSAGE.clientFullRequest,
     DOUBAO_MESSAGE.positiveSequence,
@@ -139,7 +145,7 @@ function doubaoFullRequest(sequence, payload) {
   );
 }
 
-function doubaoAudioRequest(sequence, audio, last = false) {
+function doubaoAudioRequest(sequence: number, audio: Buffer, last = false) {
   return doubaoFrame(
     DOUBAO_MESSAGE.clientAudioOnlyRequest,
     last ? DOUBAO_MESSAGE.negativeWithSequence : DOUBAO_MESSAGE.positiveSequence,
@@ -148,8 +154,12 @@ function doubaoAudioRequest(sequence, audio, last = false) {
   );
 }
 
-function parseDoubaoResponse(data) {
-  const message = Buffer.from(data);
+function frameBytes(data: RawData): Buffer {
+  return Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+}
+
+function parseDoubaoResponse(data: RawData) {
+  const message = frameBytes(data);
   if (message.length < 4) throw new Error('豆包 ASR 返回了无效协议包');
   const headerSize = (message[0] & 0x0f) * 4;
   const messageType = message[1] >> 4;
@@ -179,19 +189,19 @@ function parseDoubaoResponse(data) {
   let payload = message.subarray(offset);
   if (compression === 0x1 && payload.length) payload = gunzipSync(payload);
   let body;
-  if (serialization === 0x1 && payload.length) body = JSON.parse(payload.toString('utf8'));
+  if (serialization === 0x1 && payload.length) body = JSON.parse(payload.toString('utf8')) as unknown;
   return { messageType, code, event, isLast, sequence, body };
 }
 
-function doubaoTextFromBody(body) {
-  const result = body?.result;
+function doubaoTextFromBody(body: unknown) {
+  const result = asRecord(asRecord(body)?.result);
   const text = typeof result?.text === 'string' ? result.text.trim() : '';
   const utterances = Array.isArray(result?.utterances) ? result.utterances : [];
-  const definite = utterances.some(item => item?.definite === true);
+  const definite = utterances.some(item => asRecord(item)?.definite === true);
   return { text, definite };
 }
 
-export function createDoubaoASRProxy(options = {}) {
+export function createDoubaoASRProxy(options: { apiKey?: string; url?: string; resourceId?: string; model?: string } = {}) {
   const server = new WebSocketServer({ noServer: true });
   const apiKey = options.apiKey || '';
   const url = options.url || DOUBAO_ASR_DEFAULT_URL;
@@ -199,19 +209,18 @@ export function createDoubaoASRProxy(options = {}) {
   const model = options.model || 'bigmodel';
 
   server.on('connection', client => {
-    let upstream;
     let sequence = 1;
     let stopped = false;
     let stopRequested = false;
     let upstreamReady = false;
-    const pendingAudio = [];
+    const pendingAudio: Buffer[] = [];
     let latestText = '';
     let latestDefinite = false;
 
-    const sendClient = message => {
+    const sendClient = (message: object) => {
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
     };
-    const fail = message => {
+    const fail = (message: string) => {
       sendClient({ type: 'error', message });
       if (client.readyState === WebSocket.OPEN) client.close(1011);
     };
@@ -224,7 +233,7 @@ export function createDoubaoASRProxy(options = {}) {
       return;
     }
 
-    upstream = new WebSocket(url, {
+    const upstream = new WebSocket(url, {
       headers: {
         'X-Api-Key': apiKey,
         'X-Api-Resource-Id': resourceId,
@@ -258,8 +267,8 @@ export function createDoubaoASRProxy(options = {}) {
         if (!upstreamReady) {
           upstreamReady = true;
           sendClient({ type: 'ready' });
-          while (pendingAudio.length && upstream.readyState === WebSocket.OPEN) {
-            upstream.send(pendingAudio.shift());
+          if (upstream.readyState === WebSocket.OPEN) {
+            for (const frame of pendingAudio.splice(0)) upstream.send(frame);
           }
           if (stopRequested) upstream.send(doubaoAudioRequest(sequence++, Buffer.alloc(0), true));
         }
@@ -284,7 +293,7 @@ export function createDoubaoASRProxy(options = {}) {
 
     client.on('message', (data, isBinary) => {
       if (!isBinary || !upstream || upstream.readyState !== WebSocket.OPEN || stopped) return;
-      const frame = doubaoAudioRequest(sequence++, Buffer.from(data));
+      const frame = doubaoAudioRequest(sequence++, frameBytes(data));
       if (upstreamReady) upstream.send(frame);
       else pendingAudio.push(frame);
     });
@@ -293,7 +302,7 @@ export function createDoubaoASRProxy(options = {}) {
     client.on('message', (data, isBinary) => {
       if (isBinary) return;
       let message;
-      try { message = JSON.parse(String(data)); } catch { return fail('实时语音控制消息无效'); }
+      try { message = asRecord(JSON.parse(String(data))); } catch { return fail('实时语音控制消息无效'); }
       if (message?.type !== 'stop' || stopped || !upstream || upstream.readyState !== WebSocket.OPEN) return;
       stopped = true;
       if (upstreamReady) upstream.send(doubaoAudioRequest(sequence++, Buffer.alloc(0), true));

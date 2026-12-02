@@ -3,7 +3,7 @@
 `PostSessionCoordinator` 是课后阶段（Phase 4.4）的纯函数编排层，与 `src/pre-session` 的协调器同构：
 只产出「要做什么」的结构化结果（验证项选择、Learning Event、事实摘要），
 不触碰数据库、不直接调用 AI，也不包含 Tutor Runtime 状态机——
-状态推进、持久化与 AI 调用全部由 `mvp/post-session-service.mjs` 依据端口完成。
+状态推进、持久化与 AI 调用全部由 `mvp/post-session-service.ts` 调用相应模块完成。
 
 ## 职责
 

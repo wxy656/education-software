@@ -10,7 +10,7 @@ import { LocalDataStore } from '../../src/local-data/index.ts';
 import { DemoModelProvider } from '../../src/model-providers/index.ts';
 import { PreSessionCoordinator } from '../../src/pre-session/index.ts';
 import { DeterministicSessionPlanner } from '../../src/session-planner/index.ts';
-import { createPreSessionService } from '../../mvp/pre-session-service.mjs';
+import { createPreSessionService } from '../../mvp/pre-session-service.js';
 
 const SESSION_ID = 'session_11111111-1111-4111-8111-111111111150';
 const FIXED_TIME = '2026-01-01T08:00:00Z';

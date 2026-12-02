@@ -13,11 +13,11 @@ import { PreSessionCoordinator } from '../../src/pre-session/index.ts';
 import { DeterministicSessionPlanner } from '../../src/session-planner/index.ts';
 import { DeterministicTutorRuntime } from '../../src/tutor-runtime/index.ts';
 import { validateContract } from '../../src/contracts/index.ts';
-import { createPreSessionService } from '../../mvp/pre-session-service.mjs';
-import { createInSessionService } from '../../mvp/in-session-service.mjs';
+import { createPreSessionService } from '../../mvp/pre-session-service.js';
+import { createInSessionService } from '../../mvp/in-session-service.js';
 import {
   createPostSessionService,
-} from '../../mvp/post-session-service.mjs';
+} from '../../mvp/post-session-service.js';
 
 // Phase 5 generality: the SAME universal services, deterministic modules, AI
 // harness, provider set, evidence engine and local-data layer are driven end to
@@ -195,6 +195,16 @@ async function runInSession(store, coursePackage, tutorProfile) {
     now: () => NOW,
   });
 
+  const stored = store.readSession(SESSION_ID);
+  stored.plan.assessmentPlan[0].preparedQuestion = {
+    text: 'How would you politely ask to clarify a deadline?',
+    basis: {
+      revision: 'fixture-v1',
+      criteria: 'Ask a direct question using polite language.',
+      sourceRefs: [coursePackage.materials[0].mediaRef],
+    },
+  };
+  store.saveSession(stored);
   const restored = service.restore(COURSE_ID);
   const asked = await service.ask({
     sessionId: SESSION_ID,
@@ -212,7 +222,7 @@ async function runInSession(store, coursePackage, tutorProfile) {
     requestId: 'e2e-practice',
     positionMs: 12_500,
   });
-  service.respond({
+  await service.respond({
     sessionId: SESSION_ID,
     requestId: 'e2e-practice-answer',
     response: 'Could you please clarify the deadline you mentioned?',

@@ -46,6 +46,7 @@ function fakePlayer() {
       return time;
     },
     controls(value) { this.controlsCalls.push(value); },
+    paused() { return this.pauseCalls > this.playCalls; },
     pause() { this.pauseCalls += 1; this.emit('pause'); },
     async play() { this.playCalls += 1; this.emit('play'); },
   };
@@ -71,6 +72,7 @@ const baseState = {
   interventions: [{
     interventionId: 'intervention-a',
     mediaSegmentId: 'segment-a',
+    atMs: 10_000,
     startMs: 10_000,
     endMs: 20_000,
     condition: 'planned condition',

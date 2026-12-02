@@ -24,10 +24,10 @@
 .
 ├── mvp/                         # 当前本地播放器和 AI 对话原型
 │   ├── public/                  # 浏览器页面
-│   ├── server.mjs               # 本地服务
+│   ├── server.ts                # 本地服务
 │   └── README.md                # MVP 运行说明
 ├── src/contracts/               # 通用核心对象协议、类型与校验
-├── src/modules/                 # 七个通用模块的 ports 与 Session 阶段边界
+├── src/modules/                 # 通用模块共享类型与 Session 阶段边界
 ├── src/local-data/              # SQLite 迁移、本地存储与备份恢复
 ├── src/course-catalog/          # 课程索引与 Course Package 加载器
 ├── src/ai-harness/              # 教学任务编排、Provider 路由、校验与调用追踪
@@ -66,7 +66,7 @@
 - 固定知识点暂停、文字/语音提问、AI 解释、出题和朗读原型。
 - 版本化的 Course Package、Learner Model、Session、Evidence、Provider 和 ASR 协议；
 - 小学数学与成人英语两套合成 Session，以及跨对象证据链校验。
-- 七个通用模块的输入输出 ports，以及与课程领域无关的 Session 阶段图。
+- 通用模块的输入输出类型，以及与课程领域无关的 Session 阶段图。
 - 可重复迁移的 SQLite 本地数据层，支持固定 learner、课程索引、Session 进度、事件和证据恢复。
 - 本地数据库一致性备份、校验与显式恢复命令。
 - 从多课程索引校验、选择和加载 Course Package，并在 MVP 中切换课程。
@@ -139,7 +139,7 @@ python process_course.py --migrate-existing
 运行当前 MVP：
 
 ```powershell
-node mvp/server.mjs
+npm run dev
 ```
 
 然后打开 `http://127.0.0.1:4173`。

@@ -2,7 +2,6 @@ import type {
   LearningEvent,
   SessionPlan,
 } from "../../contracts/index.js";
-import type { ModuleResult } from "../shared.js";
 import type { TutorSessionPhase } from "./session-phases.js";
 
 export interface TutorRuntimeState {
@@ -98,10 +97,4 @@ export interface AdvanceTutorRuntimeRequest {
 export interface AdvanceTutorRuntimeResult {
   state: TutorRuntimeState;
   effects: RuntimeEffect[];
-}
-
-export interface TutorRuntimePort {
-  advance(
-    request: AdvanceTutorRuntimeRequest,
-  ): ModuleResult<AdvanceTutorRuntimeResult>;
 }

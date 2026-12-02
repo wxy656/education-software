@@ -1,15 +1,30 @@
 import { randomUUID } from 'node:crypto';
-import { normalizeSpeechInput } from './speech-input.mjs';
+import type { CoursePackage, LearnerModel, LearningEvent, SessionPlan, TutorProfile } from '../src/contracts/index.js';
+import type { CourseCatalog } from '../src/course-catalog/catalog.js';
+import type { DeterministicEvidenceEngine } from '../src/evidence-engine/index.js';
+import type { LocalDataStore, SessionSummaryRecord } from '../src/local-data/index.js';
+import type { AIHarnessPort, InvocationOptions, ModuleResult, TeachingTaskRequest, TutorRuntimeCommand } from '../src/modules/index.js';
+import type { PostSessionCoordinator } from '../src/post-session/index.js';
+import type { DeterministicTutorRuntime } from '../src/tutor-runtime/index.js';
+import type { SessionContext } from './teaching-dialogue.js';
+import { normalizeSpeechInput } from './speech-input.js';
+
+interface PostSessionRequest {
+  sessionId?: unknown;
+  requestId?: unknown;
+  response?: unknown;
+  speechInput?: unknown;
+  action?: unknown;
+}
 
 class PostSessionServiceError extends Error {
-  constructor(statusCode, message) {
+  constructor(readonly statusCode: number, message: string) {
     super(message);
     this.name = 'PostSessionServiceError';
-    this.statusCode = statusCode;
   }
 }
 
-function resultValue(result) {
+function resultValue<T>(result: ModuleResult<T>): T {
   if (result.ok) return result.value;
   const statusCode = result.error.code === 'not_found'
     ? 404
@@ -23,7 +38,7 @@ function resultValue(result) {
   throw new PostSessionServiceError(statusCode, result.error.message);
 }
 
-function nonEmpty(value, label, maximum = 4_000) {
+function nonEmpty(value: unknown, label: string, maximum = 4_000) {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || text.length > maximum) {
     throw new PostSessionServiceError(400, `${label}格式无效`);
@@ -31,20 +46,20 @@ function nonEmpty(value, label, maximum = 4_000) {
   return text;
 }
 
-function lastEvent(events) {
+function lastEvent(events: LearningEvent[]) {
   return events.length > 0 ? events[events.length - 1] : undefined;
 }
 
-function interactionId(createId) {
+function interactionId(createId: () => string) {
   return `interaction-${createId()}`;
 }
 
-function requestedBefore(events, requestId) {
+function requestedBefore(events: LearningEvent[], requestId: string) {
   return events.some(event => event.payload?.requestId === requestId);
 }
 
-function referencedEvidenceIds(model) {
-  const ids = new Set();
+function referencedEvidenceIds(model: LearnerModel) {
+  const ids = new Set<string>();
   for (const state of model.conceptStates) {
     for (const id of state.evidenceIds) ids.add(id);
     for (const id of state.lastTransition?.evidenceIds ?? []) ids.add(id);
@@ -59,7 +74,7 @@ function referencedEvidenceIds(model) {
   return ids;
 }
 
-function diffStates(before, after) {
+function diffStates(before: LearnerModel, after: LearnerModel) {
   const previous = new Map(before.conceptStates.map(state => [state.conceptId, state]));
   return after.conceptStates
     .filter(state => previous.get(state.conceptId)?.status !== state.status)
@@ -80,6 +95,16 @@ export function createPostSessionService({
   tutorProfile,
   createId = randomUUID,
   now = () => new Date().toISOString(),
+}: {
+  store: LocalDataStore;
+  runtime: DeterministicTutorRuntime;
+  aiHarness: AIHarnessPort;
+  evidenceEngine: DeterministicEvidenceEngine;
+  coordinator: PostSessionCoordinator;
+  courseCatalog: Pick<CourseCatalog, 'listCourses' | 'loadCourse'>;
+  tutorProfile: TutorProfile;
+  createId?: () => string;
+  now?: () => string;
 }) {
   function learner() {
     const model = store.readLearner();
@@ -87,19 +112,19 @@ export function createPostSessionService({
     return model;
   }
 
-  function load(sessionId) {
+  function load(sessionId: unknown): SessionContext {
     const stored = store.readSession(nonEmpty(sessionId, 'Session 标识', 200));
     if (!stored?.runtimeState || stored.plan.status !== 'active') {
       throw new PostSessionServiceError(404, '没有找到可恢复的课后 Session');
     }
     return {
-      stored,
+      stored: { ...stored, runtimeState: stored.runtimeState },
       coursePackage: courseCatalog.loadCourse(stored.plan.courseId),
       events: store.listLearningEvents(stored.plan.sessionId),
     };
   }
 
-  function persist(command, context) {
+  function persist(command: TutorRuntimeCommand, context: SessionContext) {
     const result = resultValue(runtime.advance({
       state: context.stored.runtimeState,
       sessionPlan: context.stored.plan,
@@ -124,11 +149,11 @@ export function createPostSessionService({
     return result.effects;
   }
 
-  function items(context) {
+  function items(context: SessionContext) {
     return coordinator.selectVerificationItems({ sessionPlan: context.stored.plan });
   }
 
-  function results(context) {
+  function results(context: SessionContext) {
     return coordinator.verificationResults({
       sessionPlan: context.stored.plan,
       items: items(context),
@@ -136,7 +161,7 @@ export function createPostSessionService({
     });
   }
 
-  function activeVerification(context, resultsList) {
+  function activeVerification(context: SessionContext, resultsList: ReturnType<typeof results>) {
     const runtimeState = context.stored.runtimeState;
     if (runtimeState.phase !== 'practice' || !runtimeState.activeInteractionId) return null;
     const related = context.events.filter(
@@ -161,7 +186,7 @@ export function createPostSessionService({
     };
   }
 
-  function publicState(context, extra = {}) {
+  function publicState(context: SessionContext, extra: { completed?: boolean; summary?: ReturnType<typeof summaryObject> } = {}) {
     const resultsList = results(context);
     const active = activeVerification(context, resultsList);
     return {
@@ -203,7 +228,7 @@ export function createPostSessionService({
     };
   }
 
-  function summaryObject(coursePackage, summary) {
+  function summaryObject(coursePackage: CoursePackage, summary: SessionSummaryRecord) {
     const conceptTitles = Object.fromEntries(
       coursePackage.concepts.map(concept => [concept.conceptId, concept.title]),
     );
@@ -222,14 +247,14 @@ export function createPostSessionService({
     };
   }
 
-  function summaryView(context, summary) {
+  function summaryView(context: SessionContext, summary: SessionSummaryRecord) {
     return publicState(context, {
       completed: true,
       summary: summaryObject(context.coursePackage, summary),
     });
   }
 
-  async function runAI(context, taskType, userInput, contextRefs, signal, learnerModel = learner()) {
+  async function runAI(context: SessionContext, taskType: TeachingTaskRequest['taskType'], userInput: string, contextRefs: string[], signal?: AbortSignal, learnerModel = learner()) {
     return aiHarness.executeTeachingTask({
       taskType,
       sessionPlan: context.stored.plan,
@@ -241,7 +266,7 @@ export function createPostSessionService({
     }, { signal });
   }
 
-  function presentNext(context, requestId) {
+  function presentNext(context: SessionContext, requestId: string) {
     const resultsList = results(context);
     const pending = items(context).find(candidate => {
       const result = resultsList.find(item => item.item.assessmentId === candidate.assessmentId);
@@ -266,7 +291,7 @@ export function createPostSessionService({
     return { advanced: true, ...publicState(context) };
   }
 
-  function currentInteraction(context) {
+  function currentInteraction(context: SessionContext) {
     const runtimeState = context.stored.runtimeState;
     if (runtimeState.phase !== 'practice' || !runtimeState.activeInteractionId) {
       throw new PostSessionServiceError(409, '当前没有进行中的验证题');
@@ -283,19 +308,19 @@ export function createPostSessionService({
     return { interaction: runtimeState.activeInteractionId, related, presented, item };
   }
 
-  function resumeFromFailureIfNeeded(context) {
+  function resumeFromFailureIfNeeded(context: SessionContext) {
     if (context.stored.runtimeState.phase === 'recoverable_failure') {
       persist({ kind: 'resume_after_failure' }, context);
     }
   }
 
-  function completedEventExists(context) {
+  function completedEventExists(context: SessionContext) {
     return context.events.some(
       event => event.kind === 'session.completed' && event.payload?.phase === 'post_session',
     );
   }
 
-  function appendCompletedEvent(context, mode, resultsList, acceptedCount) {
+  function appendCompletedEvent(context: SessionContext, mode: SessionSummaryRecord['mode'], resultsList: ReturnType<typeof results>, acceptedCount: number) {
     const event = resultValue(coordinator.createSessionCompletedEvent({
       sessionPlan: context.stored.plan,
       sequence: context.stored.runtimeState.sequence,
@@ -309,13 +334,13 @@ export function createPostSessionService({
     return event;
   }
 
-  function completePlan(context) {
+  function completePlan(context: SessionContext) {
     const result = resultValue(runtime.advance({
       state: context.stored.runtimeState,
       sessionPlan: context.stored.plan,
       command: { kind: 'session_completed' },
     }));
-    const plan = { ...context.stored.plan, status: 'completed' };
+    const plan: SessionPlan = { ...context.stored.plan, status: 'completed' };
     store.saveSession({
       plan,
       runtimeState: result.state,
@@ -331,7 +356,7 @@ export function createPostSessionService({
   }
 
   return {
-    restore(courseId) {
+    restore(courseId: unknown) {
       const course = nonEmpty(courseId, '课程标识', 200);
       const catalogEntry = courseCatalog.listCourses().find(item => item.courseId === course);
       if (!catalogEntry) throw new PostSessionServiceError(404, '课程不存在');
@@ -350,11 +375,11 @@ export function createPostSessionService({
           };
         }
         const context = {
-          stored: active,
+          stored: { ...active, runtimeState: active.runtimeState },
           coursePackage: courseCatalog.loadCourse(course),
           events: store.listLearningEvents(active.plan.sessionId),
         };
-        return { restored: true, completed: false, ...publicState(context) };
+        return { restored: true, ...publicState(context) };
       }
       const completed = store.readLatestCompletedSession(model.learnerId, course, catalogEntry.lessonId);
       if (completed) {
@@ -372,7 +397,7 @@ export function createPostSessionService({
       return { restored: false };
     },
 
-    start({ sessionId }) {
+    start({ sessionId }: PostSessionRequest) {
       const context = load(sessionId);
       resumeFromFailureIfNeeded(context);
       const phase = context.stored.runtimeState.phase;
@@ -385,7 +410,7 @@ export function createPostSessionService({
       throw new PostSessionServiceError(409, '当前阶段不能开始课后复盘');
     },
 
-    hint({ sessionId, requestId }) {
+    hint({ sessionId, requestId }: PostSessionRequest) {
       const context = load(sessionId);
       const id = nonEmpty(requestId, '请求标识', 200);
       if (requestedBefore(context.events, id)) return { recorded: false, ...publicState(context) };
@@ -403,17 +428,17 @@ export function createPostSessionService({
         interactionId: interaction,
         requestId: id,
         hintNumber: hintCount + 1,
-        strategy: tutorProfile.hintLadder[hintCount]?.strategy || tutorProfile.hintLadder.at(-1)?.strategy,
+        strategy: tutorProfile.hintLadder[hintCount]?.strategy || tutorProfile.hintLadder.at(-1)?.strategy || item.prompt,
       }));
       persist({ kind: 'hint_recorded', interactionId: interaction, event }, context);
       return { recorded: true, ...publicState(context) };
     },
 
-    async respond({ sessionId, requestId, response: rawResponse, speechInput }, { signal } = {}) {
+    async respond({ sessionId, requestId, response: rawResponse, speechInput: rawSpeech }: PostSessionRequest, { signal }: InvocationOptions = {}) {
       const context = load(sessionId);
       const id = nonEmpty(requestId, '请求标识', 200);
       const text = nonEmpty(rawResponse, '验证回答');
-      speechInput = normalizeSpeechInput(speechInput, text);
+      const speechInput = normalizeSpeechInput(rawSpeech, text);
       if (requestedBefore(context.events, id)) return { recorded: false, ...publicState(context) };
       resumeFromFailureIfNeeded(context);
       const { interaction, related, presented, item } = currentInteraction(context);
@@ -434,19 +459,19 @@ export function createPostSessionService({
         hintCount,
       }));
       if (speechInput) {
-        const created = { ...answer, eventId: `event_${createId()}`, kind: 'asr.transcript_created', actor: 'speech_runtime',
+        const created: LearningEvent = { ...answer, eventId: `event_${createId()}`, kind: 'asr.transcript_created', actor: 'speech_runtime',
           payload: { ...speechInput, interactionId: interaction, eligibleForLearnerModelUpdate: false } };
         persist({ kind: 'record_event', event: created }, context);
         const sourceEventIds = [created.eventId];
         if (speechInput.corrected) {
-          const corrected = { ...created, eventId: `event_${createId()}`, kind: 'asr.transcript_corrected', actor: 'learner',
+          const corrected: LearningEvent = { ...created, eventId: `event_${createId()}`, kind: 'asr.transcript_corrected', actor: 'learner',
             sequence: context.stored.runtimeState.sequence, parentEventIds: [created.eventId], correctsEventId: created.eventId,
             payload: { ...created.payload, previousText: speechInput.originalText, revisedText: text } };
           persist({ kind: 'record_event', event: corrected }, context);
           sourceEventIds.push(corrected.eventId);
         }
         answer.sequence = context.stored.runtimeState.sequence;
-        answer.parentEventIds = [sourceEventIds.at(-1)];
+        answer.parentEventIds = sourceEventIds.slice(-1);
         answer.payload.inputMode = 'confirmed_voice';
         answer.payload.speechInput = { ...speechInput, sourceEventIds };
       }
@@ -537,7 +562,7 @@ export function createPostSessionService({
       return { recorded: true, ...publicState(context) };
     },
 
-    next({ sessionId, requestId, action }) {
+    next({ sessionId, requestId, action }: PostSessionRequest) {
       const context = load(sessionId);
       const id = nonEmpty(requestId, '请求标识', 200);
       const actionValue = action === 'skip' ? 'skip' : action === 'continue' ? 'continue' : undefined;
@@ -571,27 +596,26 @@ export function createPostSessionService({
       return presentNext(context, `${id}-next`);
     },
 
-    async finish({ sessionId, requestId }, { signal } = {}) {
+    async finish({ sessionId, requestId }: PostSessionRequest, { signal }: InvocationOptions = {}) {
       const sid = nonEmpty(sessionId, 'Session 标识', 200);
       const id = nonEmpty(requestId, '请求标识', 200);
       const stored = store.readSession(sid);
       if (!stored) throw new PostSessionServiceError(404, '没有找到课后 Session');
-      const context = {
-        stored,
-        coursePackage: courseCatalog.loadCourse(stored.plan.courseId),
-        events: store.listLearningEvents(sid),
-      };
-      if (
-        requestedBefore(context.events, id) ||
-        stored.plan.status === 'completed' ||
-        context.stored.runtimeState?.phase === 'completed'
-      ) {
+      const events = store.listLearningEvents(sid);
+      const coursePackage = courseCatalog.loadCourse(stored.plan.courseId);
+      const alreadyFinished = requestedBefore(events, id) || stored.plan.status === 'completed' ||
+        stored.runtimeState?.phase === 'completed';
+      if (!stored.runtimeState && !alreadyFinished) {
+        throw new PostSessionServiceError(404, '没有找到可恢复的课后 Session');
+      }
+      const context: SessionContext = { coursePackage, events, stored: {
+        ...stored,
+        runtimeState: stored.runtimeState ?? { sessionId: sid, phase: 'completed', sequence: (lastEvent(events)?.sequence ?? -1) + 1 },
+      } };
+      if (alreadyFinished) {
         const summary = store.readSessionSummary(sid);
         if (!summary) throw new PostSessionServiceError(503, '课后总结尚未生成');
         return { finished: true, ...summaryView(context, summary) };
-      }
-      if (!context.stored.runtimeState) {
-        throw new PostSessionServiceError(404, '没有找到可恢复的课后 Session');
       }
       resumeFromFailureIfNeeded(context);
       if (
@@ -693,7 +717,7 @@ export function createPostSessionService({
       if (!completedEventExists(context)) {
         appendCompletedEvent(context, mode, resultsList, accepted.length);
       }
-      store.saveSessionSummary({
+      const summary: SessionSummaryRecord = {
         sessionId: sid,
         learnerId: stored.plan.learnerId,
         mode,
@@ -701,9 +725,9 @@ export function createPostSessionService({
         reviewSuggestions: suggestions,
         generatedAt: now(),
         ...(ai.ok ? { aiTraceId: ai.value.trace.traceId } : {}),
-      });
+      };
+      store.saveSessionSummary(summary);
       completePlan(context);
-      const summary = store.readSessionSummary(sid);
       return { finished: true, ...summaryView(context, summary) };
     },
   };

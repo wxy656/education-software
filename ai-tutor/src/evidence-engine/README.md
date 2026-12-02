@@ -1,6 +1,6 @@
 # 模块：Evidence Engine（确定性证据引擎）
 
-`DeterministicEvidenceEngine` 实现 [`EvidenceEnginePort`](../modules/evidence-engine/port.ts)，是学习证据从
+`DeterministicEvidenceEngine` 负责学习证据从
 「AI 提议」走到「Learner Model 更新」之间唯一可信的确定性环节。
 
 ## 职责边界

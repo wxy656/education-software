@@ -37,7 +37,7 @@
 
 验收条件：不引用具体 UI 或模型供应商，也能完整描述一次学习会话的数据输入、事件、结果和状态变化。
 
-实现位置：`src/contracts/`、`contracts/schemas/v1/` 和 `contracts/examples/`。两套合成 Session 示例及证据链校验已通过自动测试。
+实现位置：`src/contracts/` 和 `contracts/examples/`。两套合成 Session 示例及证据链校验已通过自动测试。
 
 ### 0.2 模块边界
 
@@ -151,7 +151,7 @@
 
 验收条件：错误识别不会在无提示情况下直接改变教学判断或 Learner Model。
 
-实现位置：`src/live-asr/`、`mvp/live-asr-provider.mjs` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端适配器支持豆包双向流式 PCM 输入和中间结果，兼容保留 buffered 与浏览器识别降级路径。Phase 3.1 真实质量项仍延期，ASR 模块的独立质量闸门默认关闭；代码审查发现小测与课后提交仅传回答文本，尚不能据此宣称端到端证据路径受闸门保护。
+实现位置：`src/live-asr/`、`mvp/live-asr-provider.ts` 和 `mvp/public/live-asr.js`。确定性 Runtime 管理流式事件、停止/取消/重说、候选确认和可追溯修正；MVP 的远端适配器支持豆包双向流式 PCM 输入和中间结果，兼容保留 buffered 与浏览器识别降级路径。Phase 3.1 真实质量项仍延期，ASR 模块的独立质量闸门默认关闭；代码审查发现小测与课后提交仅传回答文本，尚不能据此宣称端到端证据路径受闸门保护。
 
 语音来源、确认/修正和质量资格传递，以及端到端语音统一上下文的任务，整体移入 [Phase 4.5 Memory](#memory-mvp)。ASR 质量评测仍由 Phase 3.1 负责。
 
@@ -164,9 +164,9 @@
 
 验收条件：任何 TTS 故障都不阻断文字学习流程。
 
-实现位置：`src/tts/`、`mvp/tts-provider.mjs` 和 `mvp/public/tts.js`。确定性 Runtime 管理 Provider 顺序、合成/播放状态、取消、抢占、迟到结果隔离和临时音频释放；MVP 先展示 AI 文字，再按远端 TTS、浏览器 SpeechSynthesis、仅文字顺序降级。全部语音路径失败仍返回可用文字，不进入角色音色或情感优化。
+实现位置：`src/tts/`、`mvp/tts-provider.ts` 和 `mvp/public/tts.js`。确定性 Runtime 管理 Provider 顺序、合成/播放状态、取消、抢占、迟到结果隔离和临时音频释放；MVP 先展示 AI 文字，再按远端 TTS、浏览器 SpeechSynthesis、仅文字顺序降级。全部语音路径失败仍返回可用文字，不进入角色音色或情感优化。
 
-当前接线说明：`mvp/server.mjs` 的 capabilities 将 `remoteTTS` 固定为 `false`，实际主路径使用浏览器朗读；已有远程 TTS 适配器不代表页面正在使用远程 TTS。
+当前接线说明：`mvp/server.ts` 的 capabilities 将 `remoteTTS` 固定为 `false`，实际主路径使用浏览器朗读；已有远程 TTS 适配器不代表页面正在使用远程 TTS。
 
 ## Phase 4：课前—课中—课后闭环
 
@@ -192,7 +192,7 @@
 
 验收条件：进入视频前已有明确的重点、介入条件和课后验证目标。
 
-实现位置：`src/pre-session/`、`mvp/pre-session-service.mjs` 和 `mvp/public/pre-session.js`。Coordinator 先生成确定性 Session Plan，再通过 AI Harness 做可选背景补充；Provider 失败时保留确定性结果。第一版仅在计划包含前置检查时显示最多两道可跳过热身，回答、跳过和开课均作为本次 Session 事件写入 SQLite，不生成 Learning Evidence，也不更新 Learner Model。
+实现位置：`src/pre-session/`、`mvp/pre-session-service.ts` 和 `mvp/public/pre-session.js`。Coordinator 先生成确定性 Session Plan，再通过 AI Harness 做可选背景补充；Provider 失败时保留确定性结果。第一版仅在计划包含前置检查时显示最多两道可跳过热身，回答、跳过和开课均作为本次 Session 事件写入 SQLite，不生成 Learning Evidence，也不更新 Learner Model。
 
 ### 4.3 课中阶段
 
@@ -204,7 +204,7 @@
 
 验收条件：AI 介入后可以明确返回播放流程，且不会重复触发同一未完成互动。
 
-实现位置：`src/tutor-runtime/`、`mvp/in-session-service.mjs` 和 `mvp/public/in-session.js`。确定性 Runtime 独占课中 phase、interaction 与播放器 effect；课中服务通过 AI Harness 处理提问和练习，并将计划介入、确认语音、提示、回答、回看与恢复写为 SQLite Session 事件。页面或服务重启可恢复活动 Session，重复请求和迟到响应不会重复触发未完成互动；本阶段不创建 Learning Evidence 或更新 Learner Model。
+实现位置：`src/tutor-runtime/`、`mvp/in-session-service.ts` 和 `mvp/public/in-session.js`。确定性 Runtime 独占课中 phase、interaction 与播放器 effect；课中服务通过 AI Harness 处理提问和练习，并将计划介入、确认语音、提示、回答、回看与恢复写为 SQLite Session 事件。页面或服务重启可恢复活动 Session，重复请求和迟到响应不会重复触发未完成互动；本阶段不创建 Learning Evidence 或更新 Learner Model。
 
 当前课中回答只记录为 `ungraded`，不生成占位判分事件。连续教学对话、判答/追问与课中证据接入统一纳入 [Phase 4.5 Memory](#memory-mvp)，不另做孤立的“一次提交、一次批改”流程。
 
@@ -218,7 +218,7 @@
 
 验收条件：每次知识状态变化都能追溯到问题、回答、提示和判断依据。
 
-实现位置：`src/evidence-engine/`、`src/post-session/`、`mvp/post-session-service.mjs` 和 `mvp/public/post-session.js`。课后服务按计划验证目标执行少量验证题：AI Harness 只能提议候选 Learning Evidence，确定性 Evidence Engine 按规则校验引用事件链、提示次数与独立性一致性和 Profile 允许的证据类型后才采纳或拒绝；只有已采纳 Evidence 才驱动 Learner Model 更新和复习建议，AI 失败时进入可恢复状态并输出确定性兜底总结。每次知识状态变化都可通过 SQLite 追溯到题目展示、提示、回答、AI 调用与规则判定；证据链追溯、拒绝/失败时不更新模型和重启恢复已由合成测试验收。
+实现位置：`src/evidence-engine/`、`src/post-session/`、`mvp/post-session-service.ts` 和 `mvp/public/post-session.js`。课后服务按计划验证目标执行少量验证题：AI Harness 只能提议候选 Learning Evidence，确定性 Evidence Engine 按规则校验引用事件链、提示次数与独立性一致性和 Profile 允许的证据类型后才采纳或拒绝；只有已采纳 Evidence 才驱动 Learner Model 更新和复习建议，AI 失败时进入可恢复状态并输出确定性兜底总结。每次知识状态变化都可通过 SQLite 追溯到题目展示、提示、回答、AI 调用与规则判定；证据链追溯、拒绝/失败时不更新模型和重启恢复已由合成测试验收。
 
 当前范围调整：以上勾选保留既有课后服务与合成流程的历史实现记录。具体课后题目准备、选题和真实验证体验仍未完成，现统一移入 [本次 MVP 不开发的预留模块](#post-assessment-deferred)，不再作为 Memory 后的下一任务。真实视频主流程只要求结束总结与 Session 完成，不展示内部目的字段作为题目。
 
@@ -330,7 +330,7 @@
 - `tests/fixtures/generality/workplace-english.course-package.v1.json` —— 第二类课程的 Course Package，其 `course.profile` 即 Course Profile（`subject`/`level`/`primaryLanguage`/`tags`），含一个主概念与一个前置概念（顺带覆盖课前热身/前置检查路径），全部使用逻辑引用与合成 `contentHash`；
 - `tests/generality/phase5-generality.test.mjs` —— 通用性 E2E，在同一个 store / 同一个 Session 上串起真实的服务与模块，跑完整「课前 `prepare`→热身作答→`start` → 课中 `restore`→`ask`→`practice`→`respond`→`resume` → 课后 `restore`→`start`→验证→证据判定→`finish`」流程，并覆盖两个场景：(a) 合成可采纳掌握证据 → 英文概念 `unknown→mastered`、证据被确定性规则采纳且可追溯到事件链、Learner Model 修订、Session 完成、生成英文总结；(b) 纯 `DemoModelProvider` 路径（无密钥演示模式）→ 流程完整走完、`inconclusive` 证据被确定性规则拒绝、Learner Model 诚实不更新、仍生成英文总结。
 
-为接入第二类课程而**修改的通用模块只有一处**：`src/post-session/coordinator.ts` 的确定性兜底总结原本写死中文标签与句式，对 `en-US` 课程会输出中文总结，属于通用模块里的语言假设。修复方式是按课程语言选择 locale（`src/post-session/types.ts` 的 `ComposeSessionFactsRequest` 增加可选 `language` 字段；coordinator 内 `zh`（默认，输出与现状逐字节一致）与 `en` 两套 locale 表 + `resolveSummaryLocale`；`mvp/post-session-service.mjs` 把 `course.profile.primaryLanguage` 传入）。将来新增语言 = 加一张 locale 表，不动状态机与模块边界。**其余通用模块——Session Planner、Tutor Runtime、AI Harness、Model Providers（`DemoModelProvider`）、Evidence Engine、local-data 层与三个 MVP 服务——均未改动。**
+为接入第二类课程而**修改的通用模块只有一处**：`src/post-session/coordinator.ts` 的确定性兜底总结原本写死中文标签与句式，对 `en-US` 课程会输出中文总结，属于通用模块里的语言假设。修复方式是按课程语言选择 locale（`src/post-session/types.ts` 的 `ComposeSessionFactsRequest` 增加可选 `language` 字段；coordinator 内 `zh`（默认，输出与现状逐字节一致）与 `en` 两套 locale 表 + `resolveSummaryLocale`；`mvp/post-session-service.ts` 把 `course.profile.primaryLanguage` 传入）。将来新增语言 = 加一张 locale 表，不动状态机与模块边界。**其余通用模块——Session Planner、Tutor Runtime、AI Harness、Model Providers（`DemoModelProvider`）、Evidence Engine、local-data 层与三个 MVP 服务——均未改动。**
 
 结论：第二类课程通过「课程数据 + Tutor Profile + 一处语言策略扩展（locale 选择）」接入，复用了同一套服务、模块、Runtime、AI Harness、Provider、Evidence Engine 与本地数据层，没有复制任何应用代码，验收达成。既有小学数学课程 `primaryLanguage: zh-CN` 仍走 `zh` locale，其中文总结逐字节断言保持不变。
 

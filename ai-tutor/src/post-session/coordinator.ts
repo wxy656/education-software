@@ -3,7 +3,6 @@ import {
   type LearningEvent,
   type LearningEvidence,
   type SessionPlan,
-  validateContract,
 } from "../contracts/index.js";
 import type {
   ModuleFailure,
@@ -199,15 +198,6 @@ function assertNonEmpty(value: string | undefined, message: string): ModuleResul
   return typeof value === "string" && value.length > 0
     ? undefined
     : failure("invalid_input", message);
-}
-
-function eventValidation(event: LearningEvent): ModuleResult<LearningEvent> {
-  const validation = validateContract("learningEvent", event);
-  return validation.ok
-    ? { ok: true, value: event }
-    : failure("internal_error", "Post-session event failed contract validation", true, {
-        errors: validation.errors,
-      });
 }
 
 export class PostSessionCoordinator {
@@ -569,7 +559,7 @@ export class PostSessionCoordinator {
       parentEventIds: request.parentEventId ? [request.parentEventId] : [],
       payload: request.payload,
     };
-    return eventValidation(event);
+    return { ok: true, value: event };
   }
 }
 

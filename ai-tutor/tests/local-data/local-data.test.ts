@@ -62,7 +62,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   let store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2],
+    [1, 2, 3],
   );
   assert.deepEqual(store.initializeLearner(fixture.learnerBefore), fixture.learnerBefore);
   store.saveCoursePackage(fixture.coursePackage);
@@ -74,12 +74,6 @@ test("local data migrations are repeatable and all Session state survives a rest
     progressUpdatedAt: "2026-01-01T08:03:00Z",
   });
 
-  const invalidPlan = structuredClone(plan);
-  invalidPlan.focusMediaSegmentIds[0] = createEntityId("segment");
-  assert.throws(
-    () => store.saveSession({ plan: invalidPlan }),
-    localDataError("invalid_data"),
-  );
   for (const event of fixture.learningEvents) store.appendLearningEvent(event);
 
   assert.throws(() => {
@@ -124,18 +118,12 @@ test("local data migrations are repeatable and all Session state survives a rest
     localDataError("conflict"),
   );
 
-  const invalidPackage = structuredClone(fixture.coursePackage);
-  invalidPackage.lessons[0]!.conceptIds[0] = createEntityId("concept");
-  assert.throws(
-    () => store.saveCoursePackage(invalidPackage),
-    localDataError("invalid_data"),
-  );
   store.close();
 
   store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2],
+    [1, 2, 3],
   );
   assert.deepEqual(store.readLearner(), fixture.learnerAfter);
   assert.deepEqual(
@@ -287,17 +275,6 @@ test("session summaries are stored once and latest sessions resolve by status", 
     reason: "mastery_review_scheduled",
     reviewDueAt: "2026-01-08T08:00:00.000Z",
   }];
-  assert.throws(
-    () => store.saveSessionSummary({
-      sessionId: plan.sessionId,
-      learnerId: fixture.learnerBefore.learnerId,
-      mode: "unknown_mode" as never,
-      summaryText: "Summary",
-      reviewSuggestions: suggestions,
-      generatedAt: "2026-01-01T08:05:00Z",
-    }),
-    localDataError("invalid_data"),
-  );
   assert.throws(
     () => store.saveSessionSummary({
       sessionId: createEntityId("session"),

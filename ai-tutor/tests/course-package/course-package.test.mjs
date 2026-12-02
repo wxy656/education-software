@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
-import { CourseCatalog } from '../../src/course-catalog/catalog.mjs';
+import { CourseCatalog } from '../../src/course-catalog/catalog.js';
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve('.');
@@ -161,19 +161,7 @@ test('two synthetic course directories migrate to stable packages and load witho
     env: processorEnvironment,
   });
 
-  const catalogSchemaPath = path.join(repositoryRoot, 'contracts', 'course-catalog.schema.json');
-  const coursePackageSchemaPath = path.join(
-    repositoryRoot,
-    'contracts',
-    'schemas',
-    'v1',
-    'course-package.schema.json',
-  );
-  let catalog = await CourseCatalog.open({
-    indexPath,
-    catalogSchemaPath,
-    coursePackageSchemaPath,
-  });
+  let catalog = await CourseCatalog.open({ indexPath });
   const listed = catalog.listCourses();
   assert.equal(listed.length, 2);
   const firstSnapshots = new Map();
@@ -208,11 +196,7 @@ test('two synthetic course directories migrate to stable packages and load witho
   );
   await writeJson(invalidIndexPath, invalidIndex);
   await assert.rejects(
-    CourseCatalog.open({
-      indexPath: invalidIndexPath,
-      catalogSchemaPath,
-      coursePackageSchemaPath,
-    }),
+    CourseCatalog.open({ indexPath: invalidIndexPath }),
     /Course catalog validation failed/,
   );
 
@@ -220,7 +204,7 @@ test('two synthetic course directories migrate to stable packages and load witho
     cwd: repositoryRoot,
     env: processorEnvironment,
   });
-  catalog = await CourseCatalog.open({ indexPath, catalogSchemaPath, coursePackageSchemaPath });
+  catalog = await CourseCatalog.open({ indexPath });
   for (const course of catalog.listCourses()) {
     assert.deepEqual(entitySnapshot(catalog.loadCourse(course.courseId)), firstSnapshots.get(course.title));
   }
@@ -248,7 +232,7 @@ test('two synthetic course directories migrate to stable packages and load witho
   assert.equal(correctedTranscript.segments[0].text, 'normalized course-a');
 
   const port = await availablePort();
-  const child = spawn('node', ['mvp/server.mjs'], {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'mvp/server.ts'], {
     cwd: repositoryRoot,
     env: {
       ...process.env,
@@ -256,6 +240,10 @@ test('two synthetic course directories migrate to stable packages and load witho
       COURSE_INDEX_FILE: indexPath,
       COURSE_ID: listed[1].courseId,
       OPENAI_API_KEY: '',
+      COURSE_LIBRARY_ROOT: path.join(temporaryRoot, 'library'),
+      COURSE_LIBRARY_OUTPUT: path.join(temporaryRoot, 'library-output'),
+      COURSE_LIBRARY_DB: path.join(temporaryRoot, 'library.sqlite'),
+      LEARNER_DB_PATH: path.join(temporaryRoot, 'learner.sqlite'),
       TUTOR_PROFILE_FILE: path.join(
         repositoryRoot,
         'profiles',
@@ -272,7 +260,7 @@ test('two synthetic course directories migrate to stable packages and load witho
   assert.equal(coursesBody.courses.length, 2);
   assert.equal(coursesBody.defaultCourseId, listed[1].courseId);
   const page = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-  assert.match(page, /id="courseSelect"/);
+  assert.match(page, /id="courseTree"/);
   for (const course of coursesBody.courses) {
     const response = await fetch(
       `http://127.0.0.1:${port}/api/course?courseId=${encodeURIComponent(course.courseId)}`,

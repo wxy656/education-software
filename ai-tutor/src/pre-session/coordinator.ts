@@ -2,15 +2,14 @@ import {
   createEntityId,
   type AICallTrace,
   type LearningEvent,
-  validateContract,
 } from "../contracts/index.js";
 import type {
   AIHarnessPort,
   InvocationOptions,
   ModuleFailure,
   ModuleResult,
-  SessionPlannerPort,
 } from "../modules/index.js";
+import type { DeterministicSessionPlanner } from "../session-planner/index.js";
 import type {
   CreatePreSessionStartEventRequest,
   CreateWarmupResponseEventRequest,
@@ -24,7 +23,7 @@ import type {
 type NewLearningEvent = Omit<LearningEvent, "schemaVersion">;
 
 export interface PreSessionCoordinatorOptions {
-  planner: SessionPlannerPort;
+  planner: DeterministicSessionPlanner;
   aiHarness: AIHarnessPort;
   warmupPolicy?: Partial<PreSessionWarmupPolicy>;
   createEventId?: () => string;
@@ -61,18 +60,7 @@ function unique(values: string[]): string[] {
 function traceFromFailure(details: Record<string, unknown> | undefined):
   | AICallTrace
   | undefined {
-  const trace = details?.trace;
-  const validation = validateContract("aiCallTrace", trace);
-  return validation.ok ? (trace as AICallTrace) : undefined;
-}
-
-function eventValidation(event: LearningEvent): ModuleResult<LearningEvent> {
-  const validation = validateContract("learningEvent", event);
-  return validation.ok
-    ? { ok: true, value: event }
-    : failure("internal_error", "Pre-session event failed contract validation", true, {
-        errors: validation.errors,
-      });
+  return details?.trace as AICallTrace | undefined;
 }
 
 function assertSequence(sequence: number): ModuleResult<never> | undefined {
@@ -82,7 +70,7 @@ function assertSequence(sequence: number): ModuleResult<never> | undefined {
 }
 
 export class PreSessionCoordinator {
-  readonly #planner: SessionPlannerPort;
+  readonly #planner: DeterministicSessionPlanner;
   readonly #aiHarness: AIHarnessPort;
   readonly #warmupPolicy: PreSessionWarmupPolicy;
   readonly #createEventId: () => string;
@@ -133,7 +121,6 @@ export class PreSessionCoordinator {
         preparationStatus: "started",
       },
     });
-    if (!sessionStarted.ok) return sessionStarted;
 
     const aiResult = await this.#aiHarness.executeTeachingTask(
       {
@@ -178,7 +165,7 @@ export class PreSessionCoordinator {
       kind: "ai.call_completed",
       actor: "ai_harness",
       conceptIds: unique(plan.learningObjectives.map(({ conceptId }) => conceptId)),
-      parentEventIds: [sessionStarted.value.eventId],
+      parentEventIds: [sessionStarted.eventId],
       payload: aiResult.ok
         ? {
             phase: "pre_session",
@@ -198,7 +185,6 @@ export class PreSessionCoordinator {
             ...(trace ? { traceId: trace.traceId, outcome: trace.outcome } : {}),
           },
     });
-    if (!aiCompleted.ok) return aiCompleted;
 
     const overview = this.#overview(plan);
     const items = this.#warmupPolicy.visibility === "when_prerequisite_checks"
@@ -233,7 +219,7 @@ export class PreSessionCoordinator {
           ? { preparationGuidance: aiResult.value.content }
           : {}),
         ...(trace ? { aiCallTrace: trace } : {}),
-        initialEvents: [sessionStarted.value, aiCompleted.value],
+        initialEvents: [sessionStarted, aiCompleted],
       },
     };
   }
@@ -259,7 +245,7 @@ export class PreSessionCoordinator {
         "Warmup response must contain between 1 and 2000 characters",
       );
     }
-    return this.#event({
+    return { ok: true, value: this.#event({
       eventId: this.#createEventId(),
       sessionId: request.prepared.plan.sessionId,
       learnerId: request.prepared.plan.learnerId,
@@ -277,7 +263,7 @@ export class PreSessionCoordinator {
         resultStatus: "ungraded",
         eligibleForLearnerModelUpdate: false,
       },
-    });
+    }) };
   }
 
   createWarmupSkipEvent(
@@ -295,7 +281,7 @@ export class PreSessionCoordinator {
     if (assessmentIds.some((assessmentId) => !itemsById.has(assessmentId))) {
       return failure("invalid_input", "Warmup skip references another Session");
     }
-    return this.#event({
+    return { ok: true, value: this.#event({
       eventId: this.#createEventId(),
       sessionId: request.prepared.plan.sessionId,
       learnerId: request.prepared.plan.learnerId,
@@ -314,7 +300,7 @@ export class PreSessionCoordinator {
         responseStatus: "skipped",
         eligibleForLearnerModelUpdate: false,
       },
-    });
+    }) };
   }
 
   createStartVideoEvent(
@@ -334,7 +320,7 @@ export class PreSessionCoordinator {
     ) {
       return failure("invalid_input", "Pre-session start references another warmup");
     }
-    return this.#event({
+    return { ok: true, value: this.#event({
       eventId: this.#createEventId(),
       sessionId: request.prepared.plan.sessionId,
       learnerId: request.prepared.plan.learnerId,
@@ -353,7 +339,7 @@ export class PreSessionCoordinator {
         answeredAssessmentIds,
         skippedAssessmentIds,
       },
-    });
+    }) };
   }
 
   #overview(plan: PreparedPreSession["plan"]): PreSessionOverview {
@@ -375,7 +361,7 @@ export class PreSessionCoordinator {
     };
   }
 
-  #event(event: NewLearningEvent): ModuleResult<LearningEvent> {
-    return eventValidation({ schemaVersion: "1.0.0", ...event });
+  #event(event: NewLearningEvent): LearningEvent {
+    return { schemaVersion: "1.0.0", ...event };
   }
 }

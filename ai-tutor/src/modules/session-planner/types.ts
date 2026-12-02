@@ -6,7 +6,6 @@ import type {
   SessionPlan,
   TutorProfile,
 } from "../../contracts/index.js";
-import type { InvocationOptions, ModuleResult } from "../shared.js";
 
 export interface CoursePlanDraftConcept {
   conceptId: string;
@@ -36,16 +35,4 @@ export interface AdjustSessionPlanRequest {
   currentPlan: SessionPlan;
   newEvents: LearningEvent[];
   acceptedEvidence: LearningEvidence[];
-}
-
-export interface SessionPlannerPort {
-  createPlan(
-    request: CreateSessionPlanRequest,
-    options?: InvocationOptions,
-  ): Promise<ModuleResult<SessionPlan>>;
-
-  adjustPlan(
-    request: AdjustSessionPlanRequest,
-    options?: InvocationOptions,
-  ): Promise<ModuleResult<SessionPlan>>;
 }

@@ -5,7 +5,6 @@ import type {
   ModuleResult,
   RuntimeEffect,
   TutorRuntimeCommand,
-  TutorRuntimePort,
   TutorRuntimeState,
   TutorSessionPhase,
 } from "../modules/index.js";
@@ -84,7 +83,7 @@ function validateEvent(
   return undefined;
 }
 
-export class DeterministicTutorRuntime implements TutorRuntimePort {
+export class DeterministicTutorRuntime {
   advance(
     request: AdvanceTutorRuntimeRequest,
   ): ModuleResult<AdvanceTutorRuntimeResult> {

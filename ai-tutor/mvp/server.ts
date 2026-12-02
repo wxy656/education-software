@@ -1,30 +1,36 @@
-import http from 'node:http';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import { tsImport } from 'tsx/esm/api';
-import { CourseCatalog } from '../src/course-catalog/catalog.mjs';
-import { CourseLibrary } from './course-library/service.mjs';
-import { serveLibraryMedia } from './course-library/http.mjs';
+import { asRecord, validateContract, type TutorProfile } from '../src/contracts/index.js';
+import { AIHarness } from '../src/ai-harness/index.js';
+import { LocalDataStore } from '../src/local-data/index.js';
+import { createDefaultModelProviderSet } from '../src/model-providers/index.js';
+import { DeterministicEvidenceEngine } from '../src/evidence-engine/index.js';
+import { DeterministicTutorRuntime } from '../src/tutor-runtime/index.js';
+import { PostSessionCoordinator } from '../src/post-session/index.js';
+import { PreSessionCoordinator } from '../src/pre-session/index.js';
+import { DeterministicSessionPlanner } from '../src/session-planner/index.js';
+import { CourseCatalog } from '../src/course-catalog/catalog.js';
+import { CourseLibrary } from './course-library/service.js';
+import { serveLibraryMedia } from './course-library/http.js';
 import {
   createDoubaoASRProxy,
   transcribeBufferedLiveAudio,
-} from './live-asr-provider.mjs';
+} from './live-asr-provider.js';
 import {
   createDoubaoRealtimeProxy,
-} from './realtime-dialog-provider.mjs';
-import { createInSessionService } from './in-session-service.mjs';
-import { createPostSessionService } from './post-session-service.mjs';
-import { createPreSessionService } from './pre-session-service.mjs';
-import { synthesizeRemoteTTS } from './tts-provider.mjs';
+} from './realtime-dialog-provider.js';
+import { createInSessionService } from './in-session-service.js';
+import { createPostSessionService } from './post-session-service.js';
+import { createPreSessionService } from './pre-session-service.js';
+import { synthesizeRemoteTTS } from './tts-provider.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..');
-const publicDir = path.join(here, 'public');
-const contractsDir = path.join(root, 'contracts', 'schemas', 'v1');
-const courseCatalogSchemaFile = path.join(root, 'contracts', 'course-catalog.schema.json');
+const runtimeRoot = path.resolve(here, '..');
+const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
+const publicDir = path.join(root, 'mvp', 'public');
 const envFile = path.join(root, '.env');
 if (fs.existsSync(envFile)) {
   if (typeof process.loadEnvFile !== 'function') {
@@ -33,7 +39,7 @@ if (fs.existsSync(envFile)) {
   process.loadEnvFile(envFile);
 }
 
-const resolveLocalPath = (value, fallback) => path.resolve(value || fallback);
+const resolveLocalPath = (value: string | undefined, fallback: string) => path.resolve(value || fallback);
 const courseOutputRoot = resolveLocalPath(process.env.COURSE_OUTPUT_ROOT, path.join(root, 'output', 'course'));
 const courseIndexFile = resolveLocalPath(process.env.COURSE_INDEX_FILE, path.join(courseOutputRoot, 'index.json'));
 const learnerDatabaseFile = resolveLocalPath(
@@ -67,156 +73,129 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
   outputFormat: process.env.DOUBAO_REALTIME_OUTPUT_FORMAT,
 });
 
-async function loadTutorProfile() {
-  const [profileText, schemaText] = await Promise.all([
-    fsp.readFile(tutorProfileFile, 'utf8'),
-    fsp.readFile(path.join(contractsDir, 'tutor-profile.schema.json'), 'utf8'),
-  ]);
-  const profile = JSON.parse(profileText);
-  const schema = JSON.parse(schemaText);
-  const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
-  if (!validate(profile)) {
-    const details = (validate.errors || []).map(error => `${error.instancePath || '/'} ${error.message}`).join('; ');
-    throw new Error(`Tutor Profile 校验失败：${details}`);
-  }
-  return profile;
+async function loadTutorProfile(): Promise<TutorProfile> {
+  const profile: unknown = JSON.parse(await fsp.readFile(tutorProfileFile, 'utf8'));
+  const validation = validateContract('tutorProfile', profile);
+  if (!validation.ok) throw new Error(`Tutor Profile 校验失败：${validation.errors.join('; ')}`);
+  return profile as TutorProfile;
 }
 
 const tutorProfile = await loadTutorProfile();
-const courseCatalog = fs.existsSync(courseIndexFile) ? await CourseCatalog.open({
-  indexPath: courseIndexFile,
-  catalogSchemaPath: courseCatalogSchemaFile,
-  coursePackageSchemaPath: path.join(contractsDir, 'course-package.schema.json'),
-}) : new CourseCatalog(new Map(), new Map());
+const courseCatalog = fs.existsSync(courseIndexFile)
+  ? await CourseCatalog.open({ indexPath: courseIndexFile })
+  : new CourseCatalog();
 const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
 const courseLibrary = await CourseLibrary.open({
   root: resolveLocalPath(process.env.COURSE_LIBRARY_ROOT, path.join(root, '../courses')),
   output: resolveLocalPath(process.env.COURSE_LIBRARY_OUTPUT, path.join(root, '../output/course-library')),
   database: resolveLocalPath(process.env.COURSE_LIBRARY_DB, path.join(root, '../runtime-data/course-library.sqlite')),
 });
-let localDataStore;
-let appServicesPromise;
+let appServices: ReturnType<typeof createAppServices> | undefined;
+
+function createAppServices() {
+  const store = LocalDataStore.open(learnerDatabaseFile);
+  try {
+    if (!store.readLearner()) {
+      store.initializeLearner({
+        schemaVersion: '1.0.0',
+        learnerId: localLearnerId,
+        revision: 0,
+        updatedAt: new Date().toISOString(),
+        profile: {
+          primaryLanguage: tutorProfile.scope.language,
+          accessibilityNeeds: [],
+        },
+        conceptStates: [],
+        observedMisconceptions: [],
+        effectiveTeachingApproaches: [],
+        interactionPreferences: [],
+      });
+    }
+    const modelProviders = createDefaultModelProviderSet({
+      ...(process.env.OPENAI_API_KEY
+        ? {
+            remote: {
+              baseUrl,
+              apiKey: process.env.OPENAI_API_KEY,
+              modelRef: model,
+              fetch,
+            },
+          }
+        : {}),
+    });
+    const aiHarness = new AIHarness({ providers: modelProviders });
+    return {
+      store,
+      preSession: createPreSessionService({
+        store,
+        coordinator: new PreSessionCoordinator({
+          planner: new DeterministicSessionPlanner(),
+          aiHarness,
+        }),
+        courseCatalog,
+        tutorProfile,
+      }),
+      inSession: createInSessionService({
+        store,
+        runtime: new DeterministicTutorRuntime(),
+        aiHarness,
+        courseCatalog,
+        tutorProfile,
+      }),
+      postSession: createPostSessionService({
+        store,
+        runtime: new DeterministicTutorRuntime(),
+        aiHarness,
+        evidenceEngine: new DeterministicEvidenceEngine(),
+        coordinator: new PostSessionCoordinator(),
+        courseCatalog,
+        tutorProfile,
+      }),
+    };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
 
 function getAppServices() {
-  if (appServicesPromise) return appServicesPromise;
-  appServicesPromise = tsImport('../src/app/mvp-runtime.ts', import.meta.url)
-    .then(({
-      AIHarness,
-      LocalDataStore,
-      createDefaultModelProviderSet,
-      DeterministicEvidenceEngine,
-      DeterministicTutorRuntime,
-      PostSessionCoordinator,
-      PreSessionCoordinator,
-      DeterministicSessionPlanner,
-    }) => {
-      localDataStore = LocalDataStore.open(learnerDatabaseFile);
-      if (!localDataStore.readLearner()) {
-        localDataStore.initializeLearner({
-          schemaVersion: '1.0.0',
-          learnerId: localLearnerId,
-          revision: 0,
-          updatedAt: new Date().toISOString(),
-          profile: {
-            primaryLanguage: tutorProfile.scope.language,
-            accessibilityNeeds: [],
-          },
-          conceptStates: [],
-          observedMisconceptions: [],
-          effectiveTeachingApproaches: [],
-          interactionPreferences: [],
-        });
-      }
-      const modelProviders = createDefaultModelProviderSet({
-        ...(process.env.OPENAI_API_KEY
-          ? {
-              remote: {
-                baseUrl,
-                apiKey: process.env.OPENAI_API_KEY,
-                modelRef: model,
-                fetch,
-              },
-            }
-          : {}),
-      });
-      const aiHarness = new AIHarness({ providers: modelProviders });
-      return {
-        preSession: createPreSessionService({
-          store: localDataStore,
-          coordinator: new PreSessionCoordinator({
-            planner: new DeterministicSessionPlanner(),
-            aiHarness,
-          }),
-          courseCatalog,
-          tutorProfile,
-        }),
-        inSession: createInSessionService({
-          store: localDataStore,
-          runtime: new DeterministicTutorRuntime(),
-          aiHarness,
-          courseCatalog,
-          tutorProfile,
-        }),
-        postSession: createPostSessionService({
-          store: localDataStore,
-          runtime: new DeterministicTutorRuntime(),
-          aiHarness,
-          evidenceEngine: new DeterministicEvidenceEngine(),
-          coordinator: new PostSessionCoordinator(),
-          courseCatalog,
-          tutorProfile,
-        }),
-      };
-    })
-    .catch((error) => {
-      localDataStore?.close();
-      localDataStore = undefined;
-      appServicesPromise = undefined;
-      throw error;
-    });
-  return appServicesPromise;
+  return appServices ??= createAppServices();
 }
 
-async function getPreSessionService() {
-  return (await getAppServices()).preSession;
-}
-
-async function getInSessionService() {
-  return (await getAppServices()).inSession;
-}
-
-async function getPostSessionService() {
-  return (await getAppServices()).postSession;
-}
-
-const send = (res, status, body, type = 'application/json; charset=utf-8') => {
+const send = (res: ServerResponse, status: number, body: unknown, type = 'application/json; charset=utf-8') => {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 };
 
-async function jsonBody(req, maxBytes = 1024 * 1024) {
-  let data = '';
+async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
-    size += Buffer.byteLength(chunk);
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
     if (size > maxBytes) {
-      const error = new Error('请求正文超过大小限制');
-      error.statusCode = 413;
-      throw error;
+      throw Object.assign(new Error('请求正文超过大小限制'), { statusCode: 413 });
     }
-    data += chunk;
+    chunks.push(bytes);
   }
-  return JSON.parse(data || '{}');
+  try {
+    const body = asRecord(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+    if (body) return body;
+  } catch {
+    // Report malformed JSON and non-object bodies as request errors.
+  }
+  throw Object.assign(new Error('请求正文必须是 JSON 对象'), { statusCode: 400 });
 }
 
-const formatMs = (value) => {
+const formatMs = (value?: number) => {
   const seconds = Math.floor(Number(value || 0) / 1000);
   return [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
     .map(item => String(item).padStart(2, '0'))
     .join(':');
 };
 
-async function courseData(courseId) {
+async function courseData(courseId: string | undefined) {
+  if (!courseId) throw Object.assign(new Error('课程标识不可为空'), { statusCode: 400 });
   const coursePackage = courseCatalog.loadCourse(courseId);
   const lesson = coursePackage.lessons.find(item => item.lessonId === courseCatalog.listCourses().find(item => item.courseId === courseId)?.lessonId);
   if (!lesson) throw new Error(`Course ${courseId} has no selected lesson`);
@@ -232,11 +211,12 @@ async function courseData(courseId) {
       if (!segments.has(conceptId)) segments.set(conceptId, segment);
     }
   }
-  const legacyPoints = legacyKnowledge?.knowledge_points || [];
+  const pointsJson = asRecord(legacyKnowledge)?.knowledge_points;
+  const legacyPoints = Array.isArray(pointsJson) ? pointsJson : [];
   const points = lesson.conceptIds.map((conceptId, index) => {
     const concept = concepts.get(conceptId);
     const segment = segments.get(conceptId);
-    const legacy = legacyPoints[index] || {};
+    const legacy = asRecord(legacyPoints[index]) ?? {};
     return {
       id: conceptId,
       conceptId,
@@ -260,44 +240,30 @@ async function courseData(courseId) {
     title: coursePackage.course.title,
     video: `/media/video?courseId=${encodeURIComponent(courseId)}`,
     points,
-    transcript: transcript?.segments || [],
+    transcript: asRecord(transcript)?.segments || [],
     handout: handout || [],
     coursePackage,
   };
 }
 
-async function serveVideo(req, res, courseId) {
-  const coursePackage = courseCatalog.loadCourse(courseId);
-  const videoMaterial = coursePackage.materials.find(item => item.kind === 'video');
+async function serveVideo(req: IncomingMessage, res: ServerResponse, courseId: string | undefined) {
+  if (!courseId) return send(res, 400, { error: '课程标识不可为空' });
+  const videoMaterial = courseCatalog.loadCourse(courseId).materials.find(item => item.kind === 'video');
   if (!videoMaterial) return send(res, 404, { error: '没有找到课程视频绑定' });
   const file = courseCatalog.resolveBinding(courseId, videoMaterial.mediaRef);
   if (!fs.existsSync(file)) return send(res, 404, { error: '课程视频绑定的本地文件不存在' });
-  const stat = await fsp.stat(file);
-  const range = req.headers.range;
-  if (!range) {
-    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
-    return fs.createReadStream(file).pipe(res);
-  }
-  const [startText, endText] = range.replace('bytes=', '').split('-');
-  const start = Number(startText) || 0;
-  const end = endText ? Number(endText) : stat.size - 1;
-  const safeEnd = Math.min(end, stat.size - 1);
-  res.writeHead(206, {
-    'Content-Range': `bytes ${start}-${safeEnd}/${stat.size}`,
-    'Accept-Ranges': 'bytes', 'Content-Length': safeEnd - start + 1, 'Content-Type': 'video/mp4',
-  });
-  fs.createReadStream(file, { start, end: safeEnd }).pipe(res);
+  return serveLibraryMedia(req, res, file);
 }
 
-async function serveStatic(req, res) {
-  const pathname = decodeURIComponent(new URL(req.url, `http://${req.headers.host}`).pathname);
+async function serveStatic(req: IncomingMessage, res: ServerResponse) {
+  const pathname = decodeURIComponent(new URL(req.url || '/', `http://${req.headers.host}`).pathname);
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const file = path.resolve(publicDir, relative);
-  if (!file.startsWith(publicDir)) return send(res, 403, { error: 'forbidden' });
+  if (!file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
   try {
     const data = await fsp.readFile(file);
     const ext = path.extname(file).toLowerCase();
-    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+    const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
     res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
     res.end(data);
   } catch { send(res, 404, { error: 'not found' }); }
@@ -305,7 +271,7 @@ async function serveStatic(req, res) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+    const requestUrl = new URL(req.url || '/', `http://${req.headers.host}`);
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
     if (requestUrl.pathname === '/api/library' && req.method === 'GET') {
       return send(res, 200, await courseLibrary.scan());
@@ -319,7 +285,7 @@ const server = http.createServer(async (req, res) => {
     if (requestUrl.pathname === '/api/library/preview' && req.method === 'GET') {
       return send(res, 200, await courseLibrary.preview(requestUrl.searchParams.get('id')));
     }
-    if (requestUrl.pathname === '/media/library' && ['GET', 'HEAD'].includes(req.method)) {
+    if (requestUrl.pathname === '/media/library' && (req.method === 'GET' || req.method === 'HEAD')) {
       return await serveLibraryMedia(req, res, await courseLibrary.media(requestUrl.searchParams.get('id')));
     }
     if (requestUrl.pathname === '/api/courses') {
@@ -346,7 +312,7 @@ const server = http.createServer(async (req, res) => {
       req.once('aborted', abortPreparation);
       res.once('close', abortPreparation);
       try {
-        const preSessionService = await getPreSessionService();
+        const preSessionService = getAppServices().preSession;
         return send(
           res,
           200,
@@ -359,22 +325,22 @@ const server = http.createServer(async (req, res) => {
     }
     if (requestUrl.pathname === '/api/pre-session/respond' && req.method === 'POST') {
       const body = await jsonBody(req, 16 * 1024);
-      const preSessionService = await getPreSessionService();
+      const preSessionService = getAppServices().preSession;
       return send(res, 200, preSessionService.respond(body));
     }
     if (requestUrl.pathname === '/api/pre-session/start' && req.method === 'POST') {
       const body = await jsonBody(req, 4 * 1024);
-      const preSessionService = await getPreSessionService();
+      const preSessionService = getAppServices().preSession;
       return send(res, 200, preSessionService.start(body));
     }
     if (requestUrl.pathname === '/api/in-session/restore') {
-      const inSessionService = await getInSessionService();
+      const inSessionService = getAppServices().inSession;
       return send(res, 200, inSessionService.restore(requestedCourseId));
     }
     if (requestUrl.pathname.startsWith('/api/in-session/') && req.method === 'POST') {
       const operation = requestUrl.pathname.slice('/api/in-session/'.length);
       const body = await jsonBody(req, 32 * 1024);
-      const inSessionService = await getInSessionService();
+      const inSessionService = getAppServices().inSession;
       if (operation === 'progress') return send(res, 200, inSessionService.progress(body));
       if (operation === 'listen') return send(res, 200, inSessionService.listen(body));
       if (operation === 'dialogue') return send(res, 200, inSessionService.dialogue(body));
@@ -392,7 +358,7 @@ const server = http.createServer(async (req, res) => {
           if (operation !== 'practice' && req.headers.accept?.includes('text/event-stream')) {
             res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
             res.flushHeaders();
-            const emit = message => { if (!res.destroyed) res.write(`data: ${JSON.stringify(message)}\n\n`); };
+            const emit = (message: object) => { if (!res.destroyed) res.write(`data: ${JSON.stringify(message)}\n\n`); };
             try {
               const value = await inSessionService.input(body, {
                 signal: controller.signal,
@@ -401,7 +367,7 @@ const server = http.createServer(async (req, res) => {
               });
               emit({ type: 'complete', state: value });
             } catch (error) {
-              if (!controller.signal.aborted) emit({ type: 'error', message: error.message });
+              if (!controller.signal.aborted) emit({ type: 'error', message: error instanceof Error ? error.message : String(error) });
             }
             return res.end();
           }
@@ -417,13 +383,13 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { error: '课中操作不存在' });
     }
     if (requestUrl.pathname === '/api/post-session/restore') {
-      const postSessionService = await getPostSessionService();
+      const postSessionService = getAppServices().postSession;
       return send(res, 200, postSessionService.restore(requestedCourseId));
     }
     if (requestUrl.pathname.startsWith('/api/post-session/') && req.method === 'POST') {
       const operation = requestUrl.pathname.slice('/api/post-session/'.length);
       const body = await jsonBody(req, 32 * 1024);
-      const postSessionService = await getPostSessionService();
+      const postSessionService = getAppServices().postSession;
       if (operation === 'start') return send(res, 200, postSessionService.start(body));
       if (operation === 'hint') return send(res, 200, postSessionService.hint(body));
       if (operation === 'next') return send(res, 200, postSessionService.next(body));
@@ -445,7 +411,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { error: '课后操作不存在' });
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
-    if (requestUrl.pathname === '/media/video') return serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/media/video') return await serveVideo(req, res, requestedCourseId);
     if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
         apiKey: process.env.OPENAI_API_KEY,
@@ -482,10 +448,11 @@ const server = http.createServer(async (req, res) => {
         res.off('close', abortProvider);
       }
     }
-    return serveStatic(req, res);
+    return await serveStatic(req, res);
   } catch (error) {
     console.error(error);
-    send(res, Number(error.statusCode) || 500, { error: error.message || 'server error' });
+    const statusCode = error instanceof Error && 'statusCode' in error ? Number(error.statusCode) : 500;
+    send(res, statusCode || 500, { error: error instanceof Error ? error.message : 'server error' });
   }
 });
 
@@ -513,4 +480,4 @@ server.listen(port, '127.0.0.1', () => {
   console.log(process.env.OPENAI_API_KEY ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
 });
 
-server.on('close', () => localDataStore?.close());
+server.on('close', () => appServices?.store.close());

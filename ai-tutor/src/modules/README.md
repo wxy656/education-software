@@ -1,6 +1,6 @@
 # Module boundaries
 
-这些 ports 固定模块输入、输出和控制权，不包含 Phase 1 之后的具体实现。
+这些模块的共享类型描述输入、输出和控制权。应用直接调用确定性模块，AI Harness 保留可注入的执行接口。
 
 | Module | Inputs | Outputs | Owns | Must not do |
 |---|---|---|---|---|
@@ -12,9 +12,9 @@
 | AI Harness | typed teaching task and bounded context | content, action proposals, candidate evidence, call trace | task orchestration and Provider routing | write Learner Model or mutate Runtime state |
 | Speech Runtime | audio/text task and speech profile refs | ASR Transcript or non-blocking TTS playback outcome | batch ASR, live ASR and TTS lifecycle | depend on an LLM Provider interface |
 
-Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these generic ports.
+Dependencies point inward to `src/contracts` and `src/modules/shared.ts`. Profile data and Provider implementations stay outside these shared types.
 
-The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; it implements this port without changing the ownership boundaries above.
+The Phase 4.1 Session Planner implementation lives in `src/session-planner/`; the planner owns both plan creation and evidence-based adjustments.
 
 The Phase 4.3 deterministic Tutor Runtime lives in `src/tutor-runtime/`; the MVP application service persists its event effects and progress without giving Model Providers player or state ownership.
 

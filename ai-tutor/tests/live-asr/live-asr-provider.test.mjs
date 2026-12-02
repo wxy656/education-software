@@ -7,7 +7,7 @@ import {
   readLiveASRAudio,
   remoteCandidateFromResponse,
   transcribeBufferedLiveAudio,
-} from '../../mvp/live-asr-provider.mjs';
+} from '../../mvp/live-asr-provider.js';
 
 function audioRequest(chunks, headers = {}) {
   const request = Readable.from(chunks);

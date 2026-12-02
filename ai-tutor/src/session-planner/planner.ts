@@ -1,11 +1,10 @@
-import {
-  createEntityId,
-  type LearnerModel,
-  type LearningEvent,
-  type LearningEvidence,
-  type SessionPlan,
-  type TutorProfile,
-  validateContract,
+import { createEntityId } from "../contracts/ids.js";
+import type {
+  LearnerModel,
+  LearningEvent,
+  LearningEvidence,
+  SessionPlan,
+  TutorProfile,
 } from "../contracts/index.js";
 import type {
   AdjustSessionPlanRequest,
@@ -14,7 +13,6 @@ import type {
   InvocationOptions,
   ModuleFailure,
   ModuleResult,
-  SessionPlannerPort,
 } from "../modules/index.js";
 import { buildCoursePlanDraft } from "./draft.js";
 
@@ -63,18 +61,6 @@ function unique<T>(values: T[]): T[] {
 
 function draftsEqual(left: CoursePlanDraft, right: CoursePlanDraft): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function validateContractInput(
-  name: "learnerModel" | "tutorProfile" | "sessionPlan" | "learningEvent" | "learningEvidence",
-  value: unknown,
-): ModuleResult<never> | undefined {
-  const result = validateContract(name, value);
-  return result.ok
-    ? undefined
-    : failure("invalid_input", `${name} failed contract validation`, false, {
-        errors: result.errors,
-      });
 }
 
 function conceptStateMap(model: LearnerModel): ModuleResult<Map<string, ConceptState>> {
@@ -139,7 +125,7 @@ function parseAdjustmentChange(change: string): AdjustmentChange | undefined {
   return undefined;
 }
 
-export class DeterministicSessionPlanner implements SessionPlannerPort {
+export class DeterministicSessionPlanner {
   readonly #createSessionId: () => string;
   readonly #now: () => string;
   readonly #masteryConfidenceThreshold: number;
@@ -170,16 +156,6 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
       if (!request.plannerPolicyVersion?.trim()) {
         return failure("invalid_input", "Planner policy version is required");
       }
-      const learnerFailure = validateContractInput(
-        "learnerModel",
-        request.learnerModel,
-      );
-      if (learnerFailure) return learnerFailure;
-      const tutorFailure = validateContractInput(
-        "tutorProfile",
-        request.tutorProfile,
-      );
-      if (tutorFailure) return tutorFailure;
 
       const draftResult = buildCoursePlanDraft(
         request.coursePackage,
@@ -339,14 +315,9 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
         assessmentPlan,
         adjustments: [],
       };
-      const planFailure = validateContractInput("sessionPlan", plan);
-      return planFailure ?? { ok: true, value: plan };
+      return { ok: true, value: plan };
     } catch {
-      return failure(
-        "internal_error",
-        "Session Planner could not create a plan",
-        true,
-      );
+      return failure("internal_error", "Session Planner could not create a plan", true);
     }
   }
 
@@ -358,19 +329,12 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
     if (cancelledResult) return cancelledResult;
 
     try {
-      const planFailure = validateContractInput(
-        "sessionPlan",
-        request.currentPlan,
-      );
-      if (planFailure) return planFailure;
       if (request.currentPlan.status === "completed") {
         return failure("conflict", "A completed Session Plan cannot be adjusted");
       }
 
       const eventsById = new Map<string, LearningEvent>();
       for (const event of request.newEvents) {
-        const eventFailure = validateContractInput("learningEvent", event);
-        if (eventFailure) return eventFailure;
         if (eventsById.has(event.eventId)) {
           return failure(
             "invalid_input",
@@ -401,11 +365,6 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
       ]);
       const evidenceIds = new Set<string>();
       for (const evidence of request.acceptedEvidence) {
-        const evidenceFailure = validateContractInput(
-          "learningEvidence",
-          evidence,
-        );
-        if (evidenceFailure) return evidenceFailure;
         if (evidenceIds.has(evidence.evidenceId)) {
           return failure(
             "invalid_input",
@@ -536,8 +495,7 @@ export class DeterministicSessionPlanner implements SessionPlannerPort {
         processedEvidenceIds.add(evidence.evidenceId);
       }
 
-      const outputFailure = validateContractInput("sessionPlan", nextPlan);
-      return outputFailure ?? { ok: true, value: nextPlan };
+      return { ok: true, value: nextPlan };
     } catch {
       return failure(
         "internal_error",

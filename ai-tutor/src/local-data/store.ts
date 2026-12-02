@@ -13,10 +13,8 @@ import {
   type MemoryScope,
   type MemorySource,
   type TutorProfile,
-  validateContract,
 } from "../contracts/index.js";
 import {
-  TUTOR_SESSION_PHASES,
   type ReviewSuggestion,
   type TutorRuntimeState,
 } from "../modules/index.js";
@@ -71,275 +69,14 @@ export interface SessionSummaryRecord {
   generatedAt: string;
 }
 
-type ContractValue =
-  | CoursePackage
-  | LearnerModel
-  | LearningEvent
-  | LearningEvidence
-  | SessionPlan
-  | SessionMemory
-  | TeachingDialogue
-  | TutorProfile;
-
-function assertContract(
-  name:
-    | "coursePackage"
-    | "learnerModel"
-    | "learningEvent"
-    | "learningEvidence"
-    | "sessionPlan"
-    | "sessionMemory"
-    | "teachingDialogue"
-    | "tutorProfile",
-  value: unknown,
-): asserts value is ContractValue {
-  const validation = validateContract(name, value);
-  if (!validation.ok) {
-    throw new LocalDataError(
-      "invalid_data",
-      `${name} failed contract validation`,
-      { errors: validation.errors },
-    );
-  }
-}
-
-function parseContract<T extends ContractValue>(
-  name:
-    | "coursePackage"
-    | "learnerModel"
-    | "learningEvent"
-    | "learningEvidence"
-    | "sessionPlan"
-    | "sessionMemory"
-    | "teachingDialogue"
-    | "tutorProfile",
-  serialized: unknown,
-): T {
-  if (typeof serialized !== "string") {
-    throw new LocalDataError("integrity_error", `${name} JSON is not text`);
-  }
-
-  let parsed: unknown;
+function parseStoredJson<T>(serialized: unknown): T {
   try {
-    parsed = JSON.parse(serialized);
+    return JSON.parse(serialized as string) as T;
   } catch (error) {
-    throw new LocalDataError("integrity_error", `${name} JSON is malformed`, {
+    throw new LocalDataError("integrity_error", "Stored JSON is malformed", {
       cause: error instanceof Error ? error.message : String(error),
     });
   }
-  const validation = validateContract(name, parsed);
-  if (!validation.ok) {
-    throw new LocalDataError(
-      "integrity_error",
-      `Stored ${name} failed contract validation`,
-      { errors: validation.errors },
-    );
-  }
-  return parsed as T;
-}
-
-function assertCourseReferences(coursePackage: CoursePackage): void {
-  const courseId = coursePackage.course.courseId;
-  const lessonIds = new Set(coursePackage.lessons.map(({ lessonId }) => lessonId));
-  const conceptIds = new Set(
-    coursePackage.concepts.map(({ conceptId }) => conceptId),
-  );
-  const materialIds = new Set(
-    coursePackage.materials.map(({ materialId }) => materialId),
-  );
-  const segmentIds = new Set(
-    coursePackage.mediaSegments.map(({ mediaSegmentId }) => mediaSegmentId),
-  );
-
-  for (const lesson of coursePackage.lessons) {
-    if (lesson.courseId !== courseId) {
-      throw new LocalDataError(
-        "invalid_data",
-        `Lesson ${lesson.lessonId} belongs to another course`,
-      );
-    }
-    for (const conceptId of lesson.conceptIds) {
-      if (!conceptIds.has(conceptId)) {
-        throw new LocalDataError(
-          "invalid_data",
-          `Lesson ${lesson.lessonId} references missing concept ${conceptId}`,
-        );
-      }
-    }
-    for (const materialId of lesson.materialIds) {
-      if (!materialIds.has(materialId)) {
-        throw new LocalDataError(
-          "invalid_data",
-          `Lesson ${lesson.lessonId} references missing material ${materialId}`,
-        );
-      }
-    }
-    for (const segmentId of lesson.mediaSegmentIds) {
-      if (!segmentIds.has(segmentId)) {
-        throw new LocalDataError(
-          "invalid_data",
-          `Lesson ${lesson.lessonId} references missing segment ${segmentId}`,
-        );
-      }
-    }
-  }
-
-  for (const segment of coursePackage.mediaSegments) {
-    if (
-      !lessonIds.has(segment.lessonId) ||
-      !materialIds.has(segment.materialId) ||
-      segment.conceptIds.some((conceptId) => !conceptIds.has(conceptId))
-    ) {
-      throw new LocalDataError(
-        "invalid_data",
-        `Media segment ${segment.mediaSegmentId} has an unresolved reference`,
-      );
-    }
-  }
-
-  for (const concept of coursePackage.concepts) {
-    if (
-      concept.prerequisiteConceptIds.some(
-        (conceptId) => !conceptIds.has(conceptId),
-      )
-    ) {
-      throw new LocalDataError(
-        "invalid_data",
-        `Concept ${concept.conceptId} has an unresolved prerequisite`,
-      );
-    }
-  }
-}
-
-function assertRuntimeState(
-  sessionId: string,
-  value: TutorRuntimeState,
-): void {
-  const allowedKeys = new Set([
-    "sessionId",
-    "phase",
-    "sequence",
-    "activeInteractionId",
-    "activeInteractionKind",
-    "resumePhase",
-    "resumePositionMs",
-    "lastFailureCode",
-  ]);
-  if (
-    Object.keys(value).some((key) => !allowedKeys.has(key)) ||
-    value.sessionId !== sessionId ||
-    !TUTOR_SESSION_PHASES.includes(value.phase) ||
-    !Number.isInteger(value.sequence) ||
-    value.sequence < 0 ||
-    (value.activeInteractionId !== undefined &&
-      (typeof value.activeInteractionId !== "string" ||
-        value.activeInteractionId.length === 0)) ||
-    (value.activeInteractionKind !== undefined &&
-      ![
-        "learner_question",
-        "planned_intervention",
-        "practice",
-        "review",
-      ].includes(value.activeInteractionKind)) ||
-    ((value.activeInteractionId === undefined) !==
-      (value.activeInteractionKind === undefined)) ||
-    (value.resumePhase !== undefined &&
-      !TUTOR_SESSION_PHASES.includes(value.resumePhase)) ||
-    (value.resumePositionMs !== undefined &&
-      (!Number.isInteger(value.resumePositionMs) ||
-        value.resumePositionMs < 0 ||
-        value.activeInteractionId === undefined)) ||
-    (value.lastFailureCode !== undefined &&
-      (typeof value.lastFailureCode !== "string" || value.lastFailureCode.length === 0))
-  ) {
-    throw new LocalDataError("invalid_data", "Tutor Runtime state is invalid");
-  }
-}
-
-function parseRuntimeState(
-  sessionId: string,
-  serialized: unknown,
-): TutorRuntimeState | undefined {
-  if (serialized === null) return undefined;
-  if (typeof serialized !== "string") {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored Tutor Runtime state is not text",
-    );
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(serialized);
-  } catch (error) {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored Tutor Runtime state is malformed",
-      { cause: error instanceof Error ? error.message : String(error) },
-    );
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored Tutor Runtime state is invalid",
-    );
-  }
-  try {
-    assertRuntimeState(sessionId, parsed as TutorRuntimeState);
-  } catch (error) {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored Tutor Runtime state is invalid",
-      { cause: error instanceof Error ? error.message : String(error) },
-    );
-  }
-  return parsed as TutorRuntimeState;
-}
-
-const REVIEW_SUGGESTION_STATUSES = new Set([
-  "unknown",
-  "learning",
-  "unstable",
-  "mastered",
-  "review_due",
-]);
-
-function parseSummarySuggestions(serialized: unknown): ReviewSuggestion[] {
-  if (typeof serialized !== "string") {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored review suggestions are not text",
-    );
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(serialized);
-  } catch (error) {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored review suggestions are malformed",
-      { cause: error instanceof Error ? error.message : String(error) },
-    );
-  }
-  if (
-    !Array.isArray(parsed) ||
-    parsed.some(
-      (item) =>
-        typeof item !== "object" ||
-        item === null ||
-        typeof (item as { conceptId?: unknown }).conceptId !== "string" ||
-        typeof (item as { status?: unknown }).status !== "string" ||
-        !REVIEW_SUGGESTION_STATUSES.has(
-          (item as { status?: unknown }).status as string,
-        ) ||
-        typeof (item as { reason?: unknown }).reason !== "string",
-    )
-  ) {
-    throw new LocalDataError(
-      "integrity_error",
-      "Stored review suggestions are invalid",
-    );
-  }
-  return parsed as ReviewSuggestion[];
 }
 
 function ensureParentDirectory(filePath: string): void {
@@ -441,7 +178,6 @@ export class LocalDataStore {
 
   initializeLearner(model: LearnerModel): LearnerModel {
     this.#assertOpen();
-    assertContract("learnerModel", model);
     const current = this.readLearner();
     if (current) {
       if (current.learnerId !== model.learnerId) {
@@ -475,13 +211,11 @@ export class LocalDataStore {
       .prepare("SELECT snapshot_json FROM local_learner WHERE singleton = 1")
       .get();
     if (!row) return undefined;
-    return parseContract<LearnerModel>("learnerModel", row.snapshot_json);
+    return parseStoredJson<LearnerModel>(row.snapshot_json);
   }
 
   saveCoursePackage(coursePackage: CoursePackage): void {
     this.#assertOpen();
-    assertContract("coursePackage", coursePackage);
-    assertCourseReferences(coursePackage);
     const storedAt = new Date().toISOString();
 
     this.#transaction(() => {
@@ -589,7 +323,7 @@ export class LocalDataStore {
       .prepare("SELECT package_json FROM course_packages WHERE course_id = ?")
       .get(courseId);
     if (!row) return undefined;
-    return parseContract<CoursePackage>("coursePackage", row.package_json);
+    return parseStoredJson<CoursePackage>(row.package_json);
   }
 
   listCoursePackages(): CoursePackageIndexEntry[] {
@@ -615,7 +349,6 @@ export class LocalDataStore {
 
   saveTutorProfile(profile: TutorProfile): void {
     this.#assertOpen();
-    assertContract("tutorProfile", profile);
     const serialized = JSON.stringify(profile);
     const existing = this.#database
       .prepare(
@@ -661,12 +394,11 @@ export class LocalDataStore {
       )
       .get(tutorProfileId, profileVersion);
     if (!row) return undefined;
-    return parseContract<TutorProfile>("tutorProfile", row.profile_json);
+    return parseStoredJson<TutorProfile>(row.profile_json);
   }
 
   saveSession(input: SaveSessionInput): void {
     this.#assertOpen();
-    assertContract("sessionPlan", input.plan);
     const position = input.playbackPositionMs ?? 0;
     if (!Number.isInteger(position) || position < 0) {
       throw new LocalDataError(
@@ -674,12 +406,9 @@ export class LocalDataStore {
         "Playback position must be a non-negative integer",
       );
     }
-    if (input.runtimeState) {
-      assertRuntimeState(input.plan.sessionId, input.runtimeState);
-    }
     const storedAt = new Date().toISOString();
     const progressUpdatedAt = input.progressUpdatedAt ?? storedAt;
-    this.#assertSessionPlanReferences(input.plan);
+    this.#assertPlanAdjustmentSources(input.plan);
 
     try {
       const result = this.#database
@@ -741,7 +470,6 @@ export class LocalDataStore {
     updatedAt = new Date().toISOString(),
   ): void {
     this.#assertOpen();
-    assertRuntimeState(sessionId, runtimeState);
     if (!Number.isInteger(playbackPositionMs) || playbackPositionMs < 0) {
       throw new LocalDataError(
         "invalid_data",
@@ -775,8 +503,8 @@ export class LocalDataStore {
       )
       .get(sessionId);
     if (!row) return undefined;
-    const plan = parseContract<SessionPlan>("sessionPlan", row.plan_json);
-    const runtimeState = parseRuntimeState(sessionId, row.runtime_state_json);
+    const plan = parseStoredJson<SessionPlan>(row.plan_json);
+    const runtimeState = row.runtime_state_json === null ? undefined : parseStoredJson<TutorRuntimeState>(row.runtime_state_json);
     const base: StoredSession = {
       plan,
       playbackPositionMs: Number(row.playback_position_ms),
@@ -855,7 +583,6 @@ export class LocalDataStore {
 
   appendLearningEvent(event: LearningEvent): void {
     this.#assertOpen();
-    assertContract("learningEvent", event);
     try {
       this.#transaction(() => {
         const last = this.#database.prepare(
@@ -996,7 +723,7 @@ export class LocalDataStore {
       )
       .all(sessionId)
       .map((row) =>
-        parseContract<LearningEvent>("learningEvent", row.event_json),
+        parseStoredJson<LearningEvent>(row.event_json),
       );
   }
 
@@ -1005,14 +732,14 @@ export class LocalDataStore {
     const row = this.#database.prepare(
       "SELECT dialogue_json FROM teaching_dialogues WHERE session_id = ? AND dialogue_id = ?",
     ).get(sessionId, dialogueId);
-    return row ? parseContract<TeachingDialogue>("teachingDialogue", row.dialogue_json) : undefined;
+    return row ? parseStoredJson<TeachingDialogue>(row.dialogue_json) : undefined;
   }
 
   listTeachingDialogues(sessionId: string): TeachingDialogue[] {
     this.#assertOpen();
     return this.#database.prepare(
       "SELECT dialogue_json FROM teaching_dialogues WHERE session_id = ? ORDER BY dialogue_id",
-    ).all(sessionId).map((row) => parseContract<TeachingDialogue>("teachingDialogue", row.dialogue_json));
+    ).all(sessionId).map((row) => parseStoredJson<TeachingDialogue>(row.dialogue_json));
   }
 
   rebuildTeachingDialogues(sessionId: string): TeachingDialogue[] {
@@ -1058,12 +785,11 @@ export class LocalDataStore {
       : this.#database.prepare(
         "SELECT memory_json FROM session_memory_versions WHERE session_id = ? AND revision = ?",
       ).get(sessionId, revision);
-    return row ? parseContract<SessionMemory>("sessionMemory", row.memory_json) : undefined;
+    return row ? parseStoredJson<SessionMemory>(row.memory_json) : undefined;
   }
 
   saveSessionMemory(memory: SessionMemory, expectedRevision: number | null): void {
     this.#assertOpen();
-    assertContract("sessionMemory", memory);
     this.#transaction(() => {
       this.#assertMemoryScope(memory.scope);
       const current = this.readSessionMemory(memory.scope.sessionId);
@@ -1081,7 +807,7 @@ export class LocalDataStore {
       const events = new Map(this.listLearningEvents(memory.scope.sessionId).map((event) => [event.eventId, event]));
       const history = this.#database.prepare(
         "SELECT memory_json FROM session_memory_versions WHERE session_id = ? ORDER BY revision DESC",
-      ).all(memory.scope.sessionId).map((row) => parseContract<SessionMemory>("sessionMemory", row.memory_json));
+      ).all(memory.scope.sessionId).map((row) => parseStoredJson<SessionMemory>(row.memory_json));
       for (const entry of memory.entries) {
         if (ids.has(entry.memoryId)) throw new LocalDataError("invalid_data", "Duplicate memory entry");
         ids.add(entry.memoryId);
@@ -1221,7 +947,6 @@ export class LocalDataStore {
 
   saveLearningEvidence(evidence: LearningEvidence): void {
     this.#assertOpen();
-    assertContract("learningEvidence", evidence);
     this.#transaction(() => this.#saveEvidence(evidence));
   }
 
@@ -1234,42 +959,12 @@ export class LocalDataStore {
       )
       .all(sessionId)
       .map((row) =>
-        parseContract<LearningEvidence>(
-          "learningEvidence",
-          row.evidence_json,
-        ),
+        parseStoredJson<LearningEvidence>(row.evidence_json),
       );
   }
 
   saveSessionSummary(summary: SaveSessionSummaryInput): void {
     this.#assertOpen();
-    if (!summary.sessionId || !summary.learnerId) {
-      throw new LocalDataError(
-        "invalid_data",
-        "Session and learner identifiers are required for a summary",
-      );
-    }
-    if (
-      summary.mode !== "ai_augmented" &&
-      summary.mode !== "deterministic_fallback"
-    ) {
-      throw new LocalDataError("invalid_data", "Summary mode is invalid");
-    }
-    if (
-      typeof summary.summaryText !== "string" ||
-      summary.summaryText.length === 0
-    ) {
-      throw new LocalDataError(
-        "invalid_data",
-        "Summary text must be a non-empty string",
-      );
-    }
-    if (
-      !Array.isArray(summary.reviewSuggestions) ||
-      Number.isNaN(Date.parse(summary.generatedAt))
-    ) {
-      throw new LocalDataError("invalid_data", "Summary record is invalid");
-    }
     const existing = this.#database
       .prepare("SELECT session_id FROM session_summaries WHERE session_id = ?")
       .get(summary.sessionId);
@@ -1318,7 +1013,7 @@ export class LocalDataStore {
       )
       .get(sessionId);
     if (!row) return undefined;
-    const suggestions = parseSummarySuggestions(row.review_suggestions_json);
+    const suggestions = parseStoredJson<ReviewSuggestion[]>(row.review_suggestions_json);
     const record: SessionSummaryRecord = {
       sessionId: String(row.session_id),
       learnerId: String(row.learner_id),
@@ -1340,7 +1035,6 @@ export class LocalDataStore {
     acceptedEvidence: LearningEvidence[],
   ): LearnerModel {
     this.#assertOpen();
-    assertContract("learnerModel", nextSnapshot);
     if (
       !Number.isInteger(expectedRevision) ||
       expectedRevision < 0 ||
@@ -1352,7 +1046,6 @@ export class LocalDataStore {
       );
     }
     for (const evidence of acceptedEvidence) {
-      assertContract("learningEvidence", evidence);
       if (evidence.status !== "accepted" || !evidence.resolution) {
         throw new LocalDataError(
           "invalid_data",
@@ -1464,10 +1157,7 @@ export class LocalDataStore {
           `Evidence ${evidence.evidenceId} references missing event ${eventId}`,
         );
       }
-      const event = parseContract<LearningEvent>(
-        "learningEvent",
-        eventRow.event_json,
-      );
+      const event = parseStoredJson<LearningEvent>(eventRow.event_json);
       if (
         event.sessionId !== evidence.sessionId ||
         event.learnerId !== evidence.learnerId ||
@@ -1486,10 +1176,7 @@ export class LocalDataStore {
       )
       .get(evidence.evidenceId);
     if (existingRow) {
-      const existing = parseContract<LearningEvidence>(
-        "learningEvidence",
-        existingRow.evidence_json,
-      );
+      const existing = parseStoredJson<LearningEvidence>(existingRow.evidence_json);
       if (existing.status !== "candidate" && !jsonEqual(existing, evidence)) {
         throw new LocalDataError(
           "conflict",
@@ -1657,62 +1344,7 @@ export class LocalDataStore {
     }
   }
 
-  #assertSessionPlanReferences(plan: SessionPlan): void {
-    const courseRow = this.#database
-      .prepare("SELECT package_json FROM course_packages WHERE course_id = ?")
-      .get(plan.courseId);
-    if (!courseRow) {
-      throw new LocalDataError(
-        "not_found",
-        `Session course ${plan.courseId} was not found`,
-      );
-    }
-    const coursePackage = parseContract<CoursePackage>(
-      "coursePackage",
-      courseRow.package_json,
-    );
-    if (plan.inputs.coursePackageSchemaVersion !== coursePackage.schemaVersion) {
-      throw new LocalDataError(
-        "invalid_data",
-        "Session Plan records a different Course Package schema version",
-      );
-    }
-    const lesson = coursePackage.lessons.find(
-      ({ lessonId }) => lessonId === plan.lessonId,
-    );
-    if (!lesson) {
-      throw new LocalDataError(
-        "invalid_data",
-        `Session lesson ${plan.lessonId} is outside its Course Package`,
-      );
-    }
-    const conceptIds = new Set(coursePackage.concepts.map(({ conceptId }) => conceptId));
-    const segmentIds = new Set(
-      coursePackage.mediaSegments
-        .filter(({ lessonId }) => lessonId === plan.lessonId)
-        .map(({ mediaSegmentId }) => mediaSegmentId),
-    );
-    const referencedConceptIds = [
-      ...plan.learningObjectives.map(({ conceptId }) => conceptId),
-      ...plan.prerequisiteChecks.map(({ conceptId }) => conceptId),
-      ...plan.assessmentPlan.map(({ conceptId }) => conceptId),
-    ];
-    if (referencedConceptIds.some((conceptId) => !conceptIds.has(conceptId))) {
-      throw new LocalDataError(
-        "invalid_data",
-        "Session Plan references a concept outside its Course Package",
-      );
-    }
-    const referencedSegmentIds = [
-      ...plan.focusMediaSegmentIds,
-      ...plan.plannedInterventions.map(({ mediaSegmentId }) => mediaSegmentId),
-    ];
-    if (referencedSegmentIds.some((segmentId) => !segmentIds.has(segmentId))) {
-      throw new LocalDataError(
-        "invalid_data",
-        "Session Plan references a media segment outside its lesson",
-      );
-    }
+  #assertPlanAdjustmentSources(plan: SessionPlan): void {
     for (const adjustment of plan.adjustments) {
       for (const eventId of adjustment.reasonEventIds) {
         const event = this.#database

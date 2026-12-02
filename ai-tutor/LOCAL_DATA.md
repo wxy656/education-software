@@ -29,7 +29,7 @@ interactive-learning/
 - `runtime-data/asr-eval/`
 - `runtime-data/cache/`
 
-本地学习者与 Session 数据库使用 `.env` 中的 `LEARNER_DB_PATH`。数据库存储稳定逻辑引用和经过校验的合同 JSON，不存储视频、音频、讲义或图片文件本体。
+本地学习者与 Session 数据库使用 `.env` 中的 `LEARNER_DB_PATH`。数据库存储稳定逻辑引用和应用生成的合同 JSON，不存储视频、音频、讲义或图片文件本体。
 
 ## 环境变量分组
 
@@ -80,7 +80,7 @@ ASR 评测目录可通过 `npm run asr:eval -- init` 创建本地模板。完成
 
 ```powershell
 python process_course.py
-node mvp/server.mjs
+npm run dev
 ```
 
 两个程序都会自动读取 `code/.env`。操作系统中已经设置的同名环境变量优先于 `.env`，因此仍可在单次运行时临时覆盖配置。

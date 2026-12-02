@@ -5,9 +5,8 @@
 ## Source of truth
 
 - `src/contracts/schemas.ts`：TypeScript 类型和运行时 schema 的唯一来源；
-- `contracts/schemas/v1/`：供 Python 和其他进程使用的 JSON Schema 2020-12 导出物；
-- `src/contracts/validator.ts`：跨对象引用和学习证据链校验；
-- `contracts/examples/`：小学数学与成人英语的最小合成 Session。
+- `src/contracts/validator.ts`：读取外部 JSON 时的结构校验，以及课程包的引用检查；
+- `contracts/examples/`：小学数学与成人英语的最小合成 Session，由 `tests/contracts/` 检查引用和证据链。
 
 `contracts/course-catalog.schema.json` 另行约束仓库外的本地课程索引。它可以包含逻辑 ref 到本机文件的私有路径绑定，因此不是可迁移的核心合同，不得与生成的课程索引数据一起提交。
 

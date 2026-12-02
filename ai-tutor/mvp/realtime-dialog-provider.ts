@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
+import { asRecord } from '../src/contracts/json.js';
 
 export const DOUBAO_REALTIME_DEFAULT_URL = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue';
 export const DOUBAO_REALTIME_DEFAULT_MODEL = '1.2.6.1';
 
-export function createDoubaoRealtimeProxy(options = {}) {
+export function createDoubaoRealtimeProxy(options: {
+  apiKey?: string; url?: string; model?: string; speaker?: string; instructions?: string;
+  inputFormat?: string; outputFormat?: string;
+} = {}) {
   const server = new WebSocketServer({ noServer: true });
   const apiKey = options.apiKey || '';
   const url = options.url || DOUBAO_REALTIME_DEFAULT_URL;
@@ -15,20 +19,19 @@ export function createDoubaoRealtimeProxy(options = {}) {
   const outputFormat = options.outputFormat || 'pcm_s16le';
 
   server.on('connection', client => {
-    let upstream;
     let ready = false;
     let stopRequested = false;
     let finished = false;
     let eventNumber = 0;
-    const pendingAudio = [];
+    const pendingAudio: string[] = [];
 
-    const sendClient = message => {
+    const sendClient = (message: object) => {
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
     };
-    const sendUpstream = message => {
+    const sendUpstream = (message: object) => {
       if (upstream?.readyState === WebSocket.OPEN) upstream.send(JSON.stringify(message));
     };
-    const fail = message => {
+    const fail = (message: string) => {
       sendClient({ type: 'error', message });
       if (client.readyState === WebSocket.OPEN) client.close(1011);
     };
@@ -53,7 +56,7 @@ export function createDoubaoRealtimeProxy(options = {}) {
       return;
     }
 
-    upstream = new WebSocket(url, {
+    const upstream = new WebSocket(url, {
       headers: { 'X-Api-Key': apiKey },
       perMessageDeflate: false,
     });
@@ -79,9 +82,10 @@ export function createDoubaoRealtimeProxy(options = {}) {
     });
     upstream.on('message', data => {
       try {
-        const event = JSON.parse(String(data));
+        const event = asRecord(JSON.parse(String(data)));
+        if (!event) return fail('豆包 Seeduplex 返回了无效事件');
         if (event.type === 'error') {
-          fail(event.error?.message || event.message || '豆包 Seeduplex 返回错误');
+          fail(String(asRecord(event.error)?.message || event.message || '豆包 Seeduplex 返回错误'));
           return;
         }
         if (event.type === 'session.created') {
@@ -134,7 +138,7 @@ export function createDoubaoRealtimeProxy(options = {}) {
     client.on('message', (data, isBinary) => {
       if (isBinary || finished) return;
       let message;
-      try { message = JSON.parse(String(data)); } catch { return fail('端到端语音控制消息无效'); }
+      try { message = asRecord(JSON.parse(String(data))); } catch { return fail('端到端语音控制消息无效'); }
       if (message?.type === 'audio' && typeof message.audio === 'string' && !stopRequested) {
         if (ready) sendUpstream({ type: 'input_audio_buffer.append', audio: message.audio });
         else pendingAudio.push(message.audio);

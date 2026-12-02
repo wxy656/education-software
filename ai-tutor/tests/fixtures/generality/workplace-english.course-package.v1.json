@@ -59,10 +59,10 @@
     {
       "materialId": "material_5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f07",
       "title": "Synthetic workplace dialogue",
-      "kind": "audio",
+      "kind": "video",
       "mediaRef": "local-media://synthetic-workplace-english/dialogue-01",
       "source": {
-        "kind": "audio",
+        "kind": "video",
         "ref": "course-source://synthetic-workplace-english/dialogue-01",
         "revision": "fixture-v1",
         "contentHash": "sha256:5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f"

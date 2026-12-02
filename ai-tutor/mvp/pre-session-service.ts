@@ -1,12 +1,17 @@
+import type { LearningEvent, TutorProfile } from '../src/contracts/index.js';
+import type { CourseCatalog } from '../src/course-catalog/catalog.js';
+import type { LocalDataStore } from '../src/local-data/index.js';
+import type { ModuleResult } from '../src/modules/index.js';
+import type { PreparedPreSession, PreSessionCoordinator } from '../src/pre-session/index.js';
+
 class PreSessionServiceError extends Error {
-  constructor(statusCode, message) {
+  constructor(readonly statusCode: number, message: string) {
     super(message);
     this.name = 'PreSessionServiceError';
-    this.statusCode = statusCode;
   }
 }
 
-function resultValue(result) {
+function resultValue<T>(result: ModuleResult<T>): T {
   if (result.ok) return result.value;
   const statusCode = result.error.code === 'not_found'
     ? 404
@@ -20,11 +25,11 @@ function resultValue(result) {
   throw new PreSessionServiceError(statusCode, result.error.message);
 }
 
-function lastEvent(events) {
+function lastEvent(events: LearningEvent[]) {
   return events.length > 0 ? events[events.length - 1] : undefined;
 }
 
-function answeredWarmupIds(events) {
+function answeredWarmupIds(events: LearningEvent[]) {
   return new Set(events.flatMap((event) => {
     if (
       event.kind !== 'learner.response' ||
@@ -36,7 +41,9 @@ function answeredWarmupIds(events) {
   }));
 }
 
-function publicState(entry, events) {
+type Preparation = { prepared: PreparedPreSession; started: boolean };
+
+function publicState(entry: Preparation, events: LearningEvent[]) {
   const answered = answeredWarmupIds(events);
   return {
     sessionId: entry.prepared.plan.sessionId,
@@ -65,17 +72,23 @@ export function createPreSessionService({
   courseCatalog,
   tutorProfile,
   plannerPolicyVersion = 'deterministic-v1',
+}: {
+  store: LocalDataStore;
+  coordinator: PreSessionCoordinator;
+  courseCatalog: Pick<CourseCatalog, 'listCourses' | 'loadCourse'>;
+  tutorProfile: TutorProfile;
+  plannerPolicyVersion?: string;
 }) {
-  const sessions = new Map();
+  const sessions = new Map<string, Preparation>();
 
-  function entryFor(sessionId) {
+  function entryFor(sessionId: string) {
     const entry = sessions.get(sessionId);
     if (!entry) throw new PreSessionServiceError(404, '没有找到本次课前准备');
     return entry;
   }
 
   return {
-    async prepare(courseId, { signal } = {}) {
+    async prepare(courseId: unknown, { signal }: { signal?: AbortSignal } = {}) {
       if (typeof courseId !== 'string' || !courseId) {
         throw new PreSessionServiceError(400, '课程标识不可为空');
       }
@@ -109,7 +122,7 @@ export function createPreSessionService({
       return publicState(entry, prepared.initialEvents);
     },
 
-    respond({ sessionId, assessmentId, response }) {
+    respond({ sessionId, assessmentId, response }: { sessionId?: unknown; assessmentId?: unknown; response?: unknown }) {
       if (
         typeof sessionId !== 'string' ||
         typeof assessmentId !== 'string' ||
@@ -138,7 +151,7 @@ export function createPreSessionService({
       };
     },
 
-    start({ sessionId }) {
+    start({ sessionId }: { sessionId?: unknown }) {
       if (typeof sessionId !== 'string' || !sessionId) {
         throw new PreSessionServiceError(400, 'Session 标识不可为空');
       }

@@ -23,14 +23,12 @@ const execFileAsync = promisify(execFile);
 
 const genericModuleFiles = [
   "src/modules/shared.ts",
-  "src/modules/course-understanding/port.ts",
-  "src/modules/learner-model/port.ts",
-  "src/modules/session-planner/port.ts",
-  "src/modules/tutor-runtime/port.ts",
+  "src/modules/session-planner/types.ts",
+  "src/modules/tutor-runtime/types.ts",
   "src/modules/tutor-runtime/session-phases.ts",
-  "src/modules/evidence-engine/port.ts",
+  "src/modules/evidence-engine/types.ts",
   "src/modules/ai-harness/port.ts",
-  "src/modules/speech-runtime/port.ts",
+  "src/modules/speech-runtime/types.ts",
 ];
 
 async function loadText(filePath: string): Promise<string> {
@@ -41,8 +39,7 @@ async function loadJson(filePath: string): Promise<unknown> {
   return JSON.parse(await loadText(filePath));
 }
 
-test("all seven generic modules expose ports without domain constants", async () => {
-  assert.equal(genericModuleFiles.filter((file) => file.endsWith("/port.ts")).length, 7);
+test("shared domain types contain no domain-specific constants", async () => {
   for (const filePath of genericModuleFiles) {
     const source = await loadText(filePath);
     assert.doesNotMatch(source, /小学|儿童|孩子|数学/, filePath);
@@ -58,7 +55,7 @@ test("Session Planner implementation remains provider and domain independent", a
     assert.doesNotMatch(source, /小学|儿童|孩子|数学/, filePath);
     assert.doesNotMatch(
       source,
-      /model-providers|remote-api-provider|chrome-built-in-ai/,
+      /node:|model-providers|remote-api-provider|chrome-built-in-ai/,
       filePath,
     );
   }
@@ -89,19 +86,19 @@ test("post-session orchestration preserves deterministic ownership boundaries", 
 test("evidence engine decides evidence without touching storage or providers", async () => {
   const source = await loadText("src/evidence-engine/engine.ts");
   assert.doesNotMatch(source, /小学|儿童|孩子|数学/);
-  assert.doesNotMatch(source, /LocalDataStore|applyLearnerRevision|model-providers|ai-harness/);
+  assert.doesNotMatch(source, /node:|LocalDataStore|applyLearnerRevision|model-providers|ai-harness/);
 });
 
 test("in-session runtime remains deterministic and provider-independent", async () => {
   const source = await loadText("src/tutor-runtime/runtime.ts");
   assert.doesNotMatch(source, /小学|儿童|孩子|数学/);
-  assert.doesNotMatch(source, /model-providers|LocalDataStore|applyLearnerRevision/);
+  assert.doesNotMatch(source, /node:|model-providers|LocalDataStore|applyLearnerRevision/);
   assert.match(source, /player\.pause/);
   assert.match(source, /event\.append/);
 });
 
-test("generic ports depend only on contracts, shared types, or their own module", async () => {
-  for (const filePath of genericModuleFiles.filter((file) => file.endsWith("/port.ts"))) {
+test("shared domain types depend only on contracts and shared types", async () => {
+  for (const filePath of genericModuleFiles) {
     const source = await loadText(filePath);
     const imports = [...source.matchAll(/from\s+["']([^"']+)["']/g)].map(
       (match) => match[1],
@@ -116,9 +113,9 @@ test("generic ports depend only on contracts, shared types, or their own module"
   }
 });
 
-test("model orchestration and speech runtime remain separate ports", async () => {
+test("model orchestration and speech runtime use separate types", async () => {
   const aiHarness = await loadText("src/modules/ai-harness/port.ts");
-  const speechRuntime = await loadText("src/modules/speech-runtime/port.ts");
+  const speechRuntime = await loadText("src/modules/speech-runtime/types.ts");
   assert.doesNotMatch(aiHarness, /transcribeCourse|startLiveTranscription|synthesize/);
   assert.doesNotMatch(speechRuntime, /TeachingTask|TutorActionProposal|LearnerModel/);
 });
@@ -129,7 +126,7 @@ test("Tutor Runtime exposes requests, while AI only proposes actions", async () 
   assert.match(aiHarness, /CandidateLearningEvidence/);
   assert.doesNotMatch(aiHarness, /player\.play|player\.pause|applyRevision/);
 
-  const tutorRuntime = await loadText("src/modules/tutor-runtime/port.ts");
+  const tutorRuntime = await loadText("src/modules/tutor-runtime/types.ts");
   assert.match(tutorRuntime, /player\.play/);
   assert.match(tutorRuntime, /player\.pause/);
 });
@@ -190,7 +187,7 @@ test("different course domains use the same generic phase graph", async () => {
 });
 
 test("legacy generic entry points no longer contain embedded domain policy", async () => {
-  for (const filePath of ["process_course.py", "mvp/server.mjs"]) {
+  for (const filePath of ["process_course.py", "mvp/server.ts"]) {
     assert.doesNotMatch(
       await loadText(filePath),
       /小学|儿童|孩子|数学|数的组成|数位|计数器/,

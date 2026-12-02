@@ -13,7 +13,7 @@ import { DeterministicTutorRuntime } from '../../src/tutor-runtime/index.ts';
 import {
   createPostSessionService,
   PostSessionServiceError,
-} from '../../mvp/post-session-service.mjs';
+} from '../../mvp/post-session-service.js';
 
 const NOW = '2026-01-01T08:00:00Z';
 

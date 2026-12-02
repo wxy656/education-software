@@ -9,7 +9,7 @@ import { AIHarness } from '../../src/ai-harness/index.ts';
 import { LocalDataStore } from '../../src/local-data/index.ts';
 import { DemoModelProvider } from '../../src/model-providers/index.ts';
 import { DeterministicTutorRuntime } from '../../src/tutor-runtime/index.ts';
-import { createInSessionService } from '../../mvp/in-session-service.mjs';
+import { createInSessionService } from '../../mvp/in-session-service.js';
 
 async function fixture() {
   return JSON.parse(await readFile(
@@ -48,7 +48,12 @@ test('in-session service persists questions, ASR correction, planned interventio
   const learnerBefore = structuredClone(bundle.learnerBefore);
   const activePlan = structuredClone(bundle.sessionPlan);
   activePlan.status = 'active';
-  activePlan.assessmentPlan[0].maximumHints = 2;
+  const [assessment] = activePlan.assessmentPlan;
+  assessment.maximumHints = 2;
+  const [segment] = bundle.coursePackage.mediaSegments;
+  const basis = { revision: 'fixture-v1', criteria: 'Explain the concept', sourceRefs: [bundle.coursePackage.materials[0].mediaRef] };
+  segment.questionCue = { atMs: 12_500, question: 'What is shown in this segment?', assessmentBasis: basis };
+  assessment.preparedQuestion = { text: 'Explain the concept in your own words.', basis };
   const store = LocalDataStore.open(path.join(directory, 'learner.sqlite'));
   context.after(() => store.close());
   store.initializeLearner(bundle.learnerBefore);
@@ -72,7 +77,7 @@ test('in-session service persists questions, ASR correction, planned interventio
   assert.match(asked.activeInteraction.text, /Demo tutor received/);
   assert.deepEqual(
     store.listLearningEvents(activePlan.sessionId).map(event => event.kind),
-    ['learner.question', 'ai.call_completed', 'tutor.explanation'],
+    ['learner.question', 'dialogue.action_accepted', 'ai.call_completed', 'tutor.explanation', 'dialogue.action_accepted'],
   );
   const followUp = await runtimeService.ask({
     sessionId: activePlan.sessionId,
@@ -85,6 +90,7 @@ test('in-session service persists questions, ASR correction, planned interventio
     followUp.activeInteraction.interactionId,
     asked.activeInteraction.interactionId,
   );
+  const eventsBeforeDuplicate = store.listLearningEvents(activePlan.sessionId);
   const duplicate = await runtimeService.ask({
     sessionId: activePlan.sessionId,
     requestId: 'question-1',
@@ -92,7 +98,7 @@ test('in-session service persists questions, ASR correction, planned interventio
     positionMs: 12_000,
   });
   assert.equal(duplicate.recorded, false);
-  assert.equal(store.listLearningEvents(activePlan.sessionId).length, 6);
+  assert.deepEqual(store.listLearningEvents(activePlan.sessionId), eventsBeforeDuplicate);
 
   runtimeService.resume({
     sessionId: activePlan.sessionId,
@@ -127,7 +133,7 @@ test('in-session service persists questions, ASR correction, planned interventio
     requestId: 'hint-1',
     positionMs: 12_500,
   });
-  runtimeService.respond({
+  await runtimeService.respond({
     sessionId: activePlan.sessionId,
     requestId: 'answer-1',
     response: 'Synthetic answer',
@@ -159,7 +165,8 @@ test('in-session service persists questions, ASR correction, planned interventio
     positionMs: 14_000,
     action: 'start',
   });
-  assert.equal(listening.phase, 'listening');
+  assert.equal(listening.phase, 'tutor_intervention');
+  assert.equal(listening.dialogue.status, 'active');
   await assert.rejects(
     runtimeService.ask({
       sessionId: activePlan.sessionId,
@@ -192,7 +199,7 @@ test('in-session service persists questions, ASR correction, planned interventio
   assert.ok(events.some(event => event.kind === 'asr.transcript_created'));
   assert.ok(events.some(event => event.kind === 'asr.transcript_corrected'));
   assert.ok(events.some(event => event.kind === 'hint.given'));
-  assert.ok(events.some(event => event.kind === 'assessment.graded'));
+  assert.ok(events.some(event => event.kind === 'tutor.explanation' && event.payload.answerReview));
   assert.equal(store.listLearningEvidence(activePlan.sessionId).length, 0);
   assert.deepEqual(store.readLearner(), learnerBefore);
 });

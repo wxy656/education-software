@@ -8,8 +8,9 @@ import {
   createEntityId,
   isEntityId,
   validateContract,
-  validateSessionExampleBundle,
 } from "../../src/contracts/index.js";
+
+import { validateSessionExampleBundle } from "./session-example.js";
 
 const examplePaths = [
   "contracts/examples/primary-math.session.json",
@@ -27,14 +28,14 @@ test("both domain examples describe a valid, evidence-backed Session", async () 
   }
 });
 
-test("exported JSON Schemas match the TypeScript contract source", async () => {
-  for (const schema of Object.values(ContractSchemas)) {
-    const schemaId = String(schema.$id);
-    const fileName = schemaId.slice(schemaId.lastIndexOf("/") + 1);
-    const exported = await loadJson(`contracts/schemas/v1/${fileName}`);
-    const serializableSchema = JSON.parse(JSON.stringify(schema));
-    assert.deepEqual(exported, serializableSchema);
-  }
+test("external contract objects accept extra fields at nested levels", async () => {
+  const bundle = await loadJson(examplePaths[0]!) as { coursePackage: Record<string, unknown> & { course: object } };
+  const { coursePackage } = bundle;
+  assert.equal(validateContract("coursePackage", {
+    ...coursePackage,
+    futureMetadata: {},
+    course: { ...coursePackage.course, externalLabel: "added by a newer writer" },
+  }).ok, true);
 });
 
 test("stable entity IDs include a type prefix and a UUID", () => {

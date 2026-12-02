@@ -1,8 +1,6 @@
 import {
   Type,
-  type ObjectOptions,
   type Static,
-  type TProperties,
 } from "@sinclair/typebox";
 
 import { entityIdPattern, type EntityPrefix } from "./ids.js";
@@ -10,11 +8,6 @@ import {
   CONTRACT_SCHEMA_BASE_URI,
   CONTRACT_SCHEMA_VERSION,
 } from "./version.js";
-
-const StrictObject = <T extends TProperties>(
-  properties: T,
-  options: ObjectOptions = {},
-) => Type.Object(properties, { ...options, additionalProperties: false });
 
 const schemaOptions = (fileName: string, title: string) => ({
   $id: `${CONTRACT_SCHEMA_BASE_URI}/${fileName}`,
@@ -34,7 +27,7 @@ const LogicalReference = Type.String({
   pattern: "^(?!file:)(?![A-Za-z]:[\\\\/])(?!/)[a-z][a-z0-9+.-]*://\\S+$",
 });
 
-const SourceReference = StrictObject({
+const SourceReference = Type.Object({
   kind: Type.Union([
     Type.Literal("video"),
     Type.Literal("audio"),
@@ -50,14 +43,14 @@ const SourceReference = StrictObject({
   ),
 });
 
-const CourseProfile = StrictObject({
+const CourseProfile = Type.Object({
   subject: NonEmptyString,
   level: Type.Optional(NonEmptyString),
   primaryLanguage: Locale,
   tags: Type.Array(NonEmptyString, { uniqueItems: true }),
 });
 
-const CourseMaterial = StrictObject({
+const CourseMaterial = Type.Object({
   materialId: Id("material"),
   title: NonEmptyString,
   kind: Type.Union([
@@ -71,7 +64,7 @@ const CourseMaterial = StrictObject({
   source: SourceReference,
 });
 
-const Concept = StrictObject({
+const Concept = Type.Object({
   conceptId: Id("concept"),
   title: NonEmptyString,
   description: Type.Optional(NonEmptyString),
@@ -80,13 +73,13 @@ const Concept = StrictObject({
   sourceRefs: Type.Array(LogicalReference, { uniqueItems: true }),
 });
 
-const PreparedQuestionBasis = StrictObject({
+const PreparedQuestionBasis = Type.Object({
   revision: NonEmptyString,
   criteria: NonEmptyString,
   sourceRefs: Type.Array(LogicalReference, { minItems: 1, uniqueItems: true }),
 });
 
-const MediaSegment = StrictObject({
+const MediaSegment = Type.Object({
   mediaSegmentId: Id("segment"),
   lessonId: Id("lesson"),
   materialId: Id("material"),
@@ -94,7 +87,7 @@ const MediaSegment = StrictObject({
   endMs: Type.Integer({ minimum: 1 }),
   conceptIds: Type.Array(Id("concept"), { minItems: 1, uniqueItems: true }),
   transcriptRefs: Type.Array(LogicalReference, { uniqueItems: true }),
-  questionCue: Type.Optional(StrictObject({
+  questionCue: Type.Optional(Type.Object({
     atMs: Type.Integer({ minimum: 0 }),
     question: NonEmptyString,
     reason: NonEmptyString,
@@ -105,7 +98,7 @@ const MediaSegment = StrictObject({
   })),
 });
 
-const Lesson = StrictObject({
+const Lesson = Type.Object({
   lessonId: Id("lesson"),
   courseId: Id("course"),
   title: NonEmptyString,
@@ -118,10 +111,10 @@ const Lesson = StrictObject({
   materialIds: Type.Array(Id("material"), { minItems: 1, uniqueItems: true }),
 });
 
-export const CoursePackageSchema = StrictObject(
+export const CoursePackageSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
-    course: StrictObject({
+    course: Type.Object({
       courseId: Id("course"),
       title: NonEmptyString,
       description: Type.Optional(NonEmptyString),
@@ -137,12 +130,12 @@ export const CoursePackageSchema = StrictObject(
   schemaOptions("course-package.schema.json", "Course Package"),
 );
 
-const EvidenceBackedObservation = StrictObject({
+const EvidenceBackedObservation = Type.Object({
   value: NonEmptyString,
   evidenceIds: Type.Array(Id("evidence"), { minItems: 1, uniqueItems: true }),
 });
 
-const ConceptState = StrictObject({
+const ConceptState = Type.Object({
   conceptId: Id("concept"),
   status: Type.Union([
     Type.Literal("unknown"),
@@ -154,7 +147,7 @@ const ConceptState = StrictObject({
   confidence: Confidence,
   evidenceIds: Type.Array(Id("evidence"), { uniqueItems: true }),
   lastTransition: Type.Optional(
-    StrictObject({
+    Type.Object({
       from: Type.Union([
         Type.Literal("unknown"),
         Type.Literal("learning"),
@@ -178,13 +171,13 @@ const ConceptState = StrictObject({
   reviewDueAt: Type.Optional(IsoDateTime),
 });
 
-export const LearnerModelSchema = StrictObject(
+export const LearnerModelSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     learnerId: Id("learner"),
     revision: Type.Integer({ minimum: 0 }),
     updatedAt: IsoDateTime,
-    profile: StrictObject({
+    profile: Type.Object({
       primaryLanguage: Locale,
       ageBand: Type.Optional(NonEmptyString),
       accessibilityNeeds: Type.Array(NonEmptyString, { uniqueItems: true }),
@@ -197,7 +190,7 @@ export const LearnerModelSchema = StrictObject(
   schemaOptions("learner-model.schema.json", "Learner Model"),
 );
 
-export const LearningEventSchema = StrictObject(
+export const LearningEventSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     eventId: Id("event"),
@@ -243,7 +236,7 @@ export const LearningEventSchema = StrictObject(
   schemaOptions("learning-event.schema.json", "Learning Event"),
 );
 
-export const LearningEvidenceSchema = StrictObject(
+export const LearningEvidenceSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     evidenceId: Id("evidence"),
@@ -283,7 +276,7 @@ export const LearningEvidenceSchema = StrictObject(
       Type.Literal("rejected"),
     ]),
     resolution: Type.Optional(
-      StrictObject({
+      Type.Object({
         decidedBy: Type.Union([
           Type.Literal("deterministic_rule"),
           Type.Literal("human"),
@@ -297,18 +290,18 @@ export const LearningEvidenceSchema = StrictObject(
   schemaOptions("learning-evidence.schema.json", "Learning Evidence"),
 );
 
-export const TutorProfileSchema = StrictObject(
+export const TutorProfileSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     tutorProfileId: Id("tutor"),
     profileVersion: Type.String({ pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$" }),
     title: NonEmptyString,
-    scope: StrictObject({
+    scope: Type.Object({
       subjectTags: Type.Array(NonEmptyString, { uniqueItems: true }),
       learnerAttributes: Type.Array(NonEmptyString, { uniqueItems: true }),
       language: Locale,
     }),
-    communication: StrictObject({
+    communication: Type.Object({
       tone: NonEmptyString,
       responseLength: Type.Union([
         Type.Literal("short"),
@@ -320,14 +313,14 @@ export const TutorProfileSchema = StrictObject(
     }),
     teachingMethods: Type.Array(NonEmptyString, { minItems: 1, uniqueItems: true }),
     hintLadder: Type.Array(
-      StrictObject({
+      Type.Object({
         level: Type.Integer({ minimum: 1 }),
         strategy: NonEmptyString,
         preservesLearnerWork: Type.Boolean(),
       }),
       { minItems: 1 },
     ),
-    interventionPolicy: StrictObject({
+    interventionPolicy: Type.Object({
       frequency: Type.Union([
         Type.Literal("low"),
         Type.Literal("medium"),
@@ -336,7 +329,7 @@ export const TutorProfileSchema = StrictObject(
       allowedTriggers: Type.Array(NonEmptyString, { minItems: 1, uniqueItems: true }),
       cooldownMs: Type.Integer({ minimum: 0 }),
     }),
-    masteryPolicy: StrictObject({
+    masteryPolicy: Type.Object({
       minimumIndependentSuccesses: Type.Integer({ minimum: 1 }),
       requireTransferTask: Type.Boolean(),
       acceptedEvidenceTypes: Type.Array(NonEmptyString, {
@@ -348,16 +341,16 @@ export const TutorProfileSchema = StrictObject(
   schemaOptions("tutor-profile.schema.json", "Tutor Profile"),
 );
 
-const PlannedAssessment = StrictObject({
+const PlannedAssessment = Type.Object({
   assessmentId: NonEmptyString,
   conceptId: Id("concept"),
   purpose: NonEmptyString,
   successCriteria: NonEmptyString,
   maximumHints: Type.Integer({ minimum: 0 }),
-  preparedQuestion: Type.Optional(StrictObject({ text: NonEmptyString, basis: PreparedQuestionBasis })),
+  preparedQuestion: Type.Optional(Type.Object({ text: NonEmptyString, basis: PreparedQuestionBasis })),
 });
 
-export const SessionPlanSchema = StrictObject(
+export const SessionPlanSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     sessionId: Id("session"),
@@ -372,13 +365,13 @@ export const SessionPlanSchema = StrictObject(
       Type.Literal("active"),
       Type.Literal("completed"),
     ]),
-    inputs: StrictObject({
+    inputs: Type.Object({
       coursePackageSchemaVersion: NonEmptyString,
       learnerRevision: Type.Integer({ minimum: 0 }),
       plannerPolicyVersion: NonEmptyString,
     }),
     learningObjectives: Type.Array(
-      StrictObject({
+      Type.Object({
         conceptId: Id("concept"),
         objective: NonEmptyString,
         priority: Type.Union([
@@ -395,7 +388,7 @@ export const SessionPlanSchema = StrictObject(
       uniqueItems: true,
     }),
     plannedInterventions: Type.Array(
-      StrictObject({
+      Type.Object({
         interventionId: NonEmptyString,
         mediaSegmentId: Id("segment"),
         condition: NonEmptyString,
@@ -404,7 +397,7 @@ export const SessionPlanSchema = StrictObject(
     ),
     assessmentPlan: Type.Array(PlannedAssessment, { minItems: 1 }),
     adjustments: Type.Array(
-      StrictObject({
+      Type.Object({
         adjustedAt: IsoDateTime,
         reasonEventIds: Type.Array(Id("event"), {
           minItems: 1,
@@ -434,7 +427,7 @@ const ProviderTaskCapability = Type.Union([
   SpeechTaskCapability,
 ]);
 
-export const ProviderCapabilitySchema = StrictObject(
+export const ProviderCapabilitySchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     providerId: Id("provider"),
@@ -450,7 +443,7 @@ export const ProviderCapabilitySchema = StrictObject(
       Type.Literal("demo"),
     ]),
     displayName: NonEmptyString,
-    capabilities: StrictObject({
+    capabilities: Type.Object({
       supportedTasks: Type.Array(ProviderTaskCapability, {
         minItems: 1,
         uniqueItems: true,
@@ -485,7 +478,7 @@ export const ProviderCapabilitySchema = StrictObject(
   schemaOptions("provider-capability.schema.json", "Provider Capability"),
 );
 
-const ProviderAttempt = StrictObject({
+const ProviderAttempt = Type.Object({
   providerId: Id("provider"),
   modelRef: NonEmptyString,
   startedAt: IsoDateTime,
@@ -500,7 +493,7 @@ const ProviderAttempt = StrictObject({
   failureCode: Type.Optional(NonEmptyString),
 });
 
-export const AICallTraceSchema = StrictObject(
+export const AICallTraceSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     traceId: Id("trace"),
@@ -530,7 +523,7 @@ export const AICallTraceSchema = StrictObject(
   schemaOptions("ai-call-trace.schema.json", "AI Call Trace"),
 );
 
-const TranscriptRevision = StrictObject({
+const TranscriptRevision = Type.Object({
   revisedAt: IsoDateTime,
   source: Type.Union([
     Type.Literal("automatic_normalization"),
@@ -542,7 +535,7 @@ const TranscriptRevision = StrictObject({
   reason: NonEmptyString,
 });
 
-const TranscriptSegment = StrictObject({
+const TranscriptSegment = Type.Object({
   transcriptSegmentId: Id("transcript_segment"),
   startMs: Type.Integer({ minimum: 0 }),
   endMs: Type.Integer({ minimum: 1 }),
@@ -565,7 +558,7 @@ const TranscriptSegment = StrictObject({
       { uniqueItems: true },
     ),
   ),
-  confirmation: StrictObject({
+  confirmation: Type.Object({
     status: Type.Union([
       Type.Literal("unconfirmed"),
       Type.Literal("automatic_review"),
@@ -576,7 +569,7 @@ const TranscriptSegment = StrictObject({
   }),
 });
 
-export const ASRTranscriptSchema = StrictObject(
+export const ASRTranscriptSchema = Type.Object(
   {
     schemaVersion: SchemaVersion,
     transcriptId: Id("transcript"),
@@ -595,7 +588,7 @@ export const ASRTranscriptSchema = StrictObject(
   schemaOptions("asr-transcript.schema.json", "ASR Transcript"),
 );
 
-const MemoryScope = StrictObject({
+const MemoryScope = Type.Object({
   sessionId: Id("session"),
   learnerId: Id("learner"),
   courseId: Id("course"),
@@ -604,18 +597,18 @@ const MemoryScope = StrictObject({
 });
 
 const MemorySource = Type.Union([
-  StrictObject({
+  Type.Object({
     kind: Type.Literal("event"),
     eventId: Id("event"),
     sequence: Type.Integer({ minimum: 0 }),
   }),
-  StrictObject({
+  Type.Object({
     kind: Type.Literal("material"),
     materialId: Id("material"),
     ref: LogicalReference,
     revision: NonEmptyString,
   }),
-  StrictObject({
+  Type.Object({
     kind: Type.Literal("evidence"),
     evidenceId: Id("evidence"),
   }),
@@ -627,7 +620,7 @@ const DialogueStatus = Type.Union([
   Type.Literal("resolved"),
   Type.Literal("deferred"),
 ]);
-const PendingMemoryIssue = StrictObject({
+const PendingMemoryIssue = Type.Object({
   issueId: NonEmptyString,
   question: NonEmptyString,
   status: Type.Union([
@@ -640,7 +633,7 @@ const PendingMemoryIssue = StrictObject({
   sources: MemorySources,
 });
 
-export const TeachingDialogueSchema = StrictObject({
+export const TeachingDialogueSchema = Type.Object({
   schemaVersion: SchemaVersion,
   dialogueId: Id("dialogue"),
   scope: MemoryScope,
@@ -659,19 +652,19 @@ export const TeachingDialogueSchema = StrictObject({
   goal: Type.Union([NonEmptyString, Type.Null()]),
   conceptIds: Type.Array(Id("concept"), { uniqueItems: true }),
   videoPositionMs: Type.Integer({ minimum: 0 }),
-  originalQuestion: Type.Optional(StrictObject({
+  originalQuestion: Type.Optional(Type.Object({
     questionId: NonEmptyString,
     revision: NonEmptyString,
     presentedEventId: Id("event"),
     responseOpportunityId: NonEmptyString,
     text: NonEmptyString,
     assessmentBasis: Type.Union([
-      StrictObject({
+      Type.Object({
         status: Type.Literal("available"),
         criteria: NonEmptyString,
         sources: MemorySources,
       }),
-      StrictObject({ status: Type.Literal("insufficient") }),
+      Type.Object({ status: Type.Literal("insufficient") }),
     ]),
     status: Type.Union([
       Type.Literal("awaiting_response"),
@@ -680,7 +673,7 @@ export const TeachingDialogueSchema = StrictObject({
     ]),
   })),
   pendingIssues: Type.Array(PendingMemoryIssue),
-  helpProgress: StrictObject({
+  helpProgress: Type.Object({
     presentationEventIds: Type.Array(Id("event"), { uniqueItems: true }),
     completedHintLevels: Type.Array(Type.Integer({ minimum: 1 }), { uniqueItems: true }),
     presentationUncertain: Type.Boolean(),
@@ -688,7 +681,7 @@ export const TeachingDialogueSchema = StrictObject({
   sources: MemorySources,
 }, schemaOptions("teaching-dialogue.schema.json", "Teaching Dialogue"));
 
-export const TeachingRequestSchema = StrictObject({
+export const TeachingRequestSchema = Type.Object({
   schemaVersion: SchemaVersion,
   requestId: Id("request"),
   dialogueId: Id("dialogue"),
@@ -706,7 +699,7 @@ export const TeachingRequestSchema = StrictObject({
   updatedAt: IsoDateTime,
 }, schemaOptions("teaching-request.schema.json", "Teaching Request"));
 
-const SessionMemoryEntry = StrictObject({
+const SessionMemoryEntry = Type.Object({
   memoryId: Id("memory"),
   revision: Type.Integer({ minimum: 0 }),
   kind: Type.Union([
@@ -725,20 +718,20 @@ const SessionMemoryEntry = StrictObject({
   conceptIds: Type.Array(Id("concept"), { uniqueItems: true }),
   sources: MemorySources,
   coveredEventIds: Type.Array(Id("event"), { minItems: 1, uniqueItems: true }),
-  supersedes: Type.Optional(StrictObject({
+  supersedes: Type.Optional(Type.Object({
     memoryId: Id("memory"),
     revision: Type.Integer({ minimum: 0 }),
   })),
   createdAt: IsoDateTime,
 });
 
-export const SessionMemorySchema = StrictObject({
+export const SessionMemorySchema = Type.Object({
   schemaVersion: SchemaVersion,
   scope: MemoryScope,
   revision: Type.Integer({ minimum: 0 }),
   updatedAt: IsoDateTime,
   entries: Type.Array(SessionMemoryEntry),
-  unresolvedIssues: Type.Array(StrictObject({
+  unresolvedIssues: Type.Array(Type.Object({
     dialogueId: Id("dialogue"),
     issueId: NonEmptyString,
   }), { uniqueItems: true }),

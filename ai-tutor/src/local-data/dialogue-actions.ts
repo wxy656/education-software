@@ -1,4 +1,4 @@
-import { type LearningEvent, type TeachingDialogue, validateContract } from "../contracts/index.js";
+import type { LearningEvent, TeachingDialogue } from "../contracts/index.js";
 import { LocalDataError } from "./errors.js";
 
 export type AcceptedDialogueAction = {
@@ -12,10 +12,6 @@ export function replayDialogueAction(
   event: LearningEvent,
 ): TeachingDialogue {
   const { action, expectedRevision, nextDialogue } = event.payload;
-  const validation = validateContract("teachingDialogue", nextDialogue);
-  if (!validation.ok) {
-    throw new LocalDataError("invalid_data", "Invalid recorded dialogue view", { errors: validation.errors });
-  }
   const next = nextDialogue as TeachingDialogue;
   if (
     event.kind !== "dialogue.action_accepted" || event.actor !== "tutor_runtime" ||

@@ -22,9 +22,3 @@ export interface InvocationOptions {
   onTextDelta?: (text: string) => void;
   onStreamReset?: () => void;
 }
-
-export interface LogicalSourceInput {
-  kind: "video" | "audio" | "subtitle" | "handout" | "outline";
-  ref: string;
-  revision?: string;
-}

@@ -1,9 +1,6 @@
-import {
-  CONTRACT_SCHEMA_VERSION,
-  createEntityId,
-  validateContract,
-  type AICallTrace,
-} from "../contracts/index.js";
+import { createEntityId } from "../contracts/ids.js";
+import type { AICallTrace } from "../contracts/schemas.js";
+import { CONTRACT_SCHEMA_VERSION } from "../contracts/version.js";
 import type {
   AIHarnessPort,
   InvocationOptions,
@@ -22,10 +19,7 @@ import {
   getTeachingTaskDefinition,
   type TeachingTaskDefinition,
 } from "./tasks.js";
-import {
-  validateTeachingTaskOutput,
-  validateTeachingTaskRequest,
-} from "./validation.js";
+import { validateTeachingTaskOutput } from "./validation.js";
 
 type ProviderAttempt = AICallTrace["attempts"][number];
 
@@ -47,11 +41,9 @@ function failure(
   message: string,
   recoverable: boolean,
   trace?: AICallTrace,
-  errors?: string[],
 ): ModuleResult<never> {
   const details: Record<string, unknown> = {};
   if (trace !== undefined) details.trace = trace;
-  if (errors !== undefined) details.errors = errors;
   return {
     ok: false,
     error: {
@@ -67,15 +59,8 @@ function providerSupports(
   provider: ModelProvider,
   definition: TeachingTaskDefinition,
 ): boolean {
-  const capabilityValidation = validateContract(
-    "providerCapability",
-    provider.capability,
-  );
   const supported = new Set(provider.capability.capabilities.supportedTasks);
   return (
-    capabilityValidation.ok &&
-    typeof provider.modelRef === "string" &&
-    provider.modelRef.length > 0 &&
     provider.capability.providerDomain === "model" &&
     (provider.capability.health === "available" ||
       provider.capability.health === "degraded") &&
@@ -114,17 +99,6 @@ export class AIHarness implements AIHarnessPort {
     request: TeachingTaskRequest,
     options: InvocationOptions = {},
   ): Promise<ModuleResult<TeachingTaskResult>> {
-    const requestValidation = validateTeachingTaskRequest(request);
-    if (!requestValidation.ok) {
-      return failure(
-        "invalid_input",
-        "Teaching task request failed validation",
-        false,
-        undefined,
-        requestValidation.errors,
-      );
-    }
-
     const definition = getTeachingTaskDefinition(request.taskType);
     const providerRequest = buildModelProviderRequest(request, definition);
     const attempts: ProviderAttempt[] = [];
@@ -279,7 +253,7 @@ export class AIHarness implements AIHarnessPort {
     outcome: AICallTrace["outcome"],
     outputRef?: string,
   ): AICallTrace {
-    const trace: AICallTrace = {
+    return {
       schemaVersion: CONTRACT_SCHEMA_VERSION,
       traceId,
       sessionId: request.sessionPlan.sessionId,
@@ -290,11 +264,6 @@ export class AIHarness implements AIHarnessPort {
       outcome,
       ...(outputRef !== undefined ? { outputRef } : {}),
     };
-    const validation = validateContract("aiCallTrace", trace);
-    if (!validation.ok) {
-      throw new Error(`AI Call Trace failed validation: ${validation.errors.join("; ")}`);
-    }
-    return trace;
   }
 
   async #invokeOnce(

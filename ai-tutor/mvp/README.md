@@ -24,15 +24,15 @@
 
 ## 启动
 
-项目根目录的 `.env` 已配置课程路径和 AI Provider。执行：
+在 `ai-tutor/` 中执行：
 
 ```powershell
-node mvp/server.mjs
+npm run dev
 ```
 
 启动前需先用 `python process_course.py` 生成课程索引，或用 `python process_course.py --migrate-existing` 迁移已有产物。
 
-然后打开 `http://127.0.0.1:4173`。
+然后打开 `http://127.0.0.1:4173`。编译启动使用 `npm run build`，然后运行 `npm start`。
 
 ## 接入真实AI
 
@@ -48,7 +48,7 @@ OPENAI_TTS_VOICE=alloy
 TUTOR_PROFILE_FILE=profiles/tutors/primary-math-lower-grades.v1.json
 ```
 
-保存后运行 `node mvp/server.mjs`。服务会自动读取 `.env`；操作系统中已设置的同名变量优先。
+保存后运行 `npm run dev`。服务会自动读取 `.env`；操作系统中已设置的同名变量优先。
 
 `OPENAI_BASE_URL` 可以换成其他兼容 OpenAI API 的服务地址；至少需要支持 `/chat/completions`。如果服务还支持 `/audio/transcriptions` 和 `/audio/speech`，就能使用AI语音输入和输出，否则语音输入会使用浏览器识别，AI回答会回退到浏览器朗读。
 

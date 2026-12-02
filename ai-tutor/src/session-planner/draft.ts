@@ -1,5 +1,4 @@
 import type { CoursePackage } from "../contracts/index.js";
-import { validateContract } from "../contracts/index.js";
 import type {
   CoursePlanDraft,
   ModuleFailure,
@@ -23,12 +22,6 @@ export function buildCoursePlanDraft(
   coursePackage: CoursePackage,
   lessonId: string,
 ): ModuleResult<CoursePlanDraft> {
-  const validation = validateContract("coursePackage", coursePackage);
-  if (!validation.ok) {
-    return invalidInput("Course Package failed contract validation", {
-      errors: validation.errors,
-    });
-  }
   if (!lessonId) {
     return invalidInput("Lesson ID is required");
   }

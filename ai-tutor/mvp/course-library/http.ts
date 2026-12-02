@@ -1,11 +1,13 @@
+import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from 'node:http';
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 
-export async function serveLibraryMedia(req, res, file) {
+export async function serveLibraryMedia(req: IncomingMessage, res: ServerResponse, file: string) {
   const { size } = await fs.stat(file);
-  const type = ({ '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo' })[path.extname(file).toLowerCase()] || 'video/mp4';
-  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+  const types: Record<string, string> = { '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo' };
+  const type = types[path.extname(file).toLowerCase()] || 'video/mp4';
+  const headers: OutgoingHttpHeaders = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
   let start = 0;
   let end = size - 1;
   if (req.headers.range) {

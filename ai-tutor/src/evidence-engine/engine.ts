@@ -7,7 +7,7 @@ import type {
   BuildLearnerRevisionRequest,
   BuildReviewSuggestionsRequest,
   EvidenceDecision,
-  EvidenceEnginePort,
+  EvaluateEvidenceRequest,
   InvocationOptions,
   ModuleFailure,
   ModuleResult,
@@ -89,7 +89,7 @@ function sortEvidence(evidence: LearningEvidence[]): LearningEvidence[] {
   );
 }
 
-export class DeterministicEvidenceEngine implements EvidenceEnginePort {
+export class DeterministicEvidenceEngine {
   readonly #threshold: number;
   readonly #reviewIntervalMs: number;
   readonly #now: () => string;
@@ -115,7 +115,7 @@ export class DeterministicEvidenceEngine implements EvidenceEnginePort {
   }
 
   async evaluate(
-    request: BuildEvaluateRequest,
+    request: EvaluateEvidenceRequest,
     options: InvocationOptions = {},
   ): Promise<ModuleResult<EvidenceDecision>> {
     if (options.signal?.aborted) {
@@ -541,5 +541,3 @@ export class DeterministicEvidenceEngine implements EvidenceEnginePort {
     return ids;
   }
 }
-
-type BuildEvaluateRequest = Parameters<EvidenceEnginePort["evaluate"]>[0];

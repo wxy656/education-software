@@ -8,13 +8,14 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:legacy": "node --check mvp/server.mjs && node --check mvp/pre-session-service.mjs && node --check mvp/in-session-service.mjs && node --check mvp/post-session-service.mjs && node --check mvp/public/app.js && node --check mvp/public/pre-session.js && node --check mvp/public/in-session.js && node --check mvp/public/post-session.js && node --check mvp/public/live-asr.js && python3 process_course.py --help > /dev/null && python3 scripts/asr-eval-whisper.py --help > /dev/null",
-    "contracts:export": "tsx scripts/export-contract-schemas.ts",
     "data": "tsx scripts/local-data.ts",
     "asr:eval": "tsx scripts/asr-eval.ts",
     "test": "tsx --test tests/**/*.test.ts tests/**/*.test.mjs",
     "test:python": "python3 -m unittest discover -s tests/python -p 'test_*.py'",
-    "verify": "npm run build && npm run contracts:export && npm run check:legacy && npm test && npm run test:python"
+    "verify": "npm run build && npm run check:browser && npm test && npm run test:python",
+    "start": "node dist/mvp/server.js",
+    "dev": "tsx mvp/server.ts",
+    "check:browser": "for file in mvp/public/*.js; do node --check \"$file\" || exit; done"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.41",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.3",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   }

@@ -4,7 +4,6 @@ import type {
   LearningEvidence,
   TutorProfile,
 } from "../../contracts/index.js";
-import type { InvocationOptions, ModuleResult } from "../shared.js";
 
 export interface EvaluateEvidenceRequest {
   candidate: LearningEvidence;
@@ -44,21 +43,4 @@ export interface BuildReviewSuggestionsRequest {
   learnerModel: LearnerModel;
   conceptIds?: string[];
   now?: string;
-}
-
-export interface EvidenceEnginePort {
-  evaluate(
-    request: EvaluateEvidenceRequest,
-    options?: InvocationOptions,
-  ): Promise<ModuleResult<EvidenceDecision>>;
-
-  buildLearnerRevision(
-    request: BuildLearnerRevisionRequest,
-    options?: InvocationOptions,
-  ): Promise<ModuleResult<LearnerModel>>;
-
-  buildReviewSuggestions(
-    request: BuildReviewSuggestionsRequest,
-    options?: InvocationOptions,
-  ): Promise<ModuleResult<ReviewSuggestion[]>>;
 }

@@ -9,7 +9,7 @@ import {
   getTeachingTaskDefinition,
   type ModelProviderRequest,
 } from "../../src/ai-harness/index.js";
-import type { SessionExampleBundle } from "../../src/contracts/index.js";
+import type { SessionExampleBundle } from "../contracts/session-example.js";
 import {
   ChromeExtensionRuntimeTransport,
   DemoModelProvider,
