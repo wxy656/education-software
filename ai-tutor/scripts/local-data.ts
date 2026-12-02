@@ -1,7 +1,10 @@
 import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { exportWeakConceptsPracticeBank } from "@education-software/learner-engine";
 
+import { CourseCatalog } from "../src/course-catalog/catalog.js";
 import {
   LocalDataError,
   LocalDataStore,
@@ -50,11 +53,30 @@ function printUsage(): void {
   process.stdout.write(`  npm run data -- init [--db PATH]\n`);
   process.stdout.write(`  npm run data -- backup [--db PATH] --to PATH\n`);
   process.stdout.write(
-    `  npm run data -- restore [--db PATH] --from PATH --replace\n\n`,
+    `  npm run data -- restore [--db PATH] --from PATH --replace\n`,
+  );
+  process.stdout.write(
+    `  npm run data -- import-practice [--db PATH] --from PATH [--course-index PATH] [--course-id ID]\n` +
+    `  npm run data -- export-practice-bank [--db PATH] --to PATH [--course-index PATH] [--course-id ID]\n\n`,
   );
   process.stdout.write(
     `--db defaults to LEARNER_DB_PATH after loading the repository .env file.\n`,
   );
+}
+
+async function practiceCourse(parsed: ParsedArguments, store: LocalDataStore) {
+  const indexPath = parsed.options.has("course-index") ? option(parsed, "course-index")
+    : process.env.COURSE_INDEX_FILE ?? path.join(process.env.COURSE_OUTPUT_ROOT || "output/course", "index.json");
+  const catalog = parsed.options.has("course-index") || existsSync(indexPath)
+    ? await CourseCatalog.open({ indexPath }) : new CourseCatalog();
+  const requested = parsed.options.get("course-id");
+  if (requested === true) throw new Error("Missing required --course-id value");
+  const courseId = requested ?? catalog.defaultCourseId(process.env.COURSE_ID) ?? store.listCoursePackages()[0]?.courseId;
+  if (!courseId) return undefined;
+  if (catalog.listCourses().some((course) => course.courseId === courseId)) return catalog.loadCourse(courseId);
+  const stored = store.readCoursePackage(courseId);
+  if (!stored) throw new LocalDataError("not_found", `Course ${courseId} was not found`);
+  return stored;
 }
 
 async function main(): Promise<void> {
@@ -104,6 +126,30 @@ async function main(): Promise<void> {
     const sourcePath = option(parsed, "from");
     await restoreLocalDataBackup(sourcePath, databasePath, { replace: true });
     process.stdout.write(`Local data restored to ${databasePath}\n`);
+    return;
+  }
+
+  if (parsed.command === "import-practice" || parsed.command === "export-practice-bank") {
+    const importing = parsed.command === "import-practice";
+    const filePath = option(parsed, importing ? "from" : "to");
+    if (filePath === databasePath) throw new Error("The JSON file must differ from the SQLite database");
+    const store = LocalDataStore.open(databasePath);
+    try {
+      const coursePackage = await practiceCourse(parsed, store);
+      if (importing) {
+        const snapshot: unknown = JSON.parse(await readFile(filePath, "utf8"));
+        const summary = store.importPracticeSnapshot(snapshot, { coursePackage, learnerId: process.env.LOCAL_LEARNER_ID });
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+      } else {
+        if (!coursePackage) throw new LocalDataError("not_found", "A Course Package is required to export a practice bank");
+        const learnerModel = store.getOrCreateLocalLearner(process.env.LOCAL_LEARNER_ID, coursePackage.course.profile.primaryLanguage);
+        const bank = exportWeakConceptsPracticeBank({ coursePackage, learnerModel, now: new Date().toISOString() });
+        await writeFile(filePath, `${JSON.stringify(bank, null, 2)}\n`);
+        process.stdout.write(`Practice bank exported to ${filePath}\n`);
+      }
+    } finally {
+      store.close();
+    }
     return;
   }
 

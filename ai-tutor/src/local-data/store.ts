@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 
 import {
+  CONTRACT_SCHEMA_VERSION,
+  createEntityId,
   type CoursePackage,
   type LearnerModel,
   type LearningEvent,
@@ -14,6 +17,16 @@ import {
   type MemorySource,
   type TutorProfile,
 } from "@education-software/contracts";
+import type { PracticeBackupSnapshot } from "@education-software/contracts/practice";
+import {
+  DeterministicEvidenceEngine,
+  extractPracticeEvidenceFromSnapshot,
+  isPracticeBackupSnapshot,
+  mergePracticeBackups,
+  summarizePracticeSnapshot,
+  type PracticeConceptBinding,
+} from "@education-software/learner-engine";
+import defaultTutorProfile from "../../profiles/tutors/default.v1.json" with { type: "json" };
 import {
   type ReviewSuggestion,
   type TutorRuntimeState,
@@ -47,7 +60,16 @@ export interface SaveSessionInput {
   playbackPositionMs?: number;
   progressUpdatedAt?: string;
   runtimeState?: TutorRuntimeState;
+  isPractice?: boolean;
 }
+
+export interface PracticeImportOptions {
+  coursePackage?: CoursePackage;
+  bindings?: readonly PracticeConceptBinding[];
+  learnerId?: string;
+}
+
+type PracticeSummary = ReturnType<typeof summarizePracticeSnapshot>;
 
 export interface SaveSessionSummaryInput {
   sessionId: string;
@@ -212,6 +234,130 @@ export class LocalDataStore {
       .get();
     if (!row) return undefined;
     return parseStoredJson<LearnerModel>(row.snapshot_json);
+  }
+
+  getOrCreateLocalLearner(
+    learnerId = "learner_44444444-4444-4444-8444-444444444401",
+    primaryLanguage = "zh-CN",
+  ): LearnerModel {
+    return this.#transaction(() => this.readLearner() ?? this.initializeLearner({
+      schemaVersion: CONTRACT_SCHEMA_VERSION,
+      learnerId,
+      revision: 0,
+      updatedAt: new Date().toISOString(),
+      profile: { primaryLanguage, accessibilityNeeds: [] },
+      conceptStates: [],
+      observedMisconceptions: [],
+      effectiveTeachingApproaches: [],
+      interactionPreferences: [],
+    }));
+  }
+
+  importPracticeSnapshot(snapshot: unknown, options: PracticeImportOptions = {}): PracticeSummary {
+    this.#assertOpen();
+    if (!isPracticeBackupSnapshot(snapshot)) {
+      throw new LocalDataError("invalid_data", "Invalid practice backup snapshot");
+    }
+    return this.#transaction(() => {
+      const { coursePackage, bindings, learnerId } = options;
+      const learner = this.getOrCreateLocalLearner(learnerId, coursePackage?.course.profile.primaryLanguage);
+      const previous = this.#database.prepare("SELECT snapshot_json FROM practice_imports WHERE learner_id = ?").get(learner.learnerId);
+      const local = previous ? parseStoredJson<PracticeBackupSnapshot>(previous.snapshot_json)
+        : { schemaVersion: 2 as const, attempts: [], questionStates: [], progress: [], wrongBook: [], settings: [], bankCatalog: [] };
+      const merged = mergePracticeBackups(local, snapshot);
+      const summary = summarizePracticeSnapshot(merged);
+      if (coursePackage) this.#recordPracticeEvidence(merged, learner, coursePackage, bindings);
+      this.#database.prepare(
+        `INSERT INTO practice_imports (learner_id, snapshot_json, summary_json) VALUES (?, ?, ?)
+         ON CONFLICT(learner_id) DO UPDATE SET snapshot_json = excluded.snapshot_json, summary_json = excluded.summary_json`,
+      ).run(learner.learnerId, JSON.stringify(merged), JSON.stringify(summary));
+      return summary;
+    });
+  }
+
+  readPracticeSummary(): PracticeSummary {
+    this.#assertOpen();
+    const row = this.#database.prepare("SELECT summary_json FROM practice_imports").get();
+    return row ? parseStoredJson<PracticeSummary>(row.summary_json) : { banks: [] };
+  }
+
+  #recordPracticeEvidence(
+    snapshot: PracticeBackupSnapshot, learner: LearnerModel, coursePackage: CoursePackage,
+    bindings?: readonly PracticeConceptBinding[],
+  ): void {
+    const courseId = coursePackage.course.courseId;
+    const tutorProfile = defaultTutorProfile as TutorProfile;
+    const sessions = new Map<string, { lesson: CoursePackage["lessons"][number]; events: LearningEvent[] }>();
+    const lessonSessions = new Map<string, string>();
+    const previousEvent = this.#database.prepare("SELECT 1 FROM learning_events WHERE event_id = ?");
+    const mapped = extractPracticeEvidenceFromSnapshot({
+      snapshot, coursePackage, bindings,
+      metadata: (attempt, conceptId) => {
+        const lesson = coursePackage.lessons.find((item) => item.conceptIds.includes(conceptId)) ?? coursePackage.lessons[0]!;
+        let sessionId = lessonSessions.get(lesson.lessonId);
+        if (!sessionId) {
+          sessionId = createEntityId("session");
+          lessonSessions.set(lesson.lessonId, sessionId);
+          sessions.set(sessionId, { lesson, events: [] });
+        }
+        // The source identity survives retries and overlapping backups.
+        const hash = createHash("sha256").update(JSON.stringify([learner.learnerId, attempt.attemptId])).digest("hex");
+        const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+        return { learnerId: learner.learnerId, sessionId, eventId: `event_${id}`, evidenceId: `evidence_${id}` };
+      },
+    }).filter(({ evidence }) => !previousEvent.get(evidence.eventIds[0]!));
+    if (!mapped.length) return;
+
+    this.saveCoursePackage(coursePackage);
+    this.saveTutorProfile(tutorProfile);
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(learner.updatedAt))).toISOString();
+    const engine = new DeterministicEvidenceEngine({ now: () => updatedAt });
+    const accepted: LearningEvidence[] = [];
+    const rejected: LearningEvidence[] = [];
+    const sourceEvents: LearningEvent[] = [];
+    for (const { attempt, evidence } of mapped.sort((left, right) =>
+      Date.parse(left.attempt.submittedAt) - Date.parse(right.attempt.submittedAt) ||
+      left.attempt.attemptId.localeCompare(right.attempt.attemptId))) {
+      const { lesson, events } = sessions.get(evidence.sessionId)!;
+      const event: LearningEvent = {
+        schemaVersion: CONTRACT_SCHEMA_VERSION, eventId: evidence.eventIds[0]!,
+        sessionId: evidence.sessionId, learnerId: learner.learnerId, lessonId: lesson.lessonId,
+        occurredAt: attempt.submittedAt, sequence: events.length, kind: "learner.response", actor: "learner",
+        conceptIds: [evidence.conceptId], parentEventIds: [], payload: { ...attempt, source: "practice_backup" },
+      };
+      events.push(event);
+      sourceEvents.push(event);
+      const decision = engine.evaluatePractice(evidence, event);
+      (decision.decision === "accepted" ? accepted : rejected).push(decision.evidence);
+    }
+
+    for (const [sessionId, { lesson, events }] of sessions) {
+      if (!events.length) continue;
+      const conceptIds = new Set(events.flatMap((event) => event.conceptIds));
+      const concepts = coursePackage.concepts.filter((concept) => conceptIds.has(concept.conceptId));
+      this.saveSession({ isPractice: true, plan: {
+        schemaVersion: CONTRACT_SCHEMA_VERSION, sessionId, courseId, lessonId: lesson.lessonId,
+        learnerId: learner.learnerId, tutorProfileId: tutorProfile.tutorProfileId,
+        tutorProfileVersion: tutorProfile.profileVersion, generatedAt: updatedAt, status: "completed",
+        inputs: { coursePackageSchemaVersion: coursePackage.schemaVersion, learnerRevision: learner.revision, plannerPolicyVersion: "practice-import-v1" },
+        learningObjectives: concepts.map((concept) => ({
+          conceptId: concept.conceptId, objective: concept.learningObjectives[0]!, priority: "medium",
+        })),
+        focusMediaSegmentIds: lesson.mediaSegmentIds,
+        assessmentPlan: concepts.map((concept) => ({
+          assessmentId: concept.conceptId, conceptId: concept.conceptId, purpose: "Imported practice",
+          successCriteria: "Recorded correct answer", maximumHints: 0,
+        })),
+        prerequisiteChecks: [], plannedInterventions: [], adjustments: [],
+      } });
+      for (const event of events) this.appendLearningEvent(event);
+    }
+    for (const evidence of rejected) this.saveLearningEvidence(evidence);
+    if (accepted.length) {
+      const revision = engine.reviseFromEvidence({ learnerModel: learner, acceptedEvidence: accepted, sourceEvents, tutorProfile });
+      if (!revision.ok) throw new LocalDataError("invalid_data", revision.error.message);
+      this.applyLearnerRevision(learner.revision, revision.value, accepted);
+    }
   }
 
   saveCoursePackage(coursePackage: CoursePackage): void {
@@ -416,8 +562,8 @@ export class LocalDataStore {
           `INSERT INTO sessions
             (session_id, course_id, lesson_id, learner_id,
              tutor_profile_id, tutor_profile_version, status, plan_json,
-             runtime_state_json, playback_position_ms, progress_updated_at, stored_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             runtime_state_json, playback_position_ms, progress_updated_at, stored_at, is_practice)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(session_id) DO UPDATE SET
              status = excluded.status,
              plan_json = excluded.plan_json,
@@ -429,7 +575,8 @@ export class LocalDataStore {
              AND sessions.lesson_id = excluded.lesson_id
              AND sessions.learner_id = excluded.learner_id
              AND sessions.tutor_profile_id = excluded.tutor_profile_id
-             AND sessions.tutor_profile_version = excluded.tutor_profile_version`,
+             AND sessions.tutor_profile_version = excluded.tutor_profile_version
+             AND sessions.is_practice = excluded.is_practice`,
         )
         .run(
           input.plan.sessionId,
@@ -444,6 +591,7 @@ export class LocalDataStore {
           position,
           progressUpdatedAt,
           storedAt,
+          Number(input.isPractice ?? false),
         );
       if (Number(result.changes) === 0) {
         throw new LocalDataError(
@@ -564,7 +712,7 @@ export class LocalDataStore {
           .prepare(
             `SELECT session_id FROM sessions
              WHERE learner_id = ? AND course_id = ? AND lesson_id = ?
-               AND status = 'completed'
+               AND status = 'completed' AND is_practice = 0
              ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
              LIMIT 1`,
           )
@@ -573,7 +721,7 @@ export class LocalDataStore {
           .prepare(
             `SELECT session_id FROM sessions
              WHERE learner_id = ? AND course_id = ?
-               AND status = 'completed'
+               AND status = 'completed' AND is_practice = 0
              ORDER BY progress_updated_at DESC, stored_at DESC, session_id DESC
              LIMIT 1`,
           )

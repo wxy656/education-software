@@ -270,6 +270,28 @@ export class DeterministicEvidenceEngine {
     if (options.signal?.aborted) {
       return failure("cancelled", "Learner revision build was cancelled", true);
     }
+    return this.reviseFromEvidence(request);
+  }
+
+  /** Resolves practice grades whose source was recorded by the local importer. */
+  evaluatePractice(candidate: LearningEvidence, event: LearningEvent): EvidenceDecision {
+    const valid = candidate.status === "candidate" && candidate.proposedBy === "deterministic_rule" &&
+      candidate.evidenceType === "practice_response" && candidate.independence === "not_observable" &&
+      candidate.eventIds.length === 1 && candidate.eventIds[0] === event.eventId &&
+      candidate.sessionId === event.sessionId && candidate.learnerId === event.learnerId &&
+      event.conceptIds.includes(candidate.conceptId) && event.kind === "learner.response" &&
+      event.actor === "learner" && event.payload.source === "practice_backup";
+    if (!valid) {
+      return this.#resolve(candidate, "rejected", RULE_EVIDENCE_CHAIN_UNSUPPORTED, "The practice response has no matching import event");
+    }
+    if (candidate.judgment !== "supports_mastery" || event.payload.isCorrect !== true) {
+      return this.#resolve(candidate, "rejected", RULE_JUDGMENT_INCONCLUSIVE, "The recorded grade cannot establish understanding");
+    }
+    return this.#resolve(candidate, "accepted", RULE_ACCEPT_TRACEABLE_EVIDENCE, "The backup records a correct answer for this concept");
+  }
+
+  // Synchronous so a local import can revise the model in the same transaction as its source events.
+  reviseFromEvidence(request: BuildLearnerRevisionRequest): ModuleResult<LearnerModel> {
     const { learnerModel, acceptedEvidence, sourceEvents, tutorProfile } = request;
     if (
       acceptedEvidence.some(
@@ -325,6 +347,16 @@ export class DeterministicEvidenceEngine {
     for (const [conceptId, items] of byConcept) {
       const sorted = sortEvidence(items);
       const previous = previousStates.get(conceptId);
+      if (previous && previous.status !== "unknown" && sorted.every((evidence) =>
+        evidence.evidenceType === "practice_response" && evidence.independence === "not_observable")) {
+        const index = nextStates.findIndex((state) => state.conceptId === conceptId);
+        nextStates[index] = {
+          ...previous,
+          evidenceIds: unique([...previous.evidenceIds, ...sorted.map(({ evidenceId }) => evidenceId)]),
+        };
+        changedConceptIds.push(conceptId);
+        continue;
+      }
       const independentMasteries = sorted.filter(
         (evidence) =>
           evidence.judgment === "supports_mastery" &&

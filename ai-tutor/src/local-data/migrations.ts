@@ -205,6 +205,19 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 4,
+    name: "practice_imports",
+    sql: `
+      CREATE TABLE practice_imports (
+        learner_id TEXT PRIMARY KEY REFERENCES local_learner(learner_id) ON UPDATE CASCADE,
+        snapshot_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL
+      ) STRICT;
+
+      ALTER TABLE sessions ADD COLUMN is_practice INTEGER NOT NULL DEFAULT 0 CHECK (is_practice IN (0, 1));
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

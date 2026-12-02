@@ -1,10 +1,11 @@
 import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
 import { createAudioPlayer } from '../audio/index';
 import { gradeQuestion } from '@education-software/learner-engine/grading';
+import { isPracticeBackupSnapshot } from '@education-software/learner-engine/backup';
 import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
-import { importBankZip } from '../banks/import';
+import { importBankJson, importBankZip } from '../banks/import';
 import type {
   Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, Question, QuestionState, Settings, WrongItem,
 } from '@education-software/contracts/practice';
@@ -261,7 +262,7 @@ export function createPractice(offline: Offline) {
   }
 
   function start() {
-    if (!state.bank?.questions.length) return;
+    if (!state.bank?.questions.length || state.loading) return;
     const savedPosition = state.bank.positionById.get(state.savedQuestionId!);
     state.notice = state.savedQuestionId && savedPosition === undefined
       ? '上次浏览的题目已移除，已从第一题开始。' : '';
@@ -292,7 +293,7 @@ export function createPractice(offline: Offline) {
   }
 
   function jumpToNumber(displayNumber: string) {
-    if (!state.bank || state.submitting) return;
+    if (!state.bank || state.loading || state.submitting) return;
     const position = findQuestionPosition(state.bank, displayNumber.trim());
     if (position < 0) {
       state.error = `找不到题号「${displayNumber}」`;
@@ -328,7 +329,7 @@ export function createPractice(offline: Offline) {
   }
 
   function openWrongBook() {
-    if (state.screen !== 'home' || !state.bank) return;
+    if (state.screen !== 'home' || !state.bank || state.loading) return;
     state.screen = 'wrongBook';
     state.error = '';
     notify();
@@ -515,8 +516,45 @@ export function createPractice(offline: Offline) {
     updateSettings({ rate });
   }
 
+  async function exportBackup() {
+    state.notice = '';
+    try {
+      await Promise.allSettled([progressWrites, settingsWrites]);
+      const snapshot = await storage.exportSnapshot();
+      state.error = '';
+      state.notice = '学习备份已导出。';
+      return new Blob([JSON.stringify(snapshot)], { type: 'application/json' });
+    } catch (error) {
+      state.error = `导出学习备份失败：${(error as Error).message}`;
+    } finally {
+      notify();
+    }
+  }
+
+  async function importBackup(file: Blob) {
+    if (state.screen !== 'home' || state.loading || state.importing) return;
+    state.loading = true;
+    state.error = '';
+    state.notice = '';
+    notify();
+    try {
+      const incoming: unknown = JSON.parse(await file.text());
+      if (!isPracticeBackupSnapshot(incoming)) throw new Error('无效的学习备份文件');
+      await progressWrites.catch(() => {});
+      await storage.importSnapshot(incoming);
+      const entry = state.banks.find((bank) => bank.bankId === state.bank?.bankId);
+      if (entry) await loadSelectedBank(entry);
+      state.notice = '学习备份已导入。';
+    } catch (error) {
+      state.error = `导入学习备份失败：${(error as Error).message}`;
+    } finally {
+      state.loading = false;
+      notify();
+    }
+  }
+
   async function installBank(fileOrUrl: Blob | string) {
-    if (state.screen !== 'home' || state.importing || state.submitting) return;
+    if (state.screen !== 'home' || state.loading || state.importing || state.submitting) return;
     state.importing = true;
     state.importOnline = typeof fileOrUrl === 'string';
     state.importCount = 0;
@@ -525,10 +563,12 @@ export function createPractice(offline: Offline) {
     try {
       const source = typeof fileOrUrl === 'string' ? await fetch(fileOrUrl, { cache: 'no-store' }) : fileOrUrl;
       if (source instanceof Response && !source.ok) throw new Error(`下载失败：HTTP ${source.status}`);
-      const entry = await importBankZip(source, storage, (count) => {
-        state.importCount = count;
-        notify();
-      });
+      const entry = source instanceof File && /\.json$/i.test(source.name)
+        ? await importBankJson(source, storage)
+        : await importBankZip(source, storage, (count) => {
+          state.importCount = count;
+          notify();
+        });
       const previous = state.banks.find((item): item is LocalBankEntry => item.bankId === entry.bankId && Boolean(item.local));
       const builtIn = await loadBankIndex().catch(() => []);
       const catalog = await storage.readCatalog();
@@ -554,7 +594,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function deleteLocalBank() {
-    if (!state.bank?.local || state.screen !== 'home' || state.importing) return;
+    if (!state.bank?.local || state.screen !== 'home' || state.loading || state.importing) return;
     const { bankId, cacheName } = state.bank;
     try {
       await storage.removeCatalog(bankId);
@@ -575,7 +615,7 @@ export function createPractice(offline: Offline) {
     selectOption, submit, redo, changeFontSize,
     setKeyBinding, performAction,
     playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'),
-    setAutoPlay, changeRate, installBank, deleteLocalBank,
+    setAutoPlay, changeRate, installBank, deleteLocalBank, exportBackup, importBackup,
     activateUpdate: () => {
       if (state.screen === 'home' && !state.submitting) offline.activateUpdate();
     },

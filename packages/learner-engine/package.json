@@ -11,6 +11,10 @@
     "./grading": {
       "types": "./dist/grading.d.ts",
       "default": "./dist/grading.js"
+    },
+    "./backup": {
+      "types": "./dist/practice-backup.d.ts",
+      "default": "./dist/practice-backup.js"
     }
   },
   "scripts": {

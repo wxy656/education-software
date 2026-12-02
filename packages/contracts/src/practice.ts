@@ -38,6 +38,7 @@ export type BankEntry = (BankMetadata & { local?: false }) | LocalBankEntry;
 export interface BankData {
   bankId: string;
   version: string;
+  title?: string;
   questions: Question[];
 }
 

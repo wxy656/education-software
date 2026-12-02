@@ -1,10 +1,13 @@
 import { debugLog } from '../debug';
+import { mergePracticeBackups } from '@education-software/learner-engine/backup';
 import type {
-  LocalBankEntry, PracticeBackupSnapshot, Progress, QuestionState, Settings, WrongItem,
+  Attempt, LocalBankEntry, PracticeBackupSnapshot, Progress, QuestionState, Settings, WrongItem,
 } from '@education-software/contracts/practice';
 
 const DB_NAME = 'shuati-learning';
 const DB_VERSION = 2;
+const learningStores = ['attempts', 'questionStates', 'progress', 'wrongBook'] as const;
+const backupStores = [...learningStores, 'settings', 'bankCatalog'];
 
 export type Storage = ReturnType<typeof createStorage>;
 
@@ -144,9 +147,10 @@ export function createStorage() {
     await done;
   }
 
-  async function saveAttempt(attempt: QuestionState, progress: Progress) {
-    const transaction = await openTransaction(['questionStates', 'progress', 'wrongBook'], 'readwrite');
+  async function saveAttempt(attempt: Attempt, progress: Progress) {
+    const transaction = await openTransaction([...learningStores], 'readwrite');
     const done = transactionDone(transaction);
+    transaction.objectStore('attempts').put({ ...attempt, attemptId: crypto.randomUUID() });
     transaction.objectStore('questionStates').put({
       bankId: attempt.bankId,
       questionId: attempt.questionId,
@@ -164,6 +168,44 @@ export function createStorage() {
       bankId: attempt.bankId, questionId: attempt.questionId, isCorrect: attempt.isCorrect,
       progressQuestionId: progress.questionId,
     });
+  }
+
+  function readSnapshot(transaction: IDBTransaction, merge?: (local: PracticeBackupSnapshot) => PracticeBackupSnapshot) {
+    const done = transactionDone(transaction);
+    const requests = backupStores.map((name) => transaction.objectStore(name).getAll());
+    const snapshot = new Promise<PracticeBackupSnapshot>((resolve, reject) => {
+      let remaining = requests.length;
+      for (const request of requests) {
+        request.onsuccess = () => {
+          if (--remaining) return;
+          const [attempts, questionStates, progress, wrongBook, settings, bankCatalog] = requests.map((item) => item.result);
+          const local: PracticeBackupSnapshot = { schemaVersion: 2, attempts, questionStates, progress, wrongBook, settings, bankCatalog };
+          try {
+            // Queue writes during the IndexedDB callback so the transaction stays active on Safari.
+            const result = merge ? merge(local) : local;
+            if (merge) {
+              for (const name of learningStores) {
+                const store = transaction.objectStore(name);
+                for (const item of result[name]) store.put(item);
+              }
+            }
+            resolve(result);
+          } catch (error) {
+            reject(error);
+            transaction.abort();
+          }
+        };
+      }
+    });
+    return Promise.all([snapshot, done]).then(([result]) => result);
+  }
+
+  async function exportSnapshot(): Promise<PracticeBackupSnapshot> {
+    return readSnapshot(await openTransaction(backupStores));
+  }
+
+  async function importSnapshot(incoming: PracticeBackupSnapshot): Promise<PracticeBackupSnapshot> {
+    return readSnapshot(await openTransaction(backupStores, 'readwrite'), (local) => mergePracticeBackups(local, incoming));
   }
 
   async function resetBank(bankId: string, questionId: string) {
@@ -187,5 +229,5 @@ export function createStorage() {
   }
 
   return { readSettings, saveSettings, readBankState, readCatalog, saveCatalog, removeCatalog,
-    setWrong, saveProgress, saveAttempt, resetBank };
+    setWrong, saveProgress, saveAttempt, resetBank, exportSnapshot, importSnapshot };
 }

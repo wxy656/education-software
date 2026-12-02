@@ -290,19 +290,39 @@ export function mountUi(root: HTMLElement, practice: Practice) {
   function renderDataTools(main: HTMLElement, state: PracticeState) {
     const tools = element('section', '', 'settings');
     const row = element('div', '', 'button-row');
-    row.append(button('线上资源', openOnlineResources, { disabled: state.importing }));
+    const disabled = state.importing || state.loading;
+    row.append(button('线上资源', openOnlineResources, { disabled }));
     const bankFile = document.createElement('input');
     bankFile.type = 'file';
-    bankFile.accept = '.zip,application/zip';
-    bankFile.setAttribute('aria-label', '选择题库 ZIP');
+    bankFile.accept = '.zip,.json';
+    bankFile.setAttribute('aria-label', '选择题库文件');
     bankFile.hidden = true;
-    bankFile.disabled = state.importing;
+    bankFile.disabled = disabled;
     bankFile.addEventListener('change', () => {
       if (bankFile.files![0]) practice.installBank(bankFile.files![0]);
     });
-    row.append(button('本地导入', () => bankFile.click(), { disabled: state.importing }), bankFile);
-    if (state.bank?.local) row.append(button('删除本机题库资源', practice.deleteLocalBank, { disabled: state.importing }));
+    row.append(button('本地导入', () => bankFile.click(), { disabled }), bankFile);
+    if (state.bank?.local) row.append(button('删除本机题库资源', practice.deleteLocalBank, { disabled }));
     tools.append(row);
+    const backupRow = element('div', '', 'button-row');
+    const backupFile = document.createElement('input');
+    backupFile.type = 'file';
+    backupFile.accept = '.json';
+    backupFile.setAttribute('aria-label', '选择学习备份文件');
+    backupFile.hidden = true;
+    backupFile.addEventListener('change', () => {
+      if (backupFile.files?.[0]) practice.importBackup(backupFile.files[0]);
+    });
+    backupRow.append(button('导出学习备份', async () => {
+      const backup = await practice.exportBackup();
+      if (!backup) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(backup);
+      link.download = `practice-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }, { disabled }), button('导入学习备份', () => backupFile.click(), { disabled }), backupFile);
+    tools.append(backupRow);
     if (state.importing) tools.append(element('p', `${state.importOnline ? '正在下载并导入' : '正在导入'}，已保存 ${state.importCount} 个文件…`));
     if (state.storageStatus) tools.append(element('p', state.storageStatus));
     if (state.bank) {
@@ -425,7 +445,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     wrongBook.append(button('进入错题管理', () => {
       selectedWrongIds.clear();
       practice.openWrongBook();
-    }));
+    }, { disabled: state.loading }));
     main.append(wrongBook);
 
     const settings = element('section', '', 'settings');

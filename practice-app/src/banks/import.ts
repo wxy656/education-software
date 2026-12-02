@@ -13,6 +13,46 @@ interface BankManifest {
 
 const textDecoder = new TextDecoder();
 
+async function installQuestions(
+  cache: Cache, installId: string, data: BankData, storage: Pick<Storage, 'saveCatalog'>,
+  name: string, description = '本机导入的完整题库',
+) {
+  const dataPath = `_local-banks/${installId}/questions.json`;
+  await cache.put(resourceUrl(dataPath), new Response(JSON.stringify(data), {
+    headers: { 'Content-Type': 'application/json' },
+  }));
+  const entry: LocalBankEntry = {
+    bankId: data.bankId, version: data.version, name, description,
+    questionCount: data.questions.length, dataPath, installId, local: true, cacheName: `shuati-local-${installId}`,
+  };
+  await loadBank(entry);
+  await storage.saveCatalog(entry);
+  return entry;
+}
+
+export async function importBankJson(
+  fileOrData: Blob | string | BankData, storage: Pick<Storage, 'saveCatalog'>,
+) {
+  const data: BankData = fileOrData instanceof Blob ? JSON.parse(await fileOrData.text())
+    : typeof fileOrData === 'string' ? JSON.parse(fileOrData) : fileOrData;
+  if (typeof data?.bankId !== 'string' || !data.bankId.trim() ||
+      typeof data.version !== 'string' || !data.version.trim() ||
+      !Array.isArray(data.questions) || !data.questions.length ||
+      data.questions.some((question) => !Number.isInteger(question?.revision))) {
+    throw new Error('JSON 题库缺少标识、版本或有效题目');
+  }
+  const installId = crypto.randomUUID();
+  const cacheName = `shuati-local-${installId}`;
+  const cache = await caches.open(cacheName);
+  try {
+    return await installQuestions(cache, installId, data, storage,
+      (typeof data.title === 'string' && data.title.trim()) || data.bankId);
+  } catch (error) {
+    await caches.delete(cacheName);
+    throw error;
+  }
+}
+
 async function* zipChunks(source: Blob | Response) {
   if (source instanceof Blob) {
     for (let offset = 0; offset < source.size; offset += 1024 * 1024) {
@@ -109,18 +149,7 @@ export async function importBankZip(
         question.audio![kind as AudioKind] = `${base}${name}`;
       }
     }
-    await cache.put(resourceUrl(`${base}questions.json`), new Response(JSON.stringify(data), {
-      headers: { 'Content-Type': 'application/json' },
-    }));
-    const entry: LocalBankEntry = {
-      bankId: manifest.bankId, version: manifest.version, name: manifest.name,
-      description: manifest.description ?? '本机导入的完整题库',
-      questionCount: data.questions.length, dataPath: `${base}questions.json`,
-      installId, local: true, cacheName,
-    };
-    await loadBank(entry);
-    await storage.saveCatalog(entry);
-    return entry;
+    return await installQuestions(cache, installId, data, storage, manifest.name, manifest.description);
   } catch (error) {
     await caches.delete(cacheName);
     throw error;

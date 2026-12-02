@@ -5,8 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AIHarness, createDefaultModelProviderSet } from '@education-software/ai-core';
 import { asRecord, validateContract, type TutorProfile } from '@education-software/contracts';
-import { LocalDataStore } from '../src/local-data/index.js';
-import { DeterministicEvidenceEngine } from '@education-software/learner-engine';
+import { LocalDataError, LocalDataStore } from '../src/local-data/index.js';
+import { DeterministicEvidenceEngine, exportWeakConceptsPracticeBank } from '@education-software/learner-engine';
 import { DeterministicTutorRuntime } from '../src/tutor-runtime/index.js';
 import { PostSessionCoordinator } from '../src/post-session/index.js';
 import { PreSessionCoordinator } from '../src/pre-session/index.js';
@@ -45,7 +45,7 @@ const learnerDatabaseFile = resolveLocalPath(
   process.env.LEARNER_DB_PATH,
   path.join(root, 'runtime-data', 'learner.sqlite'),
 );
-const localLearnerId = process.env.LOCAL_LEARNER_ID || 'learner_44444444-4444-4444-8444-444444444401';
+const localLearnerId = process.env.LOCAL_LEARNER_ID || undefined;
 const tutorProfileFile = resolveLocalPath(
   process.env.TUTOR_PROFILE_FILE,
   path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
@@ -94,22 +94,7 @@ let appServices: ReturnType<typeof createAppServices> | undefined;
 function createAppServices() {
   const store = LocalDataStore.open(learnerDatabaseFile);
   try {
-    if (!store.readLearner()) {
-      store.initializeLearner({
-        schemaVersion: '1.0.0',
-        learnerId: localLearnerId,
-        revision: 0,
-        updatedAt: new Date().toISOString(),
-        profile: {
-          primaryLanguage: tutorProfile.scope.language,
-          accessibilityNeeds: [],
-        },
-        conceptStates: [],
-        observedMisconceptions: [],
-        effectiveTeachingApproaches: [],
-        interactionPreferences: [],
-      });
-    }
+    store.getOrCreateLocalLearner(localLearnerId, tutorProfile.scope.language);
     const modelProviders = createDefaultModelProviderSet({
       ...(process.env.OPENAI_API_KEY
         ? {
@@ -159,6 +144,15 @@ function createAppServices() {
 
 function getAppServices() {
   return appServices ??= createAppServices();
+}
+
+function practiceCourse(store: LocalDataStore, requestedCourseId: string | undefined) {
+  const courseId = requestedCourseId ?? store.listCoursePackages()[0]?.courseId;
+  if (!courseId) return undefined;
+  if (courseCatalog.listCourses().some((course) => course.courseId === courseId)) return courseCatalog.loadCourse(courseId);
+  const stored = store.readCoursePackage(courseId);
+  if (!stored) throw Object.assign(new Error(`Course ${courseId} was not found`), { statusCode: 404 });
+  return stored;
 }
 
 const send = (res: ServerResponse, status: number, body: unknown, type = 'application/json; charset=utf-8') => {
@@ -289,6 +283,30 @@ const server = http.createServer(async (req, res) => {
     }
     if (requestUrl.pathname === '/api/courses') {
       return send(res, 200, { courses: courseCatalog.listCourses(), defaultCourseId });
+    }
+    if (requestUrl.pathname === '/api/practice/import' && req.method === 'POST') {
+      const snapshot = await jsonBody(req, 32 * 1024 * 1024);
+      const { store } = getAppServices();
+      const coursePackage = practiceCourse(store, requestedCourseId);
+      try {
+        return send(res, 200, store.importPracticeSnapshot(snapshot, { coursePackage }));
+      } catch (error) {
+        if (error instanceof LocalDataError && error.code === 'invalid_data') {
+          return send(res, 400, { error: error.message });
+        }
+        throw error;
+      }
+    }
+    if (requestUrl.pathname === '/api/practice/summary' && req.method === 'GET') {
+      return send(res, 200, getAppServices().store.readPracticeSummary());
+    }
+    if (requestUrl.pathname === '/api/practice/export-bank' && req.method === 'GET') {
+      const { store } = getAppServices();
+      const coursePackage = practiceCourse(store, requestedCourseId);
+      if (!coursePackage) return send(res, 404, { error: '没有可导出题库的课程' });
+      return send(res, 200, exportWeakConceptsPracticeBank({
+        coursePackage, learnerModel: store.readLearner()!, now: new Date().toISOString(),
+      }));
     }
     if (requestUrl.pathname === '/api/speech/capabilities') {
       return send(res, 200, {
