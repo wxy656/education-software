@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>实时伴学 · AI 一对一视频课堂</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/live.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <h1>实时伴学</h1>
+      <nav aria-label="主导航">
+        <a class="text-button" href="/">视频课堂</a>
+        <a class="text-button" href="/library.html">课程库</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="capabilities" aria-label="功能状态">
+      <span id="visionBadge" class="badge">视觉讲解：检查中</span>
+      <span id="asrBadge" class="badge">语音识别：检查中</span>
+      <span id="ttsBadge" class="badge">朗读：检查中</span>
+      <span id="realtimeBadge" class="badge">豆包实时语音：检查中</span>
+      <span id="wakeBadge" class="badge">屏幕常亮：未开启</span>
+    </div>
+    <div class="workspace">
+      <section class="panel capture" aria-labelledby="captureTitle">
+        <h2 id="captureTitle">画面来源</h2>
+        <div class="controls sources">
+          <button id="camera" type="button">📷 摄像头拍电视/桌面</button>
+          <button id="screen" type="button" aria-describedby="sourceHint">🖥️ 共享屏幕/窗口</button>
+          <button id="switchCamera" type="button" hidden>切换前后镜头</button>
+          <button id="stop" type="button" disabled>⏹ 停止画面</button>
+        </div>
+        <p id="sourceHint" class="hint" hidden></p>
+        <label id="screenAudioOption" class="check"><input id="screenAudio" type="checkbox"> 同时捕获系统声音（视浏览器支持情况）</label>
+        <div class="preview">
+          <video id="video" autoplay playsinline muted aria-label="实时画面" hidden></video>
+          <div id="previewPlaceholder">打开摄像头或共享屏幕即可预览</div>
+        </div>
+        <p id="sourceStatus" class="status" role="status"></p>
+        <div class="frame">
+          <figure id="snapshot" hidden>
+            <img id="thumbnail" alt="最近一次抓取的 JPEG 画面">
+            <figcaption>最近截图</figcaption>
+          </figure>
+          <div>
+            <button id="explain" class="primary" type="button" disabled>📸 看一眼当前画面并讲解</button>
+            <p class="hint">拍电视或练习册时，先看看截图上的字是否清晰，再调整角度避开反光。</p>
+          </div>
+        </div>
+      </section>
+      <section class="panel conversation" aria-labelledby="conversationTitle">
+        <div class="panel-heading">
+          <h2 id="conversationTitle">和老师聊聊</h2>
+          <button id="clear" class="text-button" type="button">清空对话</button>
+        </div>
+        <div id="chat" class="chat" role="log" aria-label="对话记录" tabindex="0">
+          <p id="empty" class="hint">有哪里看不懂？可以打字，也可以说出来。</p>
+        </div>
+        <p id="requestStatus" class="status" role="status"></p>
+        <form id="questionForm">
+          <label for="question">你的问题</label>
+          <div class="composer">
+            <textarea id="question" rows="2" placeholder="例如：这一步为什么这样做？"></textarea>
+            <button class="primary" type="submit">提问</button>
+          </div>
+        </form>
+        <div class="controls">
+          <button id="voice" type="button" disabled>🎙️ 点击说话</button>
+          <button id="cancelVoice" type="button" class="hidden">取消录音</button>
+          <button id="realtime" type="button" hidden>豆包实时语音</button>
+          <button id="cancelRealtime" type="button" class="hidden">结束实时语音</button>
+          <button id="mute" type="button" aria-pressed="false">🔇 静音 / 停止朗读</button>
+        </div>
+        <p id="voiceStatus" class="status" role="status"></p>
+        <p id="realtimeStatus" class="status" role="status"></p>
+        <div id="voiceReview" class="review hidden">
+          <label for="candidate">识别结果，可修改</label>
+          <textarea id="candidate" rows="2"></textarea>
+          <p id="voiceReasons" class="hint"></p>
+          <div id="voiceActions" class="controls hidden">
+            <button id="confirmVoice" class="primary" type="button">确认并提问</button>
+            <button id="retryVoice" type="button">重说</button>
+            <button id="discardVoice" type="button">关闭</button>
+          </div>
+        </div>
+        <p id="audioStatus" class="status" role="status"></p>
+        <audio id="speechAudio" controls hidden></audio>
+        <button id="readAgain" type="button" hidden>🔊 朗读回答</button>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/live.js"></script>
+</body>
+</html>

@@ -25,11 +25,13 @@ import { createInSessionService } from './in-session-service.js';
 import { createPostSessionService } from './post-session-service.js';
 import { createPreSessionService } from './pre-session-service.js';
 import { synthesizeRemoteTTS } from './tts-provider.js';
+import { explainLiveScene } from './live-companion.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, '..');
 const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
 const publicDir = path.join(root, 'mvp', 'public');
+const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
 const envFile = path.join(root, '.env');
 if (fs.existsSync(envFile)) {
   if (typeof process.loadEnvFile !== 'function') {
@@ -163,11 +165,13 @@ const send = (res: ServerResponse, status: number, body: unknown, type = 'applic
 async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
+  const tooLarge = () => Object.assign(new Error('请求正文超过大小限制'), { statusCode: 413 });
+  if (Number(req.headers['content-length']) > maxBytes) throw tooLarge();
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
     if (size > maxBytes) {
-      throw Object.assign(new Error('请求正文超过大小限制'), { statusCode: 413 });
+      throw tooLarge();
     }
     chunks.push(bytes);
   }
@@ -251,8 +255,8 @@ async function serveVideo(req: IncomingMessage, res: ServerResponse, courseId: s
 async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   const pathname = decodeURIComponent(new URL(req.url || '/', `http://${req.headers.host}`).pathname);
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const file = path.resolve(publicDir, relative);
-  if (!file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
+  const file = relative === 'browser-media-sources.js' ? browserMediaModule : path.resolve(publicDir, relative);
+  if (file !== browserMediaModule && !file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
   try {
     const data = await fsp.readFile(file);
     const ext = path.extname(file).toLowerCase();
@@ -429,6 +433,32 @@ const server = http.createServer(async (req, res) => {
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return await serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/api/live/capabilities' && req.method === 'GET') {
+      return send(res, 200, {
+        visionAvailable: Boolean(process.env.OPENAI_API_KEY),
+        model,
+        realtimeVoiceAvailable: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
+        ttsAvailable: Boolean(process.env.OPENAI_API_KEY),
+        asrAvailable: Boolean(process.env.DOUBAO_ASR_API_KEY || process.env.OPENAI_API_KEY),
+      });
+    }
+    if (requestUrl.pathname === '/api/live/explain' && req.method === 'POST') {
+      const body = await jsonBody(req, 6 * 1024 * 1024);
+      const controller = new AbortController();
+      const abortProvider = () => controller.abort();
+      res.once('close', abortProvider);
+      try {
+        const result = await explainLiveScene(body, {
+          apiKey: process.env.OPENAI_API_KEY, baseUrl, model, signal: controller.signal,
+        });
+        return send(res, 200, result);
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        return;
+      } finally {
+        res.off('close', abortProvider);
+      }
+    }
     if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
         apiKey: process.env.OPENAI_API_KEY,
@@ -469,6 +499,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     console.error(error);
     const statusCode = error instanceof Error && 'statusCode' in error ? Number(error.statusCode) : 500;
+    if (statusCode === 413 && !req.complete) res.setHeader('Connection', 'close');
     send(res, statusCode || 500, { error: error instanceof Error ? error.message : 'server error' });
   }
 });

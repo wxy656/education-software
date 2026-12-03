@@ -53,10 +53,12 @@ export function createLiveASRController({
   remoteStreaming = false,
   fetchImpl = globalThis.fetch?.bind(globalThis),
   navigatorRef = globalThis.navigator,
+  getMicrophoneStream = () => navigatorRef.mediaDevices.getUserMedia({ audio: true }),
   MediaRecorderType = globalThis.MediaRecorder,
   WebSocketType = globalThis.WebSocket,
   SpeechRecognitionType = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition,
   randomUUID = () => globalThis.crypto.randomUUID(),
+  idleLabel = '🎙 开始说',
   highWeightEvidenceEnabled = false,
   onConfirmed = () => {},
   onListeningStarted = () => {},
@@ -145,12 +147,12 @@ export function createLiveASRController({
 
   async function startDoubaoStreaming(token) {
     duckVideo();
-    streamMediaStream = await navigatorRef.mediaDevices.getUserMedia({ audio: true });
+    const stream = await getMicrophoneStream();
     if (token !== generation) {
-      await cleanupStreamingCapture();
-      restoreVideo();
+      stream.getTracks().forEach(track => track.stop());
       return;
     }
+    streamMediaStream = stream;
     const protocol = globalThis.location?.protocol === 'https:' ? 'wss' : 'ws';
     const host = globalThis.location?.host || '127.0.0.1';
     const socket = new WebSocketType(`${protocol}://${host}/api/transcribe/stream`);
@@ -234,7 +236,7 @@ export function createLiveASRController({
   }
 
   function resetControls() {
-    elements.voice.textContent = '🎙 开始说';
+    elements.voice.textContent = idleLabel;
     elements.voice.disabled = false;
     setHidden(elements.cancelRecording, true);
   }
@@ -306,27 +308,28 @@ export function createLiveASRController({
   async function startMediaRecording(token) {
     duckVideo();
     try {
-      mediaStream = await navigatorRef.mediaDevices.getUserMedia({ audio: true });
+      const stream = await getMicrophoneStream();
       if (token !== generation) {
-        stopMediaTracks();
-        restoreVideo();
+        stream.getTracks().forEach(track => track.stop());
         return;
       }
-      recorder = new MediaRecorderType(mediaStream);
+      mediaStream = stream;
+      const currentRecorder = new MediaRecorderType(mediaStream);
+      recorder = currentRecorder;
       chunks = [];
       const sessionId = `live-${randomUUID()}`;
       recorder.ondataavailable = event => {
         if (token === generation && event.data?.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
+        if (token !== generation) return;
         stopMediaTracks();
         restoreVideo();
-        if (token !== generation) return;
         phase = 'processing';
         elements.voice.textContent = '处理中…';
         elements.voice.disabled = true;
         setHidden(elements.cancelRecording, false);
-        const type = recorder.mimeType || chunks[0]?.type || 'audio/webm';
+        const type = currentRecorder.mimeType || chunks[0]?.type || 'audio/webm';
         void processRemoteAudio(new Blob(chunks, { type }), token, sessionId);
       };
       recorder.start(250);
@@ -413,10 +416,12 @@ export function createLiveASRController({
       showError(`无法进入倾听状态：${error.message}`);
       return;
     }
+    if (token !== generation) return;
     if (remoteStreaming && navigatorRef?.mediaDevices?.getUserMedia && WebSocketType) {
       try {
         await startDoubaoStreaming(token);
       } catch (error) {
+        if (token !== generation) return;
         await cleanupStreamingCapture();
         streamSocket?.close();
         streamSocket = undefined;

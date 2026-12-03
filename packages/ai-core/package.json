@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./media": {
+      "types": "./dist/browser-media-sources.d.ts",
+      "default": "./dist/browser-media-sources.js"
     }
   },
   "scripts": {

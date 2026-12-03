@@ -25,8 +25,10 @@ export function createRealtimeDialogController({
   available = false,
   WebSocketType = globalThis.WebSocket,
   navigatorRef = globalThis.navigator,
+  getMicrophoneStream = () => navigatorRef.mediaDevices.getUserMedia({ audio: true }),
   AudioContextType = globalThis.AudioContext || globalThis.webkitAudioContext,
   randomUUID = () => globalThis.crypto.randomUUID(),
+  idleLabel = '🎙 开始说',
   onListeningStarted = () => {},
   onListeningCancelled = () => {},
   onUserText = () => {},
@@ -43,6 +45,8 @@ export function createRealtimeDialogController({
   let audioTimer;
   let pendingPCM = new Int16Array(0);
   let outputContext;
+  let outputGain;
+  let muted = false;
   let outputNextTime = 0;
   let outputQueue = Promise.resolve();
   let outputFinished = Promise.resolve();
@@ -80,6 +84,7 @@ export function createRealtimeDialogController({
     captionStart = undefined;
     const context = outputContext;
     outputContext = undefined;
+    outputGain = undefined;
     outputNextTime = 0;
     outputQueue = Promise.resolve();
     outputFinished = Promise.resolve();
@@ -95,7 +100,7 @@ export function createRealtimeDialogController({
     socket?.close();
     socket = undefined;
     hideReview();
-    elements.voice.textContent = '🎙 开始说';
+    elements.voice.textContent = idleLabel;
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus(message);
@@ -103,7 +108,7 @@ export function createRealtimeDialogController({
   }
 
   async function playAudio(token, encoded) {
-    if (token !== generation) return;
+    if (token !== generation || muted) return;
     const binary = globalThis.atob(encoded);
     const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
     const samples = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
@@ -113,7 +118,7 @@ export function createRealtimeDialogController({
     for (let index = 0; index < samples.length; index += 1) channel[index] = samples[index] / 0x8000;
     const source = outputContext.createBufferSource();
     source.buffer = buffer;
-    source.connect(outputContext.destination);
+    source.connect(outputGain);
     outputFinished = new Promise(resolve => {
       source.onended = () => { source.disconnect(); resolve(); };
     });
@@ -138,7 +143,7 @@ export function createRealtimeDialogController({
   }
 
   async function startInput(token) {
-    const stream = await navigatorRef.mediaDevices.getUserMedia({ audio: true });
+    const stream = await getMicrophoneStream();
     if (token !== generation) {
       stream.getTracks().forEach(track => track.stop());
       return;
@@ -176,7 +181,7 @@ export function createRealtimeDialogController({
     await onListeningCancelled();
     if (token !== generation) return;
     phase = 'idle';
-    elements.voice.textContent = '🎙 开始说';
+    elements.voice.textContent = idleLabel;
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus('端到端语音对话完成');
@@ -204,12 +209,12 @@ export function createRealtimeDialogController({
       assistantText += message.text || '';
     } else if (message.type === 'chat_end') {
       assistantText = message.text || assistantText;
-    } else if (message.type === 'audio' && message.audio) {
+    } else if (message.type === 'audio' && message.audio && !muted) {
       setStatus('正在播放豆包端到端语音回答');
       outputQueue = outputQueue.then(() => playAudio(token, message.audio)).catch(error => {
         if (token === generation) showError(`语音播放失败：${error.message}`);
       });
-    } else if (message.type === 'tts_end') {
+    } else if (message.type === 'tts_end' && !muted) {
       setStatus('正在播放豆包端到端语音回答');
     } else if (message.type === 'complete') {
       phase = 'draining';
@@ -238,6 +243,9 @@ export function createRealtimeDialogController({
     duckVideo();
     try {
       outputContext = new AudioContextType({ sampleRate: 24000 });
+      outputGain = outputContext.createGain();
+      outputGain.gain.value = muted ? 0 : 1;
+      outputGain.connect(outputContext.destination);
       await outputContext.resume();
       if (token !== generation) return;
       await onListeningStarted();
@@ -293,7 +301,7 @@ export function createRealtimeDialogController({
     socket = undefined;
     void cleanupInput();
     void cleanupOutput();
-    elements.voice.textContent = '🎙 开始说';
+    elements.voice.textContent = idleLabel;
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus('已取消端到端语音对话');
@@ -303,5 +311,10 @@ export function createRealtimeDialogController({
   elements.voice.onclick = () => { void start(); };
   elements.cancelRecording.onclick = cancel;
 
-  return { start, stop, cancel, getState: () => ({ phase }) };
+  function setMuted(value) {
+    muted = value;
+    if (outputGain) outputGain.gain.value = muted ? 0 : 1;
+  }
+
+  return { start, stop, cancel, setMuted, getState: () => ({ phase }) };
 }

@@ -88,7 +88,11 @@ export async function transcribeBufferedLiveAudio(req: IncomingMessage, options:
   const { bytes, contentType } = await readLiveASRAudio(req, options.maxBytes);
   const blob = new Blob([bytes], { type: contentType });
   const form = new FormData();
-  form.append('file', blob, contentType === 'audio/webm' ? 'learner.webm' : 'learner-audio');
+  const extensions: Record<string, string> = {
+    'audio/mp4': 'm4a', 'audio/aac': 'm4a', 'audio/mpeg': 'mp3',
+    'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/webm': 'webm',
+  };
+  form.append('file', blob, `learner.${extensions[contentType] || 'audio'}`);
   form.append('model', options.model);
   form.append('language', options.language || 'zh');
   const response = await options.fetchImpl(`${options.baseUrl}/audio/transcriptions`, {
