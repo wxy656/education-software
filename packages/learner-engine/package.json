@@ -15,6 +15,10 @@
     "./backup": {
       "types": "./dist/practice-backup.d.ts",
       "default": "./dist/practice-backup.js"
+    },
+    "./voice-options": {
+      "types": "./dist/voice-options.d.ts",
+      "default": "./dist/voice-options.js"
     }
   },
   "scripts": {

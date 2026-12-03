@@ -11,6 +11,10 @@
     "./media": {
       "types": "./dist/browser-media-sources.d.ts",
       "default": "./dist/browser-media-sources.js"
+    },
+    "./practice-explainer": {
+      "types": "./dist/practice-explainer.d.ts",
+      "default": "./dist/practice-explainer.js"
     }
   },
   "scripts": {

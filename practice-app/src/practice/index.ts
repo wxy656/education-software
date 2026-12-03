@@ -2,6 +2,11 @@ import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../b
 import { createAudioPlayer } from '../audio/index';
 import { gradeQuestion } from '@education-software/learner-engine/grading';
 import { isPracticeBackupSnapshot } from '@education-software/learner-engine/backup';
+import { parseSpokenOptionSelection } from '@education-software/learner-engine/voice-options';
+import {
+  captureSpokenOption, createExplanationSpeech, explanationSpeechSupported, readAiConfig,
+  requestAiExplanation, voiceSelectionSupported,
+} from '../ai/index';
 import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
@@ -41,6 +46,12 @@ export interface PracticeState {
   notice: string;
   audio: AudioState;
   offline: OfflineState;
+  voiceListening: boolean;
+  voiceHint: string;
+  aiLoading: boolean;
+  aiExplanation: string;
+  aiMessage: string;
+  aiSpeaking: boolean;
 }
 
 export type Practice = ReturnType<typeof createPractice>;
@@ -92,7 +103,11 @@ export function createPractice(offline: Offline) {
     error: '', notice: '',
     audio: { status: 'idle', kind: null, message: '' },
     offline: { ...offline.state },
+    voiceListening: false, voiceHint: '',
+    aiLoading: false, aiExplanation: '', aiMessage: '', aiSpeaking: false,
   };
+  let voiceCapture: AbortController | null = null;
+  let aiRequest: AbortController | null = null;
   let progressWrites = Promise.resolve();
   let settingsWrites = Promise.resolve();
   const notify = () => listeners.forEach((listener) => listener(state));
@@ -117,13 +132,45 @@ export function createPractice(offline: Offline) {
     state.audio = { status: details.status, kind: details.kind, message: details.message };
     notify();
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) player.stop();
+  const speech = createExplanationSpeech((failed) => {
+    state.aiSpeaking = false;
+    if (failed) state.aiMessage = '无法朗读 AI 讲解，请查看文字。';
+    notify();
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    const active = state.voiceListening || state.aiSpeaking;
+    stopVoiceCapture();
+    stopAiSpeech();
+    player.stop();
+    if (active) notify();
+  });
+
+  function stopVoiceCapture() {
+    voiceCapture?.abort();
+    voiceCapture = null;
+    state.voiceListening = false;
+  }
+
+  function stopAiSpeech() {
+    speech.stop();
+    state.aiSpeaking = false;
+  }
+
+  function resetQuestionExtras() {
+    stopVoiceCapture();
+    stopAiSpeech();
+    aiRequest?.abort();
+    aiRequest = null;
+    state.voiceHint = state.aiExplanation = state.aiMessage = '';
+    state.aiLoading = false;
+  }
 
   function playAudio(kind: AudioKind, automatic = false) {
     const question = currentQuestion();
     if (!question || state.screen !== 'practice') return;
+    stopVoiceCapture();
+    stopAiSpeech();
     const path = question.audio?.[kind];
     player.play({
       bankId: state.bank!.bankId, questionId: question.id, kind,
@@ -233,6 +280,7 @@ export function createPractice(offline: Offline) {
 
   function enterQuestion(position: number) {
     if (!state.bank?.questions[position] || state.submitting) return;
+    resetQuestionExtras();
     player.stop();
     state.position = position;
     state.optionCursor = 0;
@@ -318,6 +366,7 @@ export function createPractice(offline: Offline) {
 
   function backToBanks() {
     if (state.submitting) return;
+    resetQuestionExtras();
     player.stop();
     state.screen = 'home';
     state.drafts = {};
@@ -362,15 +411,106 @@ export function createPractice(offline: Offline) {
   function selectOption(optionId: string) {
     const question = currentQuestion();
     if (currentResult() || !question?.options.some((option) => option.id === optionId) || state.submitting) return;
-    const draft = currentDraft() ?? { revision: question.revision, selectedOptionIds: [] };
+    const selected = currentDraft()?.selectedOptionIds ?? [];
     const selectedOptionIds = question.type === 'single'
       ? [optionId]
-      : draft.selectedOptionIds.includes(optionId)
-        ? draft.selectedOptionIds.filter((id) => id !== optionId)
-        : [...draft.selectedOptionIds, optionId];
-    state.drafts = { ...state.drafts, [question.id]: { ...draft, selectedOptionIds } };
-    state.optionCursor = question.options.findIndex((option) => option.id === optionId);
+      : selected.includes(optionId) ? selected.filter((id) => id !== optionId) : [...selected, optionId];
+    setDraftSelection(question, selectedOptionIds, optionId);
+    state.voiceHint = '';
+    notify();
+  }
+
+  function setDraftSelection(question: Question, selectedOptionIds: string[], focusId = selectedOptionIds[0]) {
+    state.drafts = { ...state.drafts, [question.id]: { revision: question.revision, selectedOptionIds } };
+    state.optionCursor = Math.max(0, question.options.findIndex((option) => option.id === focusId));
     state.error = '';
+  }
+
+  async function listenForOption() {
+    const question = currentQuestion();
+    if (!voiceSelectionSupported || state.screen !== 'practice' || !question || currentResult()
+        || state.submitting || voiceCapture) return;
+    player.stop();
+    const controller = new AbortController();
+    voiceCapture = controller;
+    state.voiceListening = true;
+    state.voiceHint = '';
+    notify();
+    let transcript: string;
+    try {
+      transcript = await captureSpokenOption(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      stopVoiceCapture();
+      state.voiceHint = (error as Error).message;
+      notify();
+      return;
+    }
+    if (controller.signal.aborted) return;
+    voiceCapture = null;
+    state.voiceListening = false;
+    const selection = parseSpokenOptionSelection(transcript, question.options, question.type);
+    if (selection.kind === 'select') {
+      setDraftSelection(question, selection.optionIds);
+      const labels = selection.optionIds.map(id => question.options.find(option => option.id === id)?.label ?? id);
+      state.voiceHint = `听到「${transcript.trim()}」→ 已选 ${labels.join('、')}，确认后按提交`;
+    } else if (selection.kind === 'submit') {
+      if (currentDraft()?.selectedOptionIds.length) return submit();
+      state.voiceHint = '请先选答案，再说“提交”。';
+    } else if (selection.kind === 'clear') {
+      setDraftSelection(question, []);
+      state.voiceHint = '已清空，请重新选择。';
+    } else {
+      state.voiceHint = '没听清你选了哪个，请试着说“选第二个”，或直接点击选项。';
+    }
+    notify();
+  }
+
+  async function explainAnswer() {
+    const question = currentQuestion();
+    const result = currentResult();
+    if (!question || !result || aiRequest || state.aiExplanation) return;
+    if (!navigator.onLine) {
+      state.aiMessage = '当前离线，无法请求 AI 讲解，请先查看内置解析';
+      notify();
+      return;
+    }
+    const config = readAiConfig();
+    if (!config) {
+      state.aiMessage = '请家长在题库管理页的“AI 讲解设置”中完成配置。';
+      notify();
+      return;
+    }
+    const controller = new AbortController();
+    aiRequest = controller;
+    state.aiLoading = true;
+    state.aiMessage = '';
+    notify();
+    try {
+      const { explanation } = await requestAiExplanation({
+        question, selectedOptionIds: result.selectedOptionIds, correctOptionIds: question.correctOptionIds,
+      }, config, controller.signal);
+      if (!controller.signal.aborted) state.aiExplanation = explanation;
+    } catch {
+      if (!controller.signal.aborted) state.aiMessage = '暂时无法获取 AI 讲解，请检查设置或稍后重试。';
+    } finally {
+      if (!controller.signal.aborted) {
+        aiRequest = null;
+        state.aiLoading = false;
+        notify();
+      }
+    }
+  }
+
+  function toggleAiSpeech() {
+    if (!state.aiExplanation || !explanationSpeechSupported) return;
+    if (state.aiSpeaking) stopAiSpeech();
+    else {
+      player.stop();
+      state.aiMessage = '';
+      state.aiSpeaking = true;
+      speech.speak(state.aiExplanation, state.settings.rate);
+    }
     notify();
   }
 
@@ -378,6 +518,8 @@ export function createPractice(offline: Offline) {
     const question = currentQuestion();
     const draft = currentDraft();
     if (!question || !draft?.selectedOptionIds.length || state.submitting) return;
+    stopVoiceCapture();
+    state.voiceHint = '';
     player.stop();
     const graded = gradeQuestion(question, draft.selectedOptionIds);
     const attempt: Attempt = {
@@ -441,6 +583,7 @@ export function createPractice(offline: Offline) {
   function redo() {
     const question = currentQuestion();
     if (!question || !currentResult() || state.submitting) return;
+    resetQuestionExtras();
     player.stop();
     state.sessionResult = null;
     state.drafts = { [question.id]: { revision: question.revision, selectedOptionIds: [] } };
@@ -613,6 +756,7 @@ export function createPractice(offline: Offline) {
     initialize, selectBank, start, resetFromStart, jumpToNumber, move, backToBanks,
     openWrongBook, closeWrongBook, removeWrong,
     selectOption, submit, redo, changeFontSize,
+    listenForOption, explainAnswer, toggleAiSpeech,
     setKeyBinding, performAction,
     playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'),
     setAutoPlay, changeRate, installBank, deleteLocalBank, exportBackup, importBackup,

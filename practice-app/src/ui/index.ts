@@ -1,5 +1,8 @@
 import { resourceUrl } from '../banks/index';
 import {
+  explanationSpeechSupported, readAiConfig, saveAiConfig, voiceSelectionSupported, type AiConfig,
+} from '../ai/index';
+import {
   APP_VERSION, clearLogConfig, clearRuntimeLog, logStats, logText,
   readLogConfig, saveLogConfig, uploadRuntimeLog, verifyLogToken,
 } from '../log/index';
@@ -70,6 +73,8 @@ export function mountUi(root: HTMLElement, practice: Practice) {
   let tokenDialogMode: TokenDialogMode = 'save';
   let logTokenSaved = Boolean(readLogConfig().token);
   let logResultUrl = '';
+  let aiDraft: AiConfig | null = null;
+  let aiSettingsMessage = '';
   const selectedWrongIds = new Set<string>();
 
   // 旋钮滚动逻辑（iPad）：实机反复试错后唯一有效的方案，对应构建 2892f7998d19
@@ -272,6 +277,94 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     main.append(section);
   }
 
+  function updateAiConfig(config: AiConfig | null) {
+    try {
+      saveAiConfig(config);
+      aiSettingsMessage = config ? 'AI 讲解设置已保存在本机。' : '已清除本机 AI 讲解设置。';
+      aiDraft = null;
+    } catch {
+      aiSettingsMessage = '无法更新本机 AI 讲解设置。';
+    }
+    rerender();
+  }
+
+  function renderAiSettings(main: HTMLElement) {
+    const configured = readAiConfig();
+    const section = element('section', '', 'settings');
+    section.append(element('h3', 'AI 讲解设置'));
+    section.append(element('p', configured
+      ? `已配置 · ${configured.mode === 'direct' ? '直连 API' : 'Tutor 代理'}`
+      : '未配置 · 可由家长开启', 'hint'));
+    if (aiSettingsMessage) section.append(element('p', aiSettingsMessage, 'hint'));
+
+    const config = aiDraft;
+    if (!config) {
+      const actions = element('div', '', 'button-row');
+      actions.append(button(configured ? '修改 AI 设置' : '配置 AI 讲解', () => {
+        aiDraft = configured ?? { mode: 'direct', baseUrl: '', apiKey: '', model: '', proxyUrl: '' };
+        aiSettingsMessage = '';
+        rerender();
+      }));
+      if (configured) actions.append(button('清除 AI 设置', () => updateAiConfig(null)));
+      section.append(actions);
+    } else {
+      const form = element('form', '', 'ai-config');
+      const mode = document.createElement('select');
+      for (const [value, label] of [['direct', '直连 API'], ['proxy', 'Tutor 代理']] as const) {
+        const option = element('option', label);
+        option.value = value;
+        mode.append(option);
+      }
+      mode.value = config.mode;
+      const modeRow = element('label', '连接方式');
+      modeRow.append(mode);
+      form.append(modeRow);
+      const fields = [
+        ['baseUrl', 'API Base URL', 'url', 'https://api.openai.com/v1'],
+        ['model', '模型', 'text', 'gpt-4o-mini'],
+        ['apiKey', 'API Key', 'password', ''],
+        ['proxyUrl', 'Tutor 代理地址', 'url', 'http://127.0.0.1:4173'],
+      ] as const;
+      const syncFields = fields.map(([key, label, type, placeholder]) => {
+        const row = element('label', label);
+        const input = document.createElement('input');
+        input.type = type;
+        input.required = true;
+        input.autocomplete = 'off';
+        input.autocapitalize = 'off';
+        input.spellcheck = false;
+        input.placeholder = placeholder;
+        input.value = config[key];
+        input.addEventListener('input', () => { config[key] = input.value; });
+        input.pattern = type === 'url' ? 'https?://.+' : '.*\\S.*';
+        row.append(input);
+        form.append(row);
+        return () => { row.hidden = input.disabled = (key === 'proxyUrl') !== (config.mode === 'proxy'); };
+      });
+      mode.addEventListener('change', () => {
+        config.mode = mode.value === 'proxy' ? 'proxy' : 'direct';
+        syncFields.forEach(sync => sync());
+      });
+      syncFields.forEach(sync => sync());
+      const actions = element('div', '', 'button-row');
+      const save = element('button', '保存 AI 设置');
+      save.type = 'submit';
+      actions.append(save, button('取消', () => {
+        aiDraft = null;
+        rerender();
+      }));
+      form.append(actions, element('p', '设置只保存在本机。请求讲解时，题目和作答会发送给所选服务。', 'hint'));
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        updateAiConfig(config.mode === 'proxy'
+          ? { mode: 'proxy', proxyUrl: config.proxyUrl.trim(), baseUrl: '', apiKey: '', model: '' }
+          : { mode: 'direct', proxyUrl: '', baseUrl: config.baseUrl.trim(), apiKey: config.apiKey.trim(), model: config.model.trim() });
+      });
+      section.append(form);
+    }
+    main.append(section);
+  }
+
   async function openOnlineResources() {
     onlineDialogOpen = true;
     onlineResources = null;
@@ -365,7 +458,6 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     renderDataTools(main, state);
     if (!state.banks.length) {
       if (!state.loading) main.append(element('p', '暂无可用题库。'));
-      renderLogTools(main, state);
       return;
     }
 
@@ -381,10 +473,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     selector.addEventListener('change', () => practice.selectBank(selector.value));
     main.append(selector);
 
-    if (!state.bank) {
-      renderLogTools(main, state);
-      return;
-    }
+    if (!state.bank) return;
     const bankStats = state.stats!;
     const card = element('section', '', 'bank-card');
     card.append(element('h3', state.bank.name));
@@ -516,7 +605,6 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     settings.append(keyRows);
     if (keyFeedback) settings.append(element('p', keyFeedback, 'hint'));
     main.append(settings);
-    renderLogTools(main, state);
   }
 
   function renderWrongBook(main: HTMLElement, state: PracticeState) {
@@ -591,6 +679,20 @@ export function mountUi(root: HTMLElement, practice: Practice) {
       content.append(element('p', `你的答案：${answerLabels(question, result.selectedOptionIds)}`));
       content.append(element('p', `正确答案：${answerLabels(question, question.correctOptionIds)}`));
       content.append(element('p', question.explanation || '本题暂无解析', 'explanation'));
+      const ai = element('div', '', 'ai-result');
+      if (state.aiExplanation) {
+        const speak = button(state.aiSpeaking ? '⏹ 停止朗读' : '🔊 朗读 AI 讲解', practice.toggleAiSpeech, {
+          disabled: !explanationSpeechSupported,
+        });
+        if (!explanationSpeechSupported) speak.title = '当前浏览器不支持朗读';
+        ai.append(speak, element('p', state.aiExplanation, 'explanation'));
+      } else {
+        ai.append(button(state.aiLoading ? '正在获取讲解…' : '🤖 AI 讲解本题', practice.explainAnswer, {
+          disabled: state.aiLoading,
+        }));
+      }
+      if (state.aiMessage) ai.append(element('p', state.aiMessage, 'hint'));
+      content.append(ai);
     } else {
       content.append(element('p', question.stem, 'question-stem'));
       const options = element('ul', '', 'question-options');
@@ -613,6 +715,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     const footer = element('footer', '', 'practice-footer');
     if (state.error) footer.append(element('p', state.error, 'error practice-message'));
     if (state.notice) footer.append(element('p', state.notice, 'hint practice-message'));
+    if (!showResult && state.voiceHint) footer.append(element('p', state.voiceHint, 'hint practice-message'));
 
     const selected = showResult ? result.selectedOptionIds : draft?.selectedOptionIds ?? [];
     const status = element('div', '', 'practice-status');
@@ -639,6 +742,12 @@ export function mountUi(root: HTMLElement, practice: Practice) {
       showResult ? practice.playExplanation : practice.playQuestion, {
       disabled: !question.audio?.[audioKind],
     }));
+    const voice = button(state.voiceListening ? '🎙 正在听…' : '🎙 语音选答案', practice.listenForOption, {
+      disabled: !voiceSelectionSupported || state.voiceListening || state.submitting || showResult,
+    });
+    if (!voiceSelectionSupported) voice.title = '当前浏览器不支持语音选答案';
+    else if (showResult || state.submitting) voice.title = '重新作答后可使用语音选答案';
+    actions.append(voice);
     actions.append(showResult
       ? button('重新作答', practice.redo, { disabled: state.submitting })
       : button(state.submitting ? '保存中…' : '提交答案', practice.submit, {
@@ -674,7 +783,11 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     }
     if (state.screen === 'practice' && state.bank) renderPractice(main, state);
     else if (state.screen === 'wrongBook' && state.bank) renderWrongBook(main, state);
-    else renderHome(main, state);
+    else {
+      renderHome(main, state);
+      renderAiSettings(main);
+      renderLogTools(main, state);
+    }
     root.replaceChildren(main);
     root.querySelector<HTMLDialogElement>('.online-resources-dialog:not(.token-dialog)')?.showModal();
     root.querySelector<HTMLDialogElement>('.token-dialog')?.showModal();

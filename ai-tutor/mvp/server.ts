@@ -4,6 +4,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AIHarness, createDefaultModelProviderSet } from '@education-software/ai-core';
+import {
+  explainWrongPracticeQuestion, type PracticeExplanationInput,
+} from '@education-software/ai-core/practice-explainer';
 import { asRecord, validateContract, type TutorProfile } from '@education-software/contracts';
 import { LocalDataError, LocalDataStore } from '../src/local-data/index.js';
 import { DeterministicEvidenceEngine, exportWeakConceptsPracticeBank } from '@education-software/learner-engine';
@@ -184,6 +187,59 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
   throw Object.assign(new Error('请求正文必须是 JSON 对象'), { statusCode: 400 });
 }
 
+async function explainPractice(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const origin = req.headers.origin;
+  res.setHeader('Vary', 'Origin');
+  if (origin) {
+    if (origin !== url.origin && origin !== process.env.PRACTICE_APP_ORIGIN
+        && origin !== 'https://wxy656.github.io' && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)) {
+      return send(res, 403, { error: '该来源无法访问刷题讲解接口' });
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Methods': 'POST',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    });
+    return res.end();
+  }
+
+  const body = await jsonBody(req);
+  const question = asRecord(body.question);
+  const isIdList = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === 'string');
+  if (typeof question?.stem !== 'string' || !question.stem.trim()
+      || !Array.isArray(question.options) || !question.options.length
+      || !question.options.every(option => typeof option?.id === 'string'
+        && typeof option.label === 'string' && typeof option.text === 'string')
+      || (question.explanation !== undefined && typeof question.explanation !== 'string')
+      || !isIdList(body.selectedOptionIds) || !isIdList(body.correctOptionIds)) {
+    return send(res, 400, { error: '请提供题干、选项、所选答案和正确答案' });
+  }
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    const builtIn = typeof question.explanation === 'string' ? question.explanation.trim() : '';
+    return send(res, 200, {
+      mode: 'demo',
+      explanation: `当前为演示模式。配置 OPENAI_API_KEY 后可使用 AI 讲解。${builtIn ? `题库解析：${builtIn}` : '本题暂无题库解析。'}`,
+    });
+  }
+
+  const controller = new AbortController();
+  const abortProvider = () => controller.abort();
+  res.once('close', abortProvider);
+  try {
+    const result = await explainWrongPracticeQuestion(body as unknown as PracticeExplanationInput, {
+      mode: 'direct', baseUrl, apiKey, model, signal: controller.signal,
+    });
+    if (!controller.signal.aborted) return send(res, 200, result);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    res.off('close', abortProvider);
+  }
+}
+
 const formatMs = (value?: number) => {
   const seconds = Math.floor(Number(value || 0) / 1000);
   return [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
@@ -287,6 +343,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (requestUrl.pathname === '/api/courses') {
       return send(res, 200, { courses: courseCatalog.listCourses(), defaultCourseId });
+    }
+    if (requestUrl.pathname === '/api/practice/explain' && (req.method === 'POST' || req.method === 'OPTIONS')) {
+      return await explainPractice(req, res, requestUrl);
     }
     if (requestUrl.pathname === '/api/practice/import' && req.method === 'POST') {
       const snapshot = await jsonBody(req, 32 * 1024 * 1024);
