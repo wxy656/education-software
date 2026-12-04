@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./companion": {
+      "types": "./dist/companion.d.ts",
+      "default": "./dist/companion.js"
+    },
     "./practice": {
       "types": "./dist/practice.d.ts",
       "default": "./dist/practice.js"

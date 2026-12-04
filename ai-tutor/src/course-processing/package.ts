@@ -9,7 +9,7 @@ import { isFile, isoNow, jsonText, readJson, readOptional, replaceFile, secondsT
 import { CONFIGURED_CORRECTIONS } from './transcript.js';
 
 export const COURSE_PACKAGE_FILE = 'course-package.v1.json';
-const IDENTITY_FILE = 'course-package.identity.v1.json';
+export const IDENTITY_FILE = 'course-package.identity.v1.json';
 const ASR_TRANSCRIPT_FILE = 'asr-transcript.v1.json';
 const ASR_REVIEW_FILE = 'asr-review.v1.json';
 export const HANDOUT_FILE = 'handout_ocr.json';
@@ -51,7 +51,7 @@ interface CatalogEntry {
   packagePath: string;
   bindings: Binding[];
 }
-type MigratedCourse = Omit<CatalogEntry, 'packagePath'> & { packageFile: string };
+export type MigratedCourse = Omit<CatalogEntry, 'packagePath'> & { packageFile: string };
 
 const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 

@@ -11,8 +11,12 @@ export function createTTSController({
   let state = { phase: 'idle', text: '', provider: null };
 
   function updateControl(run, label, status) {
-    run.button.textContent = label;
-    run.status.textContent = status;
+    if (run.button) run.button.textContent = label;
+    report(run, status);
+  }
+
+  function report(run, message) {
+    if (run.status) run.status.textContent = message;
   }
 
   function revokeAudioUrl(run) {
@@ -22,6 +26,7 @@ export function createTTSController({
   }
 
   function resetControl(run) {
+    if (!run.button) return;
     run.button.textContent = '🔊';
     run.button.title = '朗读这段回答';
     run.button.disabled = false;
@@ -36,7 +41,7 @@ export function createTTSController({
     run.stopBrowser?.();
     revokeAudioUrl(run);
     resetControl(run);
-    run.status.textContent = message;
+    report(run, message);
     current = undefined;
     state = { phase: 'cancelled', text: run.text, provider: run.provider || null };
     return { outcome: 'cancelled', provider: run.provider || null };
@@ -117,10 +122,10 @@ export function createTTSController({
     });
   }
 
-  async function speak(text, controls) {
+  async function speak(text, controls = {}) {
     const normalizedText = String(text || '').trim();
     if (!normalizedText || controls.textElement?.isConnected === false) {
-      controls.status.textContent = '文字尚未显示，未启动朗读';
+      report(controls, '文字尚未显示，未启动朗读');
       return { outcome: 'text_only', provider: null };
     }
     if (current) cancel('已被新的朗读替换');
@@ -154,16 +159,16 @@ export function createTTSController({
       }
       if (token !== generation) return { outcome: 'cancelled', provider: run.provider };
       state = { phase: 'completed', text: normalizedText, provider: run.provider };
-      run.status.textContent = run.provider === 'remote_tts' ? '远端朗读完成' : '浏览器朗读完成';
+      report(run, run.provider === 'remote_tts' ? '远端朗读完成' : '浏览器朗读完成');
       return { outcome: 'played', provider: run.provider };
     } catch (error) {
       if (token !== generation || error?.name === 'AbortError') {
         return { outcome: 'cancelled', provider: run.provider };
       }
       state = { phase: 'text_only', text: normalizedText, provider: null };
-      run.status.textContent = remoteFailed
+      report(run, remoteFailed
         ? '远端和浏览器语音均不可用，回答文字仍可正常使用'
-        : '语音不可用，回答文字仍可正常使用';
+        : '语音不可用，回答文字仍可正常使用');
       return { outcome: 'text_only', provider: null };
     } finally {
       revokeAudioUrl(run);

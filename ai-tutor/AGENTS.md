@@ -6,10 +6,11 @@ For development-time course-content analysis (such as selecting question timesta
 
 Read these files in order:
 
-1. `PRODUCT_ARCHITECTURE.md`
-2. `AI_HARNESS_AND_SPEECH.md`
-3. `TODO.md`
-4. `LOCAL_DATA.md`
+1. `COMPANION_ARCHITECTURE.md`（统一伴学产品框架与核心接口基准）
+2. `PRODUCT_ARCHITECTURE.md`
+3. `AI_HARNESS_AND_SPEECH.md`
+4. `TODO.md`
+5. `LOCAL_DATA.md`
 
 Use `TODO.md` as the implementation sequence. Do not start a later phase merely because it is more interesting.
 

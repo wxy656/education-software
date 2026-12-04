@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const labels = { new: '未分析', copying: '等待复制完成', missing: '文件缺失', queued: '排队中', running: '分析中', ready: '已就绪 · 模拟内容', changed: '视频已变化，需重新分析', failed: '分析失败', cancelled: '已取消' };
+const labels = { new: '未分析', copying: '等待复制完成', missing: '文件缺失', queued: '排队中', running: '分析中', ready: '已就绪', changed: '视频已变化，需重新分析', failed: '分析失败', cancelled: '已取消' };
 let current;
 let busy = false;
 let refreshing = false;
@@ -36,6 +36,9 @@ function report(error) {
 
 function render(data) {
   current = data;
+  $('processingNote').textContent = data.mode === 'real'
+    ? '分析后可在统一伴学中使用备课课程。'
+    : '当前为模拟分析：字幕、知识点和问题均为演示数据，与视频内容无关，不计入学习记录。';
   $('root').textContent = `课程目录：${data.root}`;
   $('warnings').replaceChildren(...data.warnings.map(text => element('p', text, 'mock-note')));
   const open = new Map([...$('tree').querySelectorAll('details')].map(node => [node.dataset.name, node.open]));
@@ -52,7 +55,8 @@ function render(data) {
     for (const video of series.videos) counts[video.status] = (counts[video.status] || 0) + 1;
     toolbar.append(element('span', Object.entries(counts).map(([status, count]) => `${labels[status]} ${count}`).join(' · ') || '文件夹内还没有视频'));
     const actions = element('div', undefined, 'video-actions');
-    const eligible = series.videos.some(v => ['new', 'changed', 'failed', 'cancelled'].includes(v.status));
+    const eligible = series.videos.some(v => ['new', 'changed', 'failed', 'cancelled'].includes(v.status)
+      || (data.mode === 'real' && v.status === 'ready' && !v.courseId));
     const analyze = button('批量分析', () => mutate('analyze', { series: series.name }), busy || !eligible);
     analyze.dataset.actionKey = `analyze:${series.name}`;
     actions.append(analyze);
@@ -64,9 +68,14 @@ function render(data) {
       const info = element('div', undefined, 'video-info');
       info.append(element('strong', video.name, 'video-name'));
       const progress = video.status === 'running' ? ` · ${video.job.label}（${video.job.stage + 1}/${data.stages.length}）` : '';
-      info.append(element('div', labels[video.status] + progress + (video.job?.error ? `：${video.job.error}` : ''), `video-status ${video.status}`));
+      const content = video.status === 'ready' ? (video.courseId ? ' · 已备课' : ' · 模拟内容') : '';
+      info.append(element('div', labels[video.status] + content + progress + (video.job?.error ? `：${video.job.error}` : ''), `video-status ${video.status}`));
       const actions = element('div', undefined, 'video-actions');
-      if (video.playable) {
+      if (video.playable && video.courseId) {
+        const play = element('a', '开始备课伴学', 'text-button');
+        play.href = `/companion?courseId=${encodeURIComponent(video.courseId)}`;
+        actions.append(play);
+      } else if (video.playable) {
         const play = element('a', '播放', 'text-button');
         play.href = `/?libraryVideo=${encodeURIComponent(video.id)}`;
         actions.append(play, button('预览课堂', () => openPreview(video)));

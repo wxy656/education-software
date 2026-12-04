@@ -332,6 +332,7 @@ async function loadCourse(courseId) {
   let next = await response.json();
   if (generation !== courseLoadGeneration) return;
   if (!response.ok) throw new Error(next.error || '课程加载失败');
+  if (isMock && next.mode === 'real') return loadCourse(next.courseId);
   if (isMock) {
     const title = courseTree.find(courseId)?.name || next.inspect.title;
     const extension = title.split('.').pop().toLowerCase();

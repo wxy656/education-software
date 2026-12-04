@@ -1,7 +1,9 @@
-import type { MediaInputSource } from "./media-adapters.js";
+import { DEFAULT_INPUT_CAPABILITIES } from "@education-software/contracts/companion";
+import type { CompanionInputSource } from "./companion/types.js";
 export type { MediaInputSource } from "./media-adapters.js";
 
-export interface BrowserMediaSource extends MediaInputSource {
+export interface BrowserMediaSource extends CompanionInputSource {
+  readonly kind: "screen_capture" | "camera";
   getStream(): MediaStream | null;
 }
 
@@ -16,10 +18,53 @@ export interface CameraMediaSourceOptions extends CaptureOptions {
   facingMode?: "environment" | "user";
 }
 
+async function captureVideoFrame(video: HTMLVideoElement | undefined, maxDimension: number): Promise<Blob | null> {
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  const scale = Math.min(1, maxDimension / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
+}
+
+export function createWebPlayerMediaSource(
+  video: HTMLVideoElement,
+  { maxDimension = 1280 }: Pick<CaptureOptions, "maxDimension"> = {},
+): CompanionInputSource & { playback: NonNullable<CompanionInputSource["playback"]> } {
+  const getCurrentTimeMs = () => video.currentTime * 1000;
+  return {
+    kind: "web_player",
+    capabilities: { ...DEFAULT_INPUT_CAPABILITIES.web_player },
+    async start() { video.playsInline = true; },
+    stop: () => video.pause(),
+    captureFrame: () => captureVideoFrame(video, maxDimension),
+    getVideoStream: () => null,
+    getAudioStream: () => null,
+    playback: {
+      play: () => video.play(),
+      pause: () => video.pause(),
+      seek(positionMs) { video.currentTime = positionMs / 1000; },
+      getCurrentTimeMs,
+      onTimeUpdate(listener) {
+        const update = () => listener(getCurrentTimeMs());
+        video.addEventListener("timeupdate", update);
+        return () => video.removeEventListener("timeupdate", update);
+      },
+      onEnded(listener) {
+        video.addEventListener("ended", listener);
+        return () => video.removeEventListener("ended", listener);
+      },
+    },
+  };
+}
+
 function createMediaSource(
   kind: BrowserMediaSource["kind"],
   open: (isCurrent: () => boolean) => Promise<MediaStream>,
-  { videoElement, maxDimension = 1280, onEnded }: CaptureOptions,
+  { videoElement, maxDimension = 1280, onEnded, includeAudio = false }: CaptureOptions,
 ): BrowserMediaSource {
   let stream: MediaStream | null = null;
   let video: HTMLVideoElement | undefined;
@@ -60,6 +105,10 @@ function createMediaSource(
 
   return {
     kind,
+    capabilities: {
+      ...DEFAULT_INPUT_CAPABILITIES[kind],
+      hasSystemAudio: kind === "screen_capture" && includeAudio,
+    },
     start() {
       if (pending) return pending;
       if (stream) return Promise.resolve();
@@ -72,21 +121,12 @@ function createMediaSource(
     },
     stop,
     getStream: () => stream,
+    getVideoStream: () => stream,
     getAudioStream() {
       const tracks = stream?.getAudioTracks().filter(track => track.readyState === "live");
       return tracks?.length ? new MediaStream(tracks) : null;
     },
-    async captureFrame() {
-      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
-      const scale = Math.min(1, maxDimension / Math.max(video.videoWidth, video.videoHeight));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      const context = canvas.getContext("2d");
-      if (!context) return null;
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
-    },
+    captureFrame: () => captureVideoFrame(video, maxDimension),
   };
 }
 

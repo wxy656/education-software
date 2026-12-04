@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>统一伴学</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/companion.css">
+  <script type="module" src="/companion.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="brand">统一伴学</span>
+      <nav aria-label="主导航">
+        <a href="/">视频课堂</a>
+        <a href="/library.html">课程库</a>
+        <a href="/live.html">实时伴学</a>
+        <button id="historyToggle" type="button" aria-controls="history" aria-expanded="false">伴学档案</button>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section id="setup" class="setup" aria-labelledby="setupTitle">
+      <h1 id="setupTitle" tabindex="-1">开始伴学</h1>
+      <form id="setupForm">
+        <fieldset id="setupControls" class="setup-controls" disabled>
+          <fieldset>
+            <legend>选择画面来源</legend>
+            <div id="inputSources" class="source-options"></div>
+          </fieldset>
+
+          <div class="setup-grid">
+            <div class="setup-panel">
+              <fieldset>
+                <legend>选择伴学方式</legend>
+                <div class="choices">
+                  <label class="choice"><input type="radio" name="mode" value="planned" id="planned">备课伴学</label>
+                  <label class="choice"><input type="radio" name="mode" value="adhoc" id="adhoc" checked>随心伴学</label>
+                </div>
+              </fieldset>
+              <div id="plannedFields" class="mode-fields" hidden>
+                <label for="course">已预处理课程</label>
+                <select id="course"></select>
+                <details>
+                  <summary id="lessonOutline">本课教案</summary>
+                  <ul id="lessonPoints"></ul>
+                </details>
+              </div>
+              <div id="adhocFields" class="mode-fields">
+                <div id="fileField" class="mode-fields">
+                  <label for="videoFile">本地视频</label>
+                  <input id="videoFile" type="file" accept="video/*">
+                </div>
+                <fieldset>
+                  <legend class="small-label">选择场景</legend>
+                  <div id="scenePresets" class="choices"></div>
+                </fieldset>
+                <p id="sceneDescription" class="muted"></p>
+              </div>
+              <p id="modeNote" class="muted"></p>
+            </div>
+
+            <div class="setup-panel learner-panel">
+              <h2>学习者背景</h2>
+              <p id="learnerProfile" class="muted"></p>
+              <dl>
+                <dt>近期需要关注</dt>
+                <dd id="weakConcepts"></dd>
+                <dt>有效的教学方式</dt>
+                <dd id="effectiveApproaches"></dd>
+              </dl>
+              <label for="parentNote">家长今日嘱咐 <span class="muted">（选填）</span></label>
+              <textarea id="parentNote" rows="2" maxlength="500" placeholder="今天可以多留一点时间，让学习者自己想一想。"></textarea>
+            </div>
+          </div>
+          <div class="setup-footer">
+            <button class="primary" type="submit">开始伴学</button>
+            <p id="engineNote" class="muted"></p>
+          </div>
+        </fieldset>
+        <p id="setupStatus" role="status">正在加载伴学配置…</p>
+        <button id="retryBootstrap" type="button" hidden>重新加载配置</button>
+      </form>
+    </section>
+
+    <section id="stage" aria-labelledby="stageTitle" hidden>
+      <div class="stage-heading">
+        <h1 id="stageTitle" tabindex="-1"></h1>
+        <span id="stageMode" class="badge"></span>
+      </div>
+      <div class="stage-grid">
+        <div class="stage-main">
+          <div class="media">
+            <video id="media" playsinline aria-label="伴学画面"></video>
+            <p id="mediaNote" class="media-note" role="status" hidden></p>
+            <section id="blackboard" class="blackboard" aria-labelledby="boardTitle" hidden>
+              <h2 id="boardTitle" tabindex="-1">小黑板</h2>
+              <p id="boardBody"></p>
+              <div id="boardImage" hidden></div>
+              <ul id="boardOptions" hidden></ul>
+              <p id="boardHint" class="board-hint" role="status" hidden></p>
+              <p id="boardNote" class="board-hint" role="status" hidden></p>
+              <div class="board-actions">
+                <button id="giveHint" type="button">给个提示</button>
+                <button id="continueVideo" type="button">跳过继续看</button>
+              </div>
+            </section>
+          </div>
+          <div class="teacher-bar">
+            <p id="teacherStatus" class="teacher-status" role="status">安静陪看中</p>
+            <div class="toolbar">
+              <button id="realtimeToggle" type="button" aria-pressed="false" aria-describedby="stageStatus">实时通话：关闭</button>
+              <button id="proactive" type="button" aria-describedby="proactiveNote">主动开口：仅提问时答</button>
+              <button id="mute" type="button" aria-pressed="false">静音</button>
+              <button id="interrupt" type="button" hidden>打断</button>
+              <button id="endSession" type="button">结束伴学</button>
+            </div>
+            <p id="proactiveNote" class="muted" role="status" hidden></p>
+          </div>
+          <details class="alignment">
+            <summary>对齐信息 / 家长查看</summary>
+            <p id="tutorSummary"></p>
+            <p id="alignmentDetails"></p>
+          </details>
+        </div>
+
+        <section class="chat" aria-labelledby="chatTitle">
+          <div class="chat-heading">
+            <h2 id="chatTitle">和老师聊聊</h2>
+            <button id="pinNote" type="button" hidden>把这段放到小黑板</button>
+          </div>
+          <div id="conversation" class="conversation" role="log" aria-label="伴学对话"></div>
+          <p id="realtimeCaption" class="muted" aria-hidden="true" hidden></p>
+          <form id="askForm">
+            <label class="sr-only" for="question">想聊的问题</label>
+            <textarea id="question" placeholder="说说你在想什么，或哪里没看懂…" rows="2" maxlength="1500"></textarea>
+            <button id="voice" type="button">开始说</button>
+            <button class="primary" type="submit">发送</button>
+          </form>
+          <section id="voiceReview" class="voice-review hidden" aria-labelledby="voiceLabel">
+            <label id="voiceLabel" for="voiceCandidate">语音识别文字</label>
+            <textarea id="voiceCandidate" rows="2" maxlength="1500"></textarea>
+            <p id="voiceReasons" class="muted"></p>
+            <div id="voiceActions" class="toolbar hidden">
+              <button id="voiceConfirm" type="button" class="primary">发送这段话</button>
+              <button id="voiceRetry" type="button">重说</button>
+              <button id="voiceDiscard" type="button">取消</button>
+            </div>
+          </section>
+          <button id="voiceCancel" type="button" class="hidden">取消录音</button>
+          <p id="stageStatus" role="status"></p>
+        </section>
+      </div>
+    </section>
+
+    <section id="history" class="summary" aria-labelledby="historyTitle" hidden>
+      <h1 id="historyTitle" tabindex="-1">伴学档案</h1>
+      <p id="historyStatus" role="status"></p>
+      <div id="historyContent" hidden>
+        <section class="summary-panel history-overview" aria-labelledby="masteryTitle">
+          <h2 id="masteryTitle">知识掌握概览</h2>
+          <ul id="conceptStates"></ul>
+          <h3>有效的教学方式</h3>
+          <ul id="historyApproaches"></ul>
+        </section>
+        <h2>历次伴学小结</h2>
+        <div id="historyRecords" class="history-records"></div>
+      </div>
+    </section>
+
+    <section id="summary" class="summary" aria-labelledby="summaryTitle" hidden>
+      <h1 id="summaryTitle" tabindex="-1">伴学小结</h1>
+      <div class="summary-panel">
+        <dl class="summary-facts">
+          <div><dt>来源</dt><dd id="summarySource"></dd></div>
+          <div><dt>伴学方式</dt><dd id="summaryMode"></dd></div>
+          <div><dt>本次时长</dt><dd id="summaryDuration"></dd></div>
+        </dl>
+        <p id="summaryText"></p>
+        <h2>讨论要点</h2>
+        <ul id="summaryTopics"></ul>
+        <h2>待继续的问题</h2>
+        <ul id="summaryQuestions"></ul>
+        <h2>教学观察</h2>
+        <ul id="summaryObservations"></ul>
+      </div>
+      <button id="restart" class="primary" type="button">开始下一次伴学</button>
+    </section>
+  </main>
+</body>
+</html>

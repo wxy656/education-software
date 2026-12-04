@@ -55,6 +55,7 @@ interactive-learning/
 
 - `RUNTIME_DATA_DIR`：所有非课程运行数据的根目录；
 - `LEARNER_DB_PATH`：本地学习者与 Session 数据库；
+- `companion-history.sqlite`：位于 `LEARNER_DB_PATH` 同目录的独立伴学档案，保存小结，不保存画面帧或录音；
 - `LOCAL_LEARNER_ID`：MVP 使用的固定本地 learner ID；首次运行时以通用空知识状态初始化，不包含姓名或其他真实身份信息；
 - `SESSION_DATA_DIR`：Session 运行记录；
 - `ASR_EVAL_DATA_DIR`：ASR 评测样本与报告；
@@ -125,7 +126,9 @@ npm run data -- restore --from D:/path/to/private-backups/learner-backup.sqlite 
 
 ## 网页课程库
 
-`COURSE_LIBRARY_ROOT` 指向仓库外课程目录，默认 `../courses`；只读取「系列目录/视频文件」。`COURSE_LIBRARY_OUTPUT` 默认 `../output/course-library`，按稳定视频 ID 和任务版本保存模拟产物。`COURSE_LIBRARY_DB` 默认 `../runtime-data/course-library.sqlite`，保存目录身份与分析队列。网页入口为 `/library.html`；分析完成后可点击“播放”进入主播放页，在播放目录中切换视频。本阶段使用模拟内容，不更新真实学习记录。
+`COURSE_LIBRARY_ROOT` 指向仓库外课程目录，默认 `../courses`；只读取「系列目录/视频文件」。`COURSE_LIBRARY_OUTPUT` 默认 `../output/course-library`，按稳定视频 ID 和任务版本保存分析产物。`COURSE_LIBRARY_DB` 默认 `../runtime-data/course-library.sqlite`，保存目录身份与分析队列。
+
+在 `/library.html` 默认使用模拟分析。配置 `OPENAI_API_KEY` 和 `COURSE_LIBRARY_MODE=real` 后，分析任务会真实转写所选视频及处理同目录的可选讲义。系列内有多个视频时，按文件主名匹配讲义。也可在 `POST /api/library/analyze` 指定 `mode: "real"` 单独开启。处理后的课程包合并到 `COURSE_INDEX_FILE`，可立即从课程库进入备课伴学。
 
 
 ## Memory 本地数据边界（持久化与课中对话入口已实现）

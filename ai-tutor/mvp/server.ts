@@ -15,8 +15,11 @@ import { PostSessionCoordinator } from '../src/post-session/index.js';
 import { PreSessionCoordinator } from '../src/pre-session/index.js';
 import { DeterministicSessionPlanner } from '../src/session-planner/index.js';
 import { CourseCatalog } from '../src/course-catalog/catalog.js';
+import { processCloudCourses } from '../src/course-processing/cloud-pipeline.js';
 import { CourseLibrary } from './course-library/service.js';
 import { serveLibraryMedia } from './course-library/http.js';
+import { openCompanionHistory } from './companion-history.js';
+import { companionRealtimeReadiness, createCompanionRealtimeProxy } from './companion-realtime-proxy.js';
 import {
   createDoubaoASRProxy,
   transcribeBufferedLiveAudio,
@@ -35,6 +38,8 @@ const runtimeRoot = path.resolve(here, '..');
 const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
 const publicDir = path.join(root, 'mvp', 'public');
 const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
+const visualBufferModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/visual-buffer'));
+const companionContractModule = fileURLToPath(import.meta.resolve('@education-software/contracts/companion'));
 const envFile = path.join(root, '.env');
 if (fs.existsSync(envFile)) {
   if (typeof process.loadEnvFile !== 'function') {
@@ -76,6 +81,7 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
   inputFormat: process.env.DOUBAO_REALTIME_INPUT_FORMAT,
   outputFormat: process.env.DOUBAO_REALTIME_OUTPUT_FORMAT,
 });
+const companionRealtimeProxy = createCompanionRealtimeProxy();
 
 async function loadTutorProfile(): Promise<TutorProfile> {
   const profile: unknown = JSON.parse(await fsp.readFile(tutorProfileFile, 'utf8'));
@@ -88,12 +94,7 @@ const tutorProfile = await loadTutorProfile();
 const courseCatalog = fs.existsSync(courseIndexFile)
   ? await CourseCatalog.open({ indexPath: courseIndexFile })
   : new CourseCatalog();
-const defaultCourseId = courseCatalog.defaultCourseId(process.env.COURSE_ID);
-const courseLibrary = await CourseLibrary.open({
-  root: resolveLocalPath(process.env.COURSE_LIBRARY_ROOT, path.join(root, '../courses')),
-  output: resolveLocalPath(process.env.COURSE_LIBRARY_OUTPUT, path.join(root, '../output/course-library')),
-  database: resolveLocalPath(process.env.COURSE_LIBRARY_DB, path.join(root, '../runtime-data/course-library.sqlite')),
-});
+const getDefaultCourseId = () => courseCatalog.defaultCourseId(process.env.COURSE_ID);
 let appServices: ReturnType<typeof createAppServices> | undefined;
 
 function createAppServices() {
@@ -149,6 +150,30 @@ function createAppServices() {
 
 function getAppServices() {
   return appServices ??= createAppServices();
+}
+
+let companionService: Promise<ReturnType<typeof import('./companion-service.js').createCompanionService>> | undefined;
+let companionHistory: ReturnType<typeof openCompanionHistory> | undefined;
+
+function getCompanionService() {
+  return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
+    createCompanionService({
+      courseCatalog, tutorProfile,
+      readLearner: () => getAppServices().store.readLearner()!,
+      readStoredCourses: () => {
+        const { store } = getAppServices();
+        return store.listCoursePackages().map(({ courseId }) => store.readCoursePackage(courseId)!);
+      },
+      speech: {
+        remoteTTS: Boolean(process.env.OPENAI_API_KEY),
+        remoteStreamingASR: Boolean(process.env.DOUBAO_ASR_API_KEY),
+        remoteBufferedASR: Boolean(process.env.OPENAI_API_KEY),
+        browserFallback: true,
+      },
+      realtime: companionRealtimeReadiness(),
+      history: companionHistory ??= openCompanionHistory(learnerDatabaseFile),
+    }),
+  );
 }
 
 function practiceCourse(store: LocalDataStore, requestedCourseId: string | undefined) {
@@ -310,21 +335,31 @@ async function serveVideo(req: IncomingMessage, res: ServerResponse, courseId: s
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   const pathname = decodeURIComponent(new URL(req.url || '/', `http://${req.headers.host}`).pathname);
-  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const file = relative === 'browser-media-sources.js' ? browserMediaModule : path.resolve(publicDir, relative);
-  if (file !== browserMediaModule && !file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
+  const relative = pathname === '/' ? 'index.html' : pathname === '/companion' ? 'companion.html' : pathname.replace(/^\/+/, '');
+  const modules = {
+    'browser-media-sources.js': browserMediaModule,
+    'visual-buffer.js': visualBufferModule,
+    'companion-contract.js': companionContractModule,
+  };
+  const moduleFile = Object.hasOwn(modules, relative) ? modules[relative as keyof typeof modules] : undefined;
+  const file = moduleFile ?? path.resolve(publicDir, relative);
+  if (!moduleFile && !file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
   try {
     const data = await fsp.readFile(file);
     const ext = path.extname(file).toLowerCase();
     const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
     res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
-    res.end(data);
+    // Give the shared media module a browser URL for its package import.
+    res.end(file === browserMediaModule
+      ? data.toString('utf8').replace('from "@education-software/contracts/companion"', 'from "/companion-contract.js"')
+      : data);
   } catch { send(res, 404, { error: 'not found' }); }
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {
   try {
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host}`);
+    const defaultCourseId = getDefaultCourseId();
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
     if (requestUrl.pathname === '/api/library' && req.method === 'GET') {
       return send(res, 200, await courseLibrary.scan());
@@ -492,6 +527,20 @@ const server = http.createServer(async (req, res) => {
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return await serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/api/companion/bootstrap' && req.method === 'GET') {
+      return send(res, 200, (await getCompanionService()).bootstrap());
+    }
+    if (requestUrl.pathname === '/api/companion/align' && (req.method === 'POST' || req.method === 'GET')) {
+      const companion = await getCompanionService();
+      const body = req.method === 'POST' ? await jsonBody(req, 16 * 1024) : Object.fromEntries(requestUrl.searchParams);
+      return send(res, 200, await companion.align(body));
+    }
+    if (requestUrl.pathname === '/api/companion/wrap-up' && req.method === 'POST') {
+      return send(res, 200, (await getCompanionService()).wrapUp(await jsonBody(req)));
+    }
+    if (requestUrl.pathname === '/api/companion/history' && req.method === 'GET') {
+      return send(res, 200, (await getCompanionService()).history());
+    }
     if (requestUrl.pathname === '/api/live/capabilities' && req.method === 'GET') {
       return send(res, 200, {
         visionAvailable: Boolean(process.env.OPENAI_API_KEY),
@@ -561,30 +610,57 @@ const server = http.createServer(async (req, res) => {
     if (statusCode === 413 && !req.complete) res.setHeader('Connection', 'close');
     send(res, statusCode || 500, { error: error instanceof Error ? error.message : 'server error' });
   }
-});
+}
 
-server.on('upgrade', (req, socket, head) => {
+function upgrade(req: IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) {
   const pathname = new URL(req.url || '/', `http://${req.headers.host}`).pathname;
-  if (pathname !== '/api/transcribe/stream') {
-    if (pathname === '/api/realtime/dialogue') {
-      doubaoRealtimeProxy.handleUpgrade(req, socket, head, client => {
-        doubaoRealtimeProxy.emit('connection', client, req);
-      });
-      return;
-    }
-    socket.destroy();
-    return;
-  }
-  doubaoASRProxy.handleUpgrade(req, socket, head, client => {
-    doubaoASRProxy.emit('connection', client, req);
+  const proxy = pathname === '/api/companion/realtime' ? companionRealtimeProxy
+    : pathname === '/api/realtime/dialogue' ? doubaoRealtimeProxy
+    : pathname === '/api/transcribe/stream' ? doubaoASRProxy : undefined;
+  if (!proxy) return socket.destroy();
+  proxy.handleUpgrade(req, socket, head, client => {
+    proxy.emit('connection', client, req);
   });
-});
+}
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`学习MVP已启动：http://127.0.0.1:${port}`);
-  console.log(`Tutor Profile：${tutorProfile.title} (${tutorProfile.profileVersion})`);
-  console.log(`课程目录：${courseCatalog.listCourses().length} 门；默认课程：${defaultCourseId}`);
-  console.log(process.env.OPENAI_API_KEY ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
-});
+export async function startServer({ processCourses = processCloudCourses } = {}) {
+  const apiKey = process.env.OPENAI_API_KEY;
+  const courseLibrary = await CourseLibrary.open({
+    root: resolveLocalPath(process.env.COURSE_LIBRARY_ROOT, path.join(root, '../courses')),
+    output: resolveLocalPath(process.env.COURSE_LIBRARY_OUTPUT, path.join(root, '../output/course-library')),
+    database: resolveLocalPath(process.env.COURSE_LIBRARY_DB, path.join(root, '../runtime-data/course-library.sqlite')),
+    mode: process.env.COURSE_LIBRARY_MODE === 'real' ? 'real' : 'mock',
+    real: apiKey ? {
+      options: {
+        indexFile: courseIndexFile, apiKey, baseUrl, model, transcribeModel,
+        preprocessAudio: true,
+        asrLanguage: process.env.COURSE_ASR_LANGUAGE,
+        asrPrompt: process.env.COURSE_ASR_INITIAL_PROMPT,
+        ffmpeg: process.env.FFMPEG_PATH,
+        profile: {
+          subject: process.env.COURSE_SUBJECT,
+          level: process.env.COURSE_LEVEL,
+          language: process.env.COURSE_LANGUAGE,
+        },
+      },
+      processCourses,
+      refreshCatalog: () => courseCatalog.refresh(courseIndexFile),
+    } : undefined,
+  });
+  const server = http.createServer((req, res) => handleRequest(courseLibrary, req, res));
+  server.on('upgrade', upgrade);
+  server.on('close', () => {
+    appServices?.store.close();
+    companionHistory?.close();
+    appServices = companionService = companionHistory = undefined;
+  });
+  return server.listen(port, '127.0.0.1', () => {
+    const address = server.address();
+    console.log(`学习MVP已启动：http://127.0.0.1:${address && typeof address !== 'string' ? address.port : port}`);
+    console.log(`Tutor Profile：${tutorProfile.title} (${tutorProfile.profileVersion})`);
+    console.log(`课程目录：${courseCatalog.listCourses().length} 门；默认课程：${getDefaultCourseId()}`);
+    console.log(apiKey ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');
+  });
+}
 
-server.on('close', () => appServices?.store.close());
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await startServer();

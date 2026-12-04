@@ -5,6 +5,19 @@ import { asRecord } from '@education-software/contracts/primitives';
 export const DOUBAO_REALTIME_DEFAULT_URL = 'wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue';
 export const DOUBAO_REALTIME_DEFAULT_MODEL = '1.2.6.1';
 
+export function doubaoRealtimeSession({
+  instructions, model = DOUBAO_REALTIME_DEFAULT_MODEL, speaker = 'zh_male_xiaotian_jupiter_bigtts',
+  inputFormat = 'pcm', outputFormat = 'pcm_s16le',
+}: { instructions: string; model?: string; speaker?: string; inputFormat?: string; outputFormat?: string }) {
+  return {
+    model, instructions,
+    audio: {
+      input: { format: { type: inputFormat, rate: 16000 } },
+      output: { format: { type: outputFormat, rate: 24000 }, voice: speaker },
+    },
+  };
+}
+
 export function createDoubaoRealtimeProxy(options: {
   apiKey?: string; url?: string; model?: string; speaker?: string; instructions?: string;
   inputFormat?: string; outputFormat?: string;
@@ -12,11 +25,11 @@ export function createDoubaoRealtimeProxy(options: {
   const server = new WebSocketServer({ noServer: true });
   const apiKey = options.apiKey || '';
   const url = options.url || DOUBAO_REALTIME_DEFAULT_URL;
-  const model = options.model || DOUBAO_REALTIME_DEFAULT_MODEL;
-  const speaker = options.speaker || 'zh_male_xiaotian_jupiter_bigtts';
   const instructions = options.instructions || '你是一名耐心、清晰、适合小学学习者的一对一AI助教。';
-  const inputFormat = options.inputFormat || 'pcm';
-  const outputFormat = options.outputFormat || 'pcm_s16le';
+  const session = doubaoRealtimeSession({
+    instructions, model: options.model || undefined, speaker: options.speaker || undefined,
+    inputFormat: options.inputFormat || undefined, outputFormat: options.outputFormat || undefined,
+  });
 
   server.on('connection', client => {
     let ready = false;
@@ -64,15 +77,7 @@ export function createDoubaoRealtimeProxy(options: {
       sendUpstream({
         type: 'session.create',
         event_id: nextEventId(),
-        session: {
-          id: randomUUID(),
-          model,
-          instructions,
-          audio: {
-            input: { format: { type: inputFormat, rate: 16000 } },
-            output: { format: { type: outputFormat, rate: 24000 }, voice: speaker },
-          },
-        },
+        session: { id: randomUUID(), ...session },
         extension: {
           asr: { extra: {} },
           tts: { extra: {} },

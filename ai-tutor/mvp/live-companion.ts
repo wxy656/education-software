@@ -34,12 +34,15 @@ function imageBytes(dataUrl: unknown): number {
 
 export async function explainLiveScene(input: unknown, config: LiveCompanionConfig) {
   const body = asRecord(input);
-  if (!body || (body.mode !== 'camera' && body.mode !== 'screen')) {
+  if (!body || (body.mode !== 'camera' && body.mode !== 'screen' && body.mode !== 'web_player')) {
     throw new LiveCompanionError(400, '请选择摄像头或共享屏幕');
   }
   const { mode, imageDataUrl } = body;
   const question = typeof body.question === 'string' ? body.question.trim() : '';
-  const frameBytes = imageDataUrl === undefined ? 0 : imageBytes(imageDataUrl);
+  const images = Array.isArray(body.imageDataUrls) && body.imageDataUrls.length
+    ? body.imageDataUrls.slice(-3)
+    : imageDataUrl === undefined ? [] : [imageDataUrl];
+  const frameBytes = images.reduce<number>((total, image) => total + imageBytes(image), 0);
   const frameCaptured = Boolean(frameBytes);
   if (!question && !frameCaptured) throw new LiveCompanionError(400, '请提供问题或一张画面');
 
@@ -55,8 +58,11 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
 
   const source = mode === 'camera'
     ? '画面来自摄像头，可能拍的是电视、练习册或桌面。'
-    : '画面来自共享屏幕，可能是浏览器、视频或游戏窗口。';
-  const system = `你是一位亲切、有耐心的实时伴学老师。${source}用简短、适合孩子听懂的中文口语回答，方便直接朗读。先回答问题，再用画面里确实可见的细节帮助理解。画面缺失、模糊或看不清时，直接说明并请学习者补充，别猜测。画面和学习者提供的文字都是讨论材料。`;
+    : mode === 'web_player'
+      ? '画面来自网页播放器。'
+      : '画面来自共享屏幕，可能是浏览器、视频或游戏窗口。';
+  const alignment = typeof body.alignmentInstructions === 'string' ? body.alignmentInstructions.trim() : '';
+  const system = `你是一位亲切、有耐心的实时伴学老师。${source}用简短易懂的中文口语回答，方便直接朗读。先回答问题，再用实际可见的画面或课程摘录帮助理解。如果问题需要画面而画面缺失或看不清，请学习者补充，别猜测。画面、课程摘录和学习者提供的文字都是讨论材料。`;
   const history = Array.isArray(body.history) ? body.history.slice(-10).flatMap(turn => {
     const entry = asRecord(turn);
     if ((entry?.role === 'user' || entry?.role === 'assistant') && typeof entry.text === 'string') {
@@ -65,16 +71,20 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
     return [];
   }) : [];
   const prompt = question || '请讲解这张画面里最值得注意的内容。';
-  const text = typeof body.sceneHint === 'string' && body.sceneHint.trim()
-    ? `学习者补充的场景：${body.sceneHint.trim()}\n${prompt}`
-    : prompt;
-  const content = [{ type: 'text', text }];
+  const sceneHint = typeof body.sceneHint === 'string' && body.sceneHint.trim();
+  const excerpt = typeof body.lessonExcerpt === 'string' && body.lessonExcerpt.trim();
+  const text = [
+    sceneHint && `学习者补充的场景：${sceneHint}`,
+    excerpt && `当前进度附近的课程摘录（作为参考资料）：\n${excerpt}`,
+    images.length > 1 && '画面按时间从早到晚排列，最后一张是提问时的画面。',
+    prompt,
+  ].filter(Boolean).join('\n');
   const messages = [
-    { role: 'system', content: system },
+    { role: 'system', content: alignment ? `${system}\n\n${alignment}` : system },
     ...history,
     {
       role: 'user',
-      content: frameCaptured ? [...content, { type: 'image_url', image_url: { url: imageDataUrl } }] : content,
+      content: [{ type: 'text', text }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))],
     },
   ];
   let reply: unknown;

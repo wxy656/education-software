@@ -143,6 +143,38 @@ test('cancelling browser recognition discards interim text and restores video vo
   assert.equal(controller.getState().phase, 'cancelled');
 });
 
+test('companion voice sends a clear result directly and only opens review for uncertain text', async () => {
+  const ui = elements();
+  const video = player();
+  const sent = [];
+  const controller = createLiveASRController({
+    player: video,
+    elements: ui,
+    SpeechRecognitionType: FakeSpeechRecognition,
+    navigatorRef: {},
+    duckVolume: 0,
+    onClearTranscript: text => sent.push(text),
+    onConfirmed: ({ finalText }) => sent.push(finalText),
+  });
+
+  await controller.start();
+  assert.equal(video.volume(), 0);
+  FakeSpeechRecognition.latest.emit('刚才为什么要停下来？', { final: true });
+  controller.stop();
+  assert.deepEqual(sent, ['刚才为什么要停下来？']);
+  assert.equal(ui.review.classList.contains('hidden'), true);
+  assert.equal(video.volume(), 0.8);
+
+  await controller.start();
+  FakeSpeechRecognition.latest.emit('需要我做哪一步？', { final: true, confidence: 0.4 });
+  controller.stop();
+  assert.equal(controller.getState().phase, 'review');
+  assert.equal(sent.length, 1);
+  ui.candidate.value = '请再讲一下第一步。';
+  controller.confirm();
+  assert.equal(sent.at(-1), '请再讲一下第一步。');
+});
+
 test('buffered remote recording restores volume and also enters review before use', async () => {
   const ui = elements();
   const video = player(0.7);

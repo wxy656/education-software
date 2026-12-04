@@ -11,10 +11,11 @@
 后续开发者或编码 Agent 应依次阅读：
 
 1. [编码 Agent 约束](AGENTS.md)
-2. [产品理念与总体架构](PRODUCT_ARCHITECTURE.md)
-3. [AI Harness、模型 Provider 与语音架构](AI_HARNESS_AND_SPEECH.md)
-4. [后续开发任务清单](TODO.md)
-5. [本地课程数据说明](LOCAL_DATA.md)
+2. [统一伴学产品框架与核心接口设计](COMPANION_ARCHITECTURE.md)
+3. [产品理念与总体架构](PRODUCT_ARCHITECTURE.md)
+4. [AI Harness、模型 Provider 与语音架构](AI_HARNESS_AND_SPEECH.md)
+5. [后续开发任务清单](TODO.md)
+6. [本地课程数据说明](LOCAL_DATA.md)
 
 产品方向、模块边界或关键数据协议发生变化时，应先更新对应文档，再修改实现。
 
@@ -47,6 +48,7 @@
 ├── course_package.py            # 归档的 Python 课程包生成器
 ├── package.json                 # TypeScript 合同层依赖与验证命令
 ├── requirements.txt             # 归档的 Python 工具依赖
+├── COMPANION_ARCHITECTURE.md    # 统一伴学产品框架与核心接口设计（最新基准）
 ├── PRODUCT_ARCHITECTURE.md      # 产品理念与总体架构
 ├── AI_HARNESS_AND_SPEECH.md     # AI 与语音架构
 ├── TODO.md                      # 分阶段开发清单

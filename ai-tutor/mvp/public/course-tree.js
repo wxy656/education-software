@@ -5,7 +5,9 @@ export function createCourseTree({ root, courses, onSelect }) {
   const statusLabels = { new: '未分析', copying: '复制中', missing: '文件缺失', queued: '排队中', running: '分析中', ready: '模拟内容', changed: '源文件已变化', failed: '分析失败', cancelled: '已取消' };
   const entries = () => [
     ...(courses.length ? [{ name: '已有课程', videos: courses.map(course => ({ id: course.courseId, name: course.title, playable: true })) }] : []),
-    ...library.series.map(series => ({ name: series.name, videos: series.videos.map(video => ({ ...video, id: `library:${video.id}` })) })),
+    ...library.series.map(series => ({
+      name: series.name, videos: series.videos.map(video => ({ ...video, id: video.courseId ?? `library:${video.id}` })),
+    })),
   ];
   function render() {
     const expanded = new Map([...root.querySelectorAll('details')].map(node => [node.dataset.key, node.open]));
@@ -26,7 +28,8 @@ export function createCourseTree({ root, courses, onSelect }) {
         button.disabled = !video.playable;
         button.setAttribute('aria-current', String(selected === video.id));
         const status = document.createElement('small');
-        status.textContent = selected === video.id ? '当前播放' : statusLabels[video.status] || '可播放';
+        status.textContent = selected === video.id ? '当前播放'
+          : video.courseId && video.status === 'ready' ? '已备课' : statusLabels[video.status] || '可播放';
         button.append(status);
         button.onclick = () => onSelect(video.id);
         details.append(button);

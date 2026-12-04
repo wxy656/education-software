@@ -12,6 +12,10 @@
       "types": "./dist/browser-media-sources.d.ts",
       "default": "./dist/browser-media-sources.js"
     },
+    "./visual-buffer": {
+      "types": "./dist/companion/visual-buffer.d.ts",
+      "default": "./dist/companion/visual-buffer.js"
+    },
     "./practice-explainer": {
       "types": "./dist/practice-explainer.d.ts",
       "default": "./dist/practice-explainer.js"

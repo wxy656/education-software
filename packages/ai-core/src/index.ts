@@ -1,5 +1,8 @@
 export * from "./ai-harness/index.js";
 export * from "./browser-media-sources.js";
+export * from "./companion/alignment.js";
+export type * from "./companion/types.js";
+export * from "./companion/visual-buffer.js";
 export * from "./live-asr/index.js";
 export type * from "./media-adapters.js";
 export * from "./model-providers/index.js";

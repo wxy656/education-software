@@ -92,6 +92,11 @@ export class CourseCatalog {
     return result;
   }
 
+  async refresh(indexPath: string) {
+    const next = await CourseCatalog.open({ indexPath });
+    this.#courses = next.#courses;
+  }
+
   listCourses() {
     return [...this.#courses.values()].map(({ entry, coursePackage }) => ({
       courseId: entry.courseId,

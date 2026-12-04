@@ -8,7 +8,7 @@ import { asRecord } from '@education-software/contracts';
 import { isoNow, jsonText, readJson, withWriteLock } from './io.js';
 import {
   HANDOUT_FILE, KNOWLEDGE_FILE, OVERVIEW_FILE, migrateCourseOutput, writeCourseCatalog,
-  type CourseProfileOptions,
+  type CourseProfileOptions, type MigratedCourse,
 } from './package.js';
 import { isTimedSegment, loadCorrections, prepareTranscript, readTranscript, transcriptContext, type Transcript } from './transcript.js';
 
@@ -24,6 +24,10 @@ export interface CloudPipelineOptions {
   singleCourse?: boolean;
   outputRoot: string;
   indexFile: string;
+  outputDirectory?: string;
+  lessonTitle?: string;
+  signal?: AbortSignal;
+  publish?: (course: MigratedCourse) => Promise<void>;
   skipVideo?: boolean;
   skipPdf?: boolean;
   correctionsFile?: string;
@@ -53,8 +57,12 @@ async function findLesson(directory: string, explicit?: string): Promise<LessonI
   const recording = explicit && isRecording(explicit) ? explicit
     : files.find(file => videoExtensions.has(extension(file))) ?? files.find(isRecording);
   if (!recording) return;
+  const handouts = files.filter(file => handoutExtensions.has(extension(file)));
+  const stem = (file: string) => path.parse(file).name;
+  const singleRecording = files.filter(isRecording).length === 1;
   const handout = explicit && handoutExtensions.has(extension(explicit)) ? explicit
-    : files.find(file => extension(file) === '.pdf') ?? files.find(file => handoutExtensions.has(extension(file)));
+    : handouts.find(file => stem(file) === stem(recording)) ??
+      (!explicit || singleRecording ? handouts.find(file => extension(file) === '.pdf') ?? handouts[0] : undefined);
   return { directory, recording, handout };
 }
 
@@ -92,6 +100,7 @@ async function post(options: CloudPipelineOptions, endpoint: string, body: FormD
       ...(typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}),
     },
     body,
+    signal: options.signal,
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 500);
@@ -137,7 +146,7 @@ async function transcribeRecording(recording: string, options: CloudPipelineOpti
     try {
       await execFileAsync(options.ffmpeg || 'ffmpeg', [
         '-nostdin', '-loglevel', 'error', '-i', recording, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', audio,
-      ]);
+      ], { signal: options.signal });
     } catch (error) {
       throw new Error(`FFmpeg could not extract audio from ${recording}. Install FFmpeg or set FFMPEG_PATH. ${(error as Error).message}`, { cause: error });
     }
@@ -212,6 +221,7 @@ async function prepareCourseContext(
 }
 
 export async function processCloudCourses(options: CloudPipelineOptions) {
+  options.signal?.throwIfAborted();
   const lessons = await discoverLessons(options.input, options.singleCourse ?? false);
   if (!lessons.length) throw new Error(`No course folders with a video or audio recording found in ${options.input}.`);
   if ((!options.skipVideo && !options.transcribe) || (!options.skipPdf && lessons.some(lesson => lesson.handout))) {
@@ -223,16 +233,17 @@ export async function processCloudCourses(options: CloudPipelineOptions) {
   const courses = lessons.map(lesson => {
     const { directory } = lesson;
     const name = path.basename(directory).replace(/[<>:"/\\|?*]+/g, '_').replace(/^[ .]+|[ .]+$/g, '') || 'course';
-    return { ...lesson, output: path.join(options.outputRoot, name) };
+    return { ...lesson, output: options.outputDirectory ?? path.join(options.outputRoot, name) };
   });
   if (new Set(courses.map(course => course.output)).size !== courses.length) {
     throw new Error('Multiple lesson folders map to the same output directory.');
   }
 
   for (const { directory, recording, handout: handoutPath, output } of courses) {
+    options.signal?.throwIfAborted();
     await mkdir(output, { recursive: true });
     await withWriteLock(path.join(output, '.course-processing.lock'), async () => {
-      const lesson = path.basename(directory);
+      const lesson = options.lessonTitle ?? path.basename(directory);
       const previous = asRecord(await readJson(path.join(output, 'manifest.json'), true));
       const previousFiles = asRecord(previous?.files);
       const recorded = !options.skipVideo
@@ -268,8 +279,11 @@ export async function processCloudCourses(options: CloudPipelineOptions) {
         },
       };
       updates['manifest.json'] = jsonText(manifest);
+      options.signal?.throwIfAborted();
       const course = await migrateCourseOutput(output, manifest, options.profile, updates);
-      await writeCourseCatalog(options.indexFile, [course]);
+      options.signal?.throwIfAborted();
+      if (options.publish) await options.publish(course);
+      else await writeCourseCatalog(options.indexFile, [course]);
     });
   }
   return lessons.length;

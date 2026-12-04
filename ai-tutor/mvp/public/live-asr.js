@@ -60,7 +60,10 @@ export function createLiveASRController({
   randomUUID = () => globalThis.crypto.randomUUID(),
   idleLabel = '🎙 开始说',
   highWeightEvidenceEnabled = false,
+  duckVolume = 0.15,
   onConfirmed = () => {},
+  onClearTranscript,
+  onReview = () => {},
   onListeningStarted = () => {},
   onListeningCancelled = () => {},
 }) {
@@ -86,7 +89,7 @@ export function createLiveASRController({
   function duckVideo() {
     if (previousVolume !== undefined) return;
     previousVolume = Number(player.volume());
-    player.volume(Math.min(previousVolume, 0.15));
+    player.volume(Math.min(previousVolume, duckVolume));
   }
 
   function restoreVideo() {
@@ -190,7 +193,7 @@ export function createLiveASRController({
       showError(streamHadResult ? '豆包实时识别连接中断，请重说。' : '豆包实时识别连接失败，请检查配置。');
     };
     socket.onclose = () => {
-      if (token !== generation || phase === 'cancelled' || phase === 'review' || phase === 'failed') return;
+      if (token !== generation || ['cancelled', 'review', 'confirmed', 'failed'].includes(phase)) return;
       showError('豆包实时识别连接已关闭，请重说。');
     };
     await new Promise((resolve, reject) => {
@@ -270,17 +273,25 @@ export function createLiveASRController({
       showError('没有识别到可用文字，请重说。');
       return;
     }
-    phase = 'review';
-    activeCandidate = { ...candidate, source, originalText: candidate.text };
     restoreVideo();
     stopMediaTracks();
     resetControls();
+    if (onClearTranscript && !candidate.confirmationReasons.length) {
+      phase = 'confirmed';
+      hideReview();
+      setStatus('');
+      onClearTranscript(candidate.text);
+      return;
+    }
+    phase = 'review';
+    activeCandidate = { ...candidate, source, originalText: candidate.text };
     setHidden(elements.review, false);
     setHidden(elements.actions, false);
     elements.confirm.disabled = false;
     elements.candidate.value = candidate.text;
     elements.reasons.textContent = explainLiveASRReasons(candidate.confirmationReasons);
     setStatus('请确认语音识别结果');
+    onReview();
   }
 
   async function processRemoteAudio(blob, token, sessionId) {
@@ -375,7 +386,7 @@ export function createLiveASRController({
         if (!best) continue;
         if (result.isFinal) {
           finalText += best.transcript;
-          if (Number.isFinite(best.confidence) && best.confidence > 0) finalConfidence = best.confidence;
+          if (Number.isFinite(best.confidence)) finalConfidence = Math.min(finalConfidence ?? 1, best.confidence);
           alternatives = [...alternatives, ...Array.from(result).slice(1).map(item => item.transcript)];
         } else {
           interimText += best.transcript;
@@ -391,7 +402,6 @@ export function createLiveASRController({
       showError(`浏览器语音识别失败：${event.error || '未知错误'}。`);
     };
     recognition.onend = () => {
-      restoreVideo();
       if (token !== generation || phase === 'cancelled' || phase === 'failed') return;
       if (finalText.trim()) showCandidate({ text: finalText, confidence: finalConfidence, alternatives }, 'browser_streaming');
       else showError('没有识别到完整语音，请重说。');
@@ -402,11 +412,16 @@ export function createLiveASRController({
     setHidden(elements.review, false);
     setHidden(elements.actions, true);
     if (!preserveStatus) setStatus('正在听；视频音量已降低');
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      showError('浏览器无法启动语音识别，可以重新尝试或改用文字。');
+    }
   }
 
   async function start() {
     if (phase === 'listening') return stop();
+    if (phase === 'starting') return cancel();
     const token = ++generation;
     hideReview();
     phase = 'starting';
@@ -447,7 +462,7 @@ export function createLiveASRController({
   }
 
   function cancel() {
-    const shouldCancelListening = phase === 'listening' || phase === 'processing' || phase === 'review';
+    const shouldCancelListening = ['starting', 'listening', 'processing', 'review'].includes(phase);
     generation += 1;
     phase = 'cancelled';
     if (recorder?.state === 'recording') recorder.stop();
@@ -461,7 +476,10 @@ export function createLiveASRController({
     restoreVideo();
     hideReview();
     resetControls();
-    if (shouldCancelListening) void onListeningCancelled();
+    if (shouldCancelListening) {
+      setStatus('');
+      void onListeningCancelled();
+    }
   }
 
   function confirm() {
@@ -485,11 +503,11 @@ export function createLiveASRController({
       evidenceEligibilityBlockers: highWeightEvidenceEnabled ? [] : ['asr_quality_gate_incomplete'],
     };
     elements.question.value = text;
-    onConfirmed(metadata);
     phase = 'confirmed';
     hideReview();
     resetControls();
     elements.question.focus();
+    onConfirmed(metadata);
   }
 
   elements.voice.onclick = () => { void start(); };
