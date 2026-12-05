@@ -1,7 +1,8 @@
 # 统一伴学产品框架与核心接口设计
 
-> 状态：后续伴学方向架构基准（先框架、后细节）。  
-> 适用范围：`ai-tutor/` 与共享包 `packages/` 的伴学演进。`practice-app/`（刷题与错题）当前保持独立演进，待后续建立分学科课程体系后再规划联动，不在此阶段强行耦合。
+> 状态：统一伴学架构基准（更新于 2026-12-05；Stage 1–3 骨架与核心闭环已完成并合入 `main`）。
+>
+> 适用范围：`ai-tutor/` 与共享包 `packages/` 的伴学演进。`practice-app/`（刷题与错题）当前保持独立演进，待后续建立分学科课程体系后再规划联动。
 
 ---
 
@@ -276,33 +277,56 @@ export interface CompanionSessionEngine {
 
 | 现有资产 | 所在位置 | 在统一伴学框架中的角色 |
 |---|---|---|
-| 合同与校验 | `packages/contracts` | 新增伴学对齐包、输入源能力、黑板卡与引擎契约 |
-| 媒体采集封装 | `packages/ai-core/src/browser-media-sources.ts`、`media-adapters.ts` | 扩展为 `CompanionInputSource`，并补齐 `web_player` 截帧实现 |
-| AI Harness 与 Provider | `packages/ai-core/src/ai-harness/`、`model-providers/` | 封装为 `StructuredHarnessEngine`（引擎 B），作为可控与降级底座 |
-| 豆包实时语音代理 | `ai-tutor/mvp/realtime-dialog-provider.ts` | 演进为 `RealtimeMultimodalEngine`（引擎 A）的首个候选适配器 |
-| 课程包、计划、状态机、记忆 | `ai-tutor/src/course-catalog/`、`session-planner/`、`tutor-runtime/`、`memory/` | 统一归入**启动对齐编译器**与**教案导演层（Director）** |
-| 证据引擎与本地数据层 | `packages/learner-engine/`、`ai-tutor/src/local-data/` | 统一承接**收口沉淀层（Wrap-up）**，保证长期档案可追溯 |
-| 现有 `/` 与 `/live.html` | `ai-tutor/mvp/public/` | 收敛为统一伴学工作台（启动对齐 → 伴学主舞台 → 小结档案） |
+| 合同与伴学契约 | `packages/contracts/src/companion.ts` | 伴学对齐包、输入源能力、黑板卡、导演指令与引擎事件契约 |
+| 媒体采集与视觉缓冲 | `packages/ai-core/src/browser-media-sources.ts`、`companion/visual-buffer.ts` | 统一三源 `CompanionInputSource`（含 `web_player` 截帧）与后台自动滚动多帧缓冲 |
+| 对齐编译与指令渲染 | `packages/ai-core/src/companion/alignment.ts` | 将学习者档案、Tutor Profile、场景预设、可选教案与家长嘱咐编译为统一对齐包 |
+| 实时多模态代理与引擎 | `ai-tutor/mvp/companion-realtime-proxy.ts`、`mvp/public/companion-realtime.js`、`companion-microphone.js` | 统一 `/api/companion/realtime` WebSocket 代理（OpenAI Realtime + 豆包多轮持久会话）与 `AudioWorklet` 前端引擎 |
+| AI Harness 与多帧视觉兜底 | `packages/ai-core/src/ai-harness/`、`ai-tutor/mvp/live-companion.ts` | 常规多帧 + 字幕摘录问答及实时断线后的无缝降级底座 |
+| 课程包、计划、状态机、记忆 | `ai-tutor/src/course-catalog/`、`session-planner/`、`tutor-runtime/`、`memory/` | 归入**启动对齐编译器**与**教案导演层（Director）** |
+| 课程库与云端处理 | `ai-tutor/mvp/course-library/service.ts`、`src/course-processing/cloud-pipeline.ts` | 支持 mock 与真实云端预处理，发布后热刷新 `CourseCatalog` |
+| 证据引擎与本地数据层 | `packages/learner-engine/`、`ai-tutor/src/local-data/`、`ai-tutor/mvp/companion-history.ts` | 承接长期 `Learner Model` 校验与独立伴学小结档案持久化 |
+| 伴学工作台与历史页面 | `ai-tutor/mvp/public/companion.{html,css,js}` | 统一三段式工作台（启动对齐 → 主舞台与小黑板 → 伴学小结/档案）；旧 `/`、`/live.html`、`/library.html` 暂保留并挂载统一入口 |
 
 ---
 
-## 7. 分阶段实施路线（先框架、后细节）
+## 7. 当前规划状态：共识、已完成、后续计划与否定项
 
-### Stage 1：立统一骨架与核心契约
-- 在 `packages/contracts` 与 `packages/ai-core` 落地上述 4 组核心接口与默认场景预设；
-- 搭建统一伴学工作台界面骨架：`启动对齐页` → `伴学主舞台（主画面 + 小黑板 + 老师状态条）` → `伴学小结页`；
-- 将三大输入源（`web_player` / `screen_capture` / `camera`）和两种模式（`planned` / `adhoc`）全部接入统一入口；未完善的能力按 `readiness` 展示清晰的「完善中 / 实验模式」提示；
-- 保持 `practice-app/` 独立不动。
+### 7.1 重新达成的核心共识
+1. **产品归一**：视频课堂与实时伴学是同一个产品——**统一「AI 伴学」**，由「两种备课深度（`planned` / `adhoc`）× 三大输入源（`web_player` / `screen_capture` / `camera`）」构成完整 2×3 矩阵。
+2. **核心护城河定位**：自然全双工对话、持续视觉、随时打断与主动开口交由可替换的实时多模态底座（OpenAI Realtime / 豆包实时 / 未来 Gemini Live）；本产品的核心价值在于**启动对齐（免重复口述长规则与背景）+ 教案导演层（全局教学意识与打磨好的预设好题）+ 伴学收口沉淀**。
+3. **推进节奏**：坚持**先框架、后细节**；真机采集与音频/反光调优后置，不阻塞统一骨架与核心链路验证。
+4. **独立演进边界**：`practice-app`（刷题与错题）当前与伴学保持分离，待后续针对不同学科建立课程体系后再设计真正有教学价值的联动。
+5. **工程风格约束**：信任 TypeScript 静态类型与内部模块边界，严禁内部过度防御与冗长运行时校验，保持代码精炼直白。
 
-### Stage 2：打透王牌场景（`web_player` 的 `planned` 与 `adhoc` 双闭环）
-- 彻底去工程化：用「小黑板推预设好题 + 自然连续对话」替换旧表单式小测交互；
-- 为 `web_player` 补齐 `captureFrame()` 实时视觉截帧，让未预处理视频也能零门槛 `adhoc` 陪看，已预处理课程能结合画面+教案讲解；
-- 将现有 `src/course-processing/cloud-pipeline.ts` 接入网页课程库替换 Mock，打通“拖入视频与教案 → 真实预处理 → 备课伴学”；
-- 统一开启高质量远端 TTS，并打通伴学结束后的「家长伴学小结卡」与 `Learner Model` 可视化查看。
+### 7.2 已完成部分（Stage 1–3，已合入 `main`）
+- **Stage 1（统一骨架与核心契约）**
+  - [x] `packages/contracts/src/companion.ts` 与 `packages/ai-core/src/companion/` 核心接口、场景预设与对齐编译器。
+  - [x] 三源媒体适配（`createWebPlayerMediaSource`、`createScreenCaptureMediaSource`、`createCameraMediaSource` 及 `capabilities`）。
+  - [x] `/api/companion/bootstrap`、`align`、`wrap-up` 与统一工作台 `/companion`（启动对齐页 → 主舞台与小黑板 → 伴学小结页），并在旧页面顶栏挂载入口。
+- **Stage 2（去手动单帧、语音/TTS、真实课程处理与档案）**
+  - [x] 后台自动滚动视觉缓冲（`createVisualContextBuffer`）与多帧 + 前后 30 秒字幕自动上下文，彻底移除“手动点按钮截一帧”的提问方式。
+  - [x] `/companion` 接入自然语音提问（自动静音视频防回声，高置信直接发送、仅低置信确认）与远端 `/api/speak` 优先朗读（自动回退浏览器 TTS）。
+  - [x] 独立 `companion-history.sqlite` 伴学小结持久化与家长「伴学档案」视图（`GET /api/companion/history`）。
+  - [x] 课程库接入真实云端预处理（`cloud-pipeline.ts`）与 `CourseCatalog` 热刷新，发布后无需重启即可在「备课伴学」中选用。
+- **Stage 3（原生实时多模态引擎与导演双轨协同）**
+  - [x] 统一 `/api/companion/realtime` WebSocket 代理，支持 OpenAI Realtime（16kHz→24kHz 重采样、持续低帧率 `input_image` 画面流、对齐包与 4 项导演工具注入、三档主动开口、`server_vad` 与打断）与豆包 Seeduplex 多轮持久会话（动态对齐指令注入，不再单轮关闭）。
+  - [x] 基于 `AudioWorklet` 的前端实时伴学引擎（`companion-realtime.js` / `companion-microphone.js`），支持持续音视频流、能量检测/手动即时打断，以及断线无缝回退至 Stage 2 多帧伴学。
+  - [x] 导演层 × 实时引擎双轨协同：备课模式按时间轴暂停视频、亮出预设好题小黑板并同步通知实时老师引题或给一级提示，实时模型提议的板书与作答记录回传工作台与小结。
+  - [x] 自动化与端到端验证：全仓构建、176 项 Node 测试、6 项 Python 测试与真实 Chromium 端到端冒烟验证均通过。
 
-伴学小结独立保存在本地伴学档案，家长视图同时读取现有 `Learner Model` 的掌握状态和有效教学方式。小结里的观察可供查看，长期掌握状态继续由 Evidence Engine 决定。
+### 7.3 以后准备做、但当前暂未实施的部分（Planned / Deferred）
+- **真机与真实云端模型实测调优**：iPad/桌面真机摄像头拍电视与作业本的清晰度、反光、支架摆位，蓝牙/外接麦克风与扬声器的回声消除与音频路由，以及真实 OpenAI Realtime / 豆包实时模型的延迟、音质与主动开口频次调优。
+- **更多实时多模态底座适配**：按需将 Gemini Live API 等原生音视频流模型接入同一套 `/api/companion/realtime` 代理协议。
+- **课中候选证据闭环与动态调课**：将小黑板预设好题的作答/提示与 `report_attempt` / `report_hint_used` 提议接通 `Evidence Engine` → 更新 `Learner Model` → 触发 `Session Planner` 的 `adjustPlan()`；完成真实 ASR 质量评测后再评估开放高权重语音证据闸门。
+- **录屏 / 摄像头挂载教案（`screen_capture` / `camera` + `planned`）**：框架与接口已预留，后续补充外部网课/配套教辅的教案进度软跟踪与题单联动。
+- **真实课程轻复核与旧入口收拢**：为云端预处理补充最小网页复核（修正关键数字/术语与确认精确提问点）；待 `/companion` 真机体验稳定后将其转正为默认首页并收拢旧 `/`、`/live.html` 入口。
+- **分学科课程体系与刷题系统联动（远期）**：先针对不同学科建立课程体系，再将伴学沉淀的薄弱知识点与 `practice-app` 及错题体系做高质量真题联动。
+- **课后题目准备与验证（预留）**：沿用 `PRODUCT_ARCHITECTURE.md` 第 17 节边界，继续延期，不阻塞当前主线。
 
-### Stage 3：接通原生实时多模态引擎（释放 `screen_capture` 与 `camera` 完整体验）
-- 实现 `RealtimeMultimodalEngine`（优先接入豆包端到端实时音视频或 Gemini Live API），将 `CompanionAlignmentPack` 注入实时会话系统指令，支持低帧率持续视觉流、自然打断、主动说话与 Tool Call 回传导演层；
-- 开启「备课模式 + 实时引擎」双轨协同，以及 `screen_capture` / `camera` 的完整实时伴学体验；
-- 按实际家庭使用需求开展真机采集实测与音频/反光/主动说话频次调优。
+### 7.4 明确否定 / 放弃的方向与功能点（Rejected / Non-Goals）
+- **否定“手动点按钮截一帧再发问”作为伴学主交互**：不接受每次提问前手工截图的割裂体验；常规模式自动带滚动多帧与字幕，实时模式持续推低帧率画面流。
+- **否定“指望 AI 实时临场编造严谨测验题”**：体系化教学必须基于视频、教案、讲义和习题集提前预处理好精品题目与判定要点，由导演层按进度推送到小黑板；随心伴学只做自然答疑与启发，不强行临场编题。
+- **否定“把视频课堂和实时伴学拆成两套独立产品维护”**：不再并行演进两套割裂的前端状态和对话服务，全部收拢到统一伴学架构。
+- **否定“在建立分学科课程体系前强行耦合伴学与刷题系统”**：不用机械模板题（如“学习目标匹配题”）或手动搬运 JSON 拼凑伪联动；当前让 `practice-app` 独立稳定运行。
+- **否定“把后台状态机与防御控件暴露给前台学习者”**：儿童/学习者主界面不出现 `pre_session` 等内部阶段文案、手动切换“讨论/回答原题”下拉框、手动点击规则确认或工程拒绝码。
+- **否定“内部代码过度防御与冗长运行时校验”**：禁止在受 TypeScript 约束的内部函数里层层写 `typeof` / `asRecord` / `Array.isArray` 判空套娃，不为纯内部契约堆砌重型运行时 schema 校验器。

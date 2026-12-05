@@ -23,6 +23,8 @@ Use `TODO.md` as the implementation sequence. Do not start a later phase merely 
 - The model may propose tutor actions and candidate evidence, but deterministic application code owns session transitions, player control, persistence, and final learner-state updates.
 - Chat transcripts are raw records, not the Learner Model.
 - Every durable learner-state change must be traceable to learning evidence.
+- Avoid internal over-validation and defensive boilerplate: trust TypeScript types and internal module boundaries, keeping runtime validation focused on external/HTTP/model-output boundaries.
+- Keep `practice-app/` decoupled from `ai-tutor/` companion flows until subject-level curriculum structures are explicitly planned.
 
 If a requested implementation conflicts with an invariant, stop and update the architecture document only after the user confirms the change.
 
