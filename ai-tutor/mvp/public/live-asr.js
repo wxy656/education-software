@@ -51,6 +51,8 @@ export function createLiveASRController({
   elements,
   remoteAvailable = false,
   remoteStreaming = false,
+  asrLanguage,
+  languagePolicyId,
   fetchImpl = globalThis.fetch?.bind(globalThis),
   navigatorRef = globalThis.navigator,
   getMicrophoneStream = () => navigatorRef.mediaDevices.getUserMedia({ audio: true }),
@@ -298,7 +300,12 @@ export function createLiveASRController({
     try {
       const response = await fetchImpl('/api/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': blob.type || 'audio/webm', 'X-Live-ASR-Session-Id': sessionId },
+        headers: {
+          'Content-Type': blob.type || 'audio/webm',
+          'X-Live-ASR-Session-Id': sessionId,
+          ...(asrLanguage && { 'X-ASR-Language': asrLanguage }),
+          ...(languagePolicyId && { 'X-Language-Policy-Id': languagePolicyId }),
+        },
         body: blob,
       });
       const body = await response.json().catch(() => ({}));
@@ -370,7 +377,7 @@ export function createLiveASRController({
     }
     duckVideo();
     recognition = new SpeechRecognitionType();
-    recognition.lang = 'zh-CN';
+    recognition.lang = asrLanguage && asrLanguage !== 'auto' ? asrLanguage : 'zh-CN';
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 3;

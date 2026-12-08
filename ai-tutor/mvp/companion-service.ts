@@ -1,20 +1,32 @@
 import { existsSync } from 'node:fs';
 import {
-  compileCompanionAlignmentPack, formatAlignmentInstructions, getCompanionQuestionSegments, summarizeCompanionLearner,
+  buildCompanionSystemPrompt, compileCompanionAlignmentPack, formatAlignmentInstructions, getCompanionQuestionSegments,
+  summarizeCompanionLearner,
 } from '@education-software/ai-core';
 import {
   COMPANION_SCENE_PRESETS, DEFAULT_INPUT_CAPABILITIES,
   type CompanionAlignmentPack, type CompanionWrapUpResult, type DirectorDirective,
 } from '@education-software/contracts/companion';
-import type { CoursePackage, LearnerModel, TutorProfile } from '@education-software/contracts';
+import { asRecord, type CoursePackage, type LearnerModel, type TeachingObservation, type TutorProfile } from '@education-software/contracts';
 import type { CourseCatalog } from '../src/course-catalog/catalog.js';
 import { transcriptContext, type Transcript } from '../src/course-processing/transcript.js';
+import type { KnowledgeStore } from '../src/local-data/index.js';
 import { DeterministicSessionPlanner } from '../src/session-planner/index.js';
 import type { openCompanionHistory } from './companion-history.js';
 import type { companionRealtimeReadiness } from './companion-realtime-proxy.js';
+import {
+  activeWindowUnits, isText, isTextList, knowledgeUnitsForKeys, makeKnowledgeUnit,
+  recordTeachingObservation, requestError, requireContract,
+} from './knowledge-api.js';
+import { profileCatalog, type ProfileRegistry } from './profile-registry.js';
 
 type AlignRequest = Pick<CompanionAlignmentPack, 'inputKind' | 'mode' | 'scenePreset' | 'proactiveSpeaking' | 'parentNote'> & {
   courseId?: string;
+  tutorProfileId?: string;
+  languagePolicyId?: string;
+  subjectId?: string;
+  curriculumId?: string;
+  activeFocusUnitKeys?: string[];
 };
 
 type PreparedQuestion = Extract<DirectorDirective, { kind: 'present_prepared_question' }> & {
@@ -35,11 +47,16 @@ interface WrapUpRequest {
   title?: string;
 }
 
-const requestError = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+type CompanionObservation = Pick<TeachingObservation, 'unitKey' | 'skillDimension' | 'polarity' | 'note' | 'anchor'>
+  & { trapId?: string };
 
-export function createCompanionService({ courseCatalog, tutorProfile, readLearner, readStoredCourses, speech, realtime, history }: {
+export function createCompanionService({
+  courseCatalog, tutorProfile, profileRegistry, knowledgeStore, readLearner, readStoredCourses, speech, realtime, history,
+}: {
   courseCatalog: CourseCatalog;
   tutorProfile: TutorProfile;
+  profileRegistry?: ProfileRegistry;
+  knowledgeStore?: KnowledgeStore;
   readLearner: () => LearnerModel;
   readStoredCourses: () => CoursePackage[];
   speech: { remoteTTS: boolean; remoteStreamingASR: boolean; remoteBufferedASR: boolean; browserFallback: boolean };
@@ -53,9 +70,9 @@ export function createCompanionService({ courseCatalog, tutorProfile, readLearne
   ].flatMap(course => course.concepts.map(({ conceptId, title }) => [conceptId, title] as const)));
 
   return {
-    wrapUp(body: Record<string, unknown>) {
+    wrapUp(body: Record<string, unknown>, knowledge = knowledgeStore) {
       const { alignment, title } = body as unknown as WrapUpRequest;
-      const { candidateEvidenceIds, ...summary } = wrapUpCompanion(body);
+      const { candidateEvidenceIds, ...summary } = wrapUpCompanion(body, knowledge);
       const { inputKind, mode, lessonContext } = alignment;
       history.save({
         ...summary, inputKind, mode,
@@ -113,6 +130,13 @@ export function createCompanionService({ courseCatalog, tutorProfile, readLearne
           profileVersion: tutorProfile.profileVersion,
           tone: tutorProfile.communication.tone,
         },
+        ...(profileRegistry ? profileCatalog(profileRegistry) : {
+          tutorProfiles: [{
+            id: tutorProfile.tutorProfileId, slug: tutorProfile.tutorProfileId, title: tutorProfile.title,
+            language: tutorProfile.scope.language, subjectTags: tutorProfile.scope.subjectTags,
+          }],
+          languagePolicies: [],
+        }),
         scenePresets: COMPANION_SCENE_PRESETS,
         inputSources: DEFAULT_INPUT_CAPABILITIES,
         engines,
@@ -127,10 +151,18 @@ export function createCompanionService({ courseCatalog, tutorProfile, readLearne
           || typeof scenePreset !== 'string' || !Object.hasOwn(COMPANION_SCENE_PRESETS, scenePreset)
           || (proactiveSpeaking !== 'off' && proactiveSpeaking !== 'gentle' && proactiveSpeaking !== 'active')
           || (courseId !== undefined && typeof courseId !== 'string')
-          || (parentNote !== undefined && typeof parentNote !== 'string')) {
+          || (parentNote !== undefined && typeof parentNote !== 'string')
+          || ['tutorProfileId', 'languagePolicyId', 'subjectId', 'curriculumId']
+            .some(key => body[key] !== undefined && !isText(body[key]))
+          || (body.activeFocusUnitKeys !== undefined && !isTextList(body.activeFocusUnitKeys))) {
         throw requestError('伴学配置无效');
       }
-      const input = { inputKind, mode, scenePreset, proactiveSpeaking, courseId, parentNote } as AlignRequest;
+      const { tutorProfileId, languagePolicyId, subjectId: requestedSubjectId, curriculumId, activeFocusUnitKeys } = body as AlignRequest;
+      const input = { inputKind, mode, scenePreset, proactiveSpeaking, parentNote } as AlignRequest;
+      const resolved = profileRegistry?.resolve({ tutorProfileId, languagePolicyId, subjectId: requestedSubjectId });
+      const activeProfile = resolved?.tutorProfile ?? tutorProfile;
+      const { languagePolicy, subjectAdapter } = resolved ?? {};
+      const subjectId = resolved?.subjectId ?? requestedSubjectId;
       const learnerModel = readLearner();
       const course = mode === 'planned' && courseId
         ? courseCatalog.listCourses().find(item => item.courseId === courseId)
@@ -139,11 +171,11 @@ export function createCompanionService({ courseCatalog, tutorProfile, readLearne
       const coursePackage = course && courseCatalog.loadCourse(course.courseId);
       const transcript = course && await courseCatalog.readBoundJson(course.courseId, 'transcript', { required: false }) as Transcript | undefined;
       const plan = course && coursePackage && await planner.createPlan({
-        coursePackage, lessonId: course.lessonId, learnerModel, tutorProfile, plannerPolicyVersion: '1.0.0',
+        coursePackage, lessonId: course.lessonId, learnerModel, tutorProfile: activeProfile, plannerPolicyVersion: '1.0.0',
       });
       if (plan && !plan.ok) throw requestError('暂时无法为所选课程生成教案', 422);
       const alignment = compileCompanionAlignmentPack({
-        ...input, learnerModel, tutorProfile, coursePackage, sessionPlan: plan?.value, conceptTitles: conceptTitles(),
+        ...input, learnerModel, tutorProfile: activeProfile, coursePackage, sessionPlan: plan?.value, conceptTitles: conceptTitles(),
       });
       const hints = alignment.tutorPolicy.hintLadder;
       const preparedQuestions: PreparedQuestion[] = course && coursePackage
@@ -164,15 +196,53 @@ export function createCompanionService({ courseCatalog, tutorProfile, readLearne
             hintLadder: hints,
           }))
         : [];
-      return {
-        alignment, instructions: formatAlignmentInstructions(alignment), preparedQuestions,
-        ...(transcript && { transcript: transcriptContext(transcript) }),
-      };
+      const context = knowledgeStore && (curriculumId || languagePolicy || activeFocusUnitKeys)
+        ? knowledgePromptContext(knowledgeStore, learnerModel.learnerId, subjectId, curriculumId, activeFocusUnitKeys)
+        : undefined;
+      const result = { alignment, preparedQuestions, ...(transcript && { transcript: transcriptContext(transcript) }) };
+      if (languagePolicy || subjectAdapter || context?.activeFocusTerms.length || context?.knownTraps.length
+          || context?.weakUnitAnchors.length) {
+        const { fullInstructions, staticPrefix, dynamicSuffix } = buildCompanionSystemPrompt(alignment, {
+          subjectId, languagePolicy, subjectAdapter, ...context,
+        });
+        return { ...result, instructions: fullInstructions, staticPrefix, dynamicSuffix, ...(languagePolicy && { languagePolicy }) };
+      }
+      return { ...result, instructions: formatAlignmentInstructions(alignment) };
     },
   };
 }
 
-function wrapUpCompanion(body: Record<string, unknown>): CompanionWrapUpResult {
+function knowledgePromptContext(
+  knowledge: KnowledgeStore, learnerId: string, subjectId?: string, curriculumId?: string, activeFocusUnitKeys: string[] = [],
+) {
+  const plan = curriculumId ? knowledge.getActiveWeeklyPlan(curriculumId) : undefined;
+  const units = plan ? activeWindowUnits(knowledge, plan) : knowledgeUnitsForKeys(knowledge, activeFocusUnitKeys);
+  const referenceTrapIds = new Set(plan?.activeKnowledgeWindow.referenceTrapIds);
+  const traps = units.flatMap(unit => unit.knownTraps);
+  for (const trap of traps) referenceTrapIds.delete(trap.trapId);
+  if (referenceTrapIds.size) {
+    traps.push(...knowledge.listKnowledgeUnits({ curriculumId }).flatMap(unit =>
+      unit.knownTraps.filter(trap => referenceTrapIds.has(trap.trapId))));
+  }
+  const weakUnitAnchors = [];
+  const seen = new Set<string>();
+  for (const { unitKey, status } of knowledge.listDimensionalMastery(learnerId)) {
+    if (seen.has(unitKey) || (status !== 'unstable' && status !== 'review_due' && status !== 'learning')) continue;
+    const unit = knowledge.getKnowledgeUnit(unitKey);
+    if ((curriculumId && unit?.curriculumId !== curriculumId) || (subjectId && unit?.subjectId !== subjectId)) continue;
+    const anchor = unit?.sourceAnchors?.[0];
+    weakUnitAnchors.push({ unitKey, status, label: unit?.displayText ?? unitKey, sourceRef: anchor?.localRelPath ?? anchor?.assetId });
+    seen.add(unitKey);
+    if (weakUnitAnchors.length === 6) break;
+  }
+  return {
+    activeFocusTerms: [...new Set(units.map(unit => unit.displayText))],
+    knownTraps: [...new Set(traps.map(trap => trap.description))],
+    weakUnitAnchors,
+  };
+}
+
+function wrapUpCompanion(body: Record<string, unknown>, knowledge?: KnowledgeStore): CompanionWrapUpResult {
   const { sessionId, alignment, durationMs, turns } = body as unknown as WrapUpRequest;
   if (typeof sessionId !== 'string' || !sessionId || alignment?.sessionId !== sessionId
       || (alignment.mode !== 'planned' && alignment.mode !== 'adhoc')
@@ -207,6 +277,35 @@ function wrapUpCompanion(body: Record<string, unknown>): CompanionWrapUpResult {
   for (const [id, question] of questions) {
     if (!discussedQuestionIds.has(id)) unresolved.add(question);
   }
+  const { observations = [], linkedUnitKeys = [] } = body;
+  if (!Array.isArray(observations) || !isTextList(linkedUnitKeys)) throw requestError('Invalid companion evidence');
+  const learnerId = alignment.learnerBrief?.learnerId;
+  const channel = 'companion_voice';
+  const explicit = observations.map((item): CompanionObservation => {
+    const fields = asRecord(item);
+    if (!fields || (fields.trapId !== undefined && !isText(fields.trapId))) throw requestError('Invalid companion observation');
+    requireContract('quickLogObservationRequest', { ...fields, learnerId, sessionId, channel });
+    return fields as CompanionObservation;
+  });
+  const observedKeys = new Set(explicit.map(item => item.unitKey));
+  const polarity = hints || skipped.size ? 'hesitation_or_hint' : discussed.size ? 'positive_signal' : undefined;
+  const derived = polarity ? [...new Set(linkedUnitKeys)].filter(unitKey => !observedKeys.has(unitKey))
+    .map<CompanionObservation>(unitKey => ({
+      unitKey, polarity, note: polarity === 'positive_signal' ? 'Discussed during companion session' : 'Needed a hint or skipped',
+    })) : [];
+  const combined = [...explicit, ...derived];
+  const candidateEvidenceIds = [];
+  if (knowledge && combined.length) {
+    if (!isText(learnerId)) throw requestError('Companion learner is required');
+    const existing = knowledge.listObservations(learnerId, { channel, sessionId });
+    const now = new Date().toISOString();
+    const persisted = existing.length ? existing : combined.map(({ unitKey, skillDimension, polarity, note, anchor, trapId }) => {
+      return recordTeachingObservation(knowledge, {
+        learnerId, sessionId, channel, unitKey, skillDimension, polarity, note, anchor, trapId,
+      }, makeKnowledgeUnit(unitKey, skillDimension ?? 'general'), now);
+    });
+    candidateEvidenceIds.push(...persisted.map(({ observationId }) => observationId));
+  }
   return {
     sessionId,
     durationMs,
@@ -217,6 +316,6 @@ function wrapUpCompanion(body: Record<string, unknown>): CompanionWrapUpResult {
       ...(questions.size ? [`展示预设题 ${questions.size} 道，围绕 ${discussedQuestionIds.size} 道进行了讨论，使用提示 ${hints} 次，跳过 ${skipped.size} 道。预设题的掌握情况待验证。`] : []),
       ...(attempts ? [`实时对话记录到 ${attempts} 次作答，供后续回顾。`] : []),
     ],
-    candidateEvidenceIds: [],
+    candidateEvidenceIds,
   };
 }

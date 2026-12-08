@@ -1,0 +1,43 @@
+.knowledge-page { max-width: 64rem; display: grid; gap: 1.25rem; padding-top: 1.5rem; }
+.capture-page { max-width: 44rem; }
+.knowledge-nav [aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
+.knowledge-row, .knowledge-heading, .capture-tabs {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+}
+.knowledge-heading { justify-content: space-between; }
+.knowledge-link { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
+.knowledge-panel { display: grid; gap: 0.75rem; overflow-wrap: anywhere; }
+.knowledge-form, .knowledge-field { display: grid; gap: 0.75rem; min-width: 0; }
+.knowledge-field { gap: 0.25rem; }
+.knowledge-field :is(input, select, textarea) { font-weight: 400; }
+.knowledge-field input {
+  width: 100%; min-height: 44px; padding: 0.45rem 0.7rem;
+  font-family: inherit; font-size: inherit; color: inherit; border: 1px solid var(--line);
+  border-radius: 0.5rem; background: var(--surface); caret-color: var(--accent);
+}
+.knowledge-field input::placeholder { color: var(--muted); }
+.capture-tabs > button { flex: 1 1 auto; }
+.capture-tabs [aria-selected="true"] { background: var(--selected); border-color: var(--accent); color: var(--accent-dark); }
+.knowledge-status { min-height: 1.6em; }
+.knowledge-page [role="status"]:empty { position: absolute; min-height: 0; }
+.knowledge-status[data-error], .attention { color: var(--amber); }
+.attention { background: var(--amber-surface); }
+
+.knowledge-kpis {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem;
+}
+.knowledge-kpis .setup-panel { padding: 0.75rem; }
+.knowledge-kpis strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.knowledge-units { display: grid; gap: 0.75rem; }
+.knowledge-unit h3, .knowledge-unit h4 { margin: 0; }
+.knowledge-unit summary { min-height: 44px; padding-block: 0.6rem; cursor: pointer; font-weight: 600; }
+.knowledge-unit details, .knowledge-list > li + li { border-top: 1px solid var(--line); }
+.knowledge-unit details section + section { margin-top: 0.75rem; }
+.knowledge-list { list-style: none; margin: 0; padding: 0; }
+.knowledge-list > li { padding-block: 0.55rem; }
+.observation-note { white-space: pre-wrap; }
+
+@media (min-width: 40rem) {
+  .knowledge-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .knowledge-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

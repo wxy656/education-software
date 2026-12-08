@@ -137,6 +137,7 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   assert.equal(authorization, 'Bearer fixture-key');
   const { session } = await upstream.next('session.update');
   assert.ok(session.instructions.includes(instructions));
+  assert.deepEqual(session.audio.input.transcription, { model: 'gpt-4o-mini-transcribe' });
   assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
   assert.deepEqual(session.audio.input.format, { type: 'audio/pcm', rate: 24000 });
   assert.deepEqual(session.tools.map((tool: { name: string }) => tool.name),
@@ -183,6 +184,28 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   });
   upstream.socket.close();
   assert.equal((await browser.next('error')).recoverable, true);
+});
+
+test('OpenAI realtime preserves the cache prefix and selects the transcription language', async context => {
+  for (const [asrLanguage, language] of [['en-GB', 'en'], ['AUTO', undefined]] as const) {
+    const mock = await upstreamMock(context);
+    const browser = await listenProxy(context, {
+      COMPANION_REALTIME_PROVIDER: 'openai', OPENAI_API_KEY: 'fixture-key',
+      OPENAI_REALTIME_WS_URL: mock.origin.replace('http:', 'ws:'),
+    });
+    const staticPrefix = ' Start in English.\nUse a short scaffold.';
+    const dynamicSuffix = 'Today’s focus is clothes.';
+    browser.send({ ...start, staticPrefix, dynamicSuffix, asrLanguage });
+    const { upstream } = await mock.connection;
+    const { session } = await upstream.next('session.update');
+    assert.ok(session.instructions.startsWith(`${staticPrefix}\n${dynamicSuffix}\n`));
+    assert.deepEqual(session.audio.input.transcription, { model: 'gpt-4o-mini-transcribe', ...(language && { language }) });
+    upstream.send({ type: 'session.updated' });
+    await browser.next('ready');
+    browser.send({ type: 'directive', directive: prepared });
+    const { response } = await upstream.next('response.create');
+    assert.ok(response.instructions.startsWith(`${session.instructions}\n`));
+  }
 });
 
 test('Seeduplex keeps one persistent socket for multiple rounds, text and prepared questions', async context => {

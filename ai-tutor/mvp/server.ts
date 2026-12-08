@@ -7,7 +7,7 @@ import { AIHarness, createDefaultModelProviderSet } from '@education-software/ai
 import {
   explainWrongPracticeQuestion, type PracticeExplanationInput,
 } from '@education-software/ai-core/practice-explainer';
-import { asRecord, validateContract, type TutorProfile } from '@education-software/contracts';
+import { asRecord, type LanguagePolicy } from '@education-software/contracts';
 import { LocalDataError, LocalDataStore } from '../src/local-data/index.js';
 import { DeterministicEvidenceEngine, exportWeakConceptsPracticeBank } from '@education-software/learner-engine';
 import { DeterministicTutorRuntime } from '../src/tutor-runtime/index.js';
@@ -32,11 +32,18 @@ import { createPostSessionService } from './post-session-service.js';
 import { createPreSessionService } from './pre-session-service.js';
 import { synthesizeRemoteTTS } from './tts-provider.js';
 import { explainLiveScene } from './live-companion.js';
+import {
+  activeWindowUnits, applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract, writeKnowledge,
+} from './knowledge-api.js';
+import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, '..');
 const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
 const publicDir = path.join(root, 'mvp', 'public');
+const pageRoutes = new Map([
+  ['/', 'index.html'], ['/companion', 'companion.html'], ['/quick-log', 'quick-log.html'], ['/ledger', 'ledger.html'],
+]);
 const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
 const visualBufferModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/visual-buffer'));
 const companionContractModule = fileURLToPath(import.meta.resolve('@education-software/contracts/companion'));
@@ -60,6 +67,7 @@ const tutorProfileFile = resolveLocalPath(
   process.env.TUTOR_PROFILE_FILE,
   path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
 );
+const practiceBanksDir = resolveLocalPath(process.env.PRACTICE_BANKS_DIR, path.join(root, 'runtime-data', 'practice-banks'));
 const port = Number(process.env.PORT || 4173);
 const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
@@ -83,14 +91,8 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
 });
 const companionRealtimeProxy = createCompanionRealtimeProxy();
 
-async function loadTutorProfile(): Promise<TutorProfile> {
-  const profile: unknown = JSON.parse(await fsp.readFile(tutorProfileFile, 'utf8'));
-  const validation = validateContract('tutorProfile', profile);
-  if (!validation.ok) throw new Error(`Tutor Profile 校验失败：${validation.errors.join('; ')}`);
-  return profile as TutorProfile;
-}
-
-const tutorProfile = await loadTutorProfile();
+const profileRegistry = await loadProfileRegistry({ profilesDir: path.join(root, 'profiles'), defaultTutorProfileFile: tutorProfileFile });
+const tutorProfile = profileRegistry.defaultTutorProfile;
 const courseCatalog = fs.existsSync(courseIndexFile)
   ? await CourseCatalog.open({ indexPath: courseIndexFile })
   : new CourseCatalog();
@@ -158,7 +160,7 @@ let companionHistory: ReturnType<typeof openCompanionHistory> | undefined;
 function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
-      courseCatalog, tutorProfile,
+      courseCatalog, tutorProfile, profileRegistry, knowledgeStore: getAppServices().store.knowledge,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
         const { store } = getAppServices();
@@ -212,23 +214,10 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
   throw Object.assign(new Error('请求正文必须是 JSON 对象'), { statusCode: 400 });
 }
 
+const knowledgeApi = createKnowledgeApi({ getStore: () => getAppServices().store, practiceBanksDir, jsonBody, send });
+
 async function explainPractice(req: IncomingMessage, res: ServerResponse, url: URL) {
-  const origin = req.headers.origin;
-  res.setHeader('Vary', 'Origin');
-  if (origin) {
-    if (origin !== url.origin && origin !== process.env.PRACTICE_APP_ORIGIN
-        && origin !== 'https://wxy656.github.io' && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)) {
-      return send(res, 403, { error: '该来源无法访问刷题讲解接口' });
-    }
-    res.setHeader('Access-Control-Allow-Origin', origin);
-  }
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Methods': 'POST',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    });
-    return res.end();
-  }
+  if (!applyCrossOriginHeaders(req, res, url, 'POST')) return;
 
   const body = await jsonBody(req);
   const question = asRecord(body.question);
@@ -241,6 +230,12 @@ async function explainPractice(req: IncomingMessage, res: ServerResponse, url: U
       || !isIdList(body.selectedOptionIds) || !isIdList(body.correctOptionIds)) {
     return send(res, 400, { error: '请提供题干、选项、所选答案和正确答案' });
   }
+  const { subjectId, languagePolicyId, languagePolicy } = body;
+  if ((subjectId !== undefined && !isText(subjectId)) || (languagePolicyId !== undefined && !isText(languagePolicyId))) {
+    throw requestError('Invalid practice subject or language policy');
+  }
+  if (languagePolicy !== undefined) requireContract('languagePolicy', languagePolicy);
+  const resolved = profileRegistry.resolve({ subjectId, languagePolicyId });
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     const builtIn = typeof question.explanation === 'string' ? question.explanation.trim() : '';
@@ -254,7 +249,13 @@ async function explainPractice(req: IncomingMessage, res: ServerResponse, url: U
   const abortProvider = () => controller.abort();
   res.once('close', abortProvider);
   try {
-    const result = await explainWrongPracticeQuestion(body as unknown as PracticeExplanationInput, {
+    const input: PracticeExplanationInput = {
+      question: question as unknown as PracticeExplanationInput['question'],
+      selectedOptionIds: body.selectedOptionIds, correctOptionIds: body.correctOptionIds,
+      subjectId: resolved.subjectId,
+      languagePolicy: (languagePolicy as LanguagePolicy | undefined) ?? resolved.languagePolicy,
+    };
+    const result = await explainWrongPracticeQuestion(input, {
       mode: 'direct', baseUrl, apiKey, model, signal: controller.signal,
     });
     if (!controller.signal.aborted) return send(res, 200, result);
@@ -335,7 +336,7 @@ async function serveVideo(req: IncomingMessage, res: ServerResponse, courseId: s
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   const pathname = decodeURIComponent(new URL(req.url || '/', `http://${req.headers.host}`).pathname);
-  const relative = pathname === '/' ? 'index.html' : pathname === '/companion' ? 'companion.html' : pathname.replace(/^\/+/, '');
+  const relative = pageRoutes.get(pathname) ?? pathname.replace(/^\/+/, '');
   const modules = {
     'browser-media-sources.js': browserMediaModule,
     'visual-buffer.js': visualBufferModule,
@@ -359,6 +360,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse) {
 async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {
   try {
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host}`);
+    if (await knowledgeApi(req, res, requestUrl)) return;
     const defaultCourseId = getDefaultCourseId();
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
     if (requestUrl.pathname === '/api/library' && req.method === 'GET') {
@@ -381,6 +383,10 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     }
     if (requestUrl.pathname === '/api/practice/explain' && (req.method === 'POST' || req.method === 'OPTIONS')) {
       return await explainPractice(req, res, requestUrl);
+    }
+    if (requestUrl.pathname === '/api/profiles' && (req.method === 'GET' || req.method === 'OPTIONS')) {
+      if (!applyCrossOriginHeaders(req, res, requestUrl, 'GET')) return;
+      return send(res, 200, { defaultTutorProfileId: tutorProfile.tutorProfileId, ...profileCatalog(profileRegistry) });
     }
     if (requestUrl.pathname === '/api/practice/import' && req.method === 'POST') {
       const snapshot = await jsonBody(req, 32 * 1024 * 1024);
@@ -536,7 +542,9 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       return send(res, 200, await companion.align(body));
     }
     if (requestUrl.pathname === '/api/companion/wrap-up' && req.method === 'POST') {
-      return send(res, 200, (await getCompanionService()).wrapUp(await jsonBody(req)));
+      const companion = await getCompanionService();
+      const body = await jsonBody(req);
+      return send(res, 200, writeKnowledge(getAppServices().store, knowledge => companion.wrapUp(body, knowledge)));
     }
     if (requestUrl.pathname === '/api/companion/history' && req.method === 'GET') {
       return send(res, 200, (await getCompanionService()).history());
@@ -568,11 +576,24 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       }
     }
     if (requestUrl.pathname === '/api/transcribe' && req.method === 'POST') {
+      const audioParam = (query: string, header: string) => {
+        const value = req.headers[header];
+        return requestUrl.searchParams.get(query) ?? (Array.isArray(value) ? value[0] : value);
+      };
+      const { languagePolicy } = profileRegistry.resolve({ languagePolicyId: audioParam('languagePolicyId', 'x-language-policy-id') });
+      const language = audioParam('language', 'x-asr-language') ?? languagePolicy?.asrLanguage;
+      const curriculumId = audioParam('curriculumId', 'x-curriculum-id');
+      let prompt = audioParam('prompt', 'x-asr-prompt');
+      if (prompt === undefined && curriculumId) {
+        const { knowledge } = getAppServices().store;
+        const plan = knowledge.getActiveWeeklyPlan(curriculumId);
+        if (plan) prompt = [...new Set(activeWindowUnits(knowledge, plan).map(unit => unit.displayText))].join(', ');
+      }
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
         apiKey: process.env.OPENAI_API_KEY,
         baseUrl,
         model: transcribeModel,
-        language: 'zh',
+        language, prompt,
         fetchImpl: fetch,
       }));
     }

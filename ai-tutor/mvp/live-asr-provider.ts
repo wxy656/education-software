@@ -81,7 +81,7 @@ export function remoteCandidateFromResponse(input: unknown, confidenceThreshold 
 }
 
 export async function transcribeBufferedLiveAudio(req: IncomingMessage, options: {
-  apiKey?: string; baseUrl: string; model: string; language?: string; fetchImpl: typeof fetch;
+  apiKey?: string; baseUrl: string; model: string; language?: string; prompt?: string; fetchImpl: typeof fetch;
   maxBytes?: number; confidenceThreshold?: number;
 }) {
   if (!options.apiKey) throw new LiveASRHTTPError(503, '未配置远端语音转写 Provider');
@@ -94,7 +94,10 @@ export async function transcribeBufferedLiveAudio(req: IncomingMessage, options:
   };
   form.append('file', blob, `learner.${extensions[contentType] || 'audio'}`);
   form.append('model', options.model);
-  form.append('language', options.language || 'zh');
+  const language = options.language?.trim().toLowerCase() || 'zh';
+  if (language !== 'auto') form.append('language', language.split('-')[0]);
+  const prompt = options.prompt?.trim();
+  if (prompt) form.append('prompt', prompt.slice(0, 800));
   const response = await options.fetchImpl(`${options.baseUrl}/audio/transcriptions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${options.apiKey}` },

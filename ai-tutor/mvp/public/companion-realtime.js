@@ -139,7 +139,7 @@ export function createRealtimeCompanionEngine({
     send({ type: 'interrupt' });
   }
 
-  async function start(alignment, instructions) {
+  async function start(alignment, instructions, { staticPrefix, dynamicSuffix, asrLanguage } = {}) {
     if (!AudioContextType || !AudioWorkletNodeType) throw new Error('当前浏览器无法开启实时通话。');
     try {
       output = new AudioContextType();
@@ -171,6 +171,7 @@ export function createRealtimeCompanionEngine({
         deadline = setTimeout(() => fail('实时通话连接超时。'), 12_000);
         socket.addEventListener('open', () => send({
           type: 'start', alignment, instructions, proactiveSpeaking: alignment.proactiveSpeaking,
+          staticPrefix, dynamicSuffix, asrLanguage,
         }));
         socket.addEventListener('error', () => fail('无法连接实时通话。'));
         socket.addEventListener('close', () => fail('实时通话已断开。'));

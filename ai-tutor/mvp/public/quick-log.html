@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>快速记录</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/companion.css">
+  <link rel="stylesheet" href="/knowledge-ui.css">
+  <script type="module" src="/quick-log.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="brand">统一伴学</span>
+      <nav class="knowledge-nav" aria-label="主导航">
+        <a href="/">视频课堂</a>
+        <a href="/companion.html">统一伴学</a>
+        <a href="/quick-log.html" aria-current="page">快速记录</a>
+        <a href="/ledger.html">学情账本</a>
+        <a href="/library.html">课程库</a>
+      </nav>
+    </div>
+  </header>
+  <main class="knowledge-page capture-page">
+    <h1>快速记录</h1>
+    <form id="quickLogForm" class="setup-panel knowledge-panel">
+      <fieldset id="captureFields" class="knowledge-form">
+        <div class="capture-tabs" role="tablist" aria-label="记录类型">
+          <button id="bookTab" type="button" role="tab" aria-controls="bookPanel" aria-selected="true">读物进度</button>
+          <button id="chunkTab" type="button" role="tab" aria-controls="chunkPanel" aria-selected="false" tabindex="-1">口语块 / 生词</button>
+          <button id="paperTab" type="button" role="tab" aria-controls="paperPanel" aria-selected="false" tabindex="-1">纸质错题</button>
+        </div>
+        <div id="bookPanel" role="tabpanel" aria-labelledby="bookTab">
+          <fieldset class="knowledge-form">
+            <label class="knowledge-field">系列
+              <select name="series" id="bookSeries">
+                <option value="raz_f">RAZ-F</option>
+                <option value="fly_guy">Fly Guy</option>
+                <option value="custom">自定义系列</option>
+              </select>
+            </label>
+            <label class="knowledge-field" id="customSeriesField" hidden>自定义系列名称
+              <input name="customSeries" id="customSeries" type="text">
+            </label>
+            <label class="knowledge-field">书名或编号
+              <input name="displayText" id="bookTitle" type="text" required>
+            </label>
+            <label class="knowledge-field">知识单元键
+              <input name="unitKey" id="bookUnitKey" type="text" required autocapitalize="none" spellcheck="false">
+            </label>
+            <label class="knowledge-field">表现
+              <select name="polarity">
+                <option value="positive_signal">自主流畅读完</option>
+                <option value="hesitation_or_hint">需要提示或有生词</option>
+              </select>
+            </label>
+          </fieldset>
+        </div>
+        <div id="chunkPanel" role="tabpanel" aria-labelledby="chunkTab" hidden>
+          <fieldset class="knowledge-form" disabled>
+            <label class="knowledge-field">词块或生词
+              <input name="displayText" id="chunkPhrase" type="text" placeholder="put on" required>
+            </label>
+            <label class="knowledge-field">知识单元键
+              <input name="unitKey" id="chunkUnitKey" type="text" required autocapitalize="none" spellcheck="false">
+            </label>
+            <label class="knowledge-field">简要释义（选填）
+              <input name="meaningBrief" type="text">
+            </label>
+            <label class="knowledge-field">来源或集数（选填）
+              <input name="sourceNote" type="text">
+            </label>
+            <label class="knowledge-field">技能维度
+              <select name="skillDimension">
+                <option value="listening_comprehension">听力理解</option>
+                <option value="oral_production">口语表达</option>
+              </select>
+            </label>
+            <label class="knowledge-field">表现
+              <select name="polarity">
+                <option value="positive_signal">正向表现</option>
+                <option value="hesitation_or_hint">犹豫或提示</option>
+              </select>
+            </label>
+          </fieldset>
+        </div>
+        <div id="paperPanel" role="tabpanel" aria-labelledby="paperTab" hidden>
+          <fieldset class="knowledge-form" disabled>
+            <label class="knowledge-field">查找知识单元
+              <input id="unitLookup" type="search" list="unitOptions" placeholder="输入名称或单元键">
+            </label>
+            <datalist id="unitOptions"></datalist>
+            <div id="unitSuggestions" class="knowledge-row" role="group" aria-label="知识单元搜索结果" hidden></div>
+            <p id="lookupStatus" class="muted" role="status"></p>
+            <label class="knowledge-field">知识单元键
+              <input name="unitKey" id="paperUnitKey" type="text" required autocapitalize="none" spellcheck="false">
+            </label>
+            <label class="knowledge-field">显示名称（选填）
+              <input name="displayText" id="paperDisplayText" type="text">
+            </label>
+            <label class="knowledge-field">技能维度
+              <select name="skillDimension">
+                <option value="written_accuracy">书写准确</option>
+                <option value="decoding">拼读解码</option>
+                <option value="listening_comprehension">听力理解</option>
+                <option value="oral_production">口语表达</option>
+              </select>
+            </label>
+            <label class="knowledge-field">表现
+              <select name="polarity">
+                <option value="confirmed_gap">确认薄弱</option>
+                <option value="hesitation_or_hint">犹豫或提示</option>
+              </select>
+            </label>
+            <label class="knowledge-field">错因编号（选填）
+              <input name="trapId" type="text">
+            </label>
+          </fieldset>
+        </div>
+        <label class="knowledge-field">课程体系 ID（选填）
+          <input name="curriculumId" type="text" placeholder="power_up_l1" autocapitalize="none" spellcheck="false">
+        </label>
+        <label class="knowledge-field">观察备注
+          <textarea name="note" id="observationNote" rows="3" required placeholder="记录页码、题号和错误表现"></textarea>
+        </label>
+        <div><button type="submit" class="primary">保存记录</button></div>
+      </fieldset>
+      <p id="quickLogStatus" class="knowledge-status" role="status"></p>
+    </form>
+    <section class="setup-panel knowledge-panel" aria-labelledby="recentTitle">
+      <header class="knowledge-heading">
+        <h2 id="recentTitle">最近记录</h2>
+        <a class="knowledge-link" href="/ledger.html">查看学情账本</a>
+      </header>
+      <p id="recentStatus" class="muted" role="status"></p>
+      <ul id="recentObservations" class="knowledge-list"></ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -10,6 +10,9 @@ type Start = {
   type: 'start';
   alignment: CompanionAlignmentPack;
   instructions?: string;
+  staticPrefix?: string;
+  dynamicSuffix?: string;
+  asrLanguage?: string;
   proactiveSpeaking?: ProactiveSpeakingMode;
 };
 
@@ -332,12 +335,13 @@ export function createCompanionRealtimeProxy(env = process.env) {
           return fail('实时通话已结束。');
       }
     }
-    function start({ alignment, instructions, proactiveSpeaking }: Start) {
+    function start({ alignment, instructions, staticPrefix, dynamicSuffix, asrLanguage, proactiveSpeaking }: Start) {
       if (!config) return fail(unavailable, 1000);
       if (!alignment) return fail('缺少伴学对齐信息。', 1008);
       proactive = proactiveSpeaking ?? alignment.proactiveSpeaking;
       prompt = [
-        instructions || formatAlignmentInstructions(alignment),
+        staticPrefix || instructions || formatAlignmentInstructions(alignment),
+        ...(dynamicSuffix ? [dynamicSuffix] : []),
         '导演指令中的判定要点只供内部参考。工具提交的是建议，由导演决定是否采用。',
         '主动开口以导演最新模式为准，画面和播放位置更新只作为对话背景。',
       ].join('\n');
@@ -355,12 +359,18 @@ export function createCompanionRealtimeProxy(env = process.env) {
           return;
         }
         const format = { type: 'audio/pcm', rate: 24000 };
+        const language = asrLanguage?.trim().toLowerCase();
         forward({
           type: 'session.update',
           session: {
             type: 'realtime', instructions: prompt, tools, output_modalities: ['audio'],
             audio: {
-              input: { format, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: { type: 'server_vad' } },
+              input: {
+                format, turn_detection: { type: 'server_vad' },
+                transcription: { model: 'gpt-4o-mini-transcribe', ...(language && language !== 'auto' && {
+                  language: language.split('-')[0],
+                }) },
+              },
               output: { format },
             },
           },

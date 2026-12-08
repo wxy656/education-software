@@ -5,6 +5,7 @@ import { createVisualContextBuffer } from '/visual-buffer.js';
 import { createLiveASRController } from '/live-asr.js';
 import { createTTSController } from '/tts.js';
 import { createRealtimeCompanionEngine, encodeFrame } from '/companion-realtime.js';
+import { formatAnchorLabel, formatOffset } from './knowledge-ui.js';
 
 const $ = id => document.getElementById(id);
 const video = $('media');
@@ -29,6 +30,8 @@ const demoHints = [
 const setupKey = 'companion-last-setup';
 const proactiveLabels = { off: '仅提问时答', gentle: '轻声提醒', active: '适时引导' };
 const nextProactiveMode = { off: 'gentle', gentle: 'active', active: 'off' };
+const launchParams = new URLSearchParams(window.location.search);
+let requestedAnchor = readAnchor();
 let bootstrap;
 let session;
 let source;
@@ -44,6 +47,26 @@ let realtimeStatus;
 let realtimeHint;
 let view = 'setup';
 let workbenchView = 'setup';
+
+function readAnchor() {
+  function readOffset(name) {
+    const value = launchParams.get(name);
+    const offset = Number(value);
+    return value?.trim() && Number.isFinite(offset) && offset >= 0 ? offset : undefined;
+  }
+  const startMs = readOffset('startMs');
+  const assetId = launchParams.get('assetId');
+  const localRelPath = launchParams.get('sourcePath');
+  if (startMs === undefined && !assetId && !localRelPath) return;
+  return {
+    startMs, endMs: readOffset('endMs'), assetId, localRelPath,
+    printedPage: launchParams.get('printedPage'), pdfPage: launchParams.get('pdfPage'),
+  };
+}
+
+function languagePolicyLabel({ policyId, instructionLanguage, scaffoldLanguage }) {
+  return `${policyId} · ${[instructionLanguage, scaffoldLanguage].filter(Boolean).join(' / ')}`;
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -142,6 +165,14 @@ async function loadSetup() {
     choice('scene', kind, title),
   ));
   $('course').replaceChildren(...bootstrap.courses.map(({ courseId, title }) => new Option(title, courseId)));
+  $('tutorProfileSelect').replaceChildren(
+    new Option(`默认老师 · ${bootstrap.tutorProfile.title}`, ''),
+    ...(bootstrap.tutorProfiles ?? []).map(({ id, title }) => new Option(title, id)),
+  );
+  $('languagePolicySelect').replaceChildren(
+    new Option('跟随默认', ''),
+    ...(bootstrap.languagePolicies ?? []).map(policy => new Option(languagePolicyLabel(policy), policy.policyId)),
+  );
 
   let previous;
   try {
@@ -155,7 +186,8 @@ async function loadSetup() {
   selectChoice('scene', 'watch_lesson');
   selectChoice('scene', previous?.scenePreset);
   if (bootstrap.courses.some(({ courseId }) => courseId === previous?.courseId)) $('course').value = previous.courseId;
-  const linkedCourse = new URLSearchParams(window.location.search).get('courseId');
+  const linkedCourse = launchParams.get('courseId');
+  if (requestedAnchor?.startMs !== undefined) selectChoice('source', 'web_player');
   if (bootstrap.courses.some(({ courseId }) => courseId === linkedCourse)) {
     selectChoice('source', 'web_player');
     selectChoice('mode', 'planned');
@@ -168,7 +200,11 @@ async function loadSetup() {
   $('engineNote').textContent = bootstrap.engines.structured_harness.readinessNote || '';
   showSetupFields();
   $('setupControls').disabled = false;
-  $('setupStatus').textContent = '';
+  const anchorLabel = requestedAnchor && formatAnchorLabel(requestedAnchor);
+  $('setupStatus').textContent = anchorLabel
+    ? `来源位置 · ${anchorLabel}${requestedAnchor.startMs !== undefined && $('course').value !== linkedCourse
+      ? '。请选择对应课程或本地视频。' : ''}`
+    : '';
 }
 
 function showView(id) {
@@ -306,10 +342,15 @@ async function toggleRealtime() {
   try {
     const recent = active.turns.filter(turn => turn.role !== 'director' && !turn.demo).slice(-10)
       .map(({ role, text }) => ({ role, text }));
-    const instructions = recent.length
-      ? `${active.instructions}\n本次已经发生的对话，仅供承接上下文：${JSON.stringify(recent)}`
-      : active.instructions;
-    await engine.start({ ...active.alignment, proactiveSpeaking: active.proactiveMode }, instructions);
+    const recentContext = recent.length ? `本次已经发生的对话，仅供承接上下文：${JSON.stringify(recent)}` : '';
+    const instructions = [active.instructions, recentContext].filter(Boolean).join('\n');
+    const dynamicSuffix = active.staticPrefix && recentContext
+      ? [active.dynamicSuffix, recentContext].filter(Boolean).join('\n')
+      : active.dynamicSuffix;
+    await engine.start({ ...active.alignment, proactiveSpeaking: active.proactiveMode }, instructions, {
+      staticPrefix: active.staticPrefix, dynamicSuffix,
+      asrLanguage: active.languagePolicy?.asrLanguage,
+    });
     if (realtime !== engine) return;
     setQuestionBusy(false);
     updateRealtimeControls();
@@ -371,6 +412,8 @@ function setupSpeech() {
     },
     remoteStreaming: Boolean(speech.remoteStreamingASR),
     remoteAvailable: Boolean(speech.remoteBufferedASR),
+    asrLanguage: session.languagePolicy?.asrLanguage,
+    languagePolicyId: session.languagePolicy?.policyId,
     idleLabel: '开始说',
     duckVolume: 0,
     onListeningStarted() {
@@ -493,7 +536,9 @@ function openStage(data, label) {
   };
   $('stageTitle').textContent = label;
   $('stageMode').textContent = modeLabels[data.alignment.mode];
-  $('tutorSummary').textContent = `老师 · ${bootstrap.tutorProfile.title}`;
+  const profile = bootstrap.tutorProfiles?.find(({ id }) => id === data.alignment.tutorPolicy.profileId);
+  $('tutorSummary').textContent = `老师 · ${profile?.title ?? bootstrap.tutorProfile.title}`;
+  if (data.languagePolicy) $('tutorSummary').append(' ', node('span', languagePolicyLabel(data.languagePolicy), 'badge'));
   $('alignmentDetails').textContent = data.instructions;
   $('stageStatus').textContent = '';
   $('proactiveNote').hidden = true;
@@ -514,12 +559,36 @@ function openStage(data, label) {
   if (source.playback) {
     const active = session;
     let hasPlayed = false;
+    let waitingForAnchor = requestedAnchor?.startMs !== undefined;
+    let anchoredAtEnd = false;
+    let playbackRequested = false;
+    let seekNote;
+    let seekNoteTimer;
+    const seekToAnchor = () => {
+      const startMs = requestedAnchor?.startMs;
+      if (startMs === undefined) return;
+      const seconds = Number.isFinite(video.duration) ? Math.min(startMs / 1000, video.duration) : startMs / 1000;
+      anchoredAtEnd = seconds === video.duration;
+      video.currentTime = seconds;
+      requestedAnchor = undefined;
+      waitingForAnchor = false;
+      seekNote = `已定位至 ${formatOffset(seconds * 1000)}`;
+      showMediaNote(seekNote);
+      seekNoteTimer = setTimeout(() => {
+        if ($('mediaNote').textContent === seekNote) showMediaNote('');
+        seekNote = undefined;
+      }, 3000);
+      if (playbackRequested) active.beginPlayback();
+    };
     const clearFrames = () => visualBuffer?.clear();
     const removeTime = source.playback.onTimeUpdate(checkPosition);
-    const removeEnded = source.playback.onEnded(finish);
+    const removeEnded = source.playback.onEnded(() => {
+      // A seek to the final frame should keep the stage available for review.
+      if (!anchoredAtEnd || hasPlayed) void finish();
+    });
     const onPlaying = () => {
       hasPlayed = true;
-      showMediaNote('');
+      if (!seekNote || $('mediaNote').textContent !== seekNote) showMediaNote('');
       checkPosition(source.playback.getCurrentTimeMs());
     };
     video.addEventListener('seeking', clearFrames);
@@ -529,16 +598,24 @@ function openStage(data, label) {
       removeEnded();
       video.removeEventListener('seeking', clearFrames);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('loadedmetadata', seekToAnchor);
+      clearTimeout(seekNoteTimer);
     };
     active.beginPlayback = () => {
-      if (session === active && !active.endedAt && !hasPlayed && !questionRequest && !listening) playVideo();
+      playbackRequested = true;
+      if (session === active && !active.endedAt && !hasPlayed && !questionRequest && !listening
+          && !waitingForAnchor && !anchoredAtEnd) playVideo();
     };
+    if (waitingForAnchor) {
+      if (video.readyState >= 1) seekToAnchor();
+      else video.addEventListener('loadedmetadata', seekToAnchor, { once: true });
+    }
     if (data.alignment.mode === 'planned') {
       const greeting = '这节课已经备好了。我们先一起看，到了重点再停下来聊。';
       $('conversation').append(node('p', greeting, 'muted'));
       void speak(greeting, active.beginPlayback, 6500);
     } else {
-      playVideo();
+      active.beginPlayback();
     }
   }
 }
@@ -551,6 +628,8 @@ async function start(event) {
   const course = mode === 'planned' ? selectedCourse() : undefined;
   const file = $('videoFile').files[0];
   const config = { inputKind, mode, scenePreset, courseId: course?.courseId };
+  const tutorProfileId = $('tutorProfileSelect').value;
+  const languagePolicyId = $('languagePolicySelect').value;
   $('setupControls').disabled = true;
   $('setupStatus').textContent = '正在准备伴学…';
   showMediaNote('');
@@ -575,7 +654,10 @@ async function start(event) {
     }
     // Screen sharing must be requested from the original click, before the network request.
     await source.start();
-    const data = await request('/api/companion/align', { ...config, parentNote: $('parentNote').value });
+    const data = await request('/api/companion/align', {
+      ...config, parentNote: $('parentNote').value,
+      ...(tutorProfileId && { tutorProfileId }), ...(languagePolicyId && { languagePolicyId }),
+    });
     if (!source) return;
     openStage(data, course?.title ?? (inputKind === 'web_player' ? file.name : sourceLabels[inputKind]));
     try {
