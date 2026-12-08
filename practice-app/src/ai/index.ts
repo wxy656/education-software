@@ -1,5 +1,7 @@
 import { explainWrongPracticeQuestion } from '@education-software/ai-core/practice-explainer';
+import { ENGLISH_EARLY_NATIVE_LANGUAGE_POLICY } from '@education-software/ai-core/subjects';
 import type { PracticeExplanationInput } from '@education-software/ai-core/practice-explainer';
+import type { BankData, Question } from '@education-software/contracts/practice';
 
 export interface AiConfig {
   mode: 'direct' | 'proxy';
@@ -10,6 +12,17 @@ export interface AiConfig {
 }
 
 const CONFIG_KEY = 'shuati.aiConfig.v1';
+
+export function resolveBankLocale(bankMeta?: BankData['meta'], question?: Question): string {
+  return question?.audioLocale || bankMeta?.language || 'zh-CN';
+}
+
+export function resolvePracticeAiContext(bankMeta?: BankData['meta']) {
+  if (bankMeta?.subjectId === 'english' || bankMeta?.language?.toLowerCase().startsWith('en')) {
+    return { subjectId: 'english', languagePolicy: ENGLISH_EARLY_NATIVE_LANGUAGE_POLICY };
+  }
+  return {};
+}
 
 export function readAiConfig(): AiConfig | null {
   try {
@@ -56,11 +69,11 @@ const SpeechRecognition = browser.SpeechRecognition ?? browser.webkitSpeechRecog
 export const voiceSelectionSupported = Boolean(SpeechRecognition);
 export const explanationSpeechSupported = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
 
-export async function captureSpokenOption(signal: AbortSignal) {
+export async function captureSpokenOption(signal: AbortSignal, lang = 'zh-CN') {
   if (!SpeechRecognition) throw new Error('当前浏览器不支持语音选答案。');
   signal.throwIfAborted();
   const recognition = new SpeechRecognition();
-  recognition.lang = 'zh-CN';
+  recognition.lang = lang;
   recognition.continuous = false;
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
@@ -99,7 +112,7 @@ export function createExplanationSpeech(onFinish: (failed: boolean) => void) {
     window.speechSynthesis.cancel();
   }
 
-  function speak(text: string, rate: number) {
+  function speak(text: string, rate: number, lang = 'zh-CN') {
     const utterance = new SpeechSynthesisUtterance(text);
     const finish = (failed: boolean) => {
       if (active !== utterance) return;
@@ -107,7 +120,7 @@ export function createExplanationSpeech(onFinish: (failed: boolean) => void) {
       onFinish(failed);
     };
     active = utterance;
-    utterance.lang = 'zh-CN';
+    utterance.lang = lang;
     utterance.rate = rate;
     utterance.onend = () => finish(false);
     utterance.onerror = () => finish(true);

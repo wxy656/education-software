@@ -5,7 +5,7 @@ import { isPracticeBackupSnapshot } from '@education-software/learner-engine/bac
 import { parseSpokenOptionSelection } from '@education-software/learner-engine/voice-options';
 import {
   captureSpokenOption, createExplanationSpeech, explanationSpeechSupported, readAiConfig,
-  requestAiExplanation, voiceSelectionSupported,
+  requestAiExplanation, resolveBankLocale, resolvePracticeAiContext, voiceSelectionSupported,
 } from '../ai/index';
 import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
@@ -129,7 +129,8 @@ export function createPractice(offline: Offline) {
   const player = createAudioPlayer((details) => {
     if (state.screen !== 'practice' || state.bank?.bankId !== details.bankId ||
         currentQuestion()?.id !== details.questionId) return;
-    state.audio = { status: details.status, kind: details.kind, message: details.message };
+    const { status, kind, message, repeatCount } = details;
+    state.audio = { status, kind, message, repeatCount };
     notify();
   });
   const speech = createExplanationSpeech((failed) => {
@@ -166,7 +167,7 @@ export function createPractice(offline: Offline) {
     state.aiLoading = false;
   }
 
-  function playAudio(kind: AudioKind, automatic = false) {
+  function playAudio(kind: AudioKind, automatic = false, repeatCount = 1) {
     const question = currentQuestion();
     if (!question || state.screen !== 'practice') return;
     stopVoiceCapture();
@@ -174,7 +175,20 @@ export function createPractice(offline: Offline) {
     const path = question.audio?.[kind];
     player.play({
       bankId: state.bank!.bankId, questionId: question.id, kind,
-      url: path ? resourceUrl(path).href : null, rate: state.settings.rate, automatic,
+      url: path ? resourceUrl(path).href : null, rate: state.settings.rate, automatic, repeatCount,
+    });
+  }
+
+  function playOptionAudio(optionId: string, force = false) {
+    const question = currentQuestion();
+    if (!question || state.screen !== 'practice' || (!force && question.readOptionsOnFocus !== true)) return;
+    const path = question.options.find((option) => option.id === optionId)?.audio;
+    if (!path) return;
+    stopVoiceCapture();
+    stopAiSpeech();
+    player.play({
+      bankId: state.bank!.bankId, questionId: question.id, kind: 'option',
+      url: resourceUrl(path).href, rate: state.settings.rate, automatic: false,
     });
   }
 
@@ -306,7 +320,9 @@ export function createPractice(offline: Offline) {
       type: question.type,
     });
     notify();
-    if (state.settings.autoQuestion) playAudio('question', true);
+    if (state.settings.autoQuestion && (question.autoPlayCount ?? 1) > 0) {
+      playAudio('question', true, question.autoPlayCount ?? 1);
+    }
   }
 
   function start() {
@@ -408,7 +424,7 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  function selectOption(optionId: string) {
+  function selectOption(optionId: string, forceAudio = false) {
     const question = currentQuestion();
     if (currentResult() || !question?.options.some((option) => option.id === optionId) || state.submitting) return;
     const selected = currentDraft()?.selectedOptionIds ?? [];
@@ -417,6 +433,7 @@ export function createPractice(offline: Offline) {
       : selected.includes(optionId) ? selected.filter((id) => id !== optionId) : [...selected, optionId];
     setDraftSelection(question, selectedOptionIds, optionId);
     state.voiceHint = '';
+    playOptionAudio(optionId, forceAudio);
     notify();
   }
 
@@ -438,7 +455,7 @@ export function createPractice(offline: Offline) {
     notify();
     let transcript: string;
     try {
-      transcript = await captureSpokenOption(controller.signal);
+      transcript = await captureSpokenOption(controller.signal, resolveBankLocale(state.bank?.meta, question));
     } catch (error) {
       if (controller.signal.aborted) return;
       stopVoiceCapture();
@@ -489,6 +506,7 @@ export function createPractice(offline: Offline) {
     try {
       const { explanation } = await requestAiExplanation({
         question, selectedOptionIds: result.selectedOptionIds, correctOptionIds: question.correctOptionIds,
+        ...resolvePracticeAiContext(state.bank?.meta),
       }, config, controller.signal);
       if (!controller.signal.aborted) state.aiExplanation = explanation;
     } catch {
@@ -509,7 +527,9 @@ export function createPractice(offline: Offline) {
       player.stop();
       state.aiMessage = '';
       state.aiSpeaking = true;
-      speech.speak(state.aiExplanation, state.settings.rate);
+      const meta = state.bank?.meta;
+      const locale = meta?.subjectId === 'english' ? 'zh-CN' : resolveBankLocale(meta, currentQuestion() ?? undefined);
+      speech.speak(state.aiExplanation, state.settings.rate, locale);
     }
     notify();
   }
@@ -629,9 +649,11 @@ export function createPractice(offline: Offline) {
     switch (action) {
       case 'optionPrevious':
       case 'optionNext': {
-        const length = currentQuestion()?.options.length ?? 0;
-        if (!currentResult() && length) {
+        const question = currentQuestion();
+        const length = question?.options.length ?? 0;
+        if (!currentResult() && question && length) {
           state.optionCursor = (state.optionCursor + (action === 'optionNext' ? 1 : length - 1)) % length;
+          playOptionAudio(question.options[state.optionCursor].id);
           notify();
         }
         break;
@@ -758,7 +780,7 @@ export function createPractice(offline: Offline) {
     selectOption, submit, redo, changeFontSize,
     listenForOption, explainAnswer, toggleAiSpeech,
     setKeyBinding, performAction,
-    playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'),
+    playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'), playOptionAudio,
     setAutoPlay, changeRate, installBank, deleteLocalBank, exportBackup, importBackup,
     activateUpdate: () => {
       if (state.screen === 'home' && !state.submitting) offline.activateUpdate();

@@ -7,12 +7,14 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/**/*.test.ts",
     "preview": "vite preview"
   },
   "devDependencies": {
     "vite": "8.3.5"
   },
   "dependencies": {
+    "@education-software/ai-core": "0.1.0",
     "@education-software/contracts": "0.1.0",
     "@education-software/learner-engine": "0.1.0",
     "fflate": "^0.8.3"

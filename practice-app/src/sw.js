@@ -50,7 +50,7 @@ self.addEventListener('fetch', (event) => {
       const cached = await (await caches.open(`shuati-local-${local[1]}`)).match(request.url);
       if (!cached) return new Response('本机题库资源缺失', { status: 404 });
       const range = request.headers.get('Range');
-      return range && new URL(request.url).pathname.endsWith('.mp3')
+      return range && /\.mp3$/i.test(new URL(request.url).pathname)
         ? audioRange(cached, range) : cached;
     }
     if (request.mode === 'navigate') {
@@ -68,19 +68,20 @@ self.addEventListener('fetch', (event) => {
     const cached = await caches.match(request.url);
     if (cached) {
       const range = request.headers.get('Range');
-      return range && new URL(request.url).pathname.endsWith('.mp3')
+      return range && /\.mp3$/i.test(new URL(request.url).pathname)
         ? audioRange(cached, range) : cached;
     }
     return fetch(request);
   })());
 });
 
-async function inspect(dataPath, audioPaths) {
+async function inspect(dataPath, audioPaths, imagePaths = []) {
   const cache = await caches.open(shellName);
   const existing = new Set((await cache.keys()).map((request) => request.url));
   return {
     questionReady: existing.has(url(dataPath)),
     missingAudio: audioPaths.filter((path) => !existing.has(url(path))),
+    missingImages: imagePaths.filter((path) => !existing.has(url(path))),
   };
 }
 
@@ -89,11 +90,11 @@ self.addEventListener('message', (event) => {
     self.skipWaiting();
     return;
   }
-  const { type, dataPath, audioPaths = [], requestId } = event.data ?? {};
+  const { type, dataPath, audioPaths = [], imagePaths = [], requestId } = event.data ?? {};
   if (type !== 'INSPECT' || !event.ports[0]) return;
   event.waitUntil((async () => {
     try {
-      const result = await inspect(dataPath, audioPaths);
+      const result = await inspect(dataPath, audioPaths, imagePaths);
       event.ports[0].postMessage({ requestId, ...result });
     } catch (error) {
       event.ports[0].postMessage({ requestId, error: error.message });

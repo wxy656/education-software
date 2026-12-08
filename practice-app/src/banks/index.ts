@@ -5,6 +5,7 @@ import type { BankData, BankEntry, Question } from '@education-software/contract
 
 export type Bank = BankEntry & {
   questions: Question[];
+  meta?: BankData['meta'];
   positionById: Map<string, number>;
   positionByDisplayNumber: Map<string, number>;
 };
@@ -12,7 +13,7 @@ export type Bank = BankEntry & {
 const loadedBanks = new Map<string, Bank>();
 
 export function resourceUrl(path: string) {
-  return new URL(path, new URL(import.meta.env.BASE_URL, document.baseURI));
+  return new URL(path, new URL(import.meta.env?.BASE_URL ?? './', document.baseURI));
 }
 
 async function readJson<T>(path: string): Promise<T> {
@@ -66,11 +67,26 @@ export async function loadBank(entry: BankEntry): Promise<Bank> {
     positionByDisplayNumber.set(question.displayNumber, position);
   }
 
-  const bank = { ...entry, questions: data.questions, positionById, positionByDisplayNumber };
+  const bank: Bank = { ...entry, questions: data.questions, meta: data.meta, positionById, positionByDisplayNumber };
   loadedBanks.set(key, bank);
   debugLog('题库加载', { bankId: entry.bankId, version: entry.version, count: bank.questions.length });
   recordLog('题库加载', { bankId: entry.bankId, version: entry.version, count: bank.questions.length });
   return bank;
+}
+
+export function collectBankMediaPaths(bank: Pick<Bank, 'questions'>): { audioPaths: string[]; imagePaths: string[] } {
+  const audioPaths = new Set<string>();
+  const imagePaths = new Set<string>();
+  for (const question of bank.questions) {
+    if (question.audio?.question) audioPaths.add(question.audio.question);
+    if (question.audio?.explanation) audioPaths.add(question.audio.explanation);
+    if (question.stemImage) imagePaths.add(question.stemImage);
+    for (const option of question.options) {
+      if (option.audio) audioPaths.add(option.audio);
+      if (option.image) imagePaths.add(option.image);
+    }
+  }
+  return { audioPaths: [...audioPaths], imagePaths: [...imagePaths] };
 }
 
 export function findQuestionById(bank: Bank, questionId: string) {

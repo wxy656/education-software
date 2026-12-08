@@ -8,6 +8,7 @@ import {
 } from '../log/index';
 import type { KeyAction, Question } from '@education-software/contracts/practice';
 import type { Practice, PracticeState } from '../practice/index';
+import { renderQuestionContent } from './presentation';
 
 interface OnlineResource {
   name: string;
@@ -52,6 +53,15 @@ const keyActions: [KeyAction, string][] = [
 function keyName(code: string | null | undefined) {
   if (!code) return '未设置';
   return code.startsWith('Key') ? code.slice(3) : code;
+}
+
+const keypadOptions = ['replay', 'optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF'] as const;
+
+function keypadAction(code: string): KeyAction | undefined {
+  const digit = /^(?:Digit|Numpad)([0-6])$/.exec(code);
+  if (digit) return keypadOptions[Number(digit[1])];
+  if (code === 'NumpadEnter') return 'submit';
+  if (code === 'Backspace') return 'back';
 }
 
 export function mountUi(root: HTMLElement, practice: Practice) {
@@ -419,8 +429,10 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     if (state.importing) tools.append(element('p', `${state.importOnline ? '正在下载并导入' : '正在导入'}，已保存 ${state.importCount} 个文件…`));
     if (state.storageStatus) tools.append(element('p', state.storageStatus));
     if (state.bank) {
-      const complete = state.offline.questionReady && state.offline.audioReadyCount === state.offline.audioTotal;
-      tools.append(element('p', `${state.bank.name}：题目${state.offline.questionReady ? '已保存' : '未保存'} · 音频 ${state.offline.audioReadyCount}/${state.offline.audioTotal} 已保存${complete ? ' · 可离线使用' : ''}`));
+      const { questionReady, audioReadyCount, audioTotal, imageReadyCount, imageTotal } = state.offline;
+      const complete = questionReady && audioReadyCount === audioTotal && imageReadyCount === imageTotal;
+      const images = imageTotal ? ` · 图片 ${imageReadyCount}/${imageTotal} 已保存` : '';
+      tools.append(element('p', `${state.bank.name}：题目${questionReady ? '已保存' : '未保存'} · 音频 ${audioReadyCount}/${audioTotal} 已保存${images}${complete ? ' · 可离线使用' : ''}`));
       if (!state.bank.local && !state.offline.available) {
         tools.append(element('p', '离线服务尚未就绪。'));
       }
@@ -694,20 +706,13 @@ export function mountUi(root: HTMLElement, practice: Practice) {
       if (state.aiMessage) ai.append(element('p', state.aiMessage, 'hint'));
       content.append(ai);
     } else {
-      content.append(element('p', question.stem, 'question-stem'));
-      const options = element('ul', '', 'question-options');
-      for (const [index, option] of question.options.entries()) {
-        const selected = draft?.selectedOptionIds.includes(option.id) ?? false;
-        const choice = button(`${option.label}. ${option.text}`, () => practice.selectOption(option.id), {
-          disabled: state.submitting,
-          className: `question-option ${selected ? 'selected' : ''} ${state.optionCursor === index ? 'cursor' : ''}`,
-        });
-        choice.setAttribute('aria-pressed', String(selected));
-        const item = document.createElement('li');
-        item.append(choice);
-        options.append(item);
-      }
-      content.append(options);
+      renderQuestionContent(content, question, {
+        selectedOptionIds: draft?.selectedOptionIds ?? [],
+        optionCursor: state.optionCursor,
+        submitting: state.submitting,
+        onSelectOption: (id) => practice.selectOption(id),
+        resolveMediaUrl: (path) => resourceUrl(path).href,
+      });
     }
     const body = element('div', '', 'practice-body');
     body.append(content);
@@ -724,8 +729,9 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     if (question.options.length > 6 && !showResult) {
       status.append(element('span', `当前选项：${question.options[state.optionCursor]?.label ?? ''}`));
     }
+    const audioLabel = state.audio.kind === 'option' ? '选项' : state.audio.kind === 'question' ? '题目' : '解析';
     status.append(element('span', state.audio.message || (state.audio.status === 'playing'
-      ? `${state.audio.kind === 'question' ? '题目' : '解析'}播放中`
+      ? `${audioLabel}播放中`
       : state.audio.status === 'loading' ? '音频加载中' : '音频未播放')));
     footer.append(status);
     const keys = state.settings.keyMap;
@@ -825,7 +831,8 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const bindings = Object.entries(practice.state.settings.keyMap);
     const action = bindings.find(([, mapped]) => mapped === code)?.[0]
-      ?? bindings.find(([, mapped]) => mapped === keyCode)?.[0];
+      ?? bindings.find(([, mapped]) => mapped === keyCode)?.[0]
+      ?? keypadAction(code);
     if (!action) return;
     event.preventDefault();
     if (action === 'scrollUp' || action === 'scrollDown') {

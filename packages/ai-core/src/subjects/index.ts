@@ -1,4 +1,4 @@
-import { SubjectAdapterRegistry } from "@education-software/contracts";
+import { SubjectAdapterRegistry } from "@education-software/contracts/subject-adapter";
 
 import { EnglishSubjectAdapter } from "./english-adapter.js";
 

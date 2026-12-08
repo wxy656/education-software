@@ -325,6 +325,107 @@ select {
   outline-offset: 2px;
 }
 
+.question-stem-figure {
+  margin: 0 0 0.4em;
+}
+
+.question-stem-image {
+  display: block;
+  width: 100%;
+  height: min(30dvh, 23rem);
+  object-fit: contain;
+  border-radius: 0.5rem;
+}
+
+:is(.options-image-grid, .options-phonics-grid, .options-scene-list, .options-sentence-list) {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 0.4em 0;
+}
+
+:is(.options-image-grid, .options-phonics-grid, .options-scene-list, .options-sentence-list) li {
+  min-width: 0;
+  margin: 0;
+}
+
+:is(.options-image-grid, .options-phonics-grid, .options-scene-list, .options-sentence-list) .question-option {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  height: 100%;
+  padding: 0.3em;
+  border: 2px solid #526679;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+:is(.options-image-grid, .options-phonics-grid, .options-scene-list, .options-sentence-list) .question-option.selected {
+  border-color: #1261a0;
+}
+
+:is(.options-image-grid, .options-phonics-grid, .options-scene-list, .options-sentence-list) .question-option:focus-visible {
+  outline: 3px solid #1261a0;
+  outline-offset: 2px;
+}
+
+.options-image-grid, .options-phonics-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.options-image-grid .question-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  font-size: 0.8em;
+}
+
+.option-badge {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  min-width: 1.55em;
+  min-height: 1.55em;
+  border-radius: 0.3em;
+  background: #173650;
+  color: white;
+  font-size: 0.75em;
+}
+
+.options-image-grid .option-image {
+  grid-area: 1 / 1 / 2 / -1;
+  width: 100%;
+  height: clamp(4rem, calc(30dvh - 7rem), 16rem);
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.options-image-grid .option-badge, .options-image-grid .option-caption {
+  grid-row: 2;
+}
+
+.options-scene-list .option-image {
+  width: min(20%, 6rem);
+  max-height: 12dvh;
+  object-fit: contain;
+}
+
+.phonics-word {
+  font-size: 1.35em;
+}
+
+.phonics-highlight {
+  padding-inline: 0.04em;
+  border-radius: 0.12em;
+  background: #ffc451;
+  color: #271700;
+}
+
+.option-audio-icon {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  font-size: 0.55em;
+}
+
 .practice-actions {
   justify-content: space-between;
 }
