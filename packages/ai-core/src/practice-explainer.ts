@@ -1,9 +1,15 @@
+import type { LanguagePolicy, SubjectAdapter, SubjectAdapterRegistry } from '@education-software/contracts';
 import type { Question } from '@education-software/contracts/practice';
+import { createDefaultSubjectAdapterRegistry, ENGLISH_EARLY_NATIVE_LANGUAGE_POLICY } from './subjects/index.js';
 
 export interface PracticeExplanationInput {
   question: Question;
   selectedOptionIds: string[];
   correctOptionIds: string[];
+  subjectId?: string;
+  languagePolicy?: LanguagePolicy;
+  subjectAdapter?: SubjectAdapter;
+  subjectRegistry?: SubjectAdapterRegistry;
 }
 
 export type PracticeExplanationConfig = {
@@ -19,7 +25,25 @@ export interface PracticeExplanation {
   mode: 'live' | 'demo';
 }
 
-function tutorMessages({ question, selectedOptionIds, correctOptionIds }: PracticeExplanationInput) {
+export function buildPracticeExplainerMessages(
+  input: PracticeExplanationInput,
+): Array<{ role: 'system' | 'user'; content: string }> {
+  const { question, selectedOptionIds, correctOptionIds, languagePolicy, subjectAdapter } = input;
+  if (languagePolicy || subjectAdapter) {
+    const adapter = subjectAdapter
+      ?? (input.subjectRegistry ?? createDefaultSubjectAdapterRegistry()).require(input.subjectId ?? 'english');
+    const labels = (ids: string[]) => question.options.filter(({ id }) => ids.includes(id)).map(({ label }) => label);
+    const { systemPrompt, userPrompt } = adapter.buildPracticeExplainerPrompt({
+      policy: languagePolicy ?? ENGLISH_EARLY_NATIVE_LANGUAGE_POLICY,
+      questionStem: question.stem,
+      optionsSummary: question.options.map(({ label, text }) => `${label}: ${text}`).join(', '),
+      selectedLabels: labels(selectedOptionIds),
+      correctLabels: labels(correctOptionIds),
+      explanation: question.explanation,
+    });
+    return [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }];
+  }
+
   const describe = (ids: string[]) => question.options
     .filter((option) => ids.includes(option.id))
     .map((option) => `${option.label}、${option.text}`).join('；');
@@ -46,11 +70,19 @@ export async function explainWrongPracticeQuestion(
   const direct = config.mode === 'direct';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (direct) headers.Authorization = `Bearer ${config.apiKey}`;
+  const { question, selectedOptionIds, correctOptionIds, subjectId, languagePolicy } = input;
+  const payload = direct ? { model: config.model, messages: buildPracticeExplainerMessages(input) } : {
+    question,
+    selectedOptionIds,
+    correctOptionIds,
+    ...(subjectId ? { subjectId } : {}),
+    ...(languagePolicy ? { languagePolicy } : {}),
+  };
   const response = await (config.fetchImpl ?? fetch)(
     direct ? `${config.baseUrl.replace(/\/+$/, '')}/chat/completions` : config.endpoint,
     {
       method: 'POST', headers, signal: config.signal,
-      body: JSON.stringify(direct ? { model: config.model, messages: tutorMessages(input) } : input),
+      body: JSON.stringify(payload),
     },
   );
   if (!response.ok) throw new Error(`AI 讲解请求失败（HTTP ${response.status}）`);

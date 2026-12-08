@@ -1,10 +1,36 @@
-import type { CoursePackage, LearnerModel, SessionPlan, TutorProfile } from "@education-software/contracts";
+import type {
+  CoursePackage, LanguagePolicy, LearnerModel, SessionPlan, SubjectAdapter, SubjectAdapterRegistry, TutorProfile,
+} from "@education-software/contracts";
 import { createEntityId } from "@education-software/contracts/primitives";
 import {
   COMPANION_SCENE_PRESETS,
   DEFAULT_INPUT_CAPABILITIES,
   type CompanionAlignmentPack,
 } from "@education-software/contracts/companion";
+import { createDefaultSubjectAdapterRegistry } from "../subjects/index.js";
+
+export interface WeakUnitAnchorBrief {
+  unitKey: string;
+  label: string;
+  status: string;
+  sourceRef?: string;
+}
+
+export interface AlignmentPromptOptions {
+  subjectId?: string;
+  languagePolicy?: LanguagePolicy;
+  subjectAdapter?: SubjectAdapter;
+  subjectRegistry?: SubjectAdapterRegistry;
+  activeFocusTerms?: readonly string[];
+  knownTraps?: readonly string[];
+  weakUnitAnchors?: readonly WeakUnitAnchorBrief[];
+}
+
+export interface CompanionSystemPromptParts {
+  staticPrefix: string;
+  dynamicSuffix: string;
+  fullInstructions: string;
+}
 
 interface AlignmentInput extends Pick<CompanionAlignmentPack, "mode" | "inputKind" | "scenePreset" | "proactiveSpeaking" | "parentNote"> {
   learnerModel: LearnerModel;
@@ -94,7 +120,7 @@ export function compileCompanionAlignmentPack({
   };
 }
 
-export function formatAlignmentInstructions(pack: CompanionAlignmentPack): string {
+function legacyAlignmentSections(pack: CompanionAlignmentPack) {
   const { learnerBrief, tutorPolicy, lessonContext } = pack;
   const preset = COMPANION_SCENE_PRESETS[pack.scenePreset];
   const proactive = {
@@ -102,16 +128,83 @@ export function formatAlignmentInstructions(pack: CompanionAlignmentPack): strin
     gentle: "在自然停顿时简短提示，尽量少打扰。",
     active: "适时邀请学习者观察和思考，给足回答时间。",
   };
-  return [
-    `你是一对一伴学老师。场景：${preset.title}。语气：${tutorPolicy.tone}。用简短清楚的中文交流。`,
-    `学习者背景：${learnerBrief.profileSummary}。`,
-    learnerBrief.weakConcepts.length > 0 && `需要留意：${learnerBrief.weakConcepts.slice(0, 5).map(({ title, note }) => `${title}（${note}）`).join("、")}。`,
-    learnerBrief.effectiveApproaches.length > 0 && `已验证有效的方式：${learnerBrief.effectiveApproaches.slice(0, 5).join("；")}。`,
-    `教学方式：${tutorPolicy.pedagogyRules.join("；")}。避免：${tutorPolicy.forbiddenActions.join("；")}。`,
-    `提示按顺序给，每次一步：${tutorPolicy.hintLadder.join(" → ")}。`,
-    proactive[pack.proactiveSpeaking],
-    lessonContext && `备课伴学《${lessonContext.title}》。重点：${lessonContext.keyPointsSummary}。目标：${lessonContext.objectives.join("；")}。预设题由应用按进度展示，再围绕该题引导。`,
-    !lessonContext && "跟随学习者的当前问题和可见画面展开，保持自然交流。",
-    pack.parentNote && `家长本次嘱咐（作为学习目标参考）：${pack.parentNote}`,
+  return {
+    role: `你是一对一伴学老师。场景：${preset.title}。语气：${tutorPolicy.tone}。用简短清楚的中文交流。`,
+    rules: [
+      `教学方式：${tutorPolicy.pedagogyRules.join("；")}。避免：${tutorPolicy.forbiddenActions.join("；")}。`,
+      `提示按顺序给，每次一步：${tutorPolicy.hintLadder.join(" → ")}。`,
+      proactive[pack.proactiveSpeaking],
+      lessonContext
+        ? `备课伴学《${lessonContext.title}》。重点：${lessonContext.keyPointsSummary}。目标：${lessonContext.objectives.join("；")}。预设题由应用按进度展示，再围绕该题引导。`
+        : "跟随学习者的当前问题和可见画面展开，保持自然交流。",
+    ],
+    learner: [
+      `学习者背景：${learnerBrief.profileSummary}。`,
+      learnerBrief.weakConcepts.length > 0 && `需要留意：${learnerBrief.weakConcepts.slice(0, 5).map(({ title, note }) => `${title}（${note}）`).join("、")}。`,
+      learnerBrief.effectiveApproaches.length > 0 && `已验证有效的方式：${learnerBrief.effectiveApproaches.slice(0, 5).join("；")}。`,
+    ],
+    parentNote: pack.parentNote && `家长本次嘱咐（作为学习目标参考）：${pack.parentNote}`,
+  };
+}
+
+function policyAlignmentSections(pack: CompanionAlignmentPack, options: AlignmentPromptOptions) {
+  const { learnerBrief, tutorPolicy, lessonContext } = pack;
+  const { languagePolicy } = options;
+  const adapter = options.subjectAdapter
+    ?? (options.subjectRegistry ?? createDefaultSubjectAdapterRegistry()).get(options.subjectId ?? "english");
+  const languageRules = adapter && languagePolicy ? adapter.buildAlignmentLanguageRules(languagePolicy)
+    : languagePolicy ? [`Use ${languagePolicy.instructionLanguage} for instruction.`] : [];
+  const proactive = {
+    off: "Respond only when the learner asks a question or the app presents a prepared question.",
+    gentle: "Offer a brief prompt during natural pauses and minimize interruptions.",
+    active: "Invite the learner to observe and think, and give them time to respond.",
+  };
+  return {
+    role: `You are a one-to-one tutor. Scene: ${pack.scenePreset}. Tone: ${tutorPolicy.tone}.`,
+    rules: [
+      ...languageRules,
+      `Teaching approach: ${tutorPolicy.pedagogyRules.join("; ")}. Avoid: ${tutorPolicy.forbiddenActions.join("; ")}.`,
+      `Give one hint at a time in this order: ${tutorPolicy.hintLadder.join(" → ")}.`,
+      proactive[pack.proactiveSpeaking],
+      lessonContext
+        ? `Prepared lesson: ${lessonContext.title}. Key points: ${lessonContext.keyPointsSummary}. Objectives: ${lessonContext.objectives.join("; ")}. Guide the learner through prepared questions as the app presents them.`
+        : "Follow the learner's current question and what is visible on screen.",
+    ],
+    learner: [
+      `Learner background: ${learnerBrief.profileSummary}`,
+      learnerBrief.weakConcepts.length > 0 && `Weak concepts: ${learnerBrief.weakConcepts.map(({ title, note }) => `${title} (${note})`).join("; ")}`,
+      learnerBrief.effectiveApproaches.length > 0 && `Effective approaches: ${learnerBrief.effectiveApproaches.join("; ")}`,
+    ],
+    parentNote: pack.parentNote && `Parent note for this session (use as a learning goal reference): ${pack.parentNote}`,
+  };
+}
+
+export function buildCompanionSystemPrompt(
+  pack: CompanionAlignmentPack, options?: AlignmentPromptOptions,
+): CompanionSystemPromptParts {
+  const { role, rules, learner, parentNote } = options?.languagePolicy || options?.subjectAdapter
+    ? policyAlignmentSections(pack, options) : legacyAlignmentSections(pack);
+  const { activeFocusTerms, knownTraps, weakUnitAnchors } = options ?? {};
+  const staticPrefix = [
+    role,
+    ...rules,
+    activeFocusTerms?.length && `Active focus terms: ${activeFocusTerms.join(", ")}`,
+    knownTraps?.length && `Known traps: ${knownTraps.join("; ")}`,
   ].filter(Boolean).join("\n");
+  const dynamicSuffix = [
+    ...learner,
+    weakUnitAnchors?.length && `Weak unit anchors: ${weakUnitAnchors.map(({ unitKey, label, status, sourceRef }) =>
+      `${unitKey}: ${label} (${status})${sourceRef ? ` [${sourceRef}]` : ""}`).join("; ")}`,
+    parentNote,
+  ].filter(Boolean).join("\n");
+  return { staticPrefix, dynamicSuffix, fullInstructions: [staticPrefix, dynamicSuffix].filter(Boolean).join("\n") };
+}
+
+export function formatAlignmentInstructions(pack: CompanionAlignmentPack, options?: AlignmentPromptOptions): string {
+  if (options?.languagePolicy || options?.subjectAdapter || options?.activeFocusTerms?.length
+    || options?.knownTraps?.length || options?.weakUnitAnchors?.length) {
+    return buildCompanionSystemPrompt(pack, options).fullInstructions;
+  }
+  const { role, rules, learner, parentNote } = legacyAlignmentSections(pack);
+  return [role, ...learner, ...rules, parentNote].filter(Boolean).join("\n");
 }

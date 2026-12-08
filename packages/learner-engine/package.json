@@ -16,6 +16,14 @@
       "types": "./dist/practice-backup.d.ts",
       "default": "./dist/practice-backup.js"
     },
+    "./mastery": {
+      "types": "./dist/mastery-engine.d.ts",
+      "default": "./dist/mastery-engine.js"
+    },
+    "./router": {
+      "types": "./dist/practice-router.d.ts",
+      "default": "./dist/practice-router.js"
+    },
     "./voice-options": {
       "types": "./dist/voice-options.d.ts",
       "default": "./dist/voice-options.js"
