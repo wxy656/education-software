@@ -1,0 +1,11 @@
+{
+  "name": "@education-software/content-pipeline",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@education-software/contracts": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

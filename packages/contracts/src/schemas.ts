@@ -3,7 +3,45 @@ import {
   type Static,
 } from "@sinclair/typebox";
 
+import {
+  LearnerLedgerQuerySchema,
+  LearnerLedgerResponseSchema,
+  PracticeAttemptsSyncRequestSchema,
+  PracticeAttemptsSyncResponseSchema,
+  PracticeTodayQuerySchema,
+  PracticeTodayResponseSchema,
+  QuickLogObservationRequestSchema,
+  QuickLogObservationResponseSchema,
+} from "./api.js";
 import { entityIdPattern, type EntityPrefix } from "./ids.js";
+import {
+  ActiveKnowledgeWindowSchema,
+  CadenceConfigSchema,
+  CanonicalKnowledgeUnitSchema,
+  KnownTrapSchema,
+  MasteryTierSchema,
+  MaterialCardSchema,
+  TrackStrategySchema,
+  WeeklyPlanSchema,
+} from "./knowledge-graph.js";
+import {
+  DimensionalMasteryStateSchema,
+  MasteryStatusSchema,
+  MisconceptionRecordSchema,
+  ObservationChannelSchema,
+  ObservationPolaritySchema,
+  RepetitionStateSchema,
+  TeachingObservationSchema,
+} from "./learner-ssot.js";
+import { BankDataSchema } from "./practice.js";
+import {
+  MediaKindSchema,
+  RelativePosixPathSchema,
+  ResourceAssetSchema,
+  SourceAnchorSchema,
+  VerificationStatusSchema,
+} from "./resource-index.js";
+import { BilingualModeSchema, LanguagePolicySchema } from "./subject-adapter.js";
 import {
   CONTRACT_SCHEMA_BASE_URI,
   CONTRACT_SCHEMA_VERSION,
@@ -752,6 +790,37 @@ export const ContractSchemas = {
   providerCapability: ProviderCapabilitySchema,
   aiCallTrace: AICallTraceSchema,
   asrTranscript: ASRTranscriptSchema,
+  relativePosixPath: RelativePosixPathSchema,
+  verificationStatus: VerificationStatusSchema,
+  mediaKind: MediaKindSchema,
+  resourceAsset: ResourceAssetSchema,
+  sourceAnchor: SourceAnchorSchema,
+  masteryTier: MasteryTierSchema,
+  trackStrategy: TrackStrategySchema,
+  knownTrap: KnownTrapSchema,
+  canonicalKnowledgeUnit: CanonicalKnowledgeUnitSchema,
+  materialCard: MaterialCardSchema,
+  cadenceConfig: CadenceConfigSchema,
+  activeKnowledgeWindow: ActiveKnowledgeWindowSchema,
+  weeklyPlan: WeeklyPlanSchema,
+  bilingualMode: BilingualModeSchema,
+  languagePolicy: LanguagePolicySchema,
+  masteryStatus: MasteryStatusSchema,
+  repetitionState: RepetitionStateSchema,
+  dimensionalMasteryState: DimensionalMasteryStateSchema,
+  misconceptionRecord: MisconceptionRecordSchema,
+  observationChannel: ObservationChannelSchema,
+  observationPolarity: ObservationPolaritySchema,
+  teachingObservation: TeachingObservationSchema,
+  bankData: BankDataSchema,
+  practiceTodayQuery: PracticeTodayQuerySchema,
+  practiceTodayResponse: PracticeTodayResponseSchema,
+  practiceAttemptsSyncRequest: PracticeAttemptsSyncRequestSchema,
+  practiceAttemptsSyncResponse: PracticeAttemptsSyncResponseSchema,
+  quickLogObservationRequest: QuickLogObservationRequestSchema,
+  quickLogObservationResponse: QuickLogObservationResponseSchema,
+  learnerLedgerQuery: LearnerLedgerQuerySchema,
+  learnerLedgerResponse: LearnerLedgerResponseSchema,
 } as const;
 
 export type ContractName = keyof typeof ContractSchemas;

@@ -1,9 +1,34 @@
+import { Type, type Static } from '@sinclair/typebox';
+
+import { SourceAnchorSchema, type SourceAnchor } from './resource-index.js';
+
 export type AudioKind = 'question' | 'explanation';
+
+const QuestionPresentationModeSchema = Type.Union([
+  Type.Literal('text_default'),
+  Type.Literal('audio_to_image_choice'),
+  Type.Literal('scene_context_choice'),
+  Type.Literal('phonics_listening_choice'),
+  Type.Literal('image_to_word_sentence'),
+]);
+export type QuestionPresentationMode = Static<typeof QuestionPresentationModeSchema>;
+
+const AssessmentWeightSchema = Type.Union([
+  Type.Literal('daily_practice'),
+  Type.Literal('reading_quiz'),
+  Type.Literal('unit_test'),
+]);
+export type AssessmentWeight = Static<typeof AssessmentWeightSchema>;
+
+export type HighlightSpan = { start: number; end: number };
 
 export interface QuestionOption {
   id: string;
   label: string;
   text: string;
+  image?: string;
+  audio?: string;
+  highlightSpans?: HighlightSpan[];
 }
 
 export interface Question {
@@ -16,6 +41,15 @@ export interface Question {
   correctOptionIds: string[];
   explanation?: string;
   audio?: Partial<Record<AudioKind, string>>;
+  presentationMode?: QuestionPresentationMode;
+  stemImage?: string;
+  autoPlayCount?: number;
+  readOptionsOnFocus?: boolean;
+  audioLocale?: string;
+  canonicalUnitKeys?: string[];
+  skillTags?: string[];
+  sourceAnchor?: SourceAnchor;
+  assessmentWeight?: AssessmentWeight;
 }
 
 export interface BankMetadata {
@@ -35,12 +69,72 @@ export interface LocalBankEntry extends BankMetadata {
 
 export type BankEntry = (BankMetadata & { local?: false }) | LocalBankEntry;
 
+export type BankDataMeta = {
+  subjectId?: string;
+  curriculumId?: string;
+  unitId?: string;
+  isUnitTest?: boolean;
+  language?: string;
+  recommendedSessionSize?: number;
+};
+
 export interface BankData {
   bankId: string;
   version: string;
   title?: string;
   questions: Question[];
+  meta?: BankDataMeta;
 }
+
+const Text = Type.String();
+const Offset = Type.Integer({ minimum: 0 });
+const QuestionOptionSchema = Type.Object({
+  id: Text,
+  label: Text,
+  text: Text,
+  image: Type.Optional(Text),
+  audio: Type.Optional(Text),
+  highlightSpans: Type.Optional(Type.Array(Type.Object({ start: Offset, end: Offset }))),
+});
+
+const QuestionSchema = Type.Object({
+  id: Text,
+  revision: Type.Number(),
+  displayNumber: Text,
+  type: Type.Union([Type.Literal('single'), Type.Literal('multiple')]),
+  stem: Text,
+  options: Type.Array(QuestionOptionSchema),
+  correctOptionIds: Type.Array(Text),
+  explanation: Type.Optional(Text),
+  audio: Type.Optional(Type.Object({
+    question: Type.Optional(Text),
+    explanation: Type.Optional(Text),
+  })),
+  presentationMode: Type.Optional(QuestionPresentationModeSchema),
+  stemImage: Type.Optional(Text),
+  autoPlayCount: Type.Optional(Offset),
+  readOptionsOnFocus: Type.Optional(Type.Boolean()),
+  audioLocale: Type.Optional(Text),
+  canonicalUnitKeys: Type.Optional(Type.Array(Text)),
+  skillTags: Type.Optional(Type.Array(Text)),
+  sourceAnchor: Type.Optional(SourceAnchorSchema),
+  assessmentWeight: Type.Optional(AssessmentWeightSchema),
+});
+
+export const BankDataSchema = Type.Object({
+  bankId: Text,
+  version: Text,
+  title: Type.Optional(Text),
+  questions: Type.Array(QuestionSchema),
+  meta: Type.Optional(Type.Object({
+    subjectId: Type.Optional(Text),
+    curriculumId: Type.Optional(Text),
+    unitId: Type.Optional(Text),
+    isUnitTest: Type.Optional(Type.Boolean()),
+    language: Type.Optional(Text),
+    recommendedSessionSize: Type.Optional(Type.Integer({ minimum: 1 })),
+  })),
+});
 
 export interface GradeResult {
   selectedOptionIds: string[];

@@ -1,0 +1,10 @@
+{
+  "policyId": "english-early-native.v1",
+  "primaryUiLanguage": "zh-CN",
+  "instructionLanguage": "en-GB",
+  "scaffoldLanguage": "zh-CN",
+  "bilingualMode": "target_first_l1_scaffold",
+  "asrLanguage": "auto",
+  "ttsQuestionLocale": "en-GB",
+  "ttsExplanationLocale": "zh-CN"
+}

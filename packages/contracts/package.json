@@ -19,6 +19,26 @@
     "./primitives": {
       "types": "./dist/primitives.d.ts",
       "default": "./dist/primitives.js"
+    },
+    "./resource-index": {
+      "types": "./dist/resource-index.d.ts",
+      "default": "./dist/resource-index.js"
+    },
+    "./knowledge-graph": {
+      "types": "./dist/knowledge-graph.d.ts",
+      "default": "./dist/knowledge-graph.js"
+    },
+    "./subject-adapter": {
+      "types": "./dist/subject-adapter.d.ts",
+      "default": "./dist/subject-adapter.js"
+    },
+    "./learner-ssot": {
+      "types": "./dist/learner-ssot.d.ts",
+      "default": "./dist/learner-ssot.js"
+    },
+    "./api": {
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
     }
   },
   "scripts": {

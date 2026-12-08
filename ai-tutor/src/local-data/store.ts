@@ -33,6 +33,7 @@ import {
 } from "../modules/index.js";
 import { LocalDataError } from "./errors.js";
 import { replayDialogueAction } from "./dialogue-actions.js";
+import { KnowledgeStore } from "./knowledge-store.js";
 import {
   applyMigrations,
   type AppliedMigration,
@@ -146,6 +147,7 @@ function sameMemoryScope(left: MemoryScope, right: MemoryScope): boolean {
 export class LocalDataStore {
   readonly databasePath: string;
   readonly appliedMigrations: readonly AppliedMigration[];
+  readonly knowledge: KnowledgeStore;
   #database: DatabaseSync;
 
   private constructor(databasePath: string, database: DatabaseSync) {
@@ -155,6 +157,7 @@ export class LocalDataStore {
     database.exec("PRAGMA journal_mode = WAL");
     database.exec("PRAGMA synchronous = NORMAL");
     this.appliedMigrations = applyMigrations(database);
+    this.knowledge = new KnowledgeStore(database);
   }
 
   static open(databasePath: string): LocalDataStore {

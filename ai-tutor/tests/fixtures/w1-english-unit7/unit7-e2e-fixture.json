@@ -1,0 +1,395 @@
+{
+  "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+  "languagePolicy": {
+    "policyId": "english-early-native.v1",
+    "primaryUiLanguage": "zh-CN",
+    "instructionLanguage": "en-GB",
+    "scaffoldLanguage": "zh-CN",
+    "bilingualMode": "target_first_l1_scaffold",
+    "asrLanguage": "auto",
+    "ttsQuestionLocale": "en-GB",
+    "ttsExplanationLocale": "zh-CN"
+  },
+  "resourceAssets": [
+    {
+      "assetId": "mock-power-up-u7-guide",
+      "sha256": "198ff0484ee7eeae73df00f35b52279012da786c312a5b98ded77b052bdf091c",
+      "collection": "power-up-l1",
+      "mediaKind": "pdf",
+      "localRelPath": "mock/power-up-l1/unit-7-guide.pdf",
+      "pageCount": 4,
+      "trustStatus": "ai_extracted"
+    },
+    {
+      "assetId": "mock-peppa-s1-episode",
+      "sha256": "81b6c0d9cc22d45edcc9bf3f518533e44bd045de8e581fef6aedb3ca37a1c22f",
+      "collection": "peppa-s1",
+      "mediaKind": "video",
+      "localRelPath": "mock/peppa-s1/s01e15.mp4",
+      "durationMs": 180000,
+      "trustStatus": "ai_extracted"
+    },
+    {
+      "assetId": "mock-raz-f-book",
+      "sha256": "61c86a60d7b09055ae208dddde5077e0c8826d1b07f3b6b8c260e2a3cee0c5b8",
+      "collection": "raz-f",
+      "mediaKind": "pdf",
+      "localRelPath": "mock/raz-f/book-20.pdf",
+      "pageCount": 8,
+      "trustStatus": "ai_extracted"
+    },
+    {
+      "assetId": "mock-fly-guy-book",
+      "sha256": "340c6efaac040826aedd2125e699610625bf08009b4fabfee14e44458525a597",
+      "collection": "fly-guy",
+      "mediaKind": "pdf",
+      "localRelPath": "mock/fly-guy/book-01.pdf",
+      "pageCount": 12,
+      "trustStatus": "ai_extracted"
+    }
+  ],
+  "knowledgeUnits": [
+    {
+      "unitKey": "en.word.boots",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "word",
+      "displayText": "boots",
+      "meaningBrief": "Footwear that covers the ankles.",
+      "tier": "tier1_productive",
+      "expectedSkills": ["listening", "oral_production"],
+      "knownTraps": [],
+      "canonicalExamples": ["My boots are by the door."],
+      "sourceAnchors": [{ "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 1 }]
+    },
+    {
+      "unitKey": "en.chunk.jump_in",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "chunk",
+      "displayText": "jump in",
+      "meaningBrief": "Land inside something after jumping.",
+      "tier": "tier1_productive",
+      "expectedSkills": ["listening", "oral_production", "written_accuracy"],
+      "knownTraps": [],
+      "canonicalExamples": ["Let's jump in the puddle."],
+      "sourceAnchors": [{ "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 2 }]
+    },
+    {
+      "unitKey": "en.grammar.present_continuous",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "grammar_pattern",
+      "displayText": "Present continuous: be + verb-ing",
+      "meaningBrief": "Describe an action happening now with am, is, or are and an -ing verb.",
+      "tier": "tier1_productive",
+      "expectedSkills": ["oral_production", "written_accuracy"],
+      "knownTraps": [{
+        "trapId": "trap_present_continuous_missing_be",
+        "description": "Leaves out the form of be before the -ing verb.",
+        "exampleWrong": "She jumping in the puddle.",
+        "exampleRight": "She is jumping in the puddle.",
+        "remediationGuidance": "Cue the missing slot with 'She ... jumping', then independently check a new action."
+      }],
+      "sourceAnchors": [{ "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 2 }]
+    },
+    {
+      "unitKey": "en.grammar.can_permission",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "grammar_pattern",
+      "displayText": "Can I ...?",
+      "meaningBrief": "Ask whether an action is allowed.",
+      "tier": "tier1_productive",
+      "expectedSkills": ["listening", "oral_production"],
+      "knownTraps": [{
+        "trapId": "trap_can_permission_vs_ability",
+        "description": "Confuses asking permission with saying what someone is able to do.",
+        "exampleWrong": "I can go outside.",
+        "exampleRight": "Can I go outside?",
+        "remediationGuidance": "Contrast asking an adult for permission with showing an action you know how to do."
+      }],
+      "sourceAnchors": [{ "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 3 }]
+    },
+    {
+      "unitKey": "en.phonics.sh",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "phonics",
+      "displayText": "sh /ʃ/",
+      "meaningBrief": "The letters sh spell one sound in words like shop and shell.",
+      "tier": "tier1_productive",
+      "expectedSkills": ["listening", "decoding"],
+      "knownTraps": [],
+      "sourceAnchors": [
+        { "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 4 },
+        { "assetId": "mock-raz-f-book", "unitOrBookId": "raz_f20", "pdfPage": 3 },
+        { "assetId": "mock-fly-guy-book", "unitOrBookId": "fly_guy_01", "printedPage": "5" }
+      ]
+    },
+    {
+      "unitKey": "en.chunk.put_on",
+      "subjectId": "english",
+      "curriculumId": "power-up-l1",
+      "unitId": "pu1_u7",
+      "unitType": "chunk",
+      "displayText": "put on",
+      "meaningBrief": "Get dressed in an item of clothing.",
+      "tier": "tier2_receptive",
+      "expectedSkills": ["listening"],
+      "knownTraps": [],
+      "canonicalExamples": ["Put on your boots before you go out."],
+      "sourceAnchors": [{ "assetId": "mock-peppa-s1-episode", "unitOrBookId": "peppa_s01e15", "startMs": 12000, "endMs": 14500 }]
+    }
+  ],
+  "materialCards": [
+    {
+      "cardId": "card_pu1_u7_guide",
+      "assetId": "mock-power-up-u7-guide",
+      "trackId": "power-up",
+      "trackStrategy": "sequential_backbone",
+      "title": "Unit 7 mock guide: A rainy day",
+      "estimatedMinutes": 15,
+      "topics": ["weather", "clothing", "actions"],
+      "matchedUnitRefs": [{
+        "unitKey": "en.word.boots", "hitCount": 3,
+        "sampleAnchors": [{ "assetId": "mock-power-up-u7-guide", "pdfPage": 1 }]
+      }, {
+        "unitKey": "en.grammar.present_continuous", "hitCount": 2,
+        "sampleAnchors": [{ "assetId": "mock-power-up-u7-guide", "pdfPage": 2 }]
+      }],
+      "extractedTier2Units": []
+    },
+    {
+      "cardId": "card_peppa_s1_rain",
+      "assetId": "mock-peppa-s1-episode",
+      "trackId": "peppa",
+      "trackStrategy": "align_to_backbone",
+      "title": "Mock listening scene: Getting ready for the rain",
+      "estimatedMinutes": 5,
+      "topics": ["weather", "clothing"],
+      "matchedUnitRefs": [{
+        "unitKey": "en.word.boots", "hitCount": 1,
+        "sampleAnchors": [{ "assetId": "mock-peppa-s1-episode", "startMs": 12000, "endMs": 14500 }]
+      }],
+      "extractedTier2Units": [{
+        "unitKey": "en.chunk.put_on", "displayText": "put on",
+        "anchor": { "assetId": "mock-peppa-s1-episode", "startMs": 12000, "endMs": 14500 }
+      }]
+    },
+    {
+      "cardId": "card_raz_f20",
+      "assetId": "mock-raz-f-book",
+      "trackId": "raz-f",
+      "trackStrategy": "sequential_with_filter",
+      "title": "Mock level F reader: A shell shop",
+      "difficultyBand": "F",
+      "estimatedMinutes": 8,
+      "topics": ["reading", "phonics"],
+      "matchedUnitRefs": [{
+        "unitKey": "en.phonics.sh", "hitCount": 4,
+        "sampleAnchors": [{ "assetId": "mock-raz-f-book", "pdfPage": 3 }]
+      }],
+      "extractedTier2Units": []
+    }
+  ],
+  "cadenceConfig": {
+    "cadenceId": "cadence_power_up_l1",
+    "curriculumId": "power-up-l1",
+    "weekDays": [1, 3, 5],
+    "slotsPerDay": 2,
+    "trackQuotas": { "power-up": 3, "peppa": 1, "raz-f": 2 },
+    "scoringWeights": { "currentBackbone": 4, "rollingReview": 2, "topicRelevance": 2, "difficultyPenalty": 1 },
+    "fallbackMinScore": 1
+  },
+  "weeklyPlan": {
+    "planId": "plan_pu1_u7_w1",
+    "curriculumId": "power-up-l1",
+    "weekLabel": "2026-W50",
+    "status": "active",
+    "scheduledItems": [
+      { "slotId": "mon-1", "dayIndex": 1, "trackId": "power-up", "cardId": "card_pu1_u7_guide", "activityType": "watch_lesson", "rationale": "Introduce clothes and actions in a rainy-day scene." },
+      { "slotId": "mon-2", "dayIndex": 1, "trackId": "peppa", "cardId": "card_peppa_s1_rain", "activityType": "listening_drill", "rationale": "Recognise the same clothes words and hear the new chunk in context." },
+      { "slotId": "wed-1", "dayIndex": 3, "trackId": "power-up", "cardId": "card_pu1_u7_guide", "activityType": "planned_practice", "rationale": "Practise action descriptions and asking permission." },
+      { "slotId": "wed-2", "dayIndex": 3, "trackId": "raz-f", "cardId": "card_raz_f20", "activityType": "reading_session", "rationale": "Decode sh words in a short reader." },
+      { "slotId": "fri-1", "dayIndex": 5, "trackId": "power-up", "cardId": "card_pu1_u7_guide", "activityType": "planned_practice", "rationale": "Re-check the missing be pattern with a new action." },
+      { "slotId": "fri-2", "dayIndex": 5, "trackId": "raz-f", "cardId": "card_raz_f20", "activityType": "reading_session", "rationale": "Reread familiar pages and decode a new sh word independently." }
+    ],
+    "activeKnowledgeWindow": {
+      "tier1FocusKeys": ["en.word.boots", "en.chunk.jump_in", "en.grammar.present_continuous", "en.grammar.can_permission", "en.phonics.sh"],
+      "tier2FreshKeys": ["en.chunk.put_on"],
+      "rollingReviewKeys": ["en.phonics.sh"],
+      "referenceTrapIds": ["trap_present_continuous_missing_be", "trap_can_permission_vs_ability"]
+    },
+    "createdAt": "2026-12-06T09:00:00Z",
+    "approvedAt": "2026-12-06T10:00:00Z"
+  },
+  "dimensionalMastery": [
+    {
+      "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+      "unitKey": "en.word.boots",
+      "skillDimension": "listening",
+      "status": "mastered",
+      "confidence": 0.9,
+      "repetition": { "stabilityDays": 7, "reviewCount": 2, "lapseCount": 0, "lastReviewAt": "2026-12-07T08:00:00Z", "nextReviewAt": "2026-12-14T08:00:00Z" },
+      "distinctSuccessQuestionIds": ["pu1-u7-listen-boots", "mock-boots-transfer"],
+      "evidenceIds": ["mock-boots-evidence-1", "mock-boots-evidence-2"],
+      "updatedAt": "2026-12-07T08:00:00Z"
+    },
+    {
+      "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+      "unitKey": "en.phonics.sh",
+      "skillDimension": "decoding",
+      "status": "review_due",
+      "confidence": 0.6,
+      "repetition": { "stabilityDays": 2, "reviewCount": 1, "lapseCount": 0, "lastReviewAt": "2026-12-04T08:00:00Z", "nextReviewAt": "2026-12-06T08:00:00Z" },
+      "distinctSuccessQuestionIds": ["pu1-u7-listen-sh"],
+      "evidenceIds": ["mock-sh-evidence-1"],
+      "updatedAt": "2026-12-06T08:00:00Z"
+    },
+    {
+      "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+      "unitKey": "en.grammar.present_continuous",
+      "skillDimension": "oral_production",
+      "status": "learning",
+      "confidence": 0.4,
+      "repetition": { "stabilityDays": 0, "reviewCount": 0, "lapseCount": 0 },
+      "distinctSuccessQuestionIds": [],
+      "evidenceIds": ["mock-action-evidence-1"],
+      "updatedAt": "2026-12-07T08:05:00Z"
+    }
+  ],
+  "misconceptions": [{
+    "misconceptionId": "mock-u7-missing-be",
+    "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+    "unitKey": "en.grammar.present_continuous",
+    "trapId": "trap_present_continuous_missing_be",
+    "patternSummary": "Uses the -ing form without is when describing a picture.",
+    "occurrenceCount": 1,
+    "sourceAnchors": [{ "assetId": "mock-power-up-u7-guide", "unitOrBookId": "pu1_u7", "pdfPage": 2 }],
+    "lastOccurredAt": "2026-12-07T08:05:00Z"
+  }],
+  "observations": [
+    {
+      "observationId": "mock-u7-voice-hesitation",
+      "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+      "sessionId": "mock-u7-companion",
+      "channel": "companion_voice",
+      "unitKey": "en.grammar.present_continuous",
+      "skillDimension": "oral_production",
+      "polarity": "hesitation_or_hint",
+      "note": "Paused after 'she' and produced 'is jumping' after a sentence-start cue.",
+      "anchor": { "assetId": "mock-power-up-u7-guide", "pdfPage": 2 },
+      "createdAt": "2026-12-07T08:06:00Z"
+    },
+    {
+      "observationId": "mock-u7-raz-put-on",
+      "learnerId": "learner_44444444-4444-4444-8444-444444444401",
+      "channel": "external_app_log",
+      "unitKey": "en.chunk.put_on",
+      "skillDimension": "listening",
+      "polarity": "positive_signal",
+      "note": "Selected the picture showing someone getting dressed after hearing 'put on'.",
+      "anchor": { "assetId": "mock-raz-f-book", "unitOrBookId": "raz_f20", "pdfPage": 5 },
+      "createdAt": "2026-12-07T08:07:00Z"
+    }
+  ],
+  "bankData": {
+    "bankId": "pu1-u7-mock",
+    "version": "v1",
+    "title": "Power Up Level 1 Unit 7 mock bank",
+    "meta": { "subjectId": "english", "curriculumId": "power-up-l1", "unitId": "pu1_u7", "isUnitTest": false, "language": "en-GB", "recommendedSessionSize": 4 },
+    "questions": [
+      {
+        "id": "pu1-u7-listen-boots",
+        "revision": 1,
+        "displayNumber": "1",
+        "type": "single",
+        "presentationMode": "audio_to_image_choice",
+        "stem": "Listen and choose the matching picture.",
+        "options": [
+          { "id": "a", "label": "A", "text": "Boots", "image": "images/boots.png" },
+          { "id": "b", "label": "B", "text": "Coat", "image": "images/coat.png" }
+        ],
+        "correctOptionIds": ["a"],
+        "explanation": "The speaker says, 'Put on your boots.'",
+        "audio": { "question": "audio/put-on-your-boots.mp3", "explanation": "audio/boots-explanation.mp3" },
+        "autoPlayCount": 2,
+        "audioLocale": "en-GB",
+        "canonicalUnitKeys": ["en.word.boots", "en.chunk.put_on"],
+        "skillTags": ["listening"],
+        "sourceAnchor": { "assetId": "mock-peppa-s1-episode", "startMs": 12000, "endMs": 14500 },
+        "assessmentWeight": "daily_practice"
+      },
+      {
+        "id": "pu1-u7-ask-permission",
+        "revision": 1,
+        "displayNumber": "2",
+        "type": "single",
+        "presentationMode": "scene_context_choice",
+        "stem": "You are at the door. How do you ask if you may go outside?",
+        "stemImage": "images/doorway.png",
+        "options": [
+          { "id": "a", "label": "A", "text": "I can go outside.", "audio": "audio/i-can-go-outside.mp3" },
+          { "id": "b", "label": "B", "text": "Can I go outside?", "audio": "audio/can-i-go-outside.mp3" }
+        ],
+        "correctOptionIds": ["b"],
+        "explanation": "'Can I go outside?' asks for permission.",
+        "audio": { "question": "audio/doorway-question.mp3" },
+        "readOptionsOnFocus": true,
+        "audioLocale": "en-GB",
+        "canonicalUnitKeys": ["en.grammar.can_permission"],
+        "skillTags": ["listening"],
+        "sourceAnchor": { "assetId": "mock-power-up-u7-guide", "pdfPage": 3 },
+        "assessmentWeight": "daily_practice"
+      },
+      {
+        "id": "pu1-u7-listen-sh",
+        "revision": 1,
+        "displayNumber": "3",
+        "type": "single",
+        "presentationMode": "phonics_listening_choice",
+        "stem": "Listen to the word and choose its spelling.",
+        "options": [
+          { "id": "a", "label": "A", "text": "shop", "highlightSpans": [{ "start": 0, "end": 2 }] },
+          { "id": "b", "label": "B", "text": "stop", "highlightSpans": [{ "start": 0, "end": 2 }] }
+        ],
+        "correctOptionIds": ["a"],
+        "explanation": "The first sound in 'shop' is /ʃ/, spelled sh.",
+        "audio": { "question": "audio/shop.mp3" },
+        "autoPlayCount": 2,
+        "audioLocale": "en-GB",
+        "canonicalUnitKeys": ["en.phonics.sh"],
+        "skillTags": ["listening", "decoding"],
+        "sourceAnchor": { "assetId": "mock-raz-f-book", "pdfPage": 3 },
+        "assessmentWeight": "reading_quiz"
+      },
+      {
+        "id": "pu1-u7-describe-puddle",
+        "revision": 1,
+        "displayNumber": "4",
+        "type": "single",
+        "presentationMode": "image_to_word_sentence",
+        "stem": "Which sentence describes what is happening now?",
+        "stemImage": "images/jumping-in-puddle.png",
+        "options": [
+          { "id": "a", "label": "A", "text": "She jumping in the puddle." },
+          { "id": "b", "label": "B", "text": "She is jumping in the puddle." }
+        ],
+        "correctOptionIds": ["b"],
+        "explanation": "Use 'is' before 'jumping' to describe what she is doing now.",
+        "audio": { "question": "audio/puddle-question.mp3" },
+        "audioLocale": "en-GB",
+        "canonicalUnitKeys": ["en.grammar.present_continuous", "en.chunk.jump_in"],
+        "skillTags": ["written_accuracy"],
+        "sourceAnchor": { "assetId": "mock-power-up-u7-guide", "pdfPage": 2 },
+        "assessmentWeight": "daily_practice"
+      }
+    ]
+  }
+}

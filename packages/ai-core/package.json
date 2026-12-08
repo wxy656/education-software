@@ -19,6 +19,10 @@
     "./practice-explainer": {
       "types": "./dist/practice-explainer.d.ts",
       "default": "./dist/practice-explainer.js"
+    },
+    "./subjects": {
+      "types": "./dist/subjects/index.d.ts",
+      "default": "./dist/subjects/index.js"
     }
   },
   "scripts": {
