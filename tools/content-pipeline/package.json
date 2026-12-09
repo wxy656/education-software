@@ -3,9 +3,18 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@education-software/contracts": "0.1.0"
+    "@education-software/contracts": "0.1.0",
+    "@education-software/learner-engine": "0.1.0",
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test tests/**/*.test.ts",
+    "cli": "tsx src/cli.ts"
   }
 }

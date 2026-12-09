@@ -1,0 +1,19 @@
+{
+  "cadenceId": "english-pu1-weekly.v1",
+  "curriculumId": "power_up_l1",
+  "weekDays": [1, 2, 3, 4, 5, 6, 7],
+  "slotsPerDay": 2,
+  "trackQuotas": {
+    "backbone_pu1": 3,
+    "peppa_video": 3,
+    "raz_reading": 3,
+    "flyguy_chapter": 1
+  },
+  "scoringWeights": {
+    "currentBackbone": 3,
+    "rollingReview": 2,
+    "topicRelevance": 1.5,
+    "difficultyPenalty": 1.5
+  },
+  "fallbackMinScore": 2
+}
