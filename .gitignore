@@ -22,5 +22,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Image assets (initial set already pushed once; ignore future additions)
+assets/
+
 # Local agent settings
 .claude/
