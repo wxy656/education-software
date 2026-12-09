@@ -11,6 +11,7 @@ import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 import { importBankJson, importBankZip } from '../banks/import';
+import { fetchTodayPractice, saveLanSyncConfig, syncAttemptsToServer, type LanSyncConfig } from '../sync/index';
 import type {
   Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, Question, QuestionState, Settings, WrongItem,
 } from '@education-software/contracts/practice';
@@ -38,6 +39,9 @@ export interface PracticeState {
   importing: boolean;
   importOnline: boolean;
   importCount: number;
+  syncing: boolean;
+  syncMessage: string;
+  syncError: string;
   storageStatus: string;
   settings: Settings;
   loading: boolean;
@@ -99,6 +103,7 @@ export function createPractice(offline: Offline) {
     banks: [], bank: null, screen: 'home', position: 0, optionCursor: 0,
     results: new Map(), wrong: new Map(), drafts: {}, sessionResult: null, stats: null,
     importing: false, importOnline: false, importCount: 0, storageStatus: '',
+    syncing: false, syncMessage: '', syncError: '',
     settings: { ...defaultSettings }, loading: false, submitting: false,
     error: '', notice: '',
     audio: { status: 'idle', kind: null, message: '' },
@@ -268,7 +273,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function selectBank(bankId: string) {
-    if (state.loading || state.submitting) return;
+    if (state.loading || state.importing || state.submitting) return;
     const entry = state.banks.find((bank) => bank.bankId === bankId);
     if (!entry) return;
     player.stop();
@@ -326,7 +331,7 @@ export function createPractice(offline: Offline) {
   }
 
   function start() {
-    if (!state.bank?.questions.length || state.loading) return;
+    if (!state.bank?.questions.length || state.loading || state.importing) return;
     const savedPosition = state.bank.positionById.get(state.savedQuestionId!);
     state.notice = state.savedQuestionId && savedPosition === undefined
       ? '上次浏览的题目已移除，已从第一题开始。' : '';
@@ -334,7 +339,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function resetFromStart() {
-    if (!state.bank?.questions.length || state.loading || state.submitting) return;
+    if (!state.bank?.questions.length || state.loading || state.importing || state.submitting) return;
     player.stop();
     state.loading = true;
     notify();
@@ -357,7 +362,7 @@ export function createPractice(offline: Offline) {
   }
 
   function jumpToNumber(displayNumber: string) {
-    if (!state.bank || state.loading || state.submitting) return;
+    if (!state.bank || state.loading || state.importing || state.submitting) return;
     const position = findQuestionPosition(state.bank, displayNumber.trim());
     if (position < 0) {
       state.error = `找不到题号「${displayNumber}」`;
@@ -394,7 +399,7 @@ export function createPractice(offline: Offline) {
   }
 
   function openWrongBook() {
-    if (state.screen !== 'home' || !state.bank || state.loading) return;
+    if (state.screen !== 'home' || !state.bank || state.loading || state.importing) return;
     state.screen = 'wrongBook';
     state.error = '';
     notify();
@@ -718,16 +723,22 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  async function installBank(fileOrUrl: Blob | string) {
-    if (state.screen !== 'home' || state.loading || state.importing || state.submitting) return;
+  async function installBank(fileOrUrl: Blob | string): Promise<boolean> {
+    if (state.screen !== 'home' || state.loading || state.importing || state.submitting) return false;
     state.importing = true;
     state.importOnline = typeof fileOrUrl === 'string';
     state.importCount = 0;
     state.error = '';
     notify();
     try {
-      const source = typeof fileOrUrl === 'string' ? await fetch(fileOrUrl, { cache: 'no-store' }) : fileOrUrl;
-      if (source instanceof Response && !source.ok) throw new Error(`下载失败：HTTP ${source.status}`);
+      let source: Blob | Response;
+      if (typeof fileOrUrl === 'string') {
+        const response = await fetch(fileOrUrl, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`);
+        source = response.headers.get('content-type')?.includes('application/json') || /\.json(?:$|\?)/i.test(fileOrUrl)
+          ? new File([await response.blob()], 'questions.json', { type: 'application/json' })
+          : response;
+      } else source = fileOrUrl;
       const entry = source instanceof File && /\.json$/i.test(source.name)
         ? await importBankJson(source, storage)
         : await importBankZip(source, storage, (count) => {
@@ -748,14 +759,57 @@ export function createPractice(offline: Offline) {
         bankId: entry.bankId, version: entry.version, count: entry.questionCount,
       });
       if (previous && previous.cacheName !== entry.cacheName) await caches.delete(previous.cacheName);
+      return true;
     } catch (error) {
       const { message } = error as Error;
       state.error = `导入题库失败：${message}`;
       recordLog('题库导入失败', { error: message });
+      return false;
     } finally {
       state.importing = false;
       notify();
     }
+  }
+
+  async function runLanSync(operation: () => Promise<string>) {
+    if (state.syncing || state.loading || state.importing || state.screen !== 'home') return;
+    state.syncing = true;
+    state.syncMessage = state.syncError = '';
+    notify();
+    try {
+      state.syncMessage = await operation();
+    } catch (error) {
+      state.syncError = error instanceof TypeError
+        ? '无法连接家庭同步服务，请检查网络和服务端地址。'
+        : (error as Error).message;
+    } finally {
+      state.syncing = false;
+      notify();
+    }
+  }
+
+  function pullTodayBanks(config: LanSyncConfig) {
+    return runLanSync(async () => {
+      const today = await fetchTodayPractice(config);
+      if (!config.learnerId?.trim()) saveLanSyncConfig({ ...config, learnerId: today.learnerId });
+      let imported = 0;
+      for (const bank of today.banks) {
+        const url = new URL(bank.zipPath ?? bank.dataPath, `${config.serverUrl}/`);
+        if (await installBank(url.href)) imported += 1;
+      }
+      if (imported < today.banks.length) state.syncError = `有 ${today.banks.length - imported} 套题包未能导入。`;
+      return `已拉取今日题包：共 ${imported} 套（含待复习 ${today.dueReviewUnitKeys.length} 项）。`;
+    });
+  }
+
+  function syncAttemptsNow(config: LanSyncConfig) {
+    return runLanSync(async () => {
+      await progressWrites;
+      const { attempts } = await storage.exportSnapshot();
+      const { acceptedAttemptIds, duplicateAttemptIds, learnerId } = await syncAttemptsToServer(config, attempts);
+      if (!config.learnerId?.trim()) saveLanSyncConfig({ ...config, learnerId });
+      return `已回传 ${acceptedAttemptIds.length} 条新记录，跳过 ${duplicateAttemptIds.length} 条已同步记录。`;
+    });
   }
 
   async function deleteLocalBank() {
@@ -782,6 +836,7 @@ export function createPractice(offline: Offline) {
     setKeyBinding, performAction,
     playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'), playOptionAudio,
     setAutoPlay, changeRate, installBank, deleteLocalBank, exportBackup, importBackup,
+    pullTodayBanks, syncAttemptsNow,
     activateUpdate: () => {
       if (state.screen === 'home' && !state.submitting) offline.activateUpdate();
     },

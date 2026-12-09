@@ -114,12 +114,15 @@ function validLinkText(link: Partial<Record<typeof linkTextFields[number], unkno
 async function loadBanks(directory: string) {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
-    const files = entries.filter(entry => entry.isFile() && entry.name.endsWith('.json')).map(entry => entry.name).sort();
-    const candidates = await Promise.all(files.map(async file => {
+    const files = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name));
+    const jsonFiles = [...files].filter(file => /\.json$/i.test(file)).sort();
+    const candidates = await Promise.all(jsonFiles.map(async file => {
       try {
         const bank = JSON.parse(await readFile(path.join(directory, file), 'utf8')) as BankData;
         if (!validateContract('bankData', bank).ok || !isText(bank.bankId) || !isText(bank.version)) return;
-        return { file, bank };
+        const zipFile = [`${bank.bankId}-${bank.version}.zip`, `${bank.bankId}.zip`, file.replace(/\.json$/i, '.zip')]
+          .find(name => files.has(name));
+        return { file, bank, zipFile };
       } catch (error) {
         if (!(error instanceof SyntaxError) && !isMissing(error)) throw error;
       }
@@ -196,7 +199,7 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
       let filename: string;
       try { filename = decodeURIComponent(pathname.slice(banksPath.length)); }
       catch { throw requestError('Invalid practice bank filename'); }
-      if (path.basename(filename) !== filename || /[\\\0]/.test(filename) || !/\.(json|zip)$/.test(filename)) {
+      if (path.basename(filename) !== filename || /[\\\0]/.test(filename) || !/\.(json|zip)$/i.test(filename)) {
         throw requestError('Invalid practice bank filename');
       }
       const file = path.join(practiceBanksDir, filename);
@@ -204,7 +207,7 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
         if (!(await lstat(file)).isFile()) throw requestError('Practice bank not found', 404);
         const bytes = await readFile(file);
         res.writeHead(200, {
-          'Content-Type': filename.endsWith('.json') ? 'application/json; charset=utf-8' : 'application/zip',
+          'Content-Type': /\.json$/i.test(filename) ? 'application/json; charset=utf-8' : 'application/zip',
           'Cache-Control': 'no-cache',
         });
         res.end(bytes);
@@ -240,10 +243,11 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
         const weak = knowledge.listDimensionalMastery(learnerId)
           .filter(({ status, unitKey }) => (status === 'unstable' || status === 'review_due') && inCurriculum(unitKey));
         const dueReviewUnitKeys = [...new Set(rankForgettingQueue([...due, ...weak], asOfIso).map(({ state }) => state.unitKey))];
-        const banks = (await loadBanks(practiceBanksDir)).flatMap(({ file, bank }) =>
+        const banks = (await loadBanks(practiceBanksDir)).flatMap(({ file, bank, zipFile }) =>
           bank.meta?.curriculumId && bank.meta.curriculumId !== curriculumId ? [] : [{
             bankId: bank.bankId, version: bank.version, dataPath: banksPath + encodeURIComponent(file),
             questionCount: bank.questions.length,
+            ...(zipFile && { zipPath: banksPath + encodeURIComponent(zipFile) }),
           }]);
         const response: PracticeTodayResponse = {
           learnerId, date, dueReviewUnitKeys, banks,

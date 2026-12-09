@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -69,6 +70,7 @@ const tutorProfileFile = resolveLocalPath(
 );
 const practiceBanksDir = resolveLocalPath(process.env.PRACTICE_BANKS_DIR, path.join(root, 'runtime-data', 'practice-banks'));
 const port = Number(process.env.PORT || 4173);
+const host = process.env.HOST || '127.0.0.1';
 const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
@@ -359,7 +361,8 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse) {
 
 async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {
   try {
-    const requestUrl = new URL(req.url || '/', `http://${req.headers.host}`);
+    const protocol = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
+    const requestUrl = new URL(req.url || '/', `${protocol}://${req.headers.host}`);
     if (await knowledgeApi(req, res, requestUrl)) return;
     const defaultCourseId = getDefaultCourseId();
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
@@ -645,6 +648,13 @@ function upgrade(req: IncomingMessage, socket: import('node:stream').Duplex, hea
 }
 
 export async function startServer({ processCourses = processCloudCourses } = {}) {
+  const { HTTPS_CERT_FILE: certFile, HTTPS_KEY_FILE: keyFile } = process.env;
+  if (Boolean(certFile) !== Boolean(keyFile)) {
+    throw new Error('Set both HTTPS_CERT_FILE and HTTPS_KEY_FILE to enable HTTPS.');
+  }
+  const tls = certFile && keyFile
+    ? await Promise.all([fsp.readFile(certFile), fsp.readFile(keyFile)]).then(([cert, key]) => ({ cert, key }))
+    : undefined;
   const apiKey = process.env.OPENAI_API_KEY;
   const courseLibrary = await CourseLibrary.open({
     root: resolveLocalPath(process.env.COURSE_LIBRARY_ROOT, path.join(root, '../courses')),
@@ -668,16 +678,19 @@ export async function startServer({ processCourses = processCloudCourses } = {})
       refreshCatalog: () => courseCatalog.refresh(courseIndexFile),
     } : undefined,
   });
-  const server = http.createServer((req, res) => handleRequest(courseLibrary, req, res));
+  const handler = (req: IncomingMessage, res: ServerResponse) => handleRequest(courseLibrary, req, res);
+  const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
   server.on('upgrade', upgrade);
   server.on('close', () => {
     appServices?.store.close();
     companionHistory?.close();
     appServices = companionService = companionHistory = undefined;
   });
-  return server.listen(port, '127.0.0.1', () => {
+  return server.listen(port, host, () => {
     const address = server.address();
-    console.log(`学习MVP已启动：http://127.0.0.1:${address && typeof address !== 'string' ? address.port : port}`);
+    const actualPort = address && typeof address !== 'string' ? address.port : port;
+    const protocol = tls ? 'https' : 'http';
+    console.log(`学习MVP已启动：${protocol}://${host}:${actualPort}`);
     console.log(`Tutor Profile：${tutorProfile.title} (${tutorProfile.profileVersion})`);
     console.log(`课程目录：${courseCatalog.listCourses().length} 门；默认课程：${getDefaultCourseId()}`);
     console.log(apiKey ? `AI模式：OpenAI (${model})` : 'AI模式：演示模式（设置 OPENAI_API_KEY 后启用真实AI）');

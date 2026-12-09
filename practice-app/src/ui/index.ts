@@ -8,6 +8,7 @@ import {
 } from '../log/index';
 import type { KeyAction, Question } from '@education-software/contracts/practice';
 import type { Practice, PracticeState } from '../practice/index';
+import { readLanSyncConfig, saveLanSyncConfig, type LanSyncConfig } from '../sync/index';
 import { renderQuestionContent } from './presentation';
 
 interface OnlineResource {
@@ -85,6 +86,8 @@ export function mountUi(root: HTMLElement, practice: Practice) {
   let logResultUrl = '';
   let aiDraft: AiConfig | null = null;
   let aiSettingsMessage = '';
+  let lanSyncDraft: LanSyncConfig | null = null;
+  let lanSyncFormError = '';
   const selectedWrongIds = new Set<string>();
 
   // 旋钮滚动逻辑（iPad）：实机反复试错后唯一有效的方案，对应构建 2892f7998d19
@@ -375,6 +378,88 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     main.append(section);
   }
 
+  function updateLanSyncConfig(config: LanSyncConfig | null) {
+    try {
+      saveLanSyncConfig(config);
+      lanSyncDraft = null;
+      lanSyncFormError = '';
+      practice.state.syncMessage = practice.state.syncError = '';
+    } catch (error) {
+      lanSyncFormError = (error as Error).message;
+    }
+    rerender();
+  }
+
+  function renderLanSync(main: HTMLElement, state: PracticeState) {
+    const configured = readLanSyncConfig();
+    const section = element('section', '', 'settings');
+    section.append(element('h3', '家庭同步'), element('p', configured
+      ? `已连接 · ${configured.serverUrl} · ${configured.curriculumId}`
+      : '未配置 · 纯离线模式', 'hint'));
+    const actions = element('div', '', 'button-row');
+    const draft = lanSyncDraft;
+    if (draft) {
+      const form = element('form', '', 'ai-config');
+      form.id = 'lan-sync-config';
+      const fields = [
+        ['serverUrl', '服务端地址', 'url', 'http://127.0.0.1:4173 或 https://你的电脑.local:4173'],
+        ['curriculumId', '课程体系 ID', 'text', 'power_up_l1'],
+        ['learnerId', '学习者 ID（选填，留空自动获取）', 'text', ''],
+      ] as const;
+      for (const [key, label, type, placeholder] of fields) {
+        const row = element('label', label);
+        const input = document.createElement('input');
+        input.type = type;
+        input.required = key !== 'learnerId';
+        input.autocapitalize = 'off';
+        input.spellcheck = false;
+        input.placeholder = placeholder;
+        input.value = draft[key] ?? '';
+        input.addEventListener('input', () => { draft[key] = input.value; });
+        row.append(input);
+        form.append(row);
+      }
+      const save = element('button', '保存同步配置');
+      save.type = 'submit';
+      actions.append(save, button('取消', () => {
+        lanSyncDraft = null;
+        lanSyncFormError = '';
+        rerender();
+      }));
+      form.append(actions);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        updateLanSyncConfig(draft);
+      });
+      section.append(form);
+    } else {
+      const disabled = state.syncing || state.loading || state.importing;
+      if (configured) actions.append(
+        button('拉取今日题包', () => practice.pullTodayBanks(configured), { disabled }),
+        button('回传刷题记录', () => practice.syncAttemptsNow(configured), { disabled }),
+      );
+      actions.append(button(configured ? '修改配置' : '配置家庭同步', () => {
+        lanSyncDraft = configured ?? { serverUrl: '', curriculumId: '' };
+        lanSyncFormError = '';
+        rerender();
+        root.querySelector<HTMLInputElement>('#lan-sync-config input')?.focus();
+      }, { disabled: state.syncing }));
+      if (configured) actions.append(button('清除同步', () => updateLanSyncConfig(null), { disabled: state.syncing }));
+      section.append(actions);
+    }
+    if (state.syncing || state.syncMessage) {
+      const message = element('p', state.syncing ? '正在同步…' : state.syncMessage, 'hint');
+      message.setAttribute('role', 'status');
+      section.append(message);
+    }
+    if (lanSyncFormError || state.syncError) {
+      const error = element('p', lanSyncFormError || state.syncError, 'error');
+      error.setAttribute('role', 'alert');
+      section.append(error);
+    }
+    main.append(section);
+  }
+
   async function openOnlineResources() {
     onlineDialogOpen = true;
     onlineResources = null;
@@ -474,8 +559,9 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     }
 
     const selector = document.createElement('select');
+    const bankBusy = state.loading || state.importing;
     selector.setAttribute('aria-label', '选择题库');
-    selector.disabled = state.loading;
+    selector.disabled = bankBusy;
     for (const entry of state.banks) {
       const option = element('option', entry.name);
       option.value = entry.bankId;
@@ -503,13 +589,13 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     }
     card.append(stats);
     card.append(button(state.savedQuestionId ? '继续练习' : '从第一题开始', practice.start, {
-      disabled: state.loading || !bankStats.total, className: 'primary',
+      disabled: bankBusy || !bankStats.total, className: 'primary',
     }));
     card.append(button('从头开始', () => {
       if (window.confirm('清空当前题库的已完成、正确、错误计数，并从第一题开始？错题集会保留。')) {
         practice.resetFromStart();
       }
-    }, { disabled: state.loading || !bankStats.total }));
+    }, { disabled: bankBusy || !bankStats.total }));
 
     const jumpDetails = document.createElement('details');
     jumpDetails.open = jumpOpen;
@@ -524,7 +610,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     input.addEventListener('input', () => { jumpValue = input.value; });
     const submit = element('button', '跳转');
     submit.type = 'submit';
-    submit.disabled = state.loading || !bankStats.total;
+    submit.disabled = bankBusy || !bankStats.total;
     jump.append(input, submit);
     jump.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -546,7 +632,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     wrongBook.append(button('进入错题管理', () => {
       selectedWrongIds.clear();
       practice.openWrongBook();
-    }, { disabled: state.loading }));
+    }, { disabled: bankBusy }));
     main.append(wrongBook);
 
     const settings = element('section', '', 'settings');
@@ -792,6 +878,7 @@ export function mountUi(root: HTMLElement, practice: Practice) {
     else {
       renderHome(main, state);
       renderAiSettings(main);
+      renderLanSync(main, state);
       renderLogTools(main, state);
     }
     root.replaceChildren(main);
