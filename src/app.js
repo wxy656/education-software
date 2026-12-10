@@ -1,0 +1,678 @@
+import {
+  MAX_HEARTS, MAX_STAGES, DEFAULT_SETTINGS_PASSWORD, loadState, saveState, addHeart, undoHeart, undoMedal,
+  getHeartCooldownRemainingMs, formatCooldown, promoteStage,
+  applyFullReset, toggleLock, toggleSound, normalizeSettings, applySettings, appendLog, clearLogs
+} from './state.js';
+import { createSfx } from './audio.js';
+import { createFx, MEDAL_COLORS } from './fx.js';
+
+const byId = (id) => document.getElementById(id);
+const stage = byId('stage');
+const world = byId('world');
+const wallLight = byId('wallLight');
+const tray = world.querySelector('.top-bar-tray');
+const status = byId('status');
+const heartsContainer = byId('heartsContainer');
+const cooldownBadge = byId('cooldownBadge');
+const cooldownText = byId('cooldownText');
+const btnPromo = byId('btnPromo');
+const btnReset = byId('btnReset');
+const resetHelp = byId('resetHelp');
+const resetProgressArc = byId('resetProgressArc');
+const btnSound = byId('btnSound');
+const btnLock = byId('btnLock');
+const btnSettings = byId('btnSettings');
+const btnLog = byId('btnLog');
+const modalSettings = byId('modalSettings');
+const modalLog = byId('modalLog');
+const modalConfirm = byId('modalConfirm');
+const modalPassword = byId('modalPassword');
+const btnConfirmOk = byId('btnConfirmOk');
+const btnConfirmSettings = byId('btnConfirmSettings');
+const inputSettingsPassword = byId('inputSettingsPassword');
+const passwordError = byId('passwordError');
+const optUndoHeart = byId('optUndoHeart');
+const optUndoMedal = byId('optUndoMedal');
+const optHeartCooldown = byId('optHeartCooldown');
+const cooldownDuration = byId('cooldownDuration');
+const optCooldownValue = byId('optCooldownValue');
+const optCooldownUnit = byId('optCooldownUnit');
+const optResetSec = byId('optResetSec');
+const optResetSecLabel = byId('optResetSecLabel');
+const logList = byId('logList');
+const optProgressHearts = byId('optProgressHearts');
+const optProgressStages = byId('optProgressStages');
+const optNewPassword = byId('optNewPassword');
+const medals = ['medal1', 'medal2', 'medal3'].map(byId);
+const rails = ['rail1', 'rail2'].map(byId);
+const names = ['古钥匙', '船舵罗盘', '圣翼通道'];
+const cooldownUnits = { days: 86400, hours: 3600, minutes: 60, seconds: 1 };
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+let state = loadState();
+let isAnimating = false;
+let chargingStar = false;
+let lastHeartTap = -Infinity;
+let lastMedalTap = -Infinity;
+let lastMedalIndex = -1;
+let cooldownTimer = null;
+let hold = null;
+let pendingConfirm = null;
+let pendingSettingsDraft = null;
+
+const sfx = createSfx(() => state.soundEnabled, () => state.resetHoldDuration);
+const fx = createFx(byId('fxCanvas'), world);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const heartSlots = Array.from({ length: MAX_HEARTS }, (_, index) => {
+  const slot = document.createElement('button');
+  const image = document.createElement('img');
+  slot.type = 'button';
+  slot.className = 'heart-slot';
+  slot.style.setProperty('--i', index);
+  slot.style.setProperty('--consume-delay', `${index * 35}ms`);
+  slot.style.setProperty('--restore-delay', `${index * 34}ms`);
+  slot.style.setProperty('--intake-x', `${(98.4 - 12.06 - 10.08 * index) / 10.9 * 100}%`);
+  image.src = './assets/heart_filled.png';
+  image.alt = '';
+  image.draggable = false;
+  image.className = 'heart-filled-img';
+  slot.append(image);
+  slot.addEventListener('click', () => handleHeart(index));
+  heartsContainer.append(slot);
+  return slot;
+});
+
+function announce(message) {
+  status.textContent = message;
+}
+
+function animate(element, effect, ...otherEffects) {
+  element.classList.remove(effect, ...otherEffects);
+  void element.offsetWidth;
+  element.classList.add(effect);
+}
+
+function isBlocked() {
+  return state.locked || isAnimating;
+}
+
+function syncSettingsInputs() {
+  optUndoHeart.checked = state.allowUndoHeart;
+  optUndoMedal.checked = state.allowUndoMedal;
+  optHeartCooldown.checked = state.heartCooldownEnabled;
+  cooldownDuration.disabled = !optHeartCooldown.checked;
+  const [unit, seconds] = Object.entries(cooldownUnits).find(([, scale]) => state.heartCooldownSeconds % scale === 0);
+  optCooldownUnit.value = unit;
+  optCooldownValue.value = state.heartCooldownSeconds / seconds;
+  optResetSec.value = state.resetHoldDuration;
+  optResetSecLabel.value = `${state.resetHoldDuration.toFixed(1)} 秒`;
+  optProgressHearts.value = state.hearts;
+  optProgressStages.value = state.unlockedStages;
+  optNewPassword.value = '';
+}
+
+function openConfirmation(title, message, action, confirm) {
+  byId('confirmTitle').textContent = title;
+  byId('confirmMessage').textContent = message;
+  btnConfirmOk.textContent = action;
+  pendingConfirm = confirm;
+  sfx.cornerClick(310);
+  modalConfirm.showModal();
+}
+
+function render() {
+  const blocked = isBlocked();
+  const remaining = state.hearts < MAX_HEARTS ? getHeartCooldownRemainingMs(state) : 0;
+  const cooldown = remaining > 0 ? formatCooldown(remaining) : '';
+  cooldownBadge.hidden = !cooldown;
+  cooldownText.textContent = cooldown ? `爱心冷却 · ${cooldown}` : '';
+  if (cooldown && cooldownTimer === null) {
+    cooldownTimer = setInterval(render, 1000);
+  } else if (!cooldown && cooldownTimer !== null) {
+    clearInterval(cooldownTimer);
+    cooldownTimer = null;
+  }
+
+  stage.classList.toggle('is-locked', state.locked);
+  btnSound.classList.toggle('is-muted', !state.soundEnabled);
+  btnSound.setAttribute('aria-pressed', state.soundEnabled);
+  btnLock.setAttribute('aria-pressed', state.locked);
+  btnLock.setAttribute('aria-disabled', isAnimating);
+
+  heartSlots.forEach((slot, index) => {
+    const filled = index < state.hearts;
+    const canUndo = state.allowUndoHeart && index === state.hearts - 1;
+    const cooling = !filled && Boolean(cooldown);
+    slot.classList.toggle('is-filled', filled);
+    slot.classList.toggle('is-cooling', cooling);
+    slot.classList.toggle('is-next-hint', !blocked && !cooling && index === state.hearts);
+    slot.setAttribute('aria-disabled', blocked || (filled && !canUndo));
+    const hint = canUndo ? '，双击撤回' : cooling ? `，冷却中，还需等待 ${cooldown}` : '';
+    slot.setAttribute('aria-label', `第 ${index + 1} 颗爱心，${filled ? '已点亮' : '空槽'}${hint}`);
+  });
+
+  tray.style.setProperty('--pulse-period', `${1.17 + state.hearts * .09}s`);
+  tray.style.setProperty('--pulse-strength', .22 + state.hearts * .095);
+  const ready = state.hearts === MAX_HEARTS && !chargingStar;
+  btnPromo.dataset.state = ready ? 'ready' : state.hearts > 0 ? 'charging' : 'dormant';
+  btnPromo.setAttribute('aria-label', ready ? '星核晋升，已充满' : `星核晋升，${state.hearts} / ${MAX_HEARTS} 颗爱心`);
+
+  medals.forEach((medal, index) => {
+    const lit = index < state.unlockedStages;
+    const canUndo = state.allowUndoMedal && index === state.unlockedStages - 1;
+    medal.classList.toggle('is-lit', lit);
+    medal.setAttribute('aria-label', `${names[index]}，${lit ? '已点亮' : '未点亮'}${canUndo ? '，双击回退' : ''}`);
+  });
+  rails.forEach((rail, index) => rail.classList.toggle('is-lit', index + 2 <= state.unlockedStages));
+  for (const button of [btnPromo, btnReset, ...medals]) button.setAttribute('aria-disabled', blocked);
+
+  const duration = `${state.resetHoldDuration.toFixed(1)} 秒`;
+  resetHelp.textContent = `长按按钮，或按住空格键、回车键 ${duration}，清空爱心和勋章。`;
+  btnConfirmSettings.disabled = isAnimating;
+}
+
+function commit(nextState, message) {
+  const previousLogs = state.logs;
+  if (state.unlockedStages !== nextState.unlockedStages || state.locked !== nextState.locked || state.allowUndoMedal !== nextState.allowUndoMedal) {
+    lastMedalTap = -Infinity;
+    lastMedalIndex = -1;
+  }
+  const heartsChanged = state.hearts !== nextState.hearts;
+  state = message ? appendLog(nextState, message) : nextState;
+  if (heartsChanged) sfx.syncDrone(state.hearts);
+  saveState(state);
+  render();
+  if (modalLog.open && state.logs !== previousLogs) renderLogs();
+}
+
+function renderLogs() {
+  const entries = state.logs.map(({ text, time }) => {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    const timestamp = document.createElement('span');
+    item.className = 'log-item';
+    label.textContent = text;
+    timestamp.className = 'log-time';
+    timestamp.textContent = time;
+    item.append(label, timestamp);
+    return item;
+  });
+  if (!entries.length) {
+    const empty = document.createElement('li');
+    empty.className = 'log-item';
+    empty.textContent = '暂无契约记录';
+    entries.push(empty);
+  }
+  logList.replaceChildren(...entries);
+}
+
+async function pressHeart(index) {
+  const slot = heartSlots[index];
+  sfx.heartAdd(index + 1);
+  animate(slot, 'just-settled', 'just-undone', 'just-restored');
+  await wait(80);
+  if (!slot.classList.contains('is-filled') || hold) return;
+  animate(world, 'press-jolt', 'collapse-jolt');
+  fx.spawnHeatwave(fx.getPoint(slot));
+  fx.spawnDust();
+  fx.disturbCaustics();
+  if (index !== MAX_HEARTS - 1) return;
+
+  // Let the socket contact speak before the tray surge.
+  await wait(42);
+  world.classList.add('is-eclipse');
+  sfx.promoReady();
+  const star = fx.getPoint(btnPromo);
+  const flange = fx.getPoint(tray, .886, .508);
+  fx.spawnTraySurge(fx.getPoint(heartSlots[0]), flange);
+  await wait(400);
+  animate(tray, 'tray-recoil');
+  chargingStar = false;
+  render();
+  fx.spawnFlare(star);
+  fx.disturbCaustics(1120);
+  await wait(1500);
+  world.classList.remove('is-eclipse', 'press-jolt');
+  isAnimating = false;
+  render();
+  announce('爱心已满，可以晋升。');
+}
+
+function handleHeart(index) {
+  if (isBlocked()) return;
+  cancelResetHold();
+  sfx.unlock();
+  if (index >= state.hearts) {
+    lastHeartTap = -Infinity;
+    const now = Date.now();
+    const remaining = getHeartCooldownRemainingMs(state, now);
+    if (remaining > 0) {
+      sfx.stoneThud();
+      animate(heartSlots[state.hearts], 'flash-warn');
+      animate(cooldownBadge, 'warn-pulse');
+      announce(`爱心冷却中，还需等待 ${formatCooldown(remaining)}。`);
+      return;
+    }
+    const next = addHeart(state, now);
+    if (next.hearts === MAX_HEARTS) {
+      chargingStar = true;
+      isAnimating = true;
+    }
+    commit(next, `点亮第 ${next.hearts} / ${MAX_HEARTS} 颗生命爱心`);
+    announce(`已点亮 ${next.hearts} 颗爱心。`);
+    void pressHeart(next.hearts - 1);
+  } else if (state.allowUndoHeart && index === state.hearts - 1) {
+    const now = performance.now();
+    if (now - lastHeartTap < 360) {
+      lastHeartTap = -Infinity;
+      openConfirmation(
+        '确认撤回爱心',
+        `确定要撤回第 ${state.hearts} 颗爱心吗？撤回后当前将变为 ${state.hearts - 1} / ${MAX_HEARTS} 颗爱心。`,
+        '确认撤回',
+        () => {
+          if (isBlocked() || !state.allowUndoHeart || state.hearts === 0) return;
+          const removedIndex = state.hearts - 1;
+          const slot = heartSlots[removedIndex];
+          if (!reducedMotion.matches) {
+            animate(slot, 'just-undone', 'just-settled', 'just-restored');
+            const star = removedIndex === MAX_HEARTS - 1 ? fx.getPoint(btnPromo) : undefined;
+            fx.spawnHeartUndo(fx.getPoint(slot), star);
+          }
+          const next = undoHeart(state);
+          commit(next, `撤回 1 颗爱心（当前 ${next.hearts} / ${MAX_HEARTS}）`);
+          announce(`已撤回一颗爱心，当前 ${next.hearts} 颗。`);
+          sfx.heartUndo();
+        }
+      );
+    } else {
+      lastHeartTap = now;
+    }
+  } else {
+    lastHeartTap = -Infinity;
+  }
+}
+
+heartsContainer.addEventListener('animationend', (event) => {
+  if (event.animationName === 'heart-press') event.target.parentElement.classList.remove('just-settled');
+  if (event.animationName === 'heart-undo') event.target.parentElement.classList.remove('just-undone');
+  if (event.animationName === 'heart-restore') event.target.parentElement.classList.remove('just-restored');
+  if (event.animationName === 'flash-warn') event.target.classList.remove('flash-warn');
+});
+reducedMotion.addEventListener('change', () => {
+  if (reducedMotion.matches) heartSlots.forEach(slot => slot.classList.remove('just-undone', 'just-restored'));
+});
+
+btnPromo.addEventListener('click', async () => {
+  if (isBlocked()) return;
+  cancelResetHold();
+  lastHeartTap = -Infinity;
+  sfx.unlock();
+  if (state.hearts < MAX_HEARTS) {
+    sfx.stoneThud();
+    animate(btnPromo, 'shake-deny');
+    heartSlots.slice(state.hearts).forEach((slot) => animate(slot, 'flash-warn'));
+    announce(`还需点亮 ${MAX_HEARTS - state.hearts} 颗爱心。`);
+    return;
+  }
+
+  isAnimating = true;
+  const unlocked = state.unlockedStages < MAX_STAGES;
+  const index = Math.min(state.unlockedStages, MAX_STAGES - 1);
+  render();
+  heartSlots.forEach(slot => slot.classList.add('is-consuming'));
+  sfx.promoConsume();
+  await wait(570);
+
+  const rail = rails[index - 1];
+  const star = fx.getPoint(btnPromo);
+  const entry = index ? fx.getPoint(medals[index], .07) : fx.getPoint(medals[0], .78, .18);
+  if (rail) {
+    const inlet = fx.getPoint(medals[index - 1], .93);
+    fx.spawnTraySurge(star, inlet, 220);
+    await wait(220);
+    animate(rail, 'rail-melt');
+    fx.spawnSparks(inlet, 4);
+  } else {
+    fx.spawnTraySurge(star, entry, 720);
+  }
+  sfx.promoAscend();
+  await wait(720);
+  fx.spawnSparks(entry, rail ? 4 : 8);
+  const message = unlocked ? `星核晋升成功：点亮【${names[index]}】勋章` : '满槽圣光圆满巡礼（全三阶勋章共鸣）';
+  heartSlots.forEach(slot => slot.classList.remove('is-consuming', 'just-settled'));
+  commit(promoteStage(state), message);
+  rail?.classList.remove('rail-melt');
+  announce(message);
+  sfx.medalUnlock();
+  illuminate(index, false);
+  isAnimating = false;
+  render();
+});
+
+const climates = ['climate-key', 'climate-compass', 'climate-wings'];
+
+function illuminate(index, focused) {
+  const medal = medals[index];
+  const point = fx.getPoint(medal);
+  wallLight.className = focused ? 'focused' : '';
+  animate(wallLight, climates[index]);
+  animate(medal.querySelector('.medal-bezel'), 'bezel-lock');
+  if (index === 0) fx.spawnHeatwave(point, true);
+  if (index === 1) fx.spawnSonarChart(point, focused);
+  if (index === 2) fx.spawnCourtyardWind(point, focused);
+  sfx.medalAction(index + 1, focused);
+}
+
+async function retractMedal(index) {
+  if (isBlocked() || !state.allowUndoMedal || state.unlockedStages !== index + 1) return;
+  isAnimating = true;
+  lastHeartTap = -Infinity;
+  const medal = medals[index];
+  const bezel = medal.querySelector('.medal-bezel');
+  const rail = rails[index - 1];
+  const animated = !reducedMotion.matches;
+  render();
+  sfx.medalUndo(index + 1);
+  wallLight.className = '';
+  fx.clearMedalAction();
+  if (animated) {
+    animate(bezel, 'bezel-unlock', 'bezel-lock');
+    rail?.classList.add('rail-drain');
+    const point = fx.getPoint(medal);
+    fx.spawnMedalUndo(point, index);
+    fx.spawnReturnStream(point, fx.getPoint(heartSlots[0]), MEDAL_COLORS[index]);
+    await wait(210);
+  }
+  const next = undoMedal(state);
+  const message = `回退【${names[index]}】勋章（当前 ${next.unlockedStages} / ${MAX_STAGES} 阶，${next.hearts} / ${MAX_HEARTS} 心）`;
+  commit(next, message);
+  if (animated && !reducedMotion.matches) {
+    heartSlots.slice(0, next.hearts).forEach(slot => {
+      slot.classList.remove('just-undone', 'just-settled');
+      slot.classList.add('just-restored');
+    });
+  }
+  announce(message);
+  if (animated && !reducedMotion.matches) await wait(250);
+  bezel.classList.remove('bezel-unlock');
+  rail?.classList.remove('rail-drain');
+  isAnimating = false;
+  render();
+}
+
+medals.forEach((medal, index) => medal.addEventListener('click', () => {
+  if (isBlocked()) return;
+  cancelResetHold();
+  sfx.unlock();
+  const canUndo = state.allowUndoMedal && index === state.unlockedStages - 1;
+  const now = performance.now();
+  const undo = canUndo && index === lastMedalIndex && now - lastMedalTap <= 380;
+  lastMedalTap = canUndo && !undo ? now : -Infinity;
+  lastMedalIndex = canUndo && !undo ? index : -1;
+
+  if (undo) {
+    openConfirmation(
+      '确认回退勋章',
+      `确定要回退【${names[index]}】勋章吗？回退后勋章将熄灭，上方爱心将恢复为 ${MAX_HEARTS - 1} / ${MAX_HEARTS} 颗。`,
+      '确认回退',
+      () => void retractMedal(index)
+    );
+    return;
+  }
+  if (index >= state.unlockedStages) {
+    sfx.stoneThud();
+    announce(`${names[index]}尚未点亮。`);
+    animate(medal, 'stone-thud');
+    return;
+  }
+  illuminate(index, true);
+}));
+
+function endHoldInput() {
+  const { frame, pointerId } = hold;
+  hold = null;
+  cancelAnimationFrame(frame);
+  if (pointerId !== undefined && btnReset.hasPointerCapture(pointerId)) btnReset.releasePointerCapture(pointerId);
+}
+
+function clearCharge() {
+  world.classList.remove('is-holding-reset', 'is-strained');
+  world.style.removeProperty('--hold');
+  resetProgressArc.style.strokeDashoffset = '';
+}
+
+function cancelResetHold() {
+  if (!hold) return;
+  endHoldInput();
+  clearCharge();
+  sfx.releaseHold();
+}
+
+async function executeReset() {
+  endHoldInput();
+  isAnimating = true;
+  lastHeartTap = -Infinity;
+  heartSlots.forEach(slot => slot.classList.remove('just-undone', 'just-restored'));
+  const filled = heartSlots.slice(0, state.hearts).reverse();
+  sfx.syncDrone(0);
+  sfx.silence();
+  render();
+  await wait(50);
+  world.classList.remove('is-strained');
+  world.classList.add('is-impact-frame');
+  fx.freeze(true);
+  sfx.hammerSmash();
+  const impactPause = 80;
+  await wait(impactPause);
+  fx.freeze(false);
+  world.classList.remove('is-impact-frame');
+  clearCharge();
+  animate(world, 'collapse-jolt', 'press-jolt');
+  const origin = fx.getPoint(btnReset);
+  fx.spawnShockwave(origin);
+  fx.spawnGlassShardsWithSplash(origin, impactPause / 1000);
+  await wait(120);
+  rails.filter(rail => rail.classList.contains('is-lit')).forEach(rail => rail.classList.add('rail-short'));
+  await wait(140);
+  for (const slot of filled) {
+    fx.spawnHeartAsh(fx.getPoint(slot));
+    slot.classList.add('is-ash');
+    await wait(42);
+  }
+  // The last live rail must finish both shorts even on a medal-only reset.
+  await wait(250);
+  const message = '圣骑士战锤碎锁：爱心与全部阶段勋章已彻底清零';
+  filled.forEach(slot => slot.classList.remove('is-ash', 'just-settled'));
+  rails.forEach(rail => rail.classList.remove('rail-short'));
+  isAnimating = false;
+  commit(applyFullReset(state), message);
+  announce(message);
+}
+
+function startResetHold(source) {
+  if (hold || isBlocked()) return;
+  sfx.unlock();
+  if (!state.hearts && !state.unlockedStages) {
+    sfx.stoneThud();
+    announce('爱心和勋章已清空。');
+    return;
+  }
+  const duration = state.resetHoldDuration * 1000;
+  const start = performance.now();
+  let filament = 0;
+  world.classList.remove('collapse-jolt', 'press-jolt');
+  world.classList.add('is-holding-reset');
+  sfx.startHold();
+  if (source.pointerId !== undefined) btnReset.setPointerCapture(source.pointerId);
+
+  function tick(now) {
+    const progress = Math.min(1, (now - start) / duration);
+    resetProgressArc.style.strokeDashoffset = 100 * (1 - progress);
+    world.style.setProperty('--hold', progress.toFixed(3));
+    world.classList.toggle('is-strained', progress > .7);
+    if (!reducedMotion.matches && state.hearts && now - start >= filament * 48) {
+      const slot = heartSlots[filament % state.hearts];
+      fx.spawnDrainFilament(fx.getPoint(slot), fx.getPoint(btnReset));
+      filament++;
+    }
+    if (progress < 1) hold.frame = requestAnimationFrame(tick);
+    else void executeReset();
+  }
+  hold = { ...source, frame: requestAnimationFrame(tick) };
+}
+
+btnReset.addEventListener('pointerdown', (event) => {
+  if (event.isPrimary && event.button === 0) startResetHold({ pointerId: event.pointerId });
+});
+btnReset.addEventListener('pointermove', (event) => {
+  if (hold?.pointerId !== event.pointerId) return;
+  const rect = btnReset.getBoundingClientRect();
+  const x = event.clientX - rect.left - rect.width / 2;
+  const y = event.clientY - rect.top - rect.height / 2;
+  if (Math.hypot(x, y) > rect.width / 2) cancelResetHold();
+});
+for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  btnReset.addEventListener(eventName, (event) => {
+    if (hold?.pointerId === event.pointerId) cancelResetHold();
+  });
+}
+btnReset.addEventListener('keydown', (event) => {
+  if (event.key !== ' ' && event.key !== 'Enter') return;
+  event.preventDefault();
+  if (!event.repeat) startResetHold({ key: event.key });
+});
+btnReset.addEventListener('keyup', (event) => {
+  if (hold?.key !== event.key) return;
+  event.preventDefault();
+  cancelResetHold();
+});
+btnReset.addEventListener('contextmenu', (event) => event.preventDefault());
+btnReset.addEventListener('blur', cancelResetHold);
+window.addEventListener('blur', cancelResetHold);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelResetHold();
+});
+
+btnSound.addEventListener('click', () => {
+  commit(toggleSound(state));
+  cancelResetHold();
+  if (state.soundEnabled) {
+    sfx.cornerClick(380);
+  } else {
+    sfx.mute();
+  }
+});
+
+btnLock.addEventListener('click', () => {
+  if (isAnimating) return;
+  cancelResetHold();
+  lastHeartTap = -Infinity;
+  sfx.unlock();
+  const next = toggleLock(state);
+  const message = next.locked ? '已锁定圣殿界面（防误触）' : '已解除界面锁定';
+  commit(next, message);
+  announce(message);
+  sfx.cornerClick(state.locked ? 240 : 360);
+});
+
+btnSettings.addEventListener('click', () => {
+  cancelResetHold();
+  lastHeartTap = -Infinity;
+  sfx.cornerClick(310);
+  syncSettingsInputs();
+  modalSettings.showModal();
+});
+
+btnLog.addEventListener('click', () => {
+  cancelResetHold();
+  lastHeartTap = -Infinity;
+  sfx.cornerClick(340);
+  renderLogs();
+  modalLog.showModal();
+});
+
+document.querySelectorAll('[data-close]').forEach((element) => {
+  element.addEventListener('click', () => byId(element.dataset.close).close());
+});
+
+modalConfirm.addEventListener('close', () => { pendingConfirm = null; });
+btnConfirmOk.addEventListener('click', () => {
+  if (!modalConfirm.open) return;
+  const confirm = pendingConfirm;
+  modalConfirm.close();
+  confirm?.();
+});
+
+optHeartCooldown.addEventListener('change', () => { cooldownDuration.disabled = !optHeartCooldown.checked; });
+optResetSec.addEventListener('input', () => { optResetSecLabel.value = `${optResetSec.valueAsNumber.toFixed(1)} 秒`; });
+inputSettingsPassword.addEventListener('input', () => { passwordError.textContent = ''; });
+modalSettings.addEventListener('close', () => { pendingSettingsDraft = null; });
+
+byId('settingsForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (isAnimating) return;
+  const draft = normalizeSettings(state, {
+    allowUndoHeart: optUndoHeart.checked,
+    allowUndoMedal: optUndoMedal.checked,
+    heartCooldownEnabled: optHeartCooldown.checked,
+    heartCooldownSeconds: optCooldownValue.valueAsNumber * cooldownUnits[optCooldownUnit.value],
+    resetHoldDuration: optResetSec.valueAsNumber,
+    hearts: optProgressHearts.valueAsNumber,
+    unlockedStages: optProgressStages.valueAsNumber,
+    newPassword: optNewPassword.value
+  });
+  const { newPassword, ...settings } = draft;
+  const passwordChanged = newPassword && newPassword !== state.settingsPassword;
+  if (!passwordChanged && !Object.keys(settings).some((key) => settings[key] !== state[key])) {
+    modalSettings.close();
+    return;
+  }
+  pendingSettingsDraft = draft;
+  byId('passwordDefaultHint').hidden = state.settingsPassword !== DEFAULT_SETTINGS_PASSWORD;
+  inputSettingsPassword.value = '';
+  passwordError.textContent = '';
+  modalPassword.showModal();
+  inputSettingsPassword.focus();
+});
+
+byId('passwordForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!modalPassword.open || !pendingSettingsDraft) return;
+  if (inputSettingsPassword.value !== state.settingsPassword) {
+    passwordError.textContent = '密码错误，请重新输入。';
+    sfx.stoneThud();
+    animate(inputSettingsPassword, 'warn-pulse');
+    inputSettingsPassword.focus();
+    inputSettingsPassword.select();
+    return;
+  }
+  const next = applySettings(state, pendingSettingsDraft);
+  const changes = ['仪轨设置已生效'];
+  if (next.hearts !== state.hearts || next.unlockedStages !== state.unlockedStages) {
+    changes.push(`手动设定进度 ${next.hearts} 心 · ${next.unlockedStages} 勋章`);
+  }
+  if (next.settingsPassword !== state.settingsPassword) changes.push('已修改设置密码');
+  modalPassword.close();
+  modalSettings.close();
+  commit(next, changes.join('，'));
+  announce('仪轨设置已生效。');
+  sfx.cornerClick(380);
+});
+
+byId('btnClearLogs').addEventListener('click', () => {
+  commit(clearLogs(state));
+  sfx.cornerClick(280);
+});
+
+sfx.syncDrone(state.hearts);
+render();
+saveState(state);
+
+if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "圣殿仪轨 · Paladin Sanctuary",
+  "short_name": "圣殿仪轨",
+  "description": "点亮爱心、晋升勋章并记录契约的互动圣殿。",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0e0c0a",
+  "theme_color": "#17130e",
+  "icons": [
+    { "src": "./assets/heart_filled.png", "sizes": "any", "type": "image/png" }
+  ]
+}

@@ -22,8 +22,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Image assets (initial set already pushed once; ignore future additions)
-assets/
+# Ignore additional artwork except the conduit used by the stage.
+assets/*
+!assets/rail_conduit.png
 
 # Local agent settings
 .claude/
