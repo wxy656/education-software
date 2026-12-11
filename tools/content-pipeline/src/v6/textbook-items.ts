@@ -1,7 +1,8 @@
 import type { LearningAtom, PreparedAdaptationDraft } from "@education-software/contracts/graph-protocol";
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
-import { normalizeOptions, quoteKey, unique } from "./profile.js";
-import type { TextbookItem } from "./source-data.js";
+import { baseLexeme, normalizePrototype } from "./canonical-key.js";
+import { normalizeOptions, quoteKey, unique, wordsIn } from "./profile.js";
+import { lockAnchor, type TextbookItem } from "./source-data.js";
 
 type Options = PreparedAdaptationDraft["options"];
 
@@ -157,27 +158,54 @@ function responseChoices(item: TextbookItem, form: string, prompt: string): { op
   return { options, ids: unique(ids) };
 }
 
-export function adaptationDraft(item: TextbookItem, sourceAnchor: SourceAnchor): PreparedAdaptationDraft {
+export function adaptationDraft(item: TextbookItem, sourceAnchor: SourceAnchor, vocabulary: string[]): PreparedAdaptationDraft {
   const prompt = itemPrompt(item);
-  const interactionFormId = adaptationForm(item, intrinsicForm(item));
+  let interactionFormId = adaptationForm(item, intrinsicForm(item));
   if (!prompt) throw new Error(`Adaptation lacks a source prompt: ${item.itemRef}`);
   const { options, ids } = responseChoices(item, interactionFormId, prompt);
+  if (options.length === 1 && ["single_choice", "fill_in_blank", "picture_write_word"].includes(interactionFormId)) {
+    const answer = options[0].text ?? "";
+    const words = wordsIn(answer);
+    if (words.length && /^[a-z][a-z' -]+$/i.test(answer) && (item.wordBank?.length
+      || words.length <= 2 && vocabulary.some(term => baseLexeme(normalizePrototype(term)) === baseLexeme(normalizePrototype(answer))))) {
+      const alternatives = new Map<string, string>();
+      const bank = item.wordBank ?? [];
+      for (const term of bank.length >= 3 ? bank : [...bank, ...vocabulary]) {
+        const key = baseLexeme(normalizePrototype(term));
+        if (wordsIn(term).length === words.length && /^[a-z][a-z' -]+$/i.test(term)
+          && key !== baseLexeme(normalizePrototype(answer)) && !alternatives.has(key)) alternatives.set(key, term);
+      }
+      for (const [index, text] of [...alternatives.values()].slice(0, 3).entries()) {
+        options.push({ optionId: `distractor-${index + 1}`, text });
+      }
+      if (options.length > 1) {
+        options.sort((a, b) => (a.text ?? "").localeCompare(b.text ?? "", "en"));
+        interactionFormId = "single_choice";
+      }
+    }
+  }
+  if (options.length === 1 && interactionFormId !== "word_card_reorder") interactionFormId = "fill_in_blank";
   if (!ids.length) throw new Error(`Adaptation lacks a source answer: ${item.itemRef}`);
   const context = [item.sectionInstruction ?? item.originalSectionInstruction, itemPassage(item),
     item.numericCues?.length ? `Printed numbers: ${item.numericCues.join(", ")}.` : undefined,
     item.letterTiles?.length ? `Letter tiles: ${item.letterTiles.join(", ")}.` : undefined];
-  if (item.originalVisualSource || item.sourceFigure || item.hasVisualRequired || item.visualContextNote
+  if (item.originalVisualSource || item.stimulusAsset || item.sourceFigure || item.hasVisualRequired || item.visualContextNote
     || /picture|letter_anagram/.test(item.originalInteractionType)) {
-    context.push(item.visualContextNote ?? "Use the original illustration at the source anchor.");
+    context.push("Use the original illustration at the source anchor.", item.visualContextNote);
   }
   const verification = item.adaptationDesign?.verificationZh;
   const neutralVerification = verification && !/TV|屏|按键|重听|录制|提交|锁定|数字键|[Oo][Kk]/.test(verification)
     ? verification : undefined;
+  const visual = item.originalVisualSource ?? item.stimulusAsset;
+  const visualAnchor = visual && lockAnchor(visual, sourceAnchor.unitOrBookId!, {
+    pdfPage: visual.pdfPage ?? (visual.assetId === sourceAnchor.assetId ? sourceAnchor.pdfPage : undefined),
+    originalItemNo: visual.originalItemNo ?? sourceAnchor.originalItemNo,
+  });
   return {
     interactionFormId, prompt, passage: unique(context.filter(value => value?.trim())).join("\n\n") || prompt,
-    options, correctOptionIds: ids, sourceAnchor,
+    options, correctOptionIds: ids, sourceAnchor: visualAnchor ?? sourceAnchor,
     distractorRationale: neutralVerification ?? (options.length > ids.length
-      ? "The original alternatives test whether the response matches the source stimulus and answer key."
+      ? "The alternatives test whether the response matches the source stimulus and answer key."
       : "Evaluate the response against the source answer and retain its original order."),
     audioRelPath: item.audioAsset?.localRelPath,
   };

@@ -28,6 +28,8 @@ export interface EpisodeSource {
   fullText?: string;
   synopsis?: string;
   audioSyncStatus: "aligned" | "unverified";
+  extractedTier2Chunks?: Array<{ displayText: string; meaningZh: string; sourceAnchor: RawAnchor }>;
+  goldenAudioClips?: Array<{ startMs: number; endMs: number; verbatimQuote: string; listeningComprehensionFocusZh: string }>;
 }
 
 export interface LessonPlan {
@@ -112,8 +114,8 @@ export interface TextbookItem {
   responseSteps?: Array<{ options: SourceOption[]; answerKey: unknown }>;
   adaptationDesign?: { verificationZh: string };
   audioAsset?: SourceRef;
-  originalVisualSource?: SourceRef;
-  stimulusAsset?: SourceRef;
+  originalVisualSource?: RawAnchor;
+  stimulusAsset?: RawAnchor;
   sourceFigure?: string | object;
   visualContextNote?: string;
   numericCues?: number[];
@@ -132,7 +134,7 @@ export interface TextbookSource {
   documents: Array<{
     assetId: string; title: string; kind: "guide" | "feedback" | "worksheet" | "unit_assessment";
     sourceAnchor: SourceAnchor;
-    vocabulary?: Array<{ term: string; meaning?: string; category?: string }>;
+    vocabulary?: Array<{ term?: string; displayText?: string; meaning?: string; category?: string }>;
     grammar?: Array<{ pattern: string; examples?: string[]; note?: string }>;
     phonics?: Array<{ spelling?: string; sound?: string; examples?: string[] }>;
     context?: string[];

@@ -78,12 +78,16 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
   const trapReferences = [...lessonBriefs, ...assessmentSet.items];
   const trapIds = new Set(trapReferences.flatMap(entry => entry.trapIds ?? []));
   if (trapIds.size) {
-    const relatedConcepts = new Set([...concepts.values()].filter((id): id is string => id !== null && !custom.has(id)));
+    const relatedConcepts = new Set([...concepts.values()].filter((id): id is string => id !== null && !id.startsWith("custom:")));
     for (const detail of works.values()) {
-      for (const appearance of detail?.appearances ?? []) relatedConcepts.add(appearance.conceptId);
+      for (const { conceptId } of detail?.appearances ?? []) {
+        if (!conceptId.startsWith("custom:")) relatedConcepts.add(conceptId);
+      }
     }
     for (const record of snapshot.misconceptions) {
-      if (record.trapId && trapIds.has(record.trapId)) relatedConcepts.add(record.conceptId);
+      if (record.trapId && trapIds.has(record.trapId) && !record.conceptId.startsWith("custom:")) {
+        relatedConcepts.add(record.conceptId);
+      }
     }
     const neighborhoods = await Promise.all([...relatedConcepts].map(id => graph.getConceptNeighborhood(id)));
     for (const result of neighborhoods) for (const trap of result?.traps ?? []) trapIds.delete(trap.trapId);
@@ -115,6 +119,9 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
       block("LATERAL_UNEXPOSED_CLIP", `Review clip ${atomId} requires prior exposure to ${workId}.`, slotId);
     }
     if (!atom || !detail) continue;
+    if (!isReady(atom)) {
+      block("CONFLICT_OR_UNREADY_ITEM", `Slot ${slotId} references conflicted or unready atom ${atomId}.`, slotId);
+    }
     const actualKind = activityFor(atom, detail);
     if (actualKind === "review_clip" && activityKind !== "review_clip" && !exposed.has(workId) && !reachedWorks.has(workId)) {
       block("LATERAL_UNEXPOSED_CLIP", `Review clip ${atomId} requires prior exposure to ${workId}.`, slotId);

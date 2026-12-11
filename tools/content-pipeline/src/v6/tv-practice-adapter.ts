@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 
 import type { AssessmentSet, BankData, NeutralAssessmentItem, Question, QuestionPresentationMode } from "@education-software/contracts";
 
+import { compressWebp, isWebp, MAX_WEBP_BYTES, resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
 import { packPracticeBankZip, verifyPracticeBankZip } from "../atoms/bank-packer.js";
 import type { PracticeBankQuality } from "../engines/quality-gate.js";
 
@@ -11,10 +13,10 @@ const TV_COMPATIBLE_FORMS = new Set([
   "true_false",
   "audio_picture_match",
   "audio_scene_choice",
+  "audio_to_image_choice",
 ]);
 
 const LABELS = ["A", "B", "C", "D", "E", "F"] as const;
-const MAX_WEBP_BYTES = 300 * 1024;
 
 export interface AdaptTvBankOptions {
   assessmentSet: AssessmentSet;
@@ -35,23 +37,6 @@ export interface AdaptedTvBankResult {
   zipBytes: Uint8Array;
   qa: PracticeBankQuality;
   skippedItemIds: string[];
-}
-
-function readOptionalMedia(relPath: string | undefined, roots: readonly (string | undefined)[]): Uint8Array | undefined {
-  if (!relPath) return undefined;
-  for (const root of roots) {
-    if (!root) continue;
-    const candidate = resolve(root, relPath);
-    if (existsSync(candidate)) return readFileSync(candidate);
-  }
-  return undefined;
-}
-
-function normalizeZipPath(kind: "audio" | "images", relPath: string, itemId: string, suffix = ""): string {
-  const ext = extname(relPath).toLowerCase() || (kind === "audio" ? ".mp3" : ".webp");
-  const cleanId = itemId.replace(/[^a-zA-Z0-9_-]+/g, "_");
-  const base = basename(relPath, ext).replace(/[^a-zA-Z0-9_-]+/g, "_");
-  return `${kind}/${cleanId}_${base}${suffix}${ext}`;
 }
 
 function resolvePresentationMode(
@@ -85,6 +70,44 @@ export function adaptAssessmentSetToTvBank({
 }: AdaptTvBankOptions): AdaptedTvBankResult {
   const roots = [preparedMediaDir, preparedMediaDir ? join(preparedMediaDir, "prep-media") : undefined, mediaRoot];
   const mediaFiles = new Map<string, Uint8Array>();
+  const mediaPaths = new Map<string, string | undefined>();
+  const pathsByContent = new Map<string, string>();
+  let ffmpeg: string | undefined;
+  const addMedia = (kind: "audio" | "images", relPath?: string): string | undefined => {
+    if (!relPath) return;
+    const normalized = relPath.replaceAll("\\", "/");
+    const source = roots.filter(root => root !== undefined).map(root => resolve(root, normalized)).find(existsSync);
+    if (!source) return;
+    const key = `${kind}:${source}`;
+    if (mediaPaths.has(key)) return mediaPaths.get(key);
+    let bytes: Buffer = readFileSync(source);
+    if (!bytes.length) {
+      mediaPaths.set(key, undefined);
+      return;
+    }
+    let ext = extname(source).toLowerCase();
+    if (kind === "images") {
+      if (!isWebp(bytes) || bytes.length > MAX_WEBP_BYTES) {
+        ffmpeg ??= resolveFfmpegBinary();
+        if (!ffmpeg) throw new Error("ffmpeg is required to convert practice bank images to WebP");
+        bytes = compressWebp(ffmpeg, source);
+      }
+      ext = ".webp";
+    }
+    const stem = basename(source, extname(source)).replace(/[^a-zA-Z0-9_-]+/g, "_") || "media";
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const contentKey = `${kind}/${digest}${ext}`;
+    const shared = pathsByContent.get(contentKey);
+    if (shared) {
+      mediaPaths.set(key, shared);
+      return shared;
+    }
+    const zipPath = `${kind}/${stem}-${digest.slice(0, 16)}${ext}`;
+    pathsByContent.set(contentKey, zipPath);
+    mediaFiles.set(zipPath, bytes);
+    mediaPaths.set(key, zipPath);
+    return zipPath;
+  };
   const questions: Question[] = [];
   const skippedItemIds: string[] = [];
 
@@ -97,69 +120,37 @@ export function adaptAssessmentSetToTvBank({
       || rawOptions.length < 2
       || rawOptions.length > Math.min(maxOptions, LABELS.length)
       || !correctIds.length
+      || correctIds.some(id => !rawOptions.some(option => option.optionId === id))
     ) {
       skippedItemIds.push(item.itemId);
       continue;
     }
 
     const slice = item.preparedMediaSlices?.[0];
-    const audioSource = item.audioRelPath ?? slice?.audioRelPath;
-    const stemImageSource = item.imageRelPath ?? slice?.keyframeRelPath;
-
-    let questionAudioPath: string | undefined;
-    const audioBytes = readOptionalMedia(audioSource, roots);
-    if (audioBytes?.byteLength && audioSource) {
-      questionAudioPath = normalizeZipPath("audio", audioSource, item.itemId);
-      mediaFiles.set(questionAudioPath, audioBytes);
-    }
-
-    let stemImagePath: string | undefined;
-    const stemImageBytes = readOptionalMedia(stemImageSource, roots);
-    if (stemImageBytes?.byteLength && stemImageBytes.byteLength <= MAX_WEBP_BYTES && stemImageSource) {
-      stemImagePath = normalizeZipPath("images", stemImageSource, item.itemId);
-      mediaFiles.set(stemImagePath, stemImageBytes);
-    }
-
-    let allOptionsHaveImages = true;
+    const questionAudioPath = addMedia("audio", item.audioRelPath ?? slice?.audioRelPath);
+    const hasSceneOptions = ["audio_scene_choice", "audio_to_image_choice"].includes(item.interactionFormId)
+      && rawOptions.some(option => option.imageRelPath);
     const options = rawOptions.map((opt, idx) => {
-      let optImagePath: string | undefined;
-      const optImgBytes = readOptionalMedia(opt.imageRelPath, roots);
-      if (optImgBytes?.byteLength && optImgBytes.byteLength <= MAX_WEBP_BYTES && opt.imageRelPath) {
-        optImagePath = normalizeZipPath("images", opt.imageRelPath, item.itemId, `_opt${idx}`);
-        mediaFiles.set(optImagePath, optImgBytes);
-      } else {
-        allOptionsHaveImages = false;
-      }
-
-      let optAudioPath: string | undefined;
-      const optAudioBytes = readOptionalMedia(opt.audioRelPath, roots);
-      if (optAudioBytes?.byteLength && opt.audioRelPath) {
-        optAudioPath = normalizeZipPath("audio", opt.audioRelPath, item.itemId, `_opt${idx}`);
-        mediaFiles.set(optAudioPath, optAudioBytes);
-      }
-
-      return {
-        id: opt.optionId,
-        label: LABELS[idx],
-        text: opt.text ?? opt.optionId,
-        ...(optImagePath && { image: optImagePath }),
-        ...(optAudioPath && { audio: optAudioPath }),
-      };
+      const image = addMedia("images", opt.imageRelPath);
+      const audio = addMedia("audio", opt.audioRelPath);
+      return { id: opt.optionId, label: LABELS[idx], text: opt.text ?? opt.optionId,
+        ...(image && { image }), ...(audio && { audio }) };
     });
-
-    const optionIds = new Set(options.map(opt => opt.id));
-    if (correctIds.some(id => !optionIds.has(id))) {
+    const allOptionsHaveImages = options.every(option => option.image);
+    if (hasSceneOptions && (!questionAudioPath || !allOptionsHaveImages)) {
       skippedItemIds.push(item.itemId);
       continue;
     }
+    const stemImagePath = addMedia("images", item.imageRelPath ?? (hasSceneOptions ? undefined : slice?.keyframeRelPath));
 
     const presentationMode = resolvePresentationMode(
       item,
       Boolean(questionAudioPath),
       Boolean(stemImagePath),
-      allOptionsHaveImages && options.length > 0,
+      allOptionsHaveImages,
     );
     const stem = [item.passage?.trim(), item.prompt.trim()].filter(Boolean).join("\n\n");
+    const quote = item.sourceAnchor.quote;
 
     questions.push({
       id: item.itemId,
@@ -169,6 +160,8 @@ export function adaptAssessmentSetToTvBank({
       stem,
       options,
       correctOptionIds: correctIds,
+      ...(quote && (presentationMode === "audio_to_image_choice" || presentationMode === "scene_context_choice")
+        && { explanation: quote }),
       ...(questionAudioPath && { audio: { question: questionAudioPath }, autoPlayCount: 2 }),
       ...(stemImagePath && { stemImage: stemImagePath }),
       presentationMode,
@@ -202,6 +195,9 @@ export function adaptAssessmentSetToTvBank({
     },
   };
 
+  const referenced = new Set(questions.flatMap(question => [question.stemImage, question.audio?.question,
+    ...question.options.flatMap(option => [option.image, option.audio])]));
+  for (const path of mediaFiles.keys()) if (!referenced.has(path)) mediaFiles.delete(path);
   const { zipBytes, qa } = packPracticeBankZip({ bankData, mediaFiles });
   const verified = verifyPracticeBankZip(zipBytes);
   if (!verified.ok) {

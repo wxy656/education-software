@@ -3,8 +3,8 @@ import type { GraphConcept, GraphEdge, GraphSeries, GraphTaxonomies, GraphWork }
 import type { SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { checkContract } from "../contract.js";
-import { normalizePrototype } from "./canonical-key.js";
-import { unique } from "./profile.js";
+import { baseLexeme, normalizePrototype } from "./canonical-key.js";
+import { unique, wordsIn } from "./profile.js";
 
 export interface SeriesGraphOptions {
   refineSeriesGraph?: (graph: SeriesGraph) => SeriesGraph;
@@ -61,10 +61,17 @@ function addStoryEdges(works: readonly GraphWork[], add: (edge: GraphEdge) => vo
 }
 
 const prerequisites: ReadonlyArray<readonly [string, string]> = [
+  ["be_verb", "be_description"], ["have_got_affirmative", "have_got_question"],
+  ["like_statements", "do_you_like"], ["like_statements", "does_like"], ["there_affirmative", "there_question"],
+  ["want_statements", "want_questions"], ["can_ability", "can_short_answer"],
+  ["plurals_determiners", "demonstratives"], ["plurals_determiners", "there_is_are"],
   ["be_verb", "present_continuous_statement"], ["verb_ing_form", "present_continuous_statement"],
   ["present_continuous_statement", "present_continuous_wh"], ["present_continuous_statement", "present_continuous_yes_no"],
 ];
 const confusable: ReadonlyArray<readonly [string, string]> = [
+  ["pencil", "pen"], ["he", "she"], ["is", "are"], ["this", "that"], ["these", "those"], ["do", "does"],
+  ["has_got", "have_got"], ["some", "any"], ["in", "on"], ["on", "under"], ["big", "small"], ["long", "short"],
+  ["old", "young"], ["happy", "sad"], ["here", "there"], ["watch", "clock"],
   ["bath", "bathroom"], ["bed", "bedroom"], ["in_front_of", "behind"], ["can_ability", "can_permission"],
 ];
 
@@ -86,11 +93,21 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
   }
   for (const [first, second] of confusable) {
     for (const from of grouped.get(first) ?? []) for (const to of grouped.get(second) ?? []) {
-      edge("confusable_with", from.conceptId, to.conceptId);
+      if (first !== "watch" || from.sense === "noun") edge("confusable_with", from.conceptId, to.conceptId);
     }
   }
-  for (const trap of graph.traps) for (const [i, from] of trap.conceptIds.entries()) {
-    for (const to of trap.conceptIds.slice(i + 1)) edge("confusable_with", from, to);
+  const byId = new Map(graph.concepts.map(concept => [concept.conceptId, concept]));
+  for (const trap of graph.traps) {
+    const examples = [trap.exampleWrong, trap.exampleRight].map(text => `_${normalizePrototype(text ?? "")}_`);
+    const explicit = (concept: GraphConcept, example: string) => [concept.prototype, normalizePrototype(concept.displayText ?? "")]
+      .some(term => term && example.includes(`_${term}_`));
+    const changedSide = (concept: GraphConcept) => Number(explicit(concept, examples[0])) - Number(explicit(concept, examples[1]));
+    const concepts = trap.conceptIds.map(id => byId.get(id)!);
+    for (const [index, from] of concepts.entries()) for (const to of concepts.slice(index + 1)) {
+      if (from.subtype === to.subtype && (from.prototype !== to.prototype || from.sense === to.sense)
+        && (from.grammarPragmaticsBucketId && from.grammarPragmaticsBucketId === to.grammarPragmaticsBucketId
+          || changedSide(from) * changedSide(to) === -1)) edge("confusable_with", from.conceptId, to.conceptId);
+    }
   }
 
   const textbook = graph.series.genre === "structured_textbook";
@@ -109,13 +126,12 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
   }
   for (const rule of graph.concepts) {
     if (rule.subtype === "phonics") {
-      const exampleKeys = unique((rule.examples ?? []).map(normalizePrototype));
+      const exampleKeys = unique((rule.examples ?? []).flatMap(wordsIn).map(word => baseLexeme(normalizePrototype(word))))
+        .filter(key => !/^[aeiou]_e$/.test(rule.prototype) || new RegExp(`${rule.prototype[0]}[^aeiou]+e$`).test(key));
       for (const key of exampleKeys) for (const word of grouped.get(key) ?? []) {
         if (word.subtype !== "lexeme" && word.subtype !== "sight_word") continue;
         edge("combines_with", rule.conceptId, word.conceptId);
-        if (textbook && /^[aeiou]_e$/.test(rule.prototype) && new RegExp(`${rule.prototype[0]}[^aeiou_]+e$`).test(word.prototype)) {
-          edge("requires", rule.conceptId, word.conceptId);
-        }
+
       }
     }
     if ((rule.subtype === "grammar" || rule.subtype === "pragmatics") && rule.grammarPragmaticsBucketId) {

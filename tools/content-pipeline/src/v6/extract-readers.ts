@@ -1,5 +1,5 @@
 import { baseLexeme, concept, grammarBucket, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
-import { detectNames, normalizeOptions, type ProfileBuilder, unique } from "./profile.js";
+import { detectNames, normalizeOptions, type ProfileBuilder, unique, wordsIn } from "./profile.js";
 import { lockAnchor, type ChapterSource, type ReaderSource } from "./source-data.js";
 
 const readerCharacters = ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle", "Hopper", "Cub", "Maria", "Carlos"];
@@ -18,9 +18,10 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   if (work.characters.some(name => ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle"].includes(name))) {
     work.storyUniverse = "RAZ Monsters";
   }
-  work.themeIds = themesFor(work.title, text);
-  work.skillDimensionIds = taxonomyIds("skillDimensions", ["decoding_reading", "listening_comprehension", "oral_expression"]);
   work.strategyIds = strategiesFor(plan.readingStrategy, plan.comprehensionSkill, ...(plan.objectives ?? []));
+  const themes = themesFor(work.title, text, ...(plan.vocabulary.storyWords ?? []), ...(plan.vocabulary.contentWords ?? []));
+  work.themeIds = themes.length ? themes : [work.strategyIds.includes("problem_and_solution") ? "problem_solving" : "daily_routines"];
+  work.skillDimensionIds = taxonomyIds("skillDimensions", ["decoding_reading", "listening_comprehension", "oral_expression"]);
   const reading = atom("reader_text", "reader_text", "story_read_aloud", lockAnchor(source.book, work.workId, { pdfPage: 1 }), {
     title: work.title, wordCount: work.wordCount, durationMs: audio.durationMs, mediaStatus: work.mediaStatus, strategyIds: work.strategyIds,
   });
@@ -32,7 +33,7 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   for (const raw of plan.phonicsOrWordWork ?? []) {
     if (!raw.trim()) continue;
     const [heading, ...rest] = raw.split(":");
-    const form = rest.join(":").trim() || raw;
+    const form = rest.length ? rest.join(":").trim() : raw;
     const subtype = /grammar|mechanics/.test(heading.toLowerCase()) ? "grammar" : "phonics";
     if (!normalizePrototype(form)) continue;
     learn(concept(subtype, form, { bucket: subtype === "grammar" ? grammarBucket(form) : undefined }),
@@ -52,13 +53,27 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
     }
   }
 
+  const quizConcepts = profile.concepts.filter(({ subtype }) => ["lexeme", "sight_word", "grammar", "phonics"].includes(subtype));
+  const primaryConcepts = ["lexeme", "grammar", "phonics", "sight_word"]
+    .flatMap(subtype => quizConcepts.filter(knowledge => knowledge.subtype === subtype)).slice(0, 3);
+  const lemmas = (text: string) => wordsIn(text).map(word => baseLexeme(normalizePrototype(word))).join(" ");
   for (const item of source.quiz?.objectiveQuestions ?? []) {
     const flags = source.quizFlags[item.itemNo] ?? [];
     const conflicts = flags.filter(flag => ["ambiguous_wording", "answer_key_suspect", "key_conflict"].includes(flag));
-    atom(`quiz_${item.itemNo}`, "reader_quiz_item", "single_choice", lockAnchor(item.sourceAnchor, work.workId, {
+    const options = normalizeOptions(item.options);
+    const quiz = atom(`quiz_${item.itemNo}`, "reader_quiz_item", "single_choice", lockAnchor(item.sourceAnchor, work.workId, {
       originalItemNo: String(item.itemNo), quote: item.sourceAnchor.quote ?? item.stem,
-    }), { prompt: item.stem, options: normalizeOptions(item.options), correctOptionIds: [item.correctOptionId],
+    }), { prompt: item.stem, options, correctOptionIds: [item.correctOptionId],
       strategyIds: strategiesFor(item.skillTag), ...(conflicts.length && { conflictFlag: true, conflictNote: conflicts.join(", ") }) });
+    const evidence = [item.stem, options.find(option => option.optionId === item.correctOptionId)?.text ?? ""]
+      .map(text => ` ${lemmas(text)} `);
+    const matches = quizConcepts.filter(knowledge => {
+      const prototype = lemmas(knowledge.prototype.replaceAll("_", " "));
+      return evidence.some(text => text.includes(` ${prototype} `));
+    });
+    for (const knowledge of matches.length ? matches : primaryConcepts) {
+      learn(knowledge, quiz, quiz.sourceAnchor, "unit_assessment");
+    }
   }
   const response = source.quiz?.extendedResponse;
   if (response) atom("quiz_6", "reader_extended_response", "oral_retell",
@@ -109,8 +124,9 @@ export function extractChapters({ profile, atom, asset, learn }: ProfileBuilder,
       anchor.pdfPage <= (atom.sourceAnchor.endPdfPage ?? 0));
     if (!chapter) throw new Error(`Chapter unavailable for ${chunk.unitKey} in ${work.workId}`);
     const prototype = chunk.unitKey.split(".").at(-1);
-    learn(concept(chunk.displayText.trim().includes(" ") ? "chunk" : "lexeme", chunk.displayText, {
-      prototype, meaningBrief: chunk.meaningZh, evidence: anchor.quote, examples: anchor.quote ? [anchor.quote] : undefined,
+    const displayText = chunk.displayText.trim().replace(/\s+/g, " ");
+    learn(concept(/\s/.test(displayText) ? "chunk" : "lexeme", displayText, {
+      prototype, meaningBrief: chunk.meaningZh, evidence: anchor.quote ?? work.storyUniverse, examples: anchor.quote ? [anchor.quote] : undefined,
     }), chapter, anchor, "clear_authentic_context");
   }
   const narrative = [

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { DEFAULT_ENGLISH_TAXONOMIES } from '@education-software/knowledge-graph';
 
 const labels = await import(pathToFileURL(path.resolve('mvp/public/workspace-labels.js')).href);
 
@@ -59,4 +60,37 @@ test('unsupported values and score formulas stay out of workspace display text',
   assert.match(output, /play tennis/);
   assert.doesNotMatch(output,
     /en\.(?:chunk|vocab)\.|pu1_u7|backbone_pu1|watch_lesson|trap\.u7|\/data\/|得分|8\.4×3|future-policy|subject_legacy|new_track/);
+});
+
+test('workspace labels cover v6 series, concept subtypes, skills and controlled themes', () => {
+  const series = {
+    'series:pu1': '主线视频课', 'series:peppa_s1': '佩奇动画 S1', 'series:peppa_s2': '佩奇动画 S2',
+    'series:raz_f': 'RAZ-F 分级读本', 'series:flyguy': 'Fly Guy 章节书',
+  };
+  for (const [id, title] of Object.entries(series)) {
+    assert.equal(labels.formatTrack(id), title);
+    const reason = labels.formatScheduleReason({ trackId: id });
+    assert.notEqual(reason, labels.formatScheduleReason({}));
+    assert.ok(!reason.includes(id));
+  }
+  for (const [id, title] of Object.entries({
+    lexeme: '核心词汇', grammar: '句型语法', pragmatics: '交际语用', sight_word: '视觉高频词',
+    chunk: '常用词块', phonics: '自然拼读', word: '词汇', grammar_pattern: '句型语法',
+  })) assert.equal(labels.formatUnitType(id), title);
+  for (const [id, title] of Object.entries({
+    listening_comprehension: '听懂', decoding_reading: '认读拼读', oral_expression: '口头表达', written_spelling: '书面拼写',
+    listening: '听懂', decoding: '认读拼读', oral_production: '会说', written_accuracy: '正确书写', reading_fluency: '流畅朗读',
+  })) assert.equal(labels.formatSkill(id), title);
+  assert.equal(labels.formatTopic('school_classroom'), '学校课堂');
+  assert.equal(labels.formatTopic('home_rooms'), '家居与房间');
+  assert.equal(labels.formatTopic('At home'), '家居与方位');
+  for (const { id } of DEFAULT_ENGLISH_TAXONOMIES.themes) assert.match(labels.formatTopic(id), /\p{Script=Han}/u, id);
+});
+
+test('colon-style engineering IDs stay out of workspace display text', () => {
+  for (const id of ['en:lexeme:tennis', 'en:chunk:play_tennis', 'en:grammar:can', 'en:pragmatics:can_permission',
+    'en:phonics:sh', 'en:sight_word:the', 'series:pu1', 'custom:新词', 'trap:u7.tennis', 'trap.u7.tennis', 'week-aj:slot:1', 'slotId']) {
+    assert.equal(labels.formatContent(`需要复习 ${id}`, '待复习'), '待复习', id);
+    assert.equal(labels.formatPhrase({ displayText: id }), '', id);
+  }
 });

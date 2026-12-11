@@ -30,6 +30,14 @@ type Conflict = {
   itemRefs: string[]; sourceAnchors?: RawAnchor[];
 };
 
+function unresolvedScoring({ conflictId, findingZh, handlingZh }: Conflict, ref: string): boolean {
+  // This entry describes several sections and explicitly verifies 6b and the selected items in section 2.
+  if (conflictId === "u6_institution_pdf_key_recovery_and_part3") return /:(?:1|3|6a):/.test(ref);
+  if (/只允许保留原图和原选项|保留原图作受控改编|经核对的原选项|已从同一试卷正文恢复/.test(handlingZh)) return false;
+  return /停(?:用|止).{0,8}(?:评分|TV)|关闭自动评分|不开启自动评分|不.{0,8}(?:计入|用于|作|给).{0,12}(?:评分|计分)|(?:退出|隔离|移出|不进入).{0,12}(?:评分|计分|TV)|核分位置|暂不核对缺失键|不填写缺失键|不能用于.{0,4}评分|推迟.{0,4}评分|发布机器分数|给附加题计分/.test(handlingZh)
+    || /(?:缺[少失]?|未(?:给|获|提取|配|绑定|恢复|找到)|没有).{0,13}(?:答案|配键|评分键|清洗键|逐行键|短文|刺激材料|对应关系|上下文|题面|题项正文)|缺键|键.{0,10}(?:冲突|错配|不一致|无法)|(?:错配|错位|错误|漏掉|多加|串).{0,8}键|键(?:成|多加|漏掉|为.{0,12}冲突)|人称不对应|key conflict|missing (?:answer|key|stimulus)|unverified (?:answer|key)|suspect key|wrong key/i.test(findingZh + " " + handlingZh);
+}
+
 function loadDocuments<T>(dir: string, kind: string, key: string): T[] {
   const files = [["", `u7-u8-${kind}-v2.json`]];
   const units = join(dir, "units");
@@ -173,6 +181,7 @@ export function loadTextbookBundles(
     }
     const conflictNotes: Record<string, string> = {};
     for (const entry of conflicts) for (const ref of entry.itemRefs) {
+      if (!unresolvedScoring(entry, ref)) continue;
       for (const key of itemKeys(ref, "")) {
         conflictNotes[key] = [conflictNotes[key], entry.findingZh, entry.handlingZh].filter(Boolean).join(" ");
       }
@@ -190,7 +199,7 @@ export function loadTextbookBundles(
           sourceAnchor, trustStatus, options, answerKey, linkedUnitKeys, linkedTrapIds,
           sectionInstruction, originalSectionInstruction, passageOrStimulus, stimulusText, listeningTranscript,
           wordBank, letterTiles, tokens, sourceTokens, responseSteps, adaptationDesign, audioAsset,
-          originalVisualSource, stimulusAsset, sourceFigure, numericCues, verificationGuidanceZh } = item;
+          originalVisualSource, stimulusAsset, sourceFigure, numericCues, verificationGuidanceZh, hasVisualRequired, visualContextNote } = item;
         const locked = lockAnchor(sourceAnchor, workId, {
           originalItemNo: sourceAnchor.originalItemNo ?? source?.sourceAnchor.originalItemNo ?? String(itemNo ?? itemId ?? itemRef),
           pdfPage: sourceAnchor.pdfPage ?? source?.sourceAnchor.pdfPage ?? undefined,
@@ -206,7 +215,11 @@ export function loadTextbookBundles(
           originalSectionInstruction, passageOrStimulus: passageOrStimulus ?? source?.passageOrStimulus,
           stimulusText, listeningTranscript: listeningTranscript ?? source?.listeningTranscript, wordBank: wordBank ?? source?.wordBank,
           letterTiles, tokens, sourceTokens, responseSteps, adaptationDesign: adaptationDesign && { verificationZh: adaptationDesign.verificationZh },
-          audioAsset: audioAsset ?? source?.audioAsset, originalVisualSource, stimulusAsset, sourceFigure, numericCues, verificationGuidanceZh,
+          audioAsset: audioAsset ?? source?.audioAsset,
+          originalVisualSource: originalVisualSource ?? source?.originalVisualSource,
+          stimulusAsset: stimulusAsset ?? source?.stimulusAsset, sourceFigure: sourceFigure ?? source?.sourceFigure,
+          hasVisualRequired: hasVisualRequired ?? source?.hasVisualRequired, visualContextNote: visualContextNote ?? source?.visualContextNote,
+          numericCues, verificationGuidanceZh,
         });
         const note = keys.map(key => conflictNotes[key]).find(Boolean);
         if (note) conflictNotes[itemRef] = note;

@@ -117,7 +117,7 @@ function paperTasksFromDelivery(delivery?: WeeklyDeliveryBundle): PaperTask[] {
 }
 
 function mainAtom({ atoms }: GraphWorkDetail) {
-  return atoms.find(atom => ['video_lesson_watch', 'picture_book_read', 'chapter_read'].includes(atom.interactionFormId ?? ''))
+  return atoms.find(atom => atom.interactionFormId === 'video_lesson_watch' || atom.interactionFormId === 'story_read_aloud')
     ?? atoms.find(atom => atom.atomType !== 'source_reference') ?? atoms[0];
 }
 
@@ -192,9 +192,12 @@ function enrichMaterials(
   };
 }
 
-const listeningSkills = new Set(['listening', 'listening_comprehension']);
-const skillMatches = (actual: string, requested: string) => actual === requested
-  || (listeningSkills.has(actual) && listeningSkills.has(requested));
+const legacySkills = new Map([
+  ['listening', 'listening_comprehension'], ['decoding', 'decoding_reading'],
+  ['oral_production', 'oral_expression'], ['written_accuracy', 'written_spelling'],
+]);
+const skillMatches = (actual: string, requested: string) =>
+  (legacySkills.get(actual) ?? actual) === (legacySkills.get(requested) ?? requested);
 
 async function learnerData(
   state: LearnerStateStore, snapshot: LearnerSnapshot, view: LearningView, skillDimension?: string,

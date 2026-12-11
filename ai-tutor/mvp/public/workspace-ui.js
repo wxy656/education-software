@@ -193,7 +193,7 @@ export function openReader(card, { onCheckIn } = {}) {
   modal.showModal();
 }
 
-export const observationSkills = ['written_accuracy', 'decoding', 'listening_comprehension', 'oral_production'];
+export const observationSkills = ['written_spelling', 'decoding_reading', 'listening_comprehension', 'oral_expression'];
 export const skillOptions = list => list.map(skill => [skill, formatSkill(skill)]);
 const polarities = ['positive_signal', 'hesitation_or_hint', 'confirmed_gap'];
 
@@ -253,13 +253,19 @@ export function taskCard(item, { curriculumId, status, refresh, compact = false 
   const feedback = el('p', 'ws-status ws-small ws-muted');
   feedback.setAttribute('role', 'status');
   const report = status ?? feedback;
-  const save = async (polarity, note) => {
-    await completeCard(item, curriculumId, { polarity, ...(note && { note }) });
+  const save = async (polarity, note, status = 'completed') => {
+    await completeCard(item, curriculumId, { polarity, status, ...(note && { note }) });
     report.textContent = '已记录本项学习。';
     await refresh?.();
   };
   const { mediaKind } = item.asset ?? {};
   const actions = el('div', 'ws-actions');
+  const checkIn = (note, status) => event => {
+    const controls = actions.querySelectorAll('button');
+    controls.forEach(control => { control.disabled = true; });
+    void runAction(event.currentTarget, report, () => save('positive_signal', note, status))
+      .finally(() => controls.forEach(control => { control.disabled = false; }));
+  };
   if (mediaKind === 'video') {
     actions.append(link('开始看课（AI 伴学）', companionUrl(item.cardId, curriculumId, item.slotId), 'ws-btn ws-primary', 'play'));
   } else if (mediaKind === 'pdf') {
@@ -268,7 +274,9 @@ export function taskCard(item, { curriculumId, status, refresh, compact = false 
     actions.append(link('开始互动练习', '/practice/', 'ws-btn ws-primary'));
   }
   if (!item.completed && item.asset) actions.append(button(mediaKind === 'pdf' ? '已完成打卡' : '标记已完成',
-    event => void runAction(event.currentTarget, report, () => save('positive_signal')), '', 'check'));
+    checkIn(), '', 'check'));
+  if (!item.completed && mediaKind === 'video') actions.append(button('线下已学（保留练测）',
+    checkIn('线下机构或外部已学完', 'external_completed')));
   if (actions.childElementCount) card.append(actions, feedback);
   else if (!item.asset) card.append(el('p', 'ws-meta', `${formatActivity(item.activityType)}素材暂未就绪。`));
   return card;

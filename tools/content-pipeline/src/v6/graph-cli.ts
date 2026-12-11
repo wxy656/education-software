@@ -50,24 +50,34 @@ const files = {
 function carryMedia(atoms: readonly LearningAtom[], inDir: string, outDir: string, readonlyRoots: string[]): void {
   if (resolve(inDir) === resolve(outDir)) return;
   const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const paths = new Map<string, string | undefined>();
   for (const atom of atoms) {
-    if (atom.mediaStatus !== "ready") continue;
-    for (const slice of atom.preparedMediaSlices ?? []) {
-      for (const [relPath, checksum] of [[slice.audioRelPath, slice.sha256], [slice.keyframeRelPath, slice.keyframeSha256]]) {
-        if (!relPath) continue;
-        const dest = outputPath(join(outDir, relPath), readonlyRoots);
-        if (checksum && existsSync(dest) && hash(readFileSync(dest)) === checksum) continue;
-        const bytes = readFileSync(join(inDir, relPath));
-        if (!bytes.length || checksum && hash(bytes) !== checksum) throw new Error(`Prepared media checksum mismatch: ${relPath}`);
-        mkdirSync(dirname(dest), { recursive: true });
-        const staging = mkdtempSync(join(dirname(dest), ".graph-media-"));
-        try {
-          writeFileSync(join(staging, "media"), bytes);
-          renameSync(join(staging, "media"), dest);
-        } finally {
-          rmSync(staging, { recursive: true, force: true });
-        }
-      }
+    if (atom.mediaStatus === "ready") for (const slice of atom.preparedMediaSlices ?? []) {
+      paths.set(slice.audioRelPath, slice.sha256);
+      if (slice.keyframeRelPath) paths.set(slice.keyframeRelPath, slice.keyframeSha256);
+    }
+    const pictures = [atom.preparedAdaptationDraft?.imageRelPath, ...[
+      ...(atom.options ?? []), ...(atom.preparedAdaptationDraft?.options ?? []),
+    ].map(option => option.imageRelPath)];
+    for (const path of pictures) {
+      if (path?.startsWith("prepared-media/") && !paths.has(path)) paths.set(path, undefined);
+    }
+  }
+  for (const [relPath, checksum] of paths) {
+    const source = join(inDir, relPath);
+    // Options can reference a planned keyframe whose clip did not pass preparation.
+    if (!checksum && !existsSync(source)) continue;
+    const dest = outputPath(join(outDir, relPath), readonlyRoots);
+    if (checksum && existsSync(dest) && hash(readFileSync(dest)) === checksum) continue;
+    const bytes = readFileSync(source);
+    if (!bytes.length || checksum && hash(bytes) !== checksum) throw new Error(`Prepared media checksum mismatch: ${relPath}`);
+    mkdirSync(dirname(dest), { recursive: true });
+    const staging = mkdtempSync(join(dirname(dest), ".graph-media-"));
+    try {
+      writeFileSync(join(staging, "media"), bytes);
+      renameSync(join(staging, "media"), dest);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
     }
   }
 }

@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type {
   AtomProgressRecord, EffectivePlanningPolicy, EvidenceProtocolClient, FindAtomsResponse, GraphProtocolClient,
-  GraphWorkDetail, LearningAtom, LessonBrief, NeutralAssessmentItem, OfflineTaskCard, PlanSlot, WeeklyDeliveryBundle,
+  GraphWorkDetail, LearningAtom, LessonBrief, NeutralAssessmentItem, OfflineTaskCard, PlanSlot, SourceAnchor, WeeklyDeliveryBundle,
 } from "@education-software/contracts";
 import { MS_PER_DAY, rankForgettingQueue } from "@education-software/learner-engine";
 import { deriveConceptTiers, withinPlanningBudget } from "./policy.js";
 
 const MS_PER_MINUTE = 60_000;
 const MAX_REVIEW_CLIPS = 4;
+const CONCEPTS_PER_VERIFICATION_CARD = 6;
+const MAX_ADDITIONAL_VERIFICATION_CONCEPTS = 24;
+const supplementalGenres = new Set(["graded_reader", "chapter_book", "authentic_video"]);
 const reviewForms = ["audio_scene_choice", "audio_picture_match"];
 const readingTypes = ["reader_text", "chapter_reading", "read", "reading"];
 const teachingTypes = ["lecture_segment", "episode_full", "teach", "textbook_pages"];
@@ -35,6 +38,35 @@ export interface DefaultPlanSolverOptions {
     conceptIds: readonly string[];
     signal: AbortSignal;
   }) => Promise<readonly string[]>;
+}
+
+export function createOpenAiPlanReranker({ baseUrl, apiKey, model, fetchImpl = fetch }: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  fetchImpl?: typeof fetch;
+}): NonNullable<DefaultPlanSolverOptions["rerankCandidates"]> {
+  return async ({ signal, candidateAtomIds, conceptIds }) => {
+    const response = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST", signal,
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        response_format: { type: "json_object" },
+        messages: [{
+          role: "system",
+          content: "Rank the supplied review atoms for the focus concepts. Return JSON with an orderedAtomIds array using only candidate IDs.",
+        }, { role: "user", content: JSON.stringify({ candidateAtomIds, conceptIds }) }],
+      }),
+    });
+    if (!response.ok) throw new Error(`Plan reranker returned HTTP ${response.status}`);
+    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) throw new Error("Plan reranker returned no ranking");
+    const { orderedAtomIds }: { orderedAtomIds?: string[] } = JSON.parse(content);
+    const candidates = new Set(candidateAtomIds);
+    return Array.isArray(orderedAtomIds) ? unique(orderedAtomIds.filter(id => candidates.has(id))) : [];
+  };
 }
 
 export const isComplete = (status?: AtomProgressRecord["status"]) =>
@@ -144,7 +176,8 @@ export class DefaultPlanSolver implements PlanSolver {
         const detail = await workDetail(work.workId);
         if (!detail) continue;
         if (index < cursorIndex && !detail.atoms.some(atom => carryIds.has(atom.atomId))) continue;
-        const pending = detail.atoms.filter(atom => isLongitudinalAtom(atom) && !completed.has(atom.atomId));
+        const pending = detail.atoms.filter(atom => isLongitudinalAtom(atom) && !completed.has(atom.atomId))
+          .toSorted((a, b) => a.order - b.order);
         if (pending.length) queue.push({ detail, pending });
         if (queue.length >= target) break;
       }
@@ -153,11 +186,33 @@ export class DefaultPlanSolver implements PlanSolver {
 
     const days = Array.from({ length: 7 }, (_, i) => i + 1);
     const remainingMs = days.map(day => Math.floor(availableMinutes(policy, day) * MS_PER_MINUTE));
+    const studyDays = days.filter(day => remainingMs[day - 1] > 0);
+    const unitIntervals = new Map<string, number>();
+    for (const queue of queues) {
+      const work = queue[0]?.detail.work;
+      if (!work) continue;
+      const genre = seriesById.get(work.seriesId)?.genre;
+      if (!genre || !supplementalGenres.has(genre)) continue;
+      const units = genre === "chapter_book" ? queue.reduce((count, { pending }) =>
+        count + pending.filter(atom => atom.atomType === "chapter_reading").length, 0) : queue.length;
+      unitIntervals.set(work.seriesId, units > 1 ? Math.max(1, Math.floor(studyDays.length / units)) : 1);
+    }
+    const lastUnit = new Map<string, { id: string; dayPosition: number }>();
     const slots: PlanSlot[] = [];
     const finalDays = new Map<string, number>();
     const offsets = new Map<string, number>();
     const scheduledDetails = new Map<string, GraphWorkDetail>();
     const admission = new Map<string, number>();
+    const position = (atom: LearningAtom) => carryIds.has(atom.atomId) ? progress.get(atom.atomId)?.positionMs ?? 0 : 0;
+    const startAt = (atom: LearningAtom, bounds = playbackBounds(atom)) =>
+      offsets.get(atom.atomId) ?? Math.min(bounds.endMs, bounds.startMs + position(atom));
+    const remainingDuration = (atom: LearningAtom, kind: Kind) => {
+      const bounds = playbackBounds(atom);
+      if (isVideo(atom) && bounds.endMs > bounds.startMs) return bounds.endMs - startAt(atom, bounds);
+      const estimate = atom.durationMs ?? (atom.wordCount ? Math.max(MS_PER_MINUTE, atom.wordCount * 750) :
+        kind === "teach" || kind === "read" ? 3 * MS_PER_MINUTE : MS_PER_MINUTE);
+      return Math.max(1, estimate - (atom.durationMs === undefined ? 0 : position(atom)));
+    };
     const atomConcepts = (detail: GraphWorkDetail, atomId: string) =>
       unique(detail.appearances.filter(a => a.atomId === atomId).map(a => a.conceptId));
     const addSlot = (day: number, detail: GraphWorkDetail, atom: LearningAtom, kind: Kind, durationMs: number,
@@ -176,11 +231,25 @@ export class DefaultPlanSolver implements PlanSolver {
     };
 
     // Allocate the backbone first so review never displaces work or changes series order.
-    for (const day of days) {
+    for (const [dayPosition, day] of studyDays.entries()) {
+      const dailyBudget = remainingMs[day - 1];
+      const laterBudgets = studyDays.slice(dayPosition + 1).map(day => remainingMs[day - 1]);
+      const laterCapacity = laterBudgets.reduce((sum, budget) => sum + budget, 0);
+      const usableDays = 1 + laterBudgets.length;
+      const pendingDurations = queues.flatMap(queue => queue.flatMap(({ detail, pending }) =>
+        pending.map(atom => remainingDuration(atom, activityFor(atom, detail)))));
+      let pendingMs = pendingDurations.reduce((sum, duration) => sum + duration, 0);
+      // Balance both time and slot count, since short items can otherwise pile up around long videos.
+      const timeGoal = Math.max(pendingMs / usableDays, pendingMs - laterCapacity);
+      const slotGoal = Math.ceil(pendingDurations.length / usableDays);
+      const seriesSlots = new Map<string, number>();
+      const seriesUnits = new Map<string, string>();
+      const dayStart = slots.length;
       while (remainingMs[day - 1] > 0) {
         const heads = queues.flatMap(queue => queue[0] ? [{ queue, work: queue[0] }] : []);
         heads.sort((a, b) =>
-          Number(b.work.pending.some(atom => carryIds.has(atom.atomId))) - Number(a.work.pending.some(atom => carryIds.has(atom.atomId))));
+          Number(b.work.pending.some(atom => carryIds.has(atom.atomId))) - Number(a.work.pending.some(atom => carryIds.has(atom.atomId))) ||
+          (seriesSlots.get(a.work.detail.work.seriesId) ?? 0) - (seriesSlots.get(b.work.detail.work.seriesId) ?? 0));
         let placed = false;
         for (const { queue, work: { detail, pending } } of heads) {
           const unlocked = (atom: LearningAtom) => {
@@ -190,26 +259,49 @@ export class DefaultPlanSolver implements PlanSolver {
               requirements.every(required => completed.has(required.atomId));
           };
           const ordered = pending.toSorted((a, b) => Number(carryIds.has(b.atomId)) - Number(carryIds.has(a.atomId)));
-          const atom = ordered.find(unlocked);
+          const atom = pending.find(atom => offsets.has(atom.atomId)) ?? ordered.find(unlocked);
           if (!atom) continue;
           const kind = activityFor(atom, detail);
           const video = isVideo(atom);
           const bounds = playbackBounds(atom);
-          const position = carryIds.has(atom.atomId) ? progress.get(atom.atomId)?.positionMs ?? 0 : 0;
-          const startMs = offsets.get(atom.atomId) ?? Math.min(bounds.endMs, bounds.startMs + position);
-          const estimate = atom.durationMs ?? (atom.wordCount ? Math.max(60_000, Math.ceil(atom.wordCount * 750)) :
-            kind === "teach" || kind === "read" ? 3 * MS_PER_MINUTE : MS_PER_MINUTE);
-          const durationMs = video && bounds.endMs > bounds.startMs ? bounds.endMs - startMs :
-            Math.max(1, estimate - (atom.durationMs === undefined ? 0 : position));
+          const startMs = startAt(atom, bounds);
+          const durationMs = remainingDuration(atom, kind);
           const today = remainingMs[day - 1];
-          const futureFits = !offsets.has(atom.atomId) && remainingMs.slice(day).some(budget => budget >= durationMs);
-          const split = video && bounds.endMs > startMs && this.options.splitLongVideos !== false && !futureFits;
+          const futureFits = !offsets.has(atom.atomId) && laterBudgets.some(budget => budget >= durationMs);
+          const canSplit = video && bounds.endMs > startMs && this.options.splitLongVideos !== false;
+          const split = canSplit && !futureFits;
           if (durationMs > today && !split) continue;
+
+          const { seriesId, workId } = detail.work;
+          const genre = seriesById.get(seriesId)?.genre;
+          const reading = needsReading(atom, kind) ? prerequisitesFor(atom, detail, kind) : [];
+          const unit = genre === "chapter_book" ? reading[0]?.atomId ?? atom.atomId : workId;
+          const priorUnit = seriesUnits.get(seriesId);
+          const interval = unitIntervals.get(seriesId);
+          const previous = lastUnit.get(seriesId);
+          const followUp = reading.some(a => (finalDays.get(a.atomId) ?? -1) >= day - 1);
+          const followUpDue = reading.some(a => (finalDays.get(a.atomId) ?? day) < day);
+          const canWait = futureFits || (canSplit && !offsets.has(atom.atomId) && laterCapacity >= durationMs);
+          if (canWait && !carryIds.has(atom.atomId)) {
+            if (interval && !followUp) {
+              if (priorUnit && priorUnit !== unit) continue;
+              if (previous && previous.id !== unit) {
+                const delay = previous.dayPosition + interval - dayPosition;
+                if (delay > 0 && laterBudgets.slice(delay - 1).some(budget => budget >= durationMs)) continue;
+              }
+            }
+            const reachedGoal = slots.length - dayStart >= slotGoal || dailyBudget - today >= timeGoal;
+            if (reachedGoal && !followUpDue && pendingMs <= laterCapacity) continue;
+          }
           const allotted = Math.min(durationMs, today);
           const endMs = startMs + allotted;
           const playback = video && bounds.endMs > startMs && (startMs > bounds.startMs || endMs < bounds.endMs)
             ? { startMs, endMs } : undefined;
           addSlot(day, detail, atom, kind, allotted, playback);
+          pendingMs -= allotted;
+          seriesSlots.set(seriesId, (seriesSlots.get(seriesId) ?? 0) + 1);
+          seriesUnits.set(seriesId, unit);
+          if (interval && previous?.id !== unit) lastUnit.set(seriesId, { id: unit, dayPosition });
           if (allotted === durationMs) {
             completed.add(atom.atomId);
             finalDays.set(atom.atomId, day);
@@ -228,37 +320,39 @@ export class DefaultPlanSolver implements PlanSolver {
     const longitudinal = [...scheduledDetails.values()];
     const appearances = longitudinal.flatMap(detail => detail.appearances);
     const tiers = deriveConceptTiers(policy.curriculumProfile, appearances);
-    const custom = new Set(snapshot.customConcepts.map(({ conceptId }) => conceptId));
+    const custom = new Map(snapshot.customConcepts.map(concept => [concept.conceptId, concept]));
     const canonicalIds = new Map<string, Promise<string | null>>();
     const canonical = (id: string) => {
       let value = canonicalIds.get(id);
       if (!value) canonicalIds.set(id, value = custom.has(id) ? Promise.resolve(id) : graph.resolveConceptId(id));
       return value;
     };
+    const resolveConcepts = async (ids: string[]) => unique((await Promise.all(ids.map(canonical))).flatMap(id => id ? [id] : []));
+    const explicitFocus = await resolveConcepts(policy.focusConceptIds ?? []);
     const themes = policy.focusThemeIds ?? [];
     const themed = themes.length ? await graph.findAtoms({ themeIds: themes }) : [];
-    const focus = unique((await Promise.all([
-      ...policy.focusConceptIds ?? [], ...themed.flatMap(candidate => candidate.appearances.map(a => a.conceptId)),
-    ].map(canonical))).flatMap(id => id ? [id] : []));
+    const themedFocus = await resolveConcepts(themed.flatMap(candidate => candidate.appearances.map(a => a.conceptId)));
     const priority = new Map<string, number>();
     const ranked = rankForgettingQueue(snapshot.mastery.map(({ conceptId, ...state }) => ({ ...state, unitKey: conceptId })), reviewDueBy);
     const riskIds = await Promise.all(ranked.map(({ state }) => canonical(state.unitKey)));
     for (const [index, id] of riskIds.entries()) {
       if (id && !priority.has(id)) priority.set(id, ranked[index].priorityScore);
     }
-    const misconceptions = (await Promise.all(snapshot.misconceptions.map(record => canonical(record.conceptId))))
-      .flatMap(id => id ? [id] : []);
+    const misconceptions = await resolveConcepts(snapshot.misconceptions.toSorted((a, b) =>
+      b.occurrenceCount - a.occurrenceCount || b.lastOccurredAt.localeCompare(a.lastOccurredAt))
+      .map(record => record.conceptId));
     const appearingConcepts = new Set(appearances.map(appearance => appearance.conceptId));
     const verification = new Set([
-      ...focus, ...[...tiers].filter(([id, tier]) => tier === "tier1_productive" && appearingConcepts.has(id)).map(([id]) => id),
+      ...explicitFocus, ...misconceptions, ...priority.keys(),
+      ...[...tiers].filter(([id, tier]) => tier === "tier1_productive" && appearingConcepts.has(id)).map(([id]) => id),
+      ...themedFocus,
     ]);
-    const focusAndWeak = unique([...verification, ...priority.keys(), ...misconceptions]);
-    const query = { conceptIds: focusAndWeak, includeConflicts: false, includeUnreadyMedia: false };
+    const query = { conceptIds: [...verification], includeConflicts: false, includeUnreadyMedia: false };
     const [reinforcement, reviewPool, matches] = await Promise.all([
-      focusAndWeak.length ? graph.findAtoms({
+      verification.size ? graph.findAtoms({
         ...query, origins: ["ai_derived"], interactionFormIds: reviewForms, maxDurationMs: 8_000,
       }) : [],
-      focusAndWeak.length ? graph.findAtoms(query) : [],
+      verification.size ? graph.findAtoms(query) : [],
       Promise.all(longitudinal.map(async detail => [detail.work.workId,
         await graph.getCrossSeriesMatches({ workId: detail.work.workId })] as const)),
     ]);
@@ -273,19 +367,22 @@ export class DefaultPlanSolver implements PlanSolver {
     const eligibleById = new Map(eligible.map(candidate => [candidate.atom.atomId, candidate]));
     const rerank = this.options.rerankCandidates;
     const preferred = rerank && eligible.length ? await withinPlanningBudget(signal => rerank({
-      candidateAtomIds: [...eligibleById.keys()], conceptIds: [...focusAndWeak], signal,
+      candidateAtomIds: [...eligibleById.keys()], conceptIds: query.conceptIds, signal,
     })) : [];
     const summoned = new Map<string, Candidate>();
+    const reviewCounts = days.map(() => 0);
     for (const id of unique([...preferred, ...eligibleById.keys()])) {
       const candidate = eligibleById.get(id);
       if (!candidate || summoned.size >= MAX_REVIEW_CLIPS) continue;
       const { atom } = candidate;
       const durationMs = atom.durationMs ?? 0;
-      const day = days.find(day => remainingMs[day - 1] >= durationMs);
-      if (!day) break;
+      const [day] = days.filter(day => remainingMs[day - 1] >= durationMs).sort((a, b) =>
+        reviewCounts[a - 1] - reviewCounts[b - 1] || remainingMs[b - 1] - remainingMs[a - 1]);
+      if (!day) continue;
       const detail = await workDetail(atom.workId);
       if (!detail) continue;
       summoned.set(id, candidate);
+      reviewCounts[day - 1]++;
       addSlot(day, detail, atom, "review_clip", durationMs);
     }
     slots.sort((a, b) => a.dayIndex - b.dayIndex);
@@ -343,10 +440,32 @@ export class DefaultPlanSolver implements PlanSolver {
     }
 
     pendingItems.sort((a, b) => b.priority - a.priority || a.earliest - b.earliest || a.item.itemId.localeCompare(b.item.itemId));
+    const neighborhoodIds = unique([
+      ...verification, ...slots.flatMap(slot => slot.focusConceptIds ?? []), ...pendingItems.flatMap(({ item }) => item.conceptIds),
+    ]).filter(id => !id.startsWith("custom:"));
+    const neighborhoods = new Map(await Promise.all(neighborhoodIds.map(async id =>
+      [id, await graph.getConceptNeighborhood(id)] as const)));
+    const conceptLabel = (id: string) => {
+      const concept = neighborhoods.get(id)?.concept;
+      return concept?.displayText ?? concept?.prototype ?? custom.get(id)?.displayText;
+    };
+    const trapsFor = (ids: string[], detail?: GraphWorkDetail) => {
+      const traps = ids.flatMap(id => neighborhoods.get(id)?.traps ?? []);
+      if (!detail) return unique(traps.map(trap => trap.trapId));
+      const assets = new Set(detail.atoms.map(atom => atom.sourceAnchor.assetId));
+      for (const { sourceAnchor } of detail.appearances) assets.add(sourceAnchor.assetId);
+      const matchesWork = (anchor: SourceAnchor) => anchor.unitOrBookId === detail.work.workId ||
+        (anchor.unitOrBookId === undefined && assets.has(anchor.assetId));
+      return unique(traps.toSorted((a, b) => Number(b.evidenceAnchors.some(matchesWork)) - Number(a.evidenceAnchors.some(matchesWork)))
+        .map(trap => trap.trapId));
+    };
     const firstVerification = new Map<string, number>();
     const inWeekCoverage = new Map<string, number>();
-    const items = pendingItems.map(({ item, earliest }) => {
-      const concepts = item.correctOptionIds?.length ? item.conceptIds.filter(id => verification.has(id)) : [];
+    for (const { item, earliest } of pendingItems.toSorted((a, b) => a.earliest - b.earliest)) {
+      const trapIds = trapsFor(item.conceptIds);
+      if (trapIds.length) item.trapIds = trapIds;
+      const concepts = item.correctOptionIds?.length ? unique(item.conceptIds.map(id => neighborhoods.get(id)?.concept.conceptId ?? id))
+        .filter(id => verification.has(id)) : [];
       const day = Math.max(earliest, ...concepts.map(id => (firstVerification.get(id) ?? 0) + 1));
       if (day <= 7) {
         for (const id of concepts) {
@@ -354,8 +473,9 @@ export class DefaultPlanSolver implements PlanSolver {
           inWeekCoverage.set(id, (inWeekCoverage.get(id) ?? 0) + 1);
         }
       }
-      return day > 1 ? { ...item, scheduledAfterDay: day } : item;
-    });
+      if (day > 1) item.scheduledAfterDay = day;
+    }
+    const items = pendingItems.map(({ item }) => item);
 
     const briefWorkData = await Promise.all([...scheduledDetails.values()].map(async detail => {
       const { work, appearances, storyContinuations } = detail;
@@ -372,23 +492,34 @@ export class DefaultPlanSolver implements PlanSolver {
         }
       }
       const previous = storyContinuations.find(edge => edge.type === "continues_story" && edge.toId === work.workId);
-      const previousWork = !hooks.size && previous ? (await workDetail(previous.fromId))?.work : undefined;
+      const previousWork = previous ? (await workDetail(previous.fromId))?.work : undefined;
       const hasTimedAsr = seriesById.get(work.seriesId)?.genre === "authentic_video" && appearances.some(({ sourceAnchor }) =>
         sourceAnchor.quote && sourceAnchor.startMs !== undefined && sourceAnchor.endMs !== undefined &&
         sourceAnchor.endMs > sourceAnchor.startMs);
       return [work.workId, {
         hasTimedAsr, hooks: [...hooks.values()],
-        storyContinuity: previousWork && { prevWorkId: previousWork.workId, prevTitle: previousWork.title,
-          ...(previous?.note && { recapCue: previous.note }) },
+        storyContinuity: previous && { prevWorkId: previous.fromId, ...(previousWork && { prevTitle: previousWork.title }),
+          ...(previous.note && { recapCue: previous.note }) },
       }] as const;
     }));
     const briefData = new Map(briefWorkData);
     const offlineTaskCards: OfflineTaskCard[] = [];
+    const verificationSources = new Map<string, { workId: string; anchor: SourceAnchor; surfaceForm?: string }>();
+    const scheduledAtoms = new Set(slots.map(slot => slot.atomId));
+    for (const { work, appearances } of scheduledDetails.values()) {
+      for (const { conceptId, sourceAnchor, surfaceForm } of appearances.toSorted((a, b) =>
+        Number(scheduledAtoms.has(b.atomId)) - Number(scheduledAtoms.has(a.atomId)))) {
+        if (!verificationSources.has(conceptId)) {
+          verificationSources.set(conceptId, { workId: work.workId, anchor: sourceAnchor, surfaceForm });
+        }
+      }
+    }
     const lessonBriefs: LessonBrief[] = slots.map(slot => {
       const detail = scheduledDetails.get(slot.workId)!;
       const atom = detail.atoms.find(atom => atom.atomId === slot.atomId)!;
       const data = briefData.get(slot.workId)!;
       const conceptIds = slot.focusConceptIds ?? [];
+      const trapIds = trapsFor(conceptIds, detail);
       const title = atom.title ?? detail.work.title;
       const sourceAnchor = slot.playback ? { ...atom.sourceAnchor, ...slot.playback } : atom.sourceAnchor;
       const isOral = oralForms.has(atom.interactionFormId ?? "") ||
@@ -400,29 +531,52 @@ export class DefaultPlanSolver implements PlanSolver {
           conceptIds, instructions: atom.prompt ?? title, sourceAnchors: [sourceAnchor],
         });
       }
+      const objectives = conceptIds.flatMap(id => {
+        const label = conceptLabel(id) ?? verificationSources.get(id)?.surfaceForm;
+        if (!label) return [];
+        const tier = tiers.get(id);
+        if (tier === "tier1_productive") return [`Use “${label}” independently`];
+        return [`${tier === "tier2_receptive" ? "Recognize" : "Encounter"} “${label}” in context`];
+      });
       return {
         slotId: slot.slotId, workId: slot.workId, atomId: slot.atomId, title, conceptIds,
-        objectives: conceptIds.length ? conceptIds.map(id => {
-          const tier = tiers.get(id);
-          const action = tier === "tier1_productive" ? "Use independently" :
-            tier === "tier2_receptive" ? "Recognize in context" : "Encounter in context";
-          return `${action}: ${id}`;
-        }) : [title],
+        objectives: objectives.length ? objectives : [title],
+        ...(trapIds.length && { trapIds }),
         sourceAnchors: [sourceAnchor],
         ...(data.hooks.length && { crossSeriesHooks: [...data.hooks] }),
         ...(data.storyContinuity && { storyContinuity: data.storyContinuity }),
         hasTimedAsr: data.hasTimedAsr, guideMode: data.hasTimedAsr ? "timed_asr" : "page_or_chapter_manual",
       };
     });
+    const focusIds = new Set(explicitFocus);
+    const groups = new Map<string, { kind: OfflineTaskCard["kind"]; entries: { id: string; label: string; anchor?: SourceAnchor }[] }>();
+    let additionalConcepts = 0;
+    let verificationCards = 0;
     for (const id of verification) {
       if ((inWeekCoverage.get(id) ?? 0) >= 2) continue;
-      const anchor = appearances.find(a => a.conceptId === id)?.sourceAnchor;
-      offlineTaskCards.push({
-        taskId: `${planId}:verify:${id}`, kind: tiers.get(id) === "tier1_productive" ? "paper" : "oral",
-        conceptIds: [id],
-        instructions: `Ask the learner to explain ${id} and use it in a new example. Check again on a later day.`,
-        sourceAnchors: anchor ? [anchor] : [],
-      });
+      const source = verificationSources.get(id);
+      const label = conceptLabel(id) ?? source?.surfaceForm;
+      if (!label) continue;
+      if (!focusIds.has(id) && ++additionalConcepts > MAX_ADDITIONAL_VERIFICATION_CONCEPTS) break;
+      const kind = tiers.get(id) === "tier1_productive" ? "paper" : "oral";
+      const anchor = source?.anchor ?? custom.get(id)?.sourceAnchor ?? neighborhoods.get(id)?.appearances[0]?.sourceAnchor;
+      const key = JSON.stringify([source?.workId ?? anchor?.unitOrBookId, kind]);
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { kind, entries: [] });
+      group.entries.push({ id, label, anchor });
+    }
+    for (const { kind, entries } of groups.values()) {
+      for (let i = 0; i < entries.length; i += CONCEPTS_PER_VERIFICATION_CARD) {
+        const chunk = entries.slice(i, i + CONCEPTS_PER_VERIFICATION_CARD);
+        const anchors = chunk.flatMap(({ anchor }) => anchor ? [[JSON.stringify(anchor), anchor] as const] : []);
+        offlineTaskCards.push({
+          taskId: `${planId}:verify:${++verificationCards}`, kind,
+          conceptIds: chunk.map(({ id }) => id),
+          instructions: `Review ${chunk.map(({ label }) => label).join(", ")}. Ask the learner to explain each term and ` +
+            `${kind === "paper" ? "write" : "say"} a new example for it. Check again on a later day.`,
+          sourceAnchors: [...new Map(anchors).values()],
+        });
+      }
     }
     return {
       plan: { planId, weekLabel: policy.weekLabel, curriculumId: policy.curriculumProfile.curriculumId,

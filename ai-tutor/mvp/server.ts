@@ -101,7 +101,7 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
   inputFormat: process.env.DOUBAO_REALTIME_INPUT_FORMAT,
   outputFormat: process.env.DOUBAO_REALTIME_OUTPUT_FORMAT,
 });
-const companionRealtimeProxy = createCompanionRealtimeProxy();
+const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { getGraph });
 
 const profileRegistry = await loadProfileRegistry({ profilesDir: path.join(root, 'profiles'), defaultTutorProfileFile: tutorProfileFile });
 const tutorProfile = profileRegistry.defaultTutorProfile;

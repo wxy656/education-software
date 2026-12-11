@@ -16,6 +16,8 @@ export function formatUnit(id) {
 export const formatTrack = label({
   backbone_pu1: '主线视频课', peppa_video: '动画精听', raz_reading: 'RAZ 分级阅读',
   flyguy_chapter: 'Fly Guy 章节书', practice: '互动练习',
+  'series:pu1': '主线视频课', 'series:peppa_s1': '佩奇动画 S1', 'series:peppa_s2': '佩奇动画 S2',
+  'series:raz_f': 'RAZ-F 分级读本', 'series:flyguy': 'Fly Guy 章节书',
 }, '学习素材');
 export const formatActivity = label({
   watch_lesson: '看视频课', listening_drill: '动画精听', reading_session: '绘本伴读',
@@ -27,10 +29,12 @@ export const formatTier = label({
 export const formatUnitType = label({
   word: '词汇', chunk: '常用词块', grammar_pattern: '句型语法', phonics: '自然拼读',
   material_extract: '原版拓展表达', book_progress: '阅读书目', concept: '知识点',
+  lexeme: '核心词汇', grammar: '句型语法', pragmatics: '交际语用', sight_word: '视觉高频词',
 }, '知识点');
 export const formatSkill = label({
   listening_comprehension: '听懂', listening: '听懂', oral_production: '会说',
   decoding: '认读拼读', written_accuracy: '正确书写', reading_fluency: '流畅朗读', general: '综合',
+  decoding_reading: '认读拼读', oral_expression: '口头表达', written_spelling: '书面拼写',
 }, '综合');
 export const formatMastery = label({
   mastered: '已掌握', learning: '学习中', unstable: '需巩固', review_due: '该复习了',
@@ -50,7 +54,7 @@ export const formatInteractionType = label({
   read_and_write: '读写练习', sentence_completion: '补全句子',
 }, '纸笔/口语任务');
 
-const internalText = /(?:\b(?:en|trap|asset|workspace)\.[\w.:-]+|\b(?:pu\d+_(?:u\d+|prea1)|asset_[\w-]+|backbone_pu\d+|peppa_video|raz_reading|flyguy_chapter|watch_lesson|tier[123]_(?:productive|receptive|exposure)|text_default|power_up_l\d+|english-early-native(?:\.v\d+)?|card_[\w-]+)(?:\b|:)|(?:^|\s)(?:\/data\/|power up\/)|得分\s*\d+.*×)/i;
+const internalText = /(?:\b(?:en|trap|asset|workspace)\.[\w.:-]+|\b(?:en:(?:lexeme|chunk|grammar|pragmatics|phonics|sight_word)|series|custom|trap|work|atom|asset|slot):\S|\bslotId\b|\b(?:pu\d+_(?:u\d+|prea1)|asset_[\w-]+|backbone_pu\d+|peppa_video|raz_reading|flyguy_chapter|watch_lesson|tier[123]_(?:productive|receptive|exposure)|text_default|power_up_l\d+|english-early-native(?:\.v\d+)?|card_[\w-]+)(?:\b|:)|(?:^|\s)(?:\/data\/|power up\/)|得分\s*\d+.*×)/i;
 
 export function formatContent(value, fallback = '') {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -62,7 +66,19 @@ export function formatPhrase(unit) {
   return text ? [text, formatContent(unit.meaningBrief)].filter(Boolean).join(' · ') : '';
 }
 
-const topicLabel = label({ "Let's play!": '运动与爱好', 'Let’s play!': '运动与爱好', 'At home': '家居与方位' });
+const topicLabel = label({
+  "Let's play!": '运动与爱好', 'Let’s play!': '运动与爱好', 'At home': '家居与方位',
+  school_classroom: '学校课堂', family_friends: '家人与朋友', farm_animals: '农场动物',
+  food_drinks: '美食饮品', birthday_celebrations: '生日与庆祝', outings_transport: '出游与交通',
+  sports_hobbies: '运动与爱好', home_rooms: '家居与房间', holidays_weather: '假期与天气',
+  nature_seasons: '自然与四季', pets_animals: '宠物与动物', body_health: '身体与健康',
+  daily_routines: '日常作息', feelings_manners: '情绪与礼貌', clothes_shopping: '服饰与购物',
+  community_jobs: '社区与职业', toys_games: '玩具与游戏', numbers_time: '数字与时间',
+  colors_shapes: '颜色与形状', adventure_fantasy: '冒险与奇幻', helping_sharing: '互助与分享',
+  science_discovery: '科学探索', music_art: '音乐与艺术', bedtime_sleep: '睡前与睡眠',
+  cooking_baking: '烹饪与烘焙', parks_playgrounds: '公园与游乐场', bugs_creatures: '昆虫与小生物',
+  problem_solving: '解决问题', story_humor: '幽默故事', space_exploration: '太空探索',
+});
 export const formatTopic = topic => topicLabel(topic) ?? formatContent(topic);
 
 export function formatScheduleReason(item) {
@@ -72,6 +88,11 @@ export function formatScheduleReason(item) {
     raz_reading: '在分级绘本里认读词句，边读边理解故事。',
     flyguy_chapter: '跟着章节故事继续读，把熟悉的表达连起来。',
     practice: '用几道小练习回顾本周所学。',
+    'series:pu1': '跟着本周课本的顺序学习。',
+    'series:peppa_s1': '在佩奇动画 S1 的情景里再听一遍学过的表达。',
+    'series:peppa_s2': '在佩奇动画 S2 的情景里再听一遍学过的表达。',
+    'series:raz_f': '在 RAZ-F 分级读本里认读词句，边读边理解故事。',
+    'series:flyguy': '跟着 Fly Guy 的章节故事继续读，把熟悉的表达连起来。',
   }, '安排在本周一起学习。')(item.trackId);
   const terms = (item.focusUnits ?? []).map(unit => formatContent(unit.displayText))
     .filter(text => text && text.length <= 36).slice(0, 2);

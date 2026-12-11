@@ -9,6 +9,25 @@ const chunkAliases: Record<string, string> = {
   play_soccer: "play_football",
 };
 
+const lexemeAliases: Record<string, string> = {
+  bicycle: "bike", mummy: "mum", mother: "mum", mom: "mum", mommy: "mum",
+  father: "dad", grandfather: "grandpa", grandmother: "grandma", television: "tv", soccer: "football",
+  color: "colour", favorite: "favourite", gray: "grey", math: "maths",
+};
+const grammarAliases: Record<string, string> = {
+  there_affirmative: "there_is_are",
+  like_likes_and_dont_like_doesnt_like: "like_statements",
+  want_wants_questions_and_answers: "want_questions",
+  have_got_plural: "have_got_affirmative",
+};
+
+type BucketConcepts = ReadonlyMap<string, readonly GraphConcept[]>;
+type BucketAliasResolver<T> = (buckets: BucketConcepts) => T;
+type ShelfBridgeOptions<T = readonly ConceptAlias[]> = {
+  customAliases?: readonly ConceptAlias[];
+  resolveBucketAliases?: BucketAliasResolver<T>;
+};
+
 type UnifiedEdge = ShelfBridge["unifiedConceptEdges"][number];
 
 function canAlias(a: GraphConcept, b: GraphConcept): boolean {
@@ -36,9 +55,15 @@ function reachable(adjacency: ReadonlyMap<string, Set<string>>, from: string, ta
   return false;
 }
 
+export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[], options?: ShelfBridgeOptions): ShelfBridge;
+export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[],
+  options: ShelfBridgeOptions<Promise<readonly ConceptAlias[]>>): Promise<ShelfBridge>;
+export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[],
+  options: ShelfBridgeOptions<readonly ConceptAlias[] | Promise<readonly ConceptAlias[]>>): ShelfBridge | Promise<ShelfBridge>;
 export function buildShelfBridge(
-  seriesGraphs: readonly SeriesGraph[], { customAliases = [] }: { customAliases?: ConceptAlias[] } = {},
-): ShelfBridge {
+  seriesGraphs: readonly SeriesGraph[],
+  { customAliases = [], resolveBucketAliases }: ShelfBridgeOptions<readonly ConceptAlias[] | Promise<readonly ConceptAlias[]>> = {},
+): ShelfBridge | Promise<ShelfBridge> {
   const graphs = [...seriesGraphs].sort((a, b) => a.series.seriesId.localeCompare(b.series.seriesId, "en"));
   const concepts = new Map<string, GraphConcept>();
   const seriesByConcept = new Map<string, string>();
@@ -76,57 +101,83 @@ export function buildShelfBridge(
     direct.set(from.conceptId, { ...alias, sourceSeriesId: alias.sourceSeriesId ?? seriesByConcept.get(from.conceptId) });
   };
   for (const concept of [...concepts.values()].sort((a, b) => a.conceptId.localeCompare(b.conceptId, "en"))) {
+    const base = baseLexeme(concept.prototype);
+    const lexical = concept.subtype === "lexeme" || concept.subtype === "sight_word";
     const prototype = concept.subtype === "chunk" ? chunkAliases[concept.prototype]
-      : concept.subtype === "lexeme" ? baseLexeme(concept.prototype) : undefined;
+      : lexical ? lexemeAliases[base] ?? base
+      : concept.subtype === "grammar" ? grammarAliases[concept.prototype] : undefined;
     if (!prototype || prototype === concept.prototype) continue;
-    const variants = byPrototype.get(JSON.stringify([concept.language, concept.subtype, prototype])) ?? [];
+    const prototypes = [prototype, ...(lexical && prototype !== base ? [base] : []),
+      ...(lexical && concept.prototype === "mother" ? ["mummy"] : [])].filter(key => key !== concept.prototype);
+    const variants = prototypes.flatMap(key => byPrototype.get(JSON.stringify([concept.language, concept.subtype, key])) ?? []);
     const target = variants.find(target => canAlias(concept, target));
     if (target) addAlias({ aliasKey: concept.conceptId, canonicalKey: target.conceptId,
-      reason: concept.subtype === "chunk" ? "Equivalent expression" : "Inflection of the same lexeme" });
+      reason: lexical && target.prototype === base ? "Inflection of the same word" : "Equivalent expression" });
   }
-  for (const alias of [...customAliases].sort((a, b) =>
-    a.aliasKey.localeCompare(b.aliasKey, "en") || a.canonicalKey.localeCompare(b.canonicalKey, "en"))) addAlias(alias);
+  const finish = (suggestions: readonly ConceptAlias[]): ShelfBridge => {
+    const orderedAliases = (aliases: readonly ConceptAlias[]) => [...aliases].sort((a, b) =>
+      a.aliasKey.localeCompare(b.aliasKey, "en") || a.canonicalKey.localeCompare(b.canonicalKey, "en"));
+    const resolvedAliases = orderedAliases(suggestions).filter(({ aliasKey, canonicalKey }) => {
+      const from = concepts.get(aliasKey);
+      const to = concepts.get(canonicalKey);
+      return from && to && ["grammar", "pragmatics"].includes(from.subtype) && canAlias(from, to);
+    });
+    for (const alias of resolvedAliases) if (!direct.has(alias.aliasKey)) addAlias(alias);
+    for (const alias of orderedAliases(customAliases)) addAlias(alias);
 
-  const edgeMap = new Map<string, UnifiedEdge>();
-  for (const graph of graphs) for (const edge of graph.edges) {
-    if (edge.type === "precedes" || edge.type === "continues_story") continue;
-    const targets = [canonical(edge.fromId), canonical(edge.toId)];
-    if (edge.type === "confusable_with" || edge.type === "polysemy_link") targets.sort();
-    const [fromId, toId] = targets;
-    if (fromId === toId && edge.type !== "requires") continue;
-    const key = JSON.stringify([edge.type, fromId, toId, edge.conflictType]);
-    const origins = [...(edgeMap.get(key)?.sourceSeriesIds ?? []), graph.series.seriesId, ...(edge.sourceSeriesIds ?? [])];
-    if (origins.some(id => !graphs.some(graph => graph.series.seriesId === id))) throw new Error(`Unrecognized edge origin: ${origins.join(", ")}`);
-    if (!concepts.has(fromId) || !concepts.has(toId)) throw new Error(`Unrecognized concept edge: ${fromId} → ${toId}`);
-    edgeMap.set(key, { ...edge, fromId, toId, note: edgeMap.get(key)?.note ?? edge.note, sourceSeriesIds: [...new Set(origins)].sort() });
-  }
-
-  const unifiedConceptEdges: ShelfBridge["unifiedConceptEdges"] = [];
-  const cycleReviewQueue: ShelfBridge["cycleReviewQueue"] = [];
-  const adjacency = new Map<string, Set<string>>();
-  for (const edge of [...edgeMap.values()].sort((a, b) =>
-    a.fromId.localeCompare(b.fromId, "en") || a.toId.localeCompare(b.toId, "en") || a.type.localeCompare(b.type, "en"))) {
-    if (edge.type === "requires") {
-      if (reachable(adjacency, edge.toId, edge.fromId)) {
-        const downgrade = { ...edge, type: "related_to", conflictType: "cross_series_cycle" } as const;
-        cycleReviewQueue.push(downgrade);
-        unifiedConceptEdges.push(downgrade);
-        continue;
-      }
-      const neighbors = adjacency.get(edge.fromId) ?? new Set<string>();
-      neighbors.add(edge.toId);
-      adjacency.set(edge.fromId, neighbors);
+    const edgeMap = new Map<string, UnifiedEdge>();
+    for (const graph of graphs) for (const edge of graph.edges) {
+      if (edge.type === "precedes" || edge.type === "continues_story") continue;
+      const targets = [canonical(edge.fromId), canonical(edge.toId)];
+      if (edge.type === "confusable_with" || edge.type === "polysemy_link") targets.sort();
+      const [fromId, toId] = targets;
+      if (fromId === toId && edge.type !== "requires") continue;
+      const key = JSON.stringify([edge.type, fromId, toId, edge.conflictType]);
+      const origins = [...(edgeMap.get(key)?.sourceSeriesIds ?? []), graph.series.seriesId, ...(edge.sourceSeriesIds ?? [])];
+      if (origins.some(id => !graphs.some(graph => graph.series.seriesId === id))) throw new Error(`Unrecognized edge origin: ${origins.join(", ")}`);
+      if (!concepts.has(fromId) || !concepts.has(toId)) throw new Error(`Unrecognized concept edge: ${fromId} → ${toId}`);
+      edgeMap.set(key, { ...edge, fromId, toId, note: edgeMap.get(key)?.note ?? edge.note, sourceSeriesIds: [...new Set(origins)].sort() });
     }
-    unifiedConceptEdges.push(edge);
-  }
-  const bridge: ShelfBridge = {
-    seriesIds: graphs.map(graph => graph.series.seriesId),
-    canonicalConcepts: [...concepts.values()].filter(concept => !direct.has(concept.conceptId)).map(concept => structuredClone(concept)),
-    conceptAliases: [...direct.values()].map(alias => ({ ...alias, canonicalKey: canonical(alias.canonicalKey) })),
-    crossSeriesThemeIndex: Object.fromEntries(Object.entries(themes).sort(([a], [b]) => a.localeCompare(b, "en"))
-      .map(([theme, ids]) => [theme, [...new Set(ids)]])),
-    unifiedConceptEdges, cycleReviewQueue,
+
+    const unifiedConceptEdges: ShelfBridge["unifiedConceptEdges"] = [];
+    const cycleReviewQueue: ShelfBridge["cycleReviewQueue"] = [];
+    const adjacency = new Map<string, Set<string>>();
+    for (const edge of [...edgeMap.values()].sort((a, b) =>
+      a.fromId.localeCompare(b.fromId, "en") || a.toId.localeCompare(b.toId, "en") || a.type.localeCompare(b.type, "en"))) {
+      if (edge.type === "requires") {
+        if (reachable(adjacency, edge.toId, edge.fromId)) {
+          const downgrade = { ...edge, type: "related_to", conflictType: "cross_series_cycle" } as const;
+          cycleReviewQueue.push(downgrade);
+          unifiedConceptEdges.push(downgrade);
+          continue;
+        }
+        const neighbors = adjacency.get(edge.fromId) ?? new Set<string>();
+        neighbors.add(edge.toId);
+        adjacency.set(edge.fromId, neighbors);
+      }
+      unifiedConceptEdges.push(edge);
+    }
+    const bridge: ShelfBridge = {
+      seriesIds: graphs.map(graph => graph.series.seriesId),
+      canonicalConcepts: [...concepts.values()].filter(concept => !direct.has(concept.conceptId)).map(concept => structuredClone(concept)),
+      conceptAliases: [...direct.values()].map(alias => ({ ...alias, canonicalKey: canonical(alias.canonicalKey) })),
+      crossSeriesThemeIndex: Object.fromEntries(Object.entries(themes).sort(([a], [b]) => a.localeCompare(b, "en"))
+        .map(([theme, ids]) => [theme, [...new Set(ids)]])),
+      unifiedConceptEdges, cycleReviewQueue,
+    };
+    checkContract("shelfBridge", bridge, "Shelf bridge");
+    return bridge;
   };
-  checkContract("shelfBridge", bridge, "Shelf bridge");
-  return bridge;
+
+  if (!resolveBucketAliases) return finish([]);
+  const buckets = new Map<string, GraphConcept[]>();
+  for (const concept of concepts.values()) {
+    const bucket = concept.grammarPragmaticsBucketId;
+    if (!bucket || !["grammar", "pragmatics"].includes(concept.subtype)) continue;
+    const group = buckets.get(bucket) ?? [];
+    group.push(concept);
+    buckets.set(bucket, group);
+  }
+  const resolved = resolveBucketAliases(buckets);
+  return resolved instanceof Promise ? resolved.then(finish) : finish(resolved);
 }

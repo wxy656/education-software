@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import type { EvidenceProtocolClient, LearnerSnapshot, NeutralAssessmentItem } from "@education-software/contracts";
 import type { GraphConcept, GraphEdge, GraphSeries } from "@education-software/contracts/graph-protocol";
 import type { WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { MediaKind, ResourceAsset } from "@education-software/contracts/resource-index";
-import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage } from "@education-software/knowledge-graph";
+import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, SqliteKnowledgeGraphClient } from "@education-software/knowledge-graph";
+import { DefaultPlanSolver } from "../../../packages/curriculum-planner/src/plan-solver.js";
+import { DEFAULT_PU1_CURRICULUM_PROFILE, synthesizeEffectivePolicy } from "../../../packages/curriculum-planner/src/policy.js";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import { adaptAssessmentSetToTvBank } from "../src/v6/tv-practice-adapter.js";
 import { verifyPracticeBankZip } from "../src/atoms/bank-packer.js";
-import { syntheticMedia } from "../src/atoms/media-ffmpeg.js";
-import { buildSeriesGraph, buildShelfBridge, canonicalKey, cleanSourceBundles, concept, extractWorkProfile } from "../src/v6/index.js";
+import { isWebp, MAX_WEBP_BYTES, resolveFfmpegBinary, syntheticMedia } from "../src/atoms/media-ffmpeg.js";
+import { baseLexeme, grammarBucket, themesFor } from "../src/v6/canonical-key.js";
+import { buildSeriesGraph, buildShelfBridge, canonicalKey, cleanSourceBundles, concept, extractWorkProfile, prepareOfflineMedia } from "../src/v6/index.js";
 
 function json(path: string, value: unknown) {
   mkdirSync(dirname(path), { recursive: true });
@@ -26,29 +31,44 @@ function fixtures(root: string) {
   mkdirSync(media);
   const inventory: ResourceAsset[] = [];
   const asset = (assetId: string, mediaKind: MediaKind, durationMs?: number) => {
-    const localRelPath = `${assetId}.${{ audio: "wav", pdf: "pdf", video: "mp4", subtitle: "srt" }[mediaKind] ?? "bin"}`;
+    const localRelPath = `${assetId}.${{ audio: "wav", pdf: "pdf", docx: "docx", video: "mp4", subtitle: "srt" }[mediaKind] ?? "bin"}`;
     inventory.push({ assetId, collection: "fixture", mediaKind, localRelPath, durationMs, trustStatus: "human_verified" });
     return { assetId, localRelPath };
   };
   const sb = asset("student", "pdf"), ab = asset("activity", "pdf"), tb = asset("teacher", "pdf");
-  const aj = asset("lecture", "video", 12500);
-  const guide = asset("guide", "docx");
+  const aj = asset("lecture", "video", 12500), aj2 = asset("walkthrough", "video", 7500);
+  const guide = asset("guide", "docx"), companion = asset("companion", "docx"), empty = asset("empty", "docx");
   const unitId = "pu1_u7";
   const itemAnchor = { ...guide, unitOrBookId: unitId, originalItemNo: "1", quote: "What are you doing?" };
   json(join(prepared, "02-powerup/pu1-catalog.json"), {
     corePdfs: [
       { ...sb, role: "student_book" }, { ...ab, role: "activity_book" }, { ...tb, role: "teacher_book" },
     ],
-    ajLessonVideos: [{ ...aj, unitId, ajIndex: 42, pageMarker: 82, title: "AJ 42", lessonRole: "teaching" }],
+    ajLessonVideos: [{ ...aj, unitId, ajIndex: 42, pageMarker: 82, title: "AJ 42", lessonRole: "teaching" },
+      { ...aj2, unitId, ajIndex: 43, pageMarker: 83, title: "AJ 43", lessonRole: "practice" }],
   });
+  const vocabulary = ["plane / bus / motorbike / lorry", "dad / father", "arm / arms", "foot → feet", "big / small",
+    "camera / take photos", "pencil case", "ice cream", "between", "armchair", "happy", "sad",
+    "behind", "under", "above", "in front of", "next to", "on the wall"];
   json(join(prepared, "06-selection-and-extraction/pu1-full-pedagogy.json"), {
     units: [{
       unitId, unitTitle: "Let's play!",
       tier1KnowledgeUnits: [{ unitKey: "en.chunk.watch_television", unitType: "chunk", displayText: "watch television",
-        meaningZh: "看电视", sourceAnchors: [itemAnchor], canonicalExamples: ["I am watching television."] }],
+        meaningZh: "看电视", sourceAnchors: [itemAnchor], canonicalExamples: ["I am watching television."] },
+        ...vocabulary.map((displayText, i) => ({ unitKey: `en.vocab.group_${i}`, unitType: "vocab", displayText,
+          sourceAnchors: [itemAnchor] })),
+        { unitKey: "en.grammar.have_question", unitType: "grammar", displayText: "Have you/they got …? — Yes, I/they have.",
+          sourceAnchors: [itemAnchor] },
+        { unitKey: "en.grammar.verb_ing_form", unitType: "grammar_pattern", displayText: "play → playing",
+          sourceAnchors: [itemAnchor] },
+        { unitKey: "en.chunk.between", unitType: "chunk", displayText: "between", sourceAnchors: [itemAnchor] },
+      ],
       knownTraps: [{ trapId: "pu1_u7:trap", linkedUnitKeys: ["en.chunk.watch_television"],
         evidenceItemRefs: ["w:guide:1:1"], descriptionZh: "Keep the auxiliary.", exampleWrong: "I watching television.",
-        exampleRight: "I am watching television.", remediationGuidanceZh: "Say the auxiliary aloud." }],
+        exampleRight: "I am watching television.", remediationGuidanceZh: "Say the auxiliary aloud." },
+        { trapId: "pu1_u7:word_trap", linkedUnitKeys: ["en.vocab.group_8", "en.vocab.group_9", "en.vocab.group_10", "en.vocab.group_11"],
+          descriptionZh: "Use the adjective that fits.", exampleWrong: "The child is happy beside the armchair.",
+          exampleRight: "The child is sad beside the armchair.", remediationGuidanceZh: "Compare the expression." }],
       curatedQuestionPool: {
         readyForTvPractice: [{ itemRef: "w:guide:1:1", originalInteractionType: "multiple_choice", sourceAnchor: itemAnchor,
           promptText: "What are you doing?", options: [{ id: "A", text: "I am playing." }, { id: "B", text: "I playing." }],
@@ -56,17 +76,31 @@ function fixtures(root: string) {
         recommendedControlledAdaptations: [{ itemRef: "w:guide:1:2", originalInteractionType: "picture_true_false",
           sourceAnchor: { ...itemAnchor, originalItemNo: "2" }, promptText: "Does this match the picture?",
           answerKey: "true", passageOrStimulus: "I am watching television.", adaptationDesign: { verificationZh: "Match the original picture." },
-          tv_12_key: true, readOptionsOnFocus: true }],
+          tv_12_key: true, readOptionsOnFocus: true },
+          ...[companion, empty].map((source, i) => ({
+            itemRef: `w:${source.assetId}:1:1`, originalInteractionType: "picture_true_false",
+            sourceAnchor: { ...source, pdfPage: i === 0 ? 2 : undefined }, promptText: "Does this match the picture?",
+            answerKey: "true", hasVisualRequired: true,
+          })),
+          { itemRef: "w:guide:1:4", originalInteractionType: "grammar_fill", sourceAnchor: itemAnchor,
+            promptText: "Fill the gap with the source phrase.", answerKey: "is looking at the window" },
+          { itemRef: "w:guide:1:5", originalInteractionType: "picture_choice_and_word", sourceAnchor: itemAnchor,
+            promptText: "Which vehicle is this?", answerKey: "bus", wordBank: ["bus", "plane", "lorry"], options: ["bus"] },
+        ],
         paperAndOralChecklist: [{ itemRef: "w:guide:1:3", originalInteractionType: "picture_write_word",
           sourceAnchor: { ...itemAnchor, originalItemNo: "3" }, promptText: "Write the word for the picture." }],
       },
     }],
     sourceConflicts: [{ unitId, conflictId: "source-conflict", itemRefs: ["w:guide:1:1"], sourceAnchors: [itemAnchor],
-      findingZh: "Source wording differs.", handlingZh: "Review the printed answer." }],
+      findingZh: "原键与题干冲突，答案未核实。", handlingZh: "停用评分。" },
+    { unitId, conflictId: "figure-only", itemRefs: ["w:guide:1:2"],
+      findingZh: "原题配图提供人物和位置。", handlingZh: "只允许保留原图和原选项的改编。" }],
   });
   json(join(prepared, "02-powerup/u7-u8-guides-v2.json"), { documents: [{
     ...guide, unitId, lessonCode: "U7_guide", originalFileTitle: "U7 guide", sourceAnchor: itemAnchor,
-    coreVocabulary: Array.from({ length: 30 }, (_, i) => ({ term: `term ${i}`, meaning: "word" })),
+    coreVocabulary: [...Array.from({ length: 30 }, (_, i) => ({ term: `term ${i}`, meaning: "word" })),
+      { displayText: "socks ／ shoes / boots" }, { term: "eye / eyes" }, { term: "camera / take photos" }],
+    crossCurricularPoints: ['Cross-curricular lesson "Shapes around us"'],
     keySentencesAndGrammar: [{ pattern: "Present continuous", examples: ["I am playing.", "What are you doing?"] }],
     phonicsPoints: [{ spelling: "i_e", sound: "long i", examples: ["ride", "bike"] }],
   }] });
@@ -76,17 +110,32 @@ function fixtures(root: string) {
     "Of course, but you must put on your boots.", "Let's jump up and down in the puddles!",
     "George is looking for his toy dinosaur.", "Here you are. Thank you very much!",
     "We went to the park and had fun.",
+    "George has lost Mr. Dinosaur. Oh, well done, Peppa.",
+    "Peppa puts a telescope beside the garden fence.",
   ].map((text, i) => ({ index: i + 1, text, startMs: 15000 + 6000 * i, endMs: 19000 + 6000 * i }));
   for (const season of [1, 2]) {
     const episodeId = `peppa_s0${season}e01`;
-    const video = asset(`peppa_video_${season}`, "video", 65000);
+    const video = asset(`peppa_video_${season}`, "video", 70000);
     const srt = season === 1 ? asset("peppa_subtitle_1", "subtitle") : undefined;
     json(join(prepared, `03-peppa/peppa-s${season}-manifest.json`), { episodes: [{
       episodeId, episodeNum: 1, videoLocalRelPath: video.localRelPath, videoAssetId: video.assetId,
       srtAssetId: srt?.assetId, srtLocalRelPath: srt?.localRelPath, originalSrtEpisodeNum: srt ? 4 : undefined,
     }] });
     json(join(prepared, `03-peppa/s${season}-transcripts/${episodeId}.json`),
-      { title: "Muddy Puddles", cleanedCues: cues, wordCount: 67 });
+      { title: "Telescope in the Muddy Puddles", cleanedCues: cues, wordCount: 82 });
+    const curated = cues[7];
+    json(join(prepared, `06-selection-and-extraction/peppa-s${season}-selection.json`), {
+      topSelections: { pu1_u7: [episodeId] },
+      allEpisodeProfiles: [{ episodeId, u7Alignment: "excluded from L1", unitAlignments: ["pu1_u7"],
+        extractedTier2Chunks: [{ displayText: "lose sight of", meaningZh: "看不见",
+          sourceAnchor: { ...(srt ?? video), startMs: curated.startMs, endMs: curated.endMs, quote: curated.text },
+          unitKey: "ignore_this_unit_key", usageNoteZh: "discard" }] }],
+      goldenAudioClips: [
+        { episodeId, startMs: curated.startMs, endMs: curated.endMs, verbatimQuote: curated.text,
+          listeningComprehensionFocusZh: "听出玩具不见了", targetUnitId: "pu1_u7", targetUnitKeys: ["ignore"] },
+        { episodeId, startMs: 0, endMs: 9000, verbatimQuote: "Invalid curated clip" },
+      ],
+    });
   }
 
   const book = asset("raz_book", "pdf"), audio = asset("raz_narration", "audio");
@@ -103,7 +152,7 @@ function fixtures(root: string) {
   }] });
   json(join(prepared, "04-raz-f/quizzes.json"), { quizzes: [{ bookId, sourceAnchor: quizAnchor,
     objectiveQuestions: Array.from({ length: 5 }, (_, i) => ({
-      itemNo: i + 1, stem: `Original question ${i + 1}?`, options: [{ id: "A", text: "Jupe" }, { id: "B", text: "Zog" }],
+      itemNo: i + 1, stem: i === 0 ? "Who cooks chickens?" : `Original question ${i + 1}?`, options: [{ id: "A", text: "Jupe" }, { id: "B", text: "Zog" }],
       correctOptionId: "B", sourceAnchor: quizAnchor,
     })), extendedResponse: { prompt: "Explain what happened.", sourceAnchor: { ...quizAnchor, pdfPage: 2 } },
   }] });
@@ -139,8 +188,12 @@ function fixtures(root: string) {
   json(join(prepared, `05-flyguy/books/${flyId}.json`), { chapters, pageText, synopsis: "Buzz finds a pet.",
     totalStoryWordCount: 27 });
   json(join(prepared, "06-selection-and-extraction/flyguy-selection.json"), { allMainSeriesBooks: [{
-    bookId: flyId, chapterCheckpoints: checkpoints, extractedTier2Chunks: [{ unitKey: "en.chunk.look_in",
-      displayText: "looked in", meaningZh: "往里看", sourceAnchor: { ...fly, pdfPage: 3, quote: pageText[0].text }, chapterNo: 1 }],
+    bookId: flyId, chapterCheckpoints: checkpoints, extractedTier2Chunks: [
+      { unitKey: "en.chunk.look_in", displayText: "looked in", meaningZh: "往里看",
+        sourceAnchor: { ...fly, pdfPage: 3, quote: pageText[0].text }, chapterNo: 1 },
+      { unitKey: "en.chunk.pick_up", displayText: "picked\nup", meaningZh: "捡起",
+        sourceAnchor: { ...fly, pdfPage: 3, quote: "Buzz picked up the jar." }, chapterNo: 1 },
+    ],
   }] });
   json(join(prepared, "01-inventory/resource-assets.json"), { assets: inventory });
   return { prepared, media, narration: audio.localRelPath, cues };
@@ -163,6 +216,31 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   renameSync(cached, join(media, narration));
   const pu1 = extractWorkProfile(bundles[0]);
   assert.ok(pu1.concepts.length > 30);
+  assert.equal(pu1.work.durationMs, 20000);
+  assert.equal(pu1.work.errata?.length, 2);
+  assert.equal(pu1.work.synopsis, 'Cross-curricular lesson "Shapes around us"');
+  assert.ok(pu1.atoms.some(atom => atom.passage?.includes("Shapes around us")));
+  const ids = new Set(pu1.concepts.map(concept => concept.conceptId));
+  for (const term of ["plane", "bus", "motorbike", "lorry", "dad", "father", "arm", "foot", "big", "small",
+    "camera", "pencil_case", "ice_cream", "sock", "shoe", "boot", "eye"]) assert.ok(ids.has(`en:lexeme:${term}`), term);
+  assert.ok(ids.has("en:chunk:take_photos"));
+  for (const term of ["behind", "between", "under", "above"]) {
+    assert.ok(ids.has(`en:lexeme:${term}`), term);
+    assert.ok(!ids.has(`en:chunk:${term}`), term);
+  }
+  for (const term of ["in_front_of", "next_to", "on_the_wall"]) assert.ok(ids.has(`en:chunk:${term}`), term);
+  assert.ok(![...ids].some(id => /plane_bus|dad_father|foot_feet|big_small|camera_photos|shapes_around_us/.test(id)));
+  assert.ok(pu1.appearances.some(a => a.conceptId === "en:lexeme:arm" && a.surfaceForm === "arms"));
+  assert.ok(pu1.appearances.some(a => a.conceptId === "en:lexeme:foot" && a.surfaceForm === "feet"));
+  assert.equal(pu1.concepts.find(c => c.conceptId === "en:grammar:have_got_question")?.grammarPragmaticsBucketId, "have_got_possession");
+  assert.equal(pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:1"))?.conflictFlag, true);
+  assert.equal(pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:2"))?.conflictFlag, undefined);
+  const fill = pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:4"));
+  assert.equal(fill?.interactionFormId, "fill_in_blank");
+  assert.equal(fill?.preparedAdaptationDraft, undefined);
+  const choice = pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:5"))?.preparedAdaptationDraft;
+  assert.equal(choice?.interactionFormId, "single_choice");
+  assert.ok(choice!.options.length >= 3);
   assert.equal(pu1.traps[0].evidenceAnchors[0].originalItemNo, "1");
   await runGraphCli(["step1", ...input("l0"), ...out("l1")]);
   const errorFile = join(root, "errata.json");
@@ -178,6 +256,11 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.equal(single.atoms.find(atom => atom.atomId === "pu1_u7:w:guide:1:1")!.conflictFlag, false);
   assert.ok(single.works[0].errata?.some(entry => entry.note === "Confirmed against the source."));
   assert.ok(single.edges.some(edge => edge.type === "requires" && edge.fromId === "en:grammar:be_verb"));
+  assert.ok(single.edges.some(edge => edge.type === "requires" && edge.fromId === "en:grammar:verb_ing_form"));
+  assert.ok(single.edges.some(edge => edge.type === "combines_with" && edge.fromId === "en:phonics:i_e" && edge.toId === "en:lexeme:bike"));
+  assert.ok(!single.edges.some(edge => edge.type === "requires" && edge.fromId.startsWith("en:phonics:")));
+  assert.deepEqual(single.edges.filter(edge => edge.type === "confusable_with").map(edge => [edge.fromId, edge.toId]).sort(),
+    [["en:chunk:in_front_of", "en:lexeme:behind"], ["en:lexeme:big", "en:lexeme:small"], ["en:lexeme:happy", "en:lexeme:sad"]]);
   await runGraphCli(["step3", ...input("l2"), ...out("l3")]);
   await runGraphCli(["pack", "--step2-dir", stage("l2"), "--step3-file", join(stage("l3"), "shelf-bridge.json"), ...out("shelf")]);
 
@@ -185,12 +268,34 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   const shelf = exportKnowledgeGraphPackage(dbPath);
   assert.equal(shelf.works.length, 5);
   assert.ok(shelf.conceptAliases.some(alias => alias.aliasKey === "en:chunk:watch_television" && alias.canonicalKey === "en:chunk:watch_tv"));
+  for (const bundle of bundles.filter(b => b.genre === "authentic_video")) {
+    assert.doesNotMatch(JSON.stringify(bundle.metadata), /unitAlignments|u7Alignment|targetUnit|topSelections|usageNote/);
+  }
+  assert.ok(shelf.concepts.some(c => c.conceptId === "en:chunk:lose_sight_of" && c.meaningBrief === "看不见"));
+  assert.ok(shelf.concepts.some(c => c.conceptId === "en:lexeme:telescope"));
+  assert.equal(shelf.concepts.find(c => c.conceptId === "en:chunk:pick_up")?.displayText, "picked up");
+  assert.ok(!shelf.concepts.some(c => c.conceptId === "en:lexeme:pick_up"));
+  assert.ok(!shelf.concepts.some(c => /george_has_lost_mr|well_done_peppa/.test(c.prototype)));
   for (const series of ["peppa_s01e01", "peppa_s02e01"]) {
     const clips = shelf.atoms.filter(atom => atom.workId === series && atom.atomType === "golden_audio_clip");
-    assert.ok(clips.length >= 3 && clips.length <= 6);
+    assert.ok(clips.length >= 3 && clips.length <= 5);
+    assert.ok(clips.some(clip => clip.prompt && clip.sourceAnchor.startMs === cues[7].startMs));
+    for (const [index, clip] of clips.entries()) {
+      assert.ok(clips.slice(index + 1).every(other => clip.sourceAnchor.endMs! <= other.sourceAnchor.startMs!));
+    }
     for (const clip of clips) {
       assert.equal(clip.mediaStatus, "ready");
+      assert.equal(clip.prompt, "Listen to the clip and choose the matching scene.");
+      assert.ok(clip.options!.length >= 3 && clip.options!.length <= 4);
+      assert.equal(new Set(clip.options!.map(o => o.text)).size, clip.options!.length);
+      assert.equal(clip.options!.find(o => o.optionId === clip.correctOptionIds![0])?.imageRelPath,
+        clip.preparedMediaSlices![0].keyframeRelPath);
+      for (const option of clip.options!) {
+        assert.equal(option.text, `Scene ${option.optionId.slice("scene-".length)}`);
+        assert.ok(isWebp(readFileSync(join(stage("shelf"), option.imageRelPath!))));
+      }
       const { audioRelPath, keyframeRelPath, startMs, endMs, sha256, keyframeSha256, audioSyncStatus } = clip.preparedMediaSlices![0];
+      assert.equal(clip.preparedMediaSlices![0].sourceAnchor.quote, undefined);
       assert.equal(audioSyncStatus, series === "peppa_s02e01" ? "aligned" : "unverified");
       assert.ok(endMs! - startMs! >= 3000 && endMs! - startMs! <= 8000);
       assert.equal(clip.sourceAnchor.quote, cues.filter(c => c.startMs >= startMs! && c.endMs <= endMs!).map(c => c.text).join("\n"));
@@ -203,13 +308,33 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
     [[3, 5], [6, 8], [9, 11]]);
   assert.equal(shelf.atoms.filter(a => a.atomType === "chapter_qa").length, 3);
   assert.equal(shelf.atoms.filter(a => a.atomType === "retell_scaffold").length, 3);
-  assert.equal(shelf.atoms.filter(a => a.atomType === "reader_quiz_item").length, 5);
+  const video = bundles.find(b => b.work.workId === "peppa_s01e01")!;
+  const kite = extractWorkProfile({
+    ...video, work: { ...video.work, title: "Flying a Kite" },
+    metadata: { ...video.metadata, cleanedCues: [...cues,
+      { index: 10, text: "Let's fly the kite.", startMs: 68100, endMs: 69900 }] },
+  });
+  assert.ok(kite.appearances.some(a => a.atomId === "peppa_s01e01:episode_full" && a.conceptId === "en:lexeme:fly:verb"));
+  assert.ok(!kite.concepts.some(c => c.conceptId === "en:lexeme:fly"));
+  const quizzes = shelf.atoms.filter(a => a.atomType === "reader_quiz_item");
+  assert.equal(quizzes.length, 5);
+  for (const quiz of quizzes) assert.ok(shelf.appearances.some(a => a.atomId === quiz.atomId && a.pedagogicalRole === "unit_assessment"));
+  const client = SqliteKnowledgeGraphClient.open(dbPath);
+  t.after(() => client.close());
+  const linked = await client.findAtoms({ conceptIds: ["en:lexeme:chicken:food"], pedagogicalRoles: ["unit_assessment"] });
+  assert.ok(linked.some(result => result.atom.atomId === "raz_f21:quiz_1"));
+  assert.ok(linked.some(result => result.atom.atomId === "raz_f21:quiz_3"));
   assert.equal(shelf.atoms.find(a => a.atomId === "raz_f21:quiz_2")!.conflictFlag, true);
   assert.deepEqual(shelf.atoms.find(a => a.atomId === "raz_f21:quiz_2")!.correctOptionIds, ["B"]);
   const draft = shelf.atoms.find(a => a.atomType === "controlled_adaptation");
   assert.equal(draft?.mediaStatus, "ready");
   assert.match(draft?.preparedAdaptationDraft?.passage ?? "", /^I am watching television\./);
   assert.equal(draft?.preparedAdaptationDraft?.sourceAnchor.assetId, "guide");
+  const illustration = draft!.preparedAdaptationDraft!.imageRelPath!;
+  assert.match(illustration, /^prepared-media\/pu1\/.+\.webp$/);
+  for (const dir of ["prepped", "l2", "single", "shelf"]) {
+    assert.deepEqual(readFileSync(join(stage(dir), illustration)), syntheticMedia.get(".webp"));
+  }
 
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -243,7 +368,8 @@ test("L3 preserves senses and pragmatic functions, merges aliases and downgrades
   const tv = concept("chunk", "watch TV"), television = concept("chunk", "watch television");
   const ride = concept("chunk", "ride a bike"), bicycle = concept("chunk", "ride a bicycle");
   const football = concept("chunk", "play football"), soccer = concept("chunk", "play soccer");
-  const grab = concept("lexeme", "grab"), grabbed = concept("lexeme", "grabbed");
+  const grab = concept("lexeme", "grab");
+  const grabbed = { ...concept("lexeme", "grabbed"), conceptId: "en:lexeme:grabbed", prototype: "grabbed" };
   const first = graph("a", [farm, food, permission, ability, tv, ride, football, grab], [
     { type: "requires", fromId: tv.conceptId, toId: grab.conceptId },
   ]);
@@ -284,6 +410,7 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const audioRel = "prepared-media/peppa/peppa_s2/clip1.mp3";
   const imageRel = "prepared-media/peppa/peppa_s2/clip1.webp";
+  const quote = "I want to watch television.";
   mkdirSync(join(dir, "prepared-media/peppa/peppa_s2"), { recursive: true });
   writeFileSync(join(dir, audioRel), syntheticMedia.get(".mp3")!);
   writeFileSync(join(dir, imageRel), syntheticMedia.get(".webp")!);
@@ -306,7 +433,7 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
           skillDimension: "listening_comprehension",
           interactionFormId: "audio_scene_choice",
           prompt: "Listen and pick what happens.",
-          sourceAnchor: { assetId: "v1", startMs: 1000, endMs: 5000 },
+          sourceAnchor: { assetId: "v1", startMs: 1000, endMs: 5000, quote },
           preparedMediaSlices: [{ sourceAnchor: { assetId: "v1", startMs: 1000, endMs: 5000 }, audioRelPath: audioRel, keyframeRelPath: imageRel }],
           options: [{ optionId: "A", text: "Watch TV" }, { optionId: "B", text: "Ride a bike" }],
           correctOptionIds: ["A"],
@@ -330,6 +457,7 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
   assert.deepEqual(adapted.skippedItemIds, ["item-paper-skip"]);
   const [q] = adapted.bankData.questions;
   assert.equal(q.presentationMode, "scene_context_choice");
+  assert.equal(q.explanation, quote);
   assert.equal(q.readOptionsOnFocus, true);
   assert.equal(q.autoPlayCount, 2);
   assert.deepEqual(q.conceptIds, ["en:chunk:watch_tv"]);
@@ -338,4 +466,228 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
   assert.equal(q.skillDimension, "listening_comprehension");
   const verified = verifyPracticeBankZip(adapted.zipBytes);
   assert.equal(verified.ok, true, verified.errors.join("; "));
+});
+
+test("canonical forms keep inflections, senses and controlled buckets consistent", async () => {
+  for (const [word, expected] of Object.entries({
+    bus: "bus", dress: "dress", glass: "glass", grass: "grass", class: "class", chess: "chess", tennis: "tennis",
+    yes: "yes", this: "this", has: "has", is: "is", was: "was", boots: "boot", shoes: "shoe", socks: "sock",
+    eyes: "eye", ears: "ear", lorries: "lorry", boxes: "box", watches: "watch", riding: "ride", children: "child",
+  })) assert.equal(baseLexeme(word), expected, word);
+  for (const word of ["downstairs", "upstairs", "outdoors", "indoors", "towards", "always", "perhaps",
+    "sometimes", "besides", "across", "afterwards", "forwards", "backwards"]) {
+    assert.equal(baseLexeme(word), word);
+  }
+  for (const [title, theme] of [
+    ["Scaredy Crow", "farm_animals"], ["Does It Sink or Float", "science_discovery"],
+    ["Using Less Energy", "science_discovery"], ["Some Birds Go", "nature_seasons"],
+  ]) assert.ok(themesFor(title).includes(theme));
+  for (const [word, evidence, sense] of [
+    ["chicken", "food drinks", "food"], ["chicken", "farm animals", "animal"], ["fly", "Fly Guy", "insect"],
+    ["fly", "Birds can fly.", "verb"], ["play", "play the guitar", "music_theater"], ["play", "play football", "sport_game"],
+    ["orange", "colours", "color"], ["orange", "fruit", "fruit"], ["ruler", "king", "leader"], ["ruler", "pencil", "measuring_tool"],
+  ]) assert.equal(concept("lexeme", word, { evidence }).sense, sense);
+  for (const [prototype, bucket] of Object.entries({
+    like_statements: "likes_preferences", do_you_like: "likes_preferences", does_like: "likes_preferences",
+    want_statements: "likes_preferences", want_questions: "likes_preferences", can_i_have: "requests_offers",
+    would_you_like: "requests_offers", demonstratives: "plurals_determiners", there_question: "there_is_are",
+    some_any: "plurals_determiners", wearing: "present_continuous", be_description: "comparatives_descriptions",
+    whose_questions: "possessives_pronouns", quotation_marks: "past_simple_narrative", nouns: "plurals_determiners",
+    ending_er: "comparatives_descriptions",
+  })) assert.equal(grammarBucket(prototype), bucket);
+  for (const prototype of ["can_i_have", "would_you_like", "here_you_are", "lets_suggestion", "thank_you", "excuse_me", "sorry", "can_permission"]) {
+    assert.equal(concept("grammar", prototype).subtype, "pragmatics");
+  }
+
+  const pairs = [
+    ["bicycle", "bike"], ["mummy", "mum"], ["mother", "mum"], ["father", "dad"], ["grandfather", "grandpa"],
+    ["grandmother", "grandma"], ["television", "tv"], ["soccer", "football"], ["color", "colour"],
+    ["favorite", "favourite"], ["gray", "grey"], ["math", "maths"],
+  ].map(pair => pair.map(term => concept("lexeme", term)));
+  pairs.push(...[
+    ["there_affirmative", "there_is_are"], ["like_likes_and_dont_like_doesnt_like", "like_statements"],
+    ["want_wants_questions_and_answers", "want_questions"], ["have_got_plural", "have_got_affirmative"],
+  ].map(pair => pair.map(term => concept("grammar", term))));
+  const equivalent = concept("grammar", "existence", { prototype: "there_existential" });
+  const distinct = concept("grammar", "possessive nouns");
+  const alias = { aliasKey: equivalent.conceptId, canonicalKey: "en:grammar:there_is_are" };
+  const graphs = [graph("a", [...new Map(pairs.map(([from]) => [from.conceptId, from])).values(), equivalent, distinct]),
+    graph("b", [...new Map(pairs.map(([, to]) => [to.conceptId, to])).values()])];
+  const sync = buildShelfBridge(graphs, { resolveBucketAliases: () => [alias] });
+  const asyncBridge = await buildShelfBridge(graphs, { resolveBucketAliases: async buckets => {
+    assert.ok(buckets.get("there_is_are")?.some(c => c.conceptId === equivalent.conceptId));
+    return [alias, { aliasKey: distinct.conceptId, canonicalKey: alias.canonicalKey }];
+  } });
+  assert.deepEqual(sync, asyncBridge);
+  for (const [from, to] of pairs) assert.ok(sync.conceptAliases.some(a => a.aliasKey === from.conceptId && a.canonicalKey === to.conceptId));
+  assert.ok(sync.conceptAliases.some(a => a.aliasKey === alias.aliasKey && a.canonicalKey === alias.canonicalKey));
+});
+
+test("PU1 illustrations match PDF question text when the page is omitted", async t => {
+  if (spawnSync("python3", ["-c", "import PIL, pdfplumber, pypdfium2"]).status !== 0) {
+    return t.skip("PDF fixtures require Pillow, pdfplumber, and pypdfium2");
+  }
+  const root = mkdtempSync(join(tmpdir(), "v6-pdf-pages-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const mediaRoot = join(root, "media");
+  const outDir = join(root, "out");
+  mkdirSync(mediaRoot);
+  execFileSync("python3", ["-c", String.raw`
+import ctypes, sys
+import pypdfium2 as pdfium
+from pypdfium2 import raw
+
+with pdfium.PdfDocument.new() as pdf:
+    for label in ["Centre number: 2 These are rulers", "Find the pencils.", "2  THESE ARE RULERS."]:
+        page = pdf.new_page(280, 120)
+        text = raw.FPDFPageObj_NewTextObj(pdf, b"Helvetica", 12)
+        encoded = ctypes.create_string_buffer(label.encode("utf-16-le") + b"\0\0")
+        raw.FPDFText_SetText(text, ctypes.cast(encoded, ctypes.POINTER(ctypes.c_ushort)))
+        raw.FPDFPageObj_Transform(text, 1, 0, 0, 1, 10, 50)
+        raw.FPDFPage_InsertObject(page, text)
+        page.gen_content()
+        page.close()
+    pdf.save(sys.argv[1])
+`, join(mediaRoot, "exercise.pdf")]);
+  const sourceAnchor = { assetId: "exercise", localRelPath: "exercise.pdf" };
+  const cases = [
+    { quote: "2 These are rulers!" }, { pdfPage: 3 },
+    {}, { pdfPage: 2, quote: "2 These are rulers!" },
+  ];
+  const profile: WorkProfile = {
+    work: { workId: "pu1_u1", seriesId: "series:pu1", title: "Exercise", order: 1,
+      themeIds: [], skillDimensionIds: [], strategyIds: [] },
+    resourceAssets: [{ ...sourceAnchor, collection: "fixture", mediaKind: "pdf", trustStatus: "human_verified" }],
+    concepts: [], appearances: [], traps: [],
+    atoms: cases.map(({ pdfPage, quote }, index) => ({
+      atomId: `pu1_u1:exercise:${index}`, workId: "pu1_u1", order: index, atomType: "question",
+      sourceAnchor: { ...sourceAnchor, quote }, origin: "native", trustStatus: "human_verified",
+      preparedAdaptationDraft: {
+        sourceAnchor: { ...sourceAnchor, pdfPage }, interactionFormId: "single_choice", prompt: "Choose correctly.",
+        passage: "Use the original illustration at the source anchor.",
+        options: [{ optionId: "A", text: "Yes" }, { optionId: "B", text: "No" }], correctOptionIds: ["A"],
+      },
+    })),
+  };
+  const [prepared] = await prepareOfflineMedia([profile], { mediaRoot, outDir });
+  const [matched, pageThree, fallback, pageTwo] = prepared.atoms.map(atom => {
+    assert.equal(atom.mediaStatus, "ready");
+    return readFileSync(join(outDir, atom.preparedAdaptationDraft!.imageRelPath!));
+  });
+  assert.deepEqual(matched, pageThree);
+  assert.deepEqual(fallback, pageTwo);
+  assert.notDeepEqual(pageTwo, pageThree);
+});
+
+test("real PU1 illustrations and Peppa clip choices survive packing and planner delivery", async t => {
+  const ffmpeg = resolveFfmpegBinary();
+  if (!ffmpeg || spawnSync("python3", ["-c", "import PIL, pypdfium2"]).status !== 0) {
+    return t.skip("Real media fixtures require ffmpeg, Pillow, and pypdfium2");
+  }
+  const root = mkdtempSync(join(tmpdir(), "v6-real-media-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prepared, media } = fixtures(root);
+  execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=5",
+    "-f", "lavfi", "-i", "sine=frequency=440", "-t", "70", "-c:v", "mpeg4", "-c:a", "aac", join(media, "peppa_video_1.mp4")]);
+  execFileSync("python3", ["-c", String.raw`
+import io, pathlib, sys, zipfile
+from PIL import Image
+root = pathlib.Path(sys.argv[1])
+pages = [Image.new("RGB", (160, 120), color) for color in ("red", "green")]
+pages[0].save(root / "companion.pdf", save_all=True, append_images=pages[1:])
+for name in ("guide", "companion", "empty"):
+    with zipfile.ZipFile(root / (name + ".docx"), "w") as doc:
+        if name != "empty":
+            image = io.BytesIO()
+            Image.new("RGB", (120, 90), "blue").save(image, format="PNG")
+            doc.writestr("word/media/image1.png", image.getvalue())
+            image = io.BytesIO()
+            Image.new("RGB", (120, 90), "red").save(image, format="PNG")
+            doc.writestr("word/media/image2.png", image.getvalue())
+            doc.writestr("word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<w:p><w:r><w:t>What are you doing?</w:t><a:blip r:embed="r1"/></w:r></w:p></w:document>')
+            doc.writestr("word/_rels/document.xml.rels",
+                '<Relationships><Relationship Id="r1" Target="media/image1.png"/></Relationships>')
+Image.new("RGB", (50, 50), "orange").save(root / "shared.png")
+Image.effect_noise((1200, 1200), 100).convert("RGB").save(root / "oversize.webp", lossless=True)
+`, media]);
+  const args = ["--prepared-dir", prepared, "--media-root", media, "--series", "pu1,peppa_s1", "--slice", "full"];
+  const out = join(root, "graph");
+  await runGraphCli(["run-all", ...args, "--out-dir", out, "--media-mode", "real"]);
+  const db = join(out, "knowledge-graph.sqlite");
+  const graph = SqliteKnowledgeGraphClient.open(db);
+  t.after(() => graph.close());
+  const pkg = exportKnowledgeGraphPackage(db);
+  const adaptations = ["guide", "companion", "empty"].map(id =>
+    pkg.atoms.find(atom => atom.atomId === `pu1_u7:w:${id}:1:${id === "guide" ? 2 : 1}`)!);
+  for (const [index, atom] of adaptations.slice(0, 2).entries()) {
+    assert.equal(atom.mediaStatus, "ready");
+    const path = join(out, atom.preparedAdaptationDraft!.imageRelPath!);
+    const bytes = readFileSync(path);
+    assert.ok(isWebp(bytes) && bytes.length <= MAX_WEBP_BYTES);
+    const pixel = execFileSync("python3", ["-c", "from PIL import Image; import sys; print(*Image.open(sys.argv[1]).getpixel((10, 10)))", path],
+      { encoding: "utf8" }).trim().split(" ").map(Number);
+    const channel = index === 0 ? 2 : 1;
+    assert.ok(pixel[channel] > 100 && pixel.filter((_, other) => channel !== other).every(value => value < 20));
+  }
+  assert.equal(adaptations[2].preparedAdaptationDraft?.imageRelPath, undefined);
+  assert.equal(adaptations[2].mediaStatus, "missing");
+  const cache = JSON.parse(readFileSync(join(out, "prep-media", "prepared-media-cache.json"), "utf8"));
+  assert.ok(Object.values(cache).some(value => value && Object.hasOwn(value, "imageSha256")));
+  const clips = pkg.atoms.filter(atom => atom.atomType === "golden_audio_clip");
+  const clipIds = new Set(clips.map(clip => clip.atomId));
+  const focusConceptIds = [...new Set(pkg.appearances.filter(a => clipIds.has(a.atomId)).map(a => a.conceptId))];
+  const generatedAt = "2026-12-11T00:00:00.000Z";
+  const snapshot: LearnerSnapshot = {
+    learnerId: "fixture", mastery: [], misconceptions: [], atomProgress: [], seriesCursors: [], customConcepts: [],
+    exposedWorks: [{ learnerId: "fixture", workId: "peppa_s01e01", source: "living_room_watch", exposedAt: generatedAt }],
+  };
+  const evidence = { queryLearnerSnapshot: async () => snapshot } satisfies Pick<EvidenceProtocolClient, "queryLearnerSnapshot">;
+  const effectivePolicy = synthesizeEffectivePolicy(DEFAULT_PU1_CURRICULUM_PROFILE, {
+    policyId: "family", kind: "standing", curriculumId: "power_up_l1", weekdayMinutes: 10, weekendMinutes: 10,
+    seriesTargets: { "series:pu1": 0, "series:peppa_s1": 0 }, carryOverUnfinished: false, skillWeights: {},
+  }, { policyId: "week", kind: "weekly_override", curriculumId: "power_up_l1", weekLabel: "2026-W50", focusConceptIds }, "2026-W50");
+  const { assessmentSet } = await new DefaultPlanSolver().solve({
+    learnerId: "fixture", effectivePolicy, graph, evidence: evidence as EvidenceProtocolClient, generatedAt,
+  });
+  const listeningItems = assessmentSet.items.filter(item => clipIds.has(item.atomId));
+  assert.ok(listeningItems.length >= 2);
+  assert.ok(readFileSync(join(media, "oversize.webp")).length > MAX_WEBP_BYTES);
+  const sharedAudio = listeningItems[0].preparedMediaSlices![0].audioRelPath;
+  const sharedQuestions: NeutralAssessmentItem[] = [1, 2, 3, 4].map(index => ({
+    ...listeningItems[0], itemId: `shared-${index}`, interactionFormId: "single_choice", audioRelPath: sharedAudio,
+    preparedMediaSlices: undefined, imageRelPath: "shared.png",
+    options: [{ optionId: "A", text: "First", imageRelPath: "oversize.webp" }, { optionId: "B", text: "Second" }],
+    correctOptionIds: ["A"],
+  }));
+  const adapted = adaptAssessmentSetToTvBank({
+    assessmentSet: { ...assessmentSet, items: [...listeningItems, ...sharedQuestions] },
+    bankId: "real-peppa", version: "v1", preparedMediaDir: out, mediaRoot: media,
+  });
+  assert.deepEqual(adapted.skippedItemIds, []);
+  assert.equal(verifyPracticeBankZip(adapted.zipBytes).ok, true);
+  const sceneQuestions = adapted.bankData.questions.filter(q => listeningItems.some(item => item.itemId === q.id));
+  assert.equal(sceneQuestions.length, listeningItems.length);
+  for (const q of sceneQuestions) {
+    const item = listeningItems.find(item => item.itemId === q.id)!;
+    assert.equal(q.presentationMode, "audio_to_image_choice");
+    assert.ok(item.sourceAnchor.quote);
+    assert.equal(q.explanation, item.sourceAnchor.quote);
+    assert.deepEqual(q.options.map(option => option.text), item.options!.map(option => option.text));
+    assert.ok(q.audio?.question);
+    assert.equal(q.stemImage, undefined);
+    assert.ok(q.options.every(option => option.image && isWebp(Buffer.from(adapted.mediaFiles.get(option.image)!))));
+  }
+  const shared = adapted.bankData.questions.filter(q => q.id.startsWith("shared-"));
+  assert.equal(new Set(shared.map(q => q.audio?.question)).size, 1);
+  assert.equal(new Set(shared.map(q => q.stemImage)).size, 1);
+  assert.equal(adapted.qa.stats.audioCount, listeningItems.length);
+  assert.equal(adapted.qa.stats.imageCount, clips.length + 2);
+  for (const image of [shared[0].stemImage!, shared[0].options[0].image!]) {
+    const converted = Buffer.from(adapted.mediaFiles.get(image)!);
+    assert.ok(isWebp(converted) && converted.length <= MAX_WEBP_BYTES);
+  }
 });

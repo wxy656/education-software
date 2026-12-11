@@ -218,6 +218,19 @@ function multiPackage(): KnowledgeGraphPackage {
   return assembleKnowledgeGraphPackage({ taxonomies, seriesGraphs: [trail, reader], shelfBridge: bridge, generatedAt });
 }
 
+test("L3 alias projection drops confusable edges that collapse to self-loops", () => {
+  const edges: GraphEdge[] = [
+    { type: "confusable_with", fromId: aliasRide.conceptId, toId: ride.conceptId },
+    { type: "confusable_with", fromId: aliasRide.conceptId, toId: balance.conceptId },
+  ];
+  const pkg = assembleKnowledgeGraphPackage({
+    taxonomies, seriesGraphs: [trail, { ...reader, edges }], shelfBridge: bridge, generatedAt,
+  });
+  assert.deepEqual(pkg.edges.filter(edge => edge.type === "confusable_with"), [
+    { type: "confusable_with", fromId: ride.conceptId, toId: balance.conceptId, sourceSeriesIds: ["reader"] },
+  ]);
+});
+
 function memoryClient(t: TestContext, pkg: KnowledgeGraphPackage): SqliteKnowledgeGraphClient {
   const db = new DatabaseSync(":memory:");
   const client = new SqliteKnowledgeGraphClient(db);

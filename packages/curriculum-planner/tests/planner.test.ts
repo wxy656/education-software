@@ -9,7 +9,7 @@ import {
   DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
 import {
-  DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver, computePolicyDiff, createOpenAiPolicyLlm, deriveConceptTiers,
+  DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver, computePolicyDiff, createOpenAiPlanReranker, createOpenAiPolicyLlm, deriveConceptTiers,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy, translatePolicyRequest, validateWeeklyDelivery,
 } from "../src/index.js";
 
@@ -82,7 +82,11 @@ const otherAtoms = [
   atom(flyBook, "chapter-retell", "retell_scaffold", 2, { interactionFormId: "oral_retell" }),
 ];
 
-function fixture(t: TestContext, { single = false, longLectureMs }: { single?: boolean; longLectureMs?: number } = {}) {
+function fixture(t: TestContext, { single = false, longLectureMs, extend }: {
+  single?: boolean;
+  longLectureMs?: number;
+  extend?: (pkg: KnowledgeGraphPackage) => void;
+} = {}) {
   const series: GraphSeries[] = [
     { seriesId: pu, title: "Power Up", subjectId: "english", genre: "structured_textbook" },
     { seriesId: raz, title: "RAZ", subjectId: "english", genre: "graded_reader" },
@@ -115,10 +119,11 @@ function fixture(t: TestContext, { single = false, longLectureMs }: { single?: b
     traps: [{ trapId: "trap:ride", conceptIds: [ride], description: "Confuses ride and drive.",
       evidenceAnchors: [atoms[0].sourceAnchor] }],
     edges: [
-      { type: "precedes", fromId: u7, toId: u8 }, { type: "continues_story", fromId: u7, toId: u8 },
+      { type: "precedes", fromId: u7, toId: u8 }, { type: "continues_story", fromId: u7, toId: u8, note: "Recall the farm." },
       ...single ? [] : [{ type: "precedes" as const, fromId: book, toId: "raz-f22" }],
     ],
   };
+  extend?.(pkg);
   const graph = new SqliteKnowledgeGraphClient(writeKnowledgeGraphSqlite(":memory:", pkg));
   t.after(() => graph.close());
   const snapshot: LearnerSnapshot = {
@@ -305,12 +310,31 @@ test("OpenAI adapter sends grounded context and propagates the deadline signal",
   }), { patch: { weekdayMinutes: 5 } });
 });
 
+test("OpenAI plan reranker sends candidate IDs and filters the returned ranking", async () => {
+  const { signal } = new AbortController();
+  const rerank = createOpenAiPlanReranker({ baseUrl: "https://models.example/v1/", apiKey: "test", model: "model",
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://models.example/v1/chat/completions");
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.signal, signal);
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "model");
+      assert.deepEqual(body.response_format, { type: "json_object" });
+      assert.deepEqual(JSON.parse(body.messages[1].content), { candidateAtomIds: ["first", "second"], conceptIds: [ride] });
+      return Response.json({ choices: [{ message: { content: '{"orderedAtomIds":["second","invented","first","second"]}' } }] });
+    },
+  });
+  assert.deepEqual(await rerank({ candidateAtomIds: ["first", "second"], conceptIds: [ride], signal }), ["second", "first"]);
+});
+
 test("multi-series solver preserves backbone, carryover, exposure, quiz and chapter unlocks", async t => {
   const data = fixture(t);
   const context = solveContext(data, { focusConceptIds: [ride, custom] });
   const delivery = await new DefaultPlanSolver({
-    rerankCandidates: async ({ candidateAtomIds }) => {
+    rerankCandidates: async ({ candidateAtomIds, signal }) => {
       assert.deepEqual(candidateAtomIds, [`${exposed}:clip`]);
+      assert.equal(signal.aborted, false);
       return [`${unseen}:clip`, ...candidateAtomIds];
     },
   }).solve(context);
@@ -334,7 +358,9 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   assert.ok(items.length > 20);
   assert.equal(items.filter(item => item.workId === book).length, 5);
   assert.ok(items.some(item => item.atomId === "pu-adaptation" && item.audioRelPath === "prepared/action.mp3"));
-  assert.ok(items.some(item => item.atomId === `${exposed}:clip`));
+  const clip = items.find(item => item.atomId === `${exposed}:clip`);
+  assert.deepEqual(clip?.options, options);
+  assert.deepEqual(clip?.correctOptionIds, ["a"]);
   for (const id of ["conflicted", "unready", "unscheduled-raz", `${unseen}:clip`]) {
     assert.ok(!items.some(item => item.atomId === id), id);
   }
@@ -348,6 +374,112 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
   assert.equal(result.valid, true, JSON.stringify(result));
   assert.deepEqual(result.issues.map(issue => issue.code), ["LOW_OBJECTIVE_COVERAGE"]);
+});
+
+test("lesson briefs carry story continuity alongside cross-series hooks", async t => {
+  const data = fixture(t);
+  const { lessonBriefs } = await new DefaultPlanSolver().solve(solveContext(data));
+  const brief = lessonBriefs.find(brief => brief.atomId === "manual-lecture");
+  assert.ok(brief);
+  assert.ok(brief.crossSeriesHooks?.some(hook => hook.workId === book));
+  assert.deepEqual(brief.storyContinuity, { prevWorkId: u7, prevTitle: u7, recapCue: "Recall the farm." });
+});
+
+test("solver batch hydrates labels and unique traps for briefs and assessments", async t => {
+  const pedal = "en:lexeme:pedal";
+  const data = fixture(t, { extend: pkg => {
+    pkg.concepts.push({ conceptId: pedal, language: "en", subtype: "lexeme", prototype: "pedal" });
+    for (const atomId of ["manual-lecture", "u8-practice"]) {
+      pkg.appearances.push({ conceptId: pedal, atomId, clarity: 1, pedagogicalRole: "systematic_teach",
+        sourceAnchor: { assetId: `asset:${u8}` } });
+    }
+    pkg.traps.push({ trapId: "trap:unit", conceptIds: [ride, pedal], description: "Confuses ride and pedal.",
+      evidenceAnchors: [{ assetId: `asset:${u8}` }] });
+  } });
+  const fetchNeighborhood = data.graph.getConceptNeighborhood.bind(data.graph);
+  const requested: string[] = [];
+  data.graph.getConceptNeighborhood = id => {
+    requested.push(id);
+    return fetchNeighborhood(id);
+  };
+  const context = solveContext(data, { focusConceptIds: [alias, custom] });
+  const delivery = await new DefaultPlanSolver().solve(context);
+  const brief = delivery.lessonBriefs.find(brief => brief.atomId === "manual-lecture");
+  assert.deepEqual(brief?.trapIds, ["trap:unit", "trap:ride"]);
+  assert.deepEqual(new Set(brief?.objectives), new Set(["Use “ride” independently", "Use “pedal” independently"]));
+  const item = delivery.assessmentSet.items.find(item => item.atomId === "u8-practice");
+  assert.deepEqual(new Set(item?.trapIds), new Set(["trap:unit", "trap:ride"]));
+  assert.equal(item?.trapIds?.length, 2);
+  assert.deepEqual(requested.toSorted(), [pedal, ride]);
+  assert.equal((await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot })).valid, true);
+});
+
+test("supplemental chapters, books, episodes and clips spread across the week", async t => {
+  const data = fixture(t, { extend: pkg => {
+    for (const chapter of [2, 3]) {
+      const pdfPage = chapter * 3;
+      const sourceAnchor = { assetId: `asset:${flyBook}`, pdfPage, endPdfPage: pdfPage + 2 };
+      pkg.atoms.push(
+        atom(flyBook, `chapter-${chapter}-read`, "chapter_reading", chapter * 3, { sourceAnchor }),
+        atom(flyBook, `chapter-${chapter}-qa`, "chapter_qa", chapter * 3 + 1, { sourceAnchor }),
+        atom(flyBook, `chapter-${chapter}-retell`, "retell_scaffold", chapter * 3 + 2, { sourceAnchor }),
+      );
+    }
+    for (const i of [2, 3, 4]) {
+      const clip = { ...pkg.atoms.find(atom => atom.atomId === `${exposed}:clip`)!, atomId: `${exposed}:clip${i}`, order: i };
+      pkg.atoms.push(clip);
+      pkg.appearances.push({ atomId: clip.atomId, conceptId: ride, clarity: 1,
+        pedagogicalRole: "clear_authentic_context", sourceAnchor: clip.sourceAnchor });
+    }
+  } });
+  const context = solveContext(data, { seriesTargets: { [raz]: 2, [peppa]: 2 } });
+  const delivery = await new DefaultPlanSolver().solve(context);
+  const { slots } = delivery.plan;
+  const day = (id: string) => slots.find(slot => slot.atomId === id)!.dayIndex;
+  assert.ok(day("chapter-read") < day("chapter-2-read") && day("chapter-2-read") < day("chapter-3-read"));
+  assert.ok(day("raz-read") < day("next-raz-read"));
+  assert.ok(day(`${exposed}:episode`) < day(`${unseen}:episode`));
+  for (const chapter of ["chapter", "chapter-2", "chapter-3"]) {
+    for (const followUp of ["qa", "retell"]) {
+      assert.ok([day(`${chapter}-read`), day(`${chapter}-read`) + 1].includes(day(`${chapter}-${followUp}`)));
+    }
+  }
+  assert.ok(day("raz-quiz1") <= day("raz-read") + 1);
+  assert.equal(new Set(slots.filter(slot => slot.activityKind === "review_clip").map(slot => slot.dayIndex)).size, 4);
+  const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+  assert.deepEqual(result.issues, []);
+});
+
+test("under-covered concepts are grouped into readable verification cards by work and kind", async t => {
+  const words = Array.from({ length: 200 }, (_, i) => ({
+    conceptId: `en:lexeme:word_${i}`, language: "en", subtype: "lexeme" as const, prototype: `word ${i}`,
+    ...(i === 199 && { displayText: "last word" }),
+  }));
+  const data = fixture(t, { extend: pkg => {
+    pkg.concepts.push(...words);
+    pkg.appearances.push(...words.map(({ conceptId }, i) => ({
+      conceptId, atomId: i >= 197 ? "manual-lecture" : "external-lecture", clarity: 1,
+      pedagogicalRole: "systematic_teach" as const, sourceAnchor: { assetId: `asset:${i >= 197 ? u8 : u7}` },
+    })));
+  } });
+  const weak = words[197].conceptId;
+  const focus = words[199].conceptId;
+  data.snapshot.misconceptions.push({ learnerId, conceptId: weak, misconceptionId: "mis:word", patternSummary: "Mixes up the word",
+    occurrenceCount: 4, lastOccurredAt: generatedAt, sourceAnchors: [] });
+  const context = solveContext(data, { focusConceptIds: [focus, custom, ride] });
+  const { offlineTaskCards } = await new DefaultPlanSolver().solve(context);
+  const grouped = offlineTaskCards.filter(card => !card.slotId);
+  assert.ok(offlineTaskCards.some(card => card.slotId && card.instructions === "Write a new sentence by hand."));
+  assert.ok(grouped.length < 10);
+  assert.deepEqual(grouped[0].conceptIds.slice(0, 2), [focus, weak]);
+  assert.match(grouped[0].instructions, /last word, word 197/);
+  assert.ok(grouped.every(card => card.conceptIds.length <= 6 && !card.instructions.includes("en:lexeme:")));
+  assert.ok(grouped.some(card => card.conceptIds.length === 6 && card.sourceAnchors.every(a => a.assetId === `asset:${u7}`)));
+  assert.ok(grouped.every(card => card.sourceAnchors.length <= 1 && !card.conceptIds.includes(ride)));
+  const singleton = grouped.find(card => card.conceptIds.includes(custom));
+  assert.ok(singleton);
+  assert.deepEqual(singleton.conceptIds, [custom]);
+  assert.match(singleton.instructions, /skateboarding/);
 });
 
 test("single-series solver resumes a cursor and splits video without unlocking practice early", async t => {
@@ -375,6 +507,8 @@ test("single-series solver resumes a cursor and splits video without unlocking p
     ...context, effectivePolicy: { ...context.effectivePolicy, weekendMinutes: 25 },
   });
   assert.deepEqual(weekend.plan.slots.filter(slot => slot.atomId === "manual-lecture").map(slot => slot.dayIndex), [6]);
+  const unsplit = await new DefaultPlanSolver({ splitLongVideos: false }).solve(context);
+  assert.deepEqual(unsplit.plan.slots, []);
   const excluded = await new DefaultPlanSolver().solve(solveContext(data, {
     excludedWorkIds: [u7], seriesTargets: { [pu]: 1 },
   }));
@@ -405,6 +539,7 @@ test("validator blocks every hard failure and locates unsatisfied budgets and ta
     makeSlot(book, "raz-read", 2),
     makeSlot(unseen, `${unseen}:clip`, 1, { activityKind: "review_clip" }),
     makeSlot("fake-work", "fake-atom", 1, { focusConceptIds: ["fake-concept"] }),
+    makeSlot(u7, "conflicted"),
   ], [
     makeItem("conflicted"), makeItem("unready", { workId: undefined }),
     makeItem("pu-q1", { conceptIds: [alias, custom], trapIds: ["trap:ride", "fake-trap"] }),
@@ -416,6 +551,7 @@ test("validator blocks every hard failure and locates unsatisfied budgets and ta
     "EXTERNAL_COMPLETED_RESCHEDULED", "CONFLICT_OR_UNREADY_ITEM", "LATERAL_UNEXPOSED_CLIP",
     "UNSCHEDULED_TARGET", "LOW_OBJECTIVE_COVERAGE"]) assert.ok(codes.has(code), code);
   const unknown = result.issues.filter(issue => issue.code === "UNKNOWN_ID").map(issue => issue.message);
+  assert.ok(result.issues.some(issue => issue.code === "CONFLICT_OR_UNREADY_ITEM" && issue.slotId === "slot:conflicted"));
   for (const id of ["fake-work", "fake-atom", "fake-concept", "fake-trap"]) assert.ok(unknown.some(message => message.includes(id)));
   for (const id of [custom, alias, "trap:ride"]) assert.ok(!unknown.some(message => message.endsWith(id)), id);
   assert.ok(result.conflictDiagnosis?.some(message => message.includes("Day 2") && message.includes("increase")));

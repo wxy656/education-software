@@ -32,12 +32,19 @@ type GetAssets = (ids: Iterable<string>) => ResourceAsset[];
 const orderOf = (id: string) => Number(id.match(/\d+$/)?.[0]);
 
 function peppaBundles(
-  season: number, read: Read, getAssets: GetAssets, selected: (id: string) => boolean,
+  season: number, read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean,
 ): CleanSourceBundle[] {
   const { episodes } = read<{ episodes: Array<{
     episodeId: string; episodeNumber?: number; episodeNum?: number; videoAssetId: string; srtAssetId?: string;
     videoLocalRelPath: string; srtLocalRelPath?: string; originalSrtEpisodeNum?: number; title?: string;
   }> }>(`03-peppa/peppa-s${season}-manifest.json`);
+  type CuratedChunk = NonNullable<EpisodeSource["extractedTier2Chunks"]>[number];
+  type CuratedClip = NonNullable<EpisodeSource["goldenAudioClips"]>[number] & { episodeId: string };
+  const selection = maybe<{
+    allEpisodeProfiles: Array<{ episodeId: string; extractedTier2Chunks?: CuratedChunk[] }>;
+    goldenAudioClips: CuratedClip[];
+  }>(`06-selection-and-extraction/peppa-s${season}-selection.json`);
+  const curatedByEpisode = new Map(selection?.allEpisodeProfiles.map(profile => [profile.episodeId, profile.extractedTier2Chunks]));
   return episodes.filter(episode => selected(episode.episodeId)).map(episode => {
     const workId = episode.episodeId;
     const order = episode.episodeNum ?? episode.episodeNumber ?? orderOf(workId);
@@ -47,10 +54,15 @@ function peppaBundles(
     const video = { assetId: episode.videoAssetId, localRelPath: episode.videoLocalRelPath };
     const subtitle = episode.srtAssetId
       ? { assetId: episode.srtAssetId, localRelPath: episode.srtLocalRelPath } : video;
+    const extractedTier2Chunks = curatedByEpisode.get(workId)?.map(({ displayText, meaningZh, sourceAnchor }) =>
+      ({ displayText, meaningZh, sourceAnchor: lockAnchor(sourceAnchor, workId) }));
+    const goldenAudioClips = selection?.goldenAudioClips.filter(clip => clip.episodeId === workId)
+      .map(({ startMs, endMs, verbatimQuote, listeningComprehensionFocusZh }) =>
+        ({ startMs, endMs, verbatimQuote, listeningComprehensionFocusZh }));
     const metadata: EpisodeSource = {
       video, transcript: subtitle, cleanedCues: transcript.cleanedCues.map(({ index, startMs, endMs, text }) =>
         ({ index, startMs, endMs, text })), wordCount: transcript.wordCount, fullText: transcript.fullText,
-      synopsis: transcript.synopsis, audioSyncStatus: season === 2 ? "aligned" : "unverified",
+      synopsis: transcript.synopsis, extractedTier2Chunks, goldenAudioClips, audioSyncStatus: season === 2 ? "aligned" : "unverified",
     };
     const misfiledResolutions = episode.originalSrtEpisodeNum !== undefined && episode.originalSrtEpisodeNum !== order
       ? [{ originalRef: episode.srtLocalRelPath ?? subtitle.assetId, resolvedWorkId: workId,
@@ -58,7 +70,7 @@ function peppaBundles(
       : undefined;
     return {
       work: { workId, seriesId: seriesId(`peppa_s${season}`), title: transcript.title ?? episode.title ?? workId, order },
-      genre: "authentic_video", resourceAssets: getAssets([video.assetId, subtitle.assetId]),
+      genre: "authentic_video", resourceAssets: getAssets(new Set([video.assetId, subtitle.assetId, ...(extractedTier2Chunks ?? []).map(chunk => chunk.sourceAnchor.assetId)])),
       sourceAnchors: [lockAnchor(video, workId), ...(subtitle === video ? [] : [lockAnchor(subtitle, workId)])],
       metadata: { ...metadata }, misfiledResolutions,
     };
@@ -182,7 +194,7 @@ export function cleanSourceBundles({
     if (!requestedSeries.has(series.seriesId) || (workSet && ![...workSet].some(id => id.startsWith(prefixes[index])))) return [];
     switch (series.genre) {
       case "structured_textbook": return loadTextbookBundles(preparedDir, getAssets, selected);
-      case "authentic_video": return peppaBundles(index, read, getAssets, selected);
+      case "authentic_video": return peppaBundles(index, read, maybe, getAssets, selected);
       case "graded_reader": return readerBundles(read, maybe, getAssets, selected);
       case "chapter_book": return chapterBundles(read, maybe, getAssets, selected);
     }

@@ -5,7 +5,8 @@ import {
   type PolicyTranslationProposal, type SeriesCursorRecord, type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
 } from '@education-software/contracts';
 import {
-  createOpenAiPolicyLlm, DefaultPlanSolver, reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
+  createOpenAiPlanReranker, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
+  reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
   translatePolicyRequest, validateWeeklyDelivery, type TranslatePolicyRequestParams,
 } from '@education-software/curriculum-planner';
 import type { LocalDataStore } from '../src/local-data/index.js';
@@ -13,7 +14,7 @@ import { applyCrossOriginHeaders, isText, requestError, requireContract } from '
 
 const reads = new Set([
   '/api/graph/taxonomies', '/api/graph/series', '/api/graph/concepts/search', '/api/graph/matches',
-  '/api/learner/snapshot', '/api/planner/delivery/active', '/api/planner/deliveries',
+  '/api/learner/snapshot', '/api/planner/policies', '/api/planner/delivery/active', '/api/planner/deliveries',
 ]);
 const writes = new Set([
   '/api/graph/atoms/find', '/api/learner/evidence', '/api/learner/progress', '/api/learner/exposed-works',
@@ -117,6 +118,10 @@ export function createProtocolApi({ getGraph, getStore, getLlm, jsonBody, send }
         return respond(await evidence.queryLearnerSnapshot(query));
       }
       if (!isText(learnerId)) throw requestError('Invalid learnerId');
+      if (pathname === '/api/planner/policies') {
+        const [policies, series] = await Promise.all([evidence.listPolicies(learnerId), getGraph()?.listSeries() ?? []]);
+        return respond({ learnerId, policies, defaultCurriculumProfile: DEFAULT_PU1_CURRICULUM_PROFILE, series });
+      }
       return respond(pathname === '/api/planner/delivery/active'
         ? await evidence.getActiveWeeklyDelivery(learnerId) : await evidence.listWeeklyDeliveries(learnerId));
     }
@@ -189,8 +194,10 @@ export function createProtocolApi({ getGraph, getStore, getLlm, jsonBody, send }
         if ((planId !== undefined && !isText(planId)) || [generatedAt, reviewDueBy].some(date =>
           date !== undefined && (!isText(date) || !Number.isFinite(Date.parse(date))))) throw requestError('Invalid solve options');
         const effectivePolicy = synthesizeEffectivePolicy(curriculumProfile, standingPolicy, weeklyOverride, weekLabel);
+        const llm = body.useLlmRerank === true || body.mode === 'llm' ? getLlm() : undefined;
+        const planSolver = llm ? new DefaultPlanSolver({ rerankCandidates: createOpenAiPlanReranker(llm) }) : solver;
         const [delivery, snapshot] = await Promise.all([
-          solver.solve({
+          planSolver.solve({
             learnerId, effectivePolicy, graph, evidence,
             planId: planId as string | undefined, generatedAt: generatedAt as string | undefined,
             reviewDueBy: reviewDueBy as string | undefined,

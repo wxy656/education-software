@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const maxWebpBytes = 300 * 1024;
+export const MAX_WEBP_BYTES = 300 * 1024;
 
 // Self-contained fixtures for source-free preview slots. The MP3 contains two silent MPEG-1 Layer III frames.
 const silentFrame = Buffer.from(
@@ -86,6 +86,22 @@ export async function cutAudioClip({
   });
 }
 
+export function isWebp(bytes: Buffer): boolean {
+  return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+}
+
+export function compressWebp(ffmpegPath: string, inputPath: string): Buffer {
+  for (const [size, quality] of [[900, 72], [600, 45]]) {
+    const bytes = execFileSync(ffmpegPath, [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-i", inputPath, "-frames:v", "1",
+      "-vf", `scale=w='min(iw,${size})':h='min(ih,${size})':force_original_aspect_ratio=decrease`,
+      "-c:v", "libwebp", "-quality", String(quality), "-f", "webp", "-",
+    ], { maxBuffer: 4 * MAX_WEBP_BYTES });
+    if (isWebp(bytes) && bytes.length <= MAX_WEBP_BYTES) return bytes;
+  }
+  throw new Error(`Could not encode a WebP within the size limit: ${inputPath}`);
+}
+
 export async function extractKeyframeWebp({
   ffmpegPath, inputPath, outputPath, timestampMs, maxWidth = 800, maxHeight = 600, cropBottomRatio = 0,
 }: {
@@ -103,8 +119,8 @@ export async function extractKeyframeWebp({
         "-i", resolve(inputPath), "-map", "0:v:0", "-frames:v", "1", "-vf", filters.join(","),
         "-c:v", "libwebp", "-quality", String(quality), path,
       ]);
-      if ((await stat(path)).size <= maxWebpBytes) return;
+      if ((await stat(path)).size <= MAX_WEBP_BYTES) return;
     }
-    throw new Error(`WebP exceeds ${maxWebpBytes} bytes after encoding at lower quality`);
+    throw new Error(`WebP exceeds ${MAX_WEBP_BYTES} bytes after encoding at lower quality`);
   });
 }

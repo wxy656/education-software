@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { formatAlignmentInstructions } from '@education-software/ai-core';
+import { asRecord, type GraphProtocolClient } from '@education-software/contracts';
 import type {
   CompanionAlignmentPack, DirectorDirective, EngineEvent, ProactiveSpeakingMode,
 } from '@education-software/contracts/companion';
@@ -41,6 +42,8 @@ const toolDefinitions = {
   report_hint_used: ['给出预设题提示后报告题目和提示级别，级别从 1 开始。', { questionId: 'string', level: 'integer' }],
   propose_blackboard_note: ['把一句值得保留的重点展示到小黑板。', { body: 'string' }],
   suggest_resume: ['讨论自然结束时建议继续观看，播放由学习者控制。', {}],
+  lookup_knowledge_graph: ['按知识点、作品或词句查询教学背景。只向学习者说明可读内容。',
+    { conceptId: 'string', workId: 'string', query: 'string' }],
 } as const;
 type ToolName = keyof typeof toolDefinitions;
 
@@ -49,7 +52,7 @@ const tools = Object.entries(toolDefinitions).map(([name, [description, fields]]
   parameters: {
     type: 'object',
     properties: Object.fromEntries(Object.entries(fields).map(([field, type]) => [field, { type }])),
-    required: Object.keys(fields),
+    required: name === 'lookup_knowledge_graph' ? [] : Object.keys(fields),
     additionalProperties: false,
   },
 }));
@@ -120,7 +123,40 @@ function openAIResampler() {
   };
 }
 
-export function createCompanionRealtimeProxy(env = process.env) {
+async function lookupKnowledgeGraph(graph: GraphProtocolClient | undefined, payload: Record<string, unknown>) {
+  if (!graph) return { error: '知识图谱暂不可用。' };
+  const { conceptId, workId, query } = payload;
+  const requested = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim());
+  const [neighborhood, detail, matches, results] = await Promise.all([
+    requested(conceptId) ? graph.getConceptNeighborhood(conceptId) : undefined,
+    requested(workId) ? graph.getWorkDetail(workId) : undefined,
+    requested(workId) ? graph.getCrossSeriesMatches({ workId }) : undefined,
+    requested(query) ? graph.searchConcepts({ text: query, limit: 5 }) : undefined,
+  ]);
+  const summarizeConcept = ({ conceptId, displayText, prototype, meaningBrief }: NonNullable<typeof neighborhood>['concept']) =>
+    ({ conceptId, displayText: displayText ?? prototype, meaningBrief });
+  const summarizeWork = ({ workId, title }: NonNullable<typeof detail>['work']) => ({ workId, title });
+  return {
+    concept: neighborhood && {
+      ...summarizeConcept(neighborhood.concept),
+      traps: neighborhood.traps.slice(0, 5).map(({ description }) => description),
+      aliases: neighborhood.aliases.slice(0, 5).map(({ aliasKey }) => aliasKey),
+      appearances: neighborhood.appearances.slice(0, 5).map(({ atomId, surfaceForm, pedagogicalRole }) =>
+        ({ atomId, surfaceForm, pedagogicalRole })),
+    },
+    work: detail && {
+      ...summarizeWork(detail.work), synopsis: detail.work.synopsis, characters: detail.work.characters,
+      storyContinuations: detail.storyContinuations.slice(0, 5).map(({ fromId, toId, note }) => ({ fromId, toId, note })),
+      crossSeriesMatches: matches && {
+        conceptMatches: matches.conceptMatches.slice(0, 5).map(({ work }) => summarizeWork(work)),
+        themeMatches: matches.themeMatches.slice(0, 5).map(summarizeWork),
+      },
+    },
+    results: results?.map(summarizeConcept),
+  };
+}
+
+export function createCompanionRealtimeProxy(env = process.env, options?: { getGraph?: () => GraphProtocolClient | undefined }) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
   server.on('connection', client => {
     const config = realtimeConfig(env);
@@ -138,7 +174,7 @@ export function createCompanionRealtimeProxy(env = process.env) {
     let learnerSpeaking = false;
     let interrupted = false;
     let pendingResponse: ResponseRequest | undefined;
-    let continueAfterTools = false;
+    let toolTurn = { pending: new Set<Promise<void>>(), done: false, continueAfterTools: false };
     let scriptedSpeech: string | undefined;
     let learnerText = '';
     let tutorText = '';
@@ -175,6 +211,7 @@ export function createCompanionRealtimeProxy(env = process.env) {
       closeUpstream();
     }
     function createResponse(request: ResponseRequest = {}) {
+      if (closingSession || client.readyState !== WebSocket.OPEN || upstream?.readyState !== WebSocket.OPEN) return;
       if (busy || learnerSpeaking) {
         pendingResponse = request;
         return;
@@ -221,18 +258,41 @@ export function createCompanionRealtimeProxy(env = process.env) {
           : { speech: directive.fallbackText });
       }
     }
-    function reportTool(call: ToolCall) {
+    function handleTool(call: ToolCall) {
       if (handledCalls.has(call.call_id)) return;
       handledCalls.add(call.call_id);
-      const payload = parseJson<Record<string, unknown>>(call.arguments);
+      const turn = toolTurn;
+      turn.continueAfterTools ||= openai || call.name === 'lookup_knowledge_graph';
+      busy = true;
+      const payload = asRecord(parseJson<unknown>(call.arguments));
+      const complete = (result: object) => {
+        if (turn !== toolTurn || interrupted || closingSession || client.readyState !== WebSocket.OPEN) return;
+        const output = JSON.stringify(result);
+        forward(openai
+          ? { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.call_id, output } }
+          : { type: 'conversation.item.create', items: [
+              { role: 'tool', call_id: call.call_id, content: [{ type: 'input_text', text: output }] },
+            ] });
+      };
+      if (call.name === 'lookup_knowledge_graph' && payload) {
+        const pending = Promise.resolve().then(() => lookupKnowledgeGraph(options?.getGraph?.(), payload))
+          .then(complete, () => complete({ error: '暂时无法查询知识图谱。' }))
+          .finally(() => turn.pending.delete(pending));
+        turn.pending.add(pending);
+        return;
+      }
       const accepted = Boolean(payload && Object.hasOwn(toolDefinitions, call.name));
       if (accepted) send({ type: 'tool_proposal', name: call.name as ToolName, payload });
-      const output = JSON.stringify({ accepted });
-      if (openai) {
-        forward({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.call_id, output } });
-        continueAfterTools = true;
-      }
-      return { role: 'tool', call_id: call.call_id, content: [{ type: 'input_text', text: output }] };
+      complete({ accepted });
+    }
+    function finishResponse() {
+      const next = pendingResponse ?? (!interrupted && toolTurn.continueAfterTools ? {} : undefined);
+      toolTurn = { pending: new Set(), done: false, continueAfterTools: false };
+      busy = false;
+      interrupted = false;
+      pendingResponse = undefined;
+      if (next) createResponse(next);
+      else status(learnerSpeaking ? 'listening' : 'watching');
     }
     function onUpstream(data: RawData) {
       const event = parseJson<UpstreamEvent>(data);
@@ -276,6 +336,7 @@ export function createCompanionRealtimeProxy(env = process.env) {
           if (!busy) status('watching');
           return;
         case 'response.created':
+          if (toolTurn.done) toolTurn = { pending: new Set(), done: false, continueAfterTools: false };
           busy = true;
           tutorText = '';
           if (!interrupted) status('thinking');
@@ -304,30 +365,31 @@ export function createCompanionRealtimeProxy(env = process.env) {
           scriptedSpeech = undefined;
           return;
         case 'response.function_call_arguments.done':
-          if (interrupted) return;
+          if (interrupted || toolTurn.done || closingSession || client.readyState !== WebSocket.OPEN) return;
           if (!openai && event.items) {
-            const items = event.items.map(reportTool).filter(Boolean);
-            if (items.length) forward({ type: 'conversation.item.create', items });
-          } else if (event.call_id) reportTool(event as ToolCall);
+            event.items.forEach(handleTool);
+          } else if (event.call_id) handleTool(event as ToolCall);
           return;
         case 'response.canceled':
         case 'response.done': {
-          if (openai && !interrupted && event.response?.status !== 'cancelled') {
-            event.response?.output?.filter(item => item.type === 'function_call').forEach(reportTool);
+          const cancelled = event.type === 'response.canceled' || event.response?.status === 'cancelled';
+          if (cancelled) interrupted = true;
+          if (toolTurn.done && !interrupted) return;
+          if (openai && !interrupted && !closingSession && client.readyState === WebSocket.OPEN) {
+            event.response?.output?.filter(item => item.type === 'function_call').forEach(handleTool);
           }
           if (scriptedSpeech && !interrupted && event.type === 'response.done') {
             send({ type: 'transcript', role: 'tutor', text: scriptedSpeech, final: true });
           }
           scriptedSpeech = undefined;
-          busy = false;
-          interrupted = false;
           tutorText = '';
           lastActivity = Date.now();
-          const next = pendingResponse ?? (continueAfterTools ? {} : undefined);
-          continueAfterTools = false;
-          pendingResponse = undefined;
-          if (next) createResponse(next);
-          else status(learnerSpeaking ? 'listening' : 'watching');
+          const turn = toolTurn;
+          if (interrupted || !turn.pending.size) return finishResponse();
+          turn.done = true;
+          void Promise.all(turn.pending).then(() => {
+            if (turn === toolTurn && !closingSession && client.readyState === WebSocket.OPEN) finishResponse();
+          });
           return;
         }
         case 'session.closed':
@@ -417,10 +479,11 @@ export function createCompanionRealtimeProxy(env = process.env) {
         case 'interrupt':
           interrupted = busy;
           pendingResponse = undefined;
-          continueAfterTools = false;
+          toolTurn.continueAfterTools = false;
           lastActivity = Date.now();
           forward({ type: 'response.cancel' });
           if (openai) forward({ type: 'input_audio_buffer.clear' });
+          if (toolTurn.done) finishResponse();
           currentStatus = '';
           return status(learnerSpeaking ? 'listening' : 'watching');
       }

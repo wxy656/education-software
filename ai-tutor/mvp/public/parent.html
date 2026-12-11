@@ -60,12 +60,41 @@
       <div class="ws-actions"><button id="loadMore" class="ws-btn" type="button" hidden>加载更多</button></div>
     </section>
     <section id="plan" class="ws-stack ws-stack-lg" aria-label="本周课表与题包审校" hidden>
+      <section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">
+        <h2 id="plannerTitle">下周/本周排课调整与快审发布</h2>
+        <p id="plannerPolicy" class="ws-small ws-muted">正在加载家庭作息…</p>
+        <label class="ws-field">想怎么调整？
+          <textarea id="plannerRequest" class="ws-input" rows="3" placeholder="例如：这周工作日改 20 分钟，周末 35 分钟，重点巩固 can 许可，暂停佩奇一周"></textarea>
+        </label>
+        <div class="ws-row">
+          <label class="ws-field">哪一周（选填）
+            <input id="plannerWeek" class="ws-input" placeholder="例如 2026-W50" aria-describedby="plannerWeekHint">
+          </label>
+          <label class="ws-field">调整范围
+            <select id="plannerScope" class="ws-input">
+              <option value="">根据描述判断</option>
+              <option value="weekly_override">仅本周调整</option>
+              <option value="standing">保存为长期作息</option>
+            </select>
+          </label>
+        </div>
+        <p id="plannerWeekHint" class="ws-meta">留空时使用本周，描述里写“下周”则安排下周。</p>
+        <div class="ws-actions">
+          <button id="plannerPreview" class="ws-btn" type="button" disabled>预览策略变更</button>
+          <button id="plannerSolve" class="ws-btn" type="button" disabled>生成本周草案</button>
+          <button id="plannerPublish" class="ws-btn ws-primary" type="button" disabled>确认锁版并发布</button>
+        </div>
+        <p id="plannerStatus" class="ws-status ws-small" role="status"></p>
+        <div id="plannerDiff" class="ws-stack ws-stack-sm" hidden></div>
+        <div id="plannerDraft" class="ws-stack ws-stack-sm" hidden></div>
+      </section>
       <section class="ws-stack" aria-labelledby="scheduleTitle">
         <h2 id="scheduleTitle">本周 7 天课表</h2>
         <div id="schedule" class="ws-stack"></div>
       </section>
       <section id="bank-review" class="ws-stack" aria-labelledby="bankTitle">
         <h2 id="bankTitle">本周互动练习题包审校</h2>
+        <p id="plannerAssessment" class="ws-muted ws-small" hidden></p>
         <div id="bank"></div>
       </section>
       <section class="ws-stack" aria-labelledby="paperTitle">

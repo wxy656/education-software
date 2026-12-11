@@ -141,7 +141,7 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
   assert.deepEqual(session.audio.input.format, { type: 'audio/pcm', rate: 24000 });
   assert.deepEqual(session.tools.map((tool: { name: string }) => tool.name),
-    ['report_attempt', 'report_hint_used', 'propose_blackboard_note', 'suggest_resume']);
+    ['report_attempt', 'report_hint_used', 'propose_blackboard_note', 'suggest_resume', 'lookup_knowledge_graph']);
   upstream.send({ type: 'session.updated' });
   assert.deepEqual(await browser.next('ready'), {
     type: 'ready', provider: 'openai', supportsVisionFrames: true, supportsProactive: true,

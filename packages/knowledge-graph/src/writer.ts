@@ -164,6 +164,7 @@ export function assembleKnowledgeGraphPackage({
       }
       const fromId = canonicalId(edge.fromId);
       const toId = canonicalId(edge.toId);
+      if (fromId === toId && edge.type !== "requires") continue;
       if (edge.type === "requires" && downgradedRequires.has(JSON.stringify([fromId, toId]))) continue;
       addEdge({
         ...edge,

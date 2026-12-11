@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { on, once } from 'node:events';
+import { EventEmitter, on, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { GraphWork, KnowledgeGraphPackage, LearningAtom, StandingPolicy } from '@education-software/contracts';
-import { DEFAULT_ENGLISH_TAXONOMIES, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
+import { DEFAULT_PU1_CURRICULUM_PROFILE } from '@education-software/curriculum-planner';
+import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
 import { strToU8, zipSync } from 'fflate';
+import { WebSocket, WebSocketServer } from 'ws';
+import { createCompanionRealtimeProxy } from '../../mvp/companion-realtime-proxy.js';
 import { LocalDataStore } from '../../src/local-data/index.js';
 
 const tutorRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -56,7 +61,7 @@ const graph: KnowledgeGraphPackage = {
     assetId: `asset:${row.workId}`, collection: row.seriesId, localRelPath: `${row.workId}.mp4`,
     mediaKind: 'video', trustStatus: 'human_verified',
   })),
-  concepts: [{ conceptId, language: 'en', subtype: 'chunk', prototype: 'put on', displayText: 'put on' }],
+  concepts: [{ conceptId, language: 'en', subtype: 'chunk', prototype: 'put on', displayText: 'put on', meaningBrief: '穿上' }],
   conceptAliases: [{ aliasKey: alias, canonicalKey: conceptId }],
   appearances: atoms.map(atom => ({
     atomId: atom.atomId, conceptId, sourceAnchor: atom.sourceAnchor, clarity: 1,
@@ -69,6 +74,104 @@ const graph: KnowledgeGraphPackage = {
     { type: 'continues_story', fromId: previous.workId, toId: current.workId, note: 'Remember who found the boots.' },
   ],
 };
+
+test('realtime Protocol A lookups deliver graph context before continuing without changing the prompt', { timeout: 15_000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'tutor-v6-realtime-'));
+  const graphPath = path.join(directory, 'graph.sqlite');
+  writeKnowledgeGraphSqlite(graphPath, graph);
+  const client = SqliteKnowledgeGraphClient.open(graphPath);
+  t.after(async () => { client.close(); await rm(directory, { recursive: true, force: true }); });
+
+  for (const provider of ['openai', 'doubao'] as const) await t.test(provider, async t => {
+    const upstream = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    const connection = once(upstream, 'connection');
+    await once(upstream, 'listening');
+    const url = `ws://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+    let graphRequests = 0;
+    const sync = new EventEmitter();
+    const lookupStarted = once(sync, 'lookup');
+    const releaseLookup = once(sync, 'release');
+    const getWorkDetail = client.getWorkDetail.bind(client);
+    const proxy = createCompanionRealtimeProxy(provider === 'openai' ? {
+      OPENAI_API_KEY: 'test-key', OPENAI_REALTIME_WS_URL: url, COMPANION_REALTIME_PROVIDER: provider,
+    } : { DOUBAO_REALTIME_API_KEY: 'test-key', DOUBAO_REALTIME_WS_URL: url, COMPANION_REALTIME_PROVIDER: provider }, {
+      getGraph: () => { graphRequests++; return client; },
+    });
+    client.getWorkDetail = async id => {
+      sync.emit('lookup');
+      await releaseLookup;
+      return getWorkDetail(id);
+    };
+    const server = createServer();
+    server.on('upgrade', (req, socket, head) => proxy.handleUpgrade(req, socket, head, ws => proxy.emit('connection', ws)));
+    server.listen(0, '127.0.0.1');
+    t.after(() => {
+      client.getWorkDetail = getWorkDetail;
+      sync.emit('release');
+      for (const socket of [...proxy.clients, ...upstream.clients]) socket.terminate();
+      proxy.close();
+      upstream.close();
+      server.close();
+    });
+    await once(server, 'listening');
+    const browser = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    await once(browser, 'open');
+    const staticPrefix = 'Begin the lesson in English.';
+    browser.send(JSON.stringify({ type: 'start', alignment: { proactiveSpeaking: 'off' }, staticPrefix }));
+    const [model] = await connection as [WebSocket];
+    const events = on(model, 'message', { signal: AbortSignal.timeout(5000) });
+    t.after(async () => { await events.return?.(); });
+    const next = async () => JSON.parse(String((await events.next()).value[0]));
+    const send = (event: object) => model.send(JSON.stringify(event));
+    const session = await next();
+    assert.equal(session.type, provider === 'openai' ? 'session.update' : 'session.create');
+    assert.ok(session.session.instructions.startsWith(staticPrefix));
+    const parameters = session.session.tools.find((tool: { name: string }) => tool.name === 'lookup_knowledge_graph').parameters;
+    assert.deepEqual(parameters, {
+      type: 'object', properties: { conceptId: { type: 'string' }, workId: { type: 'string' }, query: { type: 'string' } },
+      required: [], additionalProperties: false,
+    });
+    assert.equal(graphRequests, 0);
+    const call = { type: 'function_call', name: 'lookup_knowledge_graph', call_id: 'graph-call',
+      arguments: JSON.stringify({ conceptId: alias, workId: current.workId, query: 'put on' }) };
+    send({ ...call, type: 'response.function_call_arguments.done', ...(provider === 'doubao' && { items: [call] }) });
+    send({ type: 'response.done', response: { status: 'completed', output: [call] } });
+    await lookupStarted;
+    const doneReceived = once(model, 'pong');
+    model.ping();
+    await doneReceived;
+    sync.emit('release');
+    const tool = await next();
+    assert.equal(tool.type, 'conversation.item.create');
+    const item = provider === 'openai' ? tool.item : tool.items[0];
+    if (provider === 'openai') assert.equal(item.type, 'function_call_output');
+    else assert.equal(item.role, 'tool');
+    assert.equal(item.call_id, call.call_id);
+    const result = JSON.parse(item.output ?? item.content[0].text);
+    assert.equal(result.concept.conceptId, conceptId);
+    assert.equal(result.concept.displayText, 'put on');
+    assert.equal(result.concept.meaningBrief, '穿上');
+    assert.deepEqual(result.concept.aliases, [alias]);
+    assert.deepEqual(result.concept.traps, [graph.traps[0].description]);
+    assert.ok(result.concept.appearances.some((item: { atomId: string }) => item.atomId === practice.atomId));
+    assert.equal(result.work.title, current.title);
+    assert.equal(result.work.synopsis, current.synopsis);
+    assert.deepEqual(result.work.characters, current.characters);
+    assert.deepEqual(result.work.storyContinuations, [{ fromId: previous.workId, toId: current.workId, note: graph.edges[1].note }]);
+    assert.deepEqual(result.work.crossSeriesMatches.conceptMatches, [{ workId: side.workId, title: side.title }]);
+    assert.equal(result.results[0].conceptId, conceptId);
+    const followUp = await next();
+    assert.equal(followUp.type, 'response.create');
+    assert.equal(followUp.response, undefined);
+    assert.equal(graphRequests, 1);
+  });
+});
+
+test('parent planning studio keeps engineering IDs out of form markup', async () => {
+  const html = await readFile(new URL('../../mvp/public/parent.html', import.meta.url), 'utf8');
+  assert.match(html, /<section id="plan"[^>]*>\s*<section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">/);
+  assert.doesNotMatch(html, /name="(?:unitKey|curriculumId|trapId)"/);
+});
 
 test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separate databases', { timeout: 60_000 }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'tutor-v6-protocols-'));
@@ -111,6 +214,8 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
   }
 
   await request('graph/taxonomies', undefined, 503);
+  const unmountedPolicies = await request('planner/policies');
+  assert.deepEqual(unmountedPolicies, { learnerId, policies: [], defaultCurriculumProfile: DEFAULT_PU1_CURRICULUM_PROFILE, series: [] });
   writeKnowledgeGraphSqlite(graphPath, graph);
   const originalGraph = await readFile(graphPath);
   const params = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -174,6 +279,12 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       policyId: 'family', kind: 'standing', curriculumId: 'english-aj', weekdayMinutes: 10, weekendMinutes: 15,
       seriesTargets: { [seriesId]: 1 }, carryOverUnfinished: true, skillWeights: { [skillDimension]: 1 },
     };
+    const policyStore = LocalDataStore.open(database);
+    try { await policyStore.learnerState.savePolicy(learnerId, standingPolicy); }
+    finally { policyStore.close(); }
+    assert.deepEqual(await request('planner/policies'), {
+      learnerId, policies: [standingPolicy], defaultCurriculumProfile: DEFAULT_PU1_CURRICULUM_PROFILE, series: graph.series,
+    });
     const curriculumProfile = {
       curriculumId: standingPolicy.curriculumId, mainSeriesId: seriesId,
       tierByPedagogicalRole: { systematic_teach: 'tier1_productive' },
@@ -219,6 +330,9 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.equal(result.delivery.plan.status, 'active');
     assert.deepEqual(await request('planner/delivery/active'), result.delivery);
     assert.deepEqual(await request('planner/deliveries'), [result.delivery]);
+    const { policies } = await request('planner/policies');
+    assert.deepEqual(policies.find((policy: StandingPolicy) => policy.kind === 'standing'), standingPolicy);
+    assert.deepEqual(policies.find((policy: { kind: string }) => policy.kind === 'weekly_override'), approvedProposal.proposedPolicy);
     const store = LocalDataStore.open(database);
     try {
       assert.deepEqual(await store.learnerState.getPolicy(learnerId, approvedProposal.proposedPolicy.policyId),
