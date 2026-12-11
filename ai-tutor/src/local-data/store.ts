@@ -34,6 +34,7 @@ import {
 import { LocalDataError } from "./errors.js";
 import { replayDialogueAction } from "./dialogue-actions.js";
 import { KnowledgeStore } from "./knowledge-store.js";
+import { LearnerStateStore } from "./learner-state-store.js";
 import {
   applyMigrations,
   type AppliedMigration,
@@ -148,6 +149,7 @@ export class LocalDataStore {
   readonly databasePath: string;
   readonly appliedMigrations: readonly AppliedMigration[];
   readonly knowledge: KnowledgeStore;
+  readonly learnerState: LearnerStateStore;
   #database: DatabaseSync;
 
   private constructor(databasePath: string, database: DatabaseSync) {
@@ -158,6 +160,7 @@ export class LocalDataStore {
     database.exec("PRAGMA synchronous = NORMAL");
     this.appliedMigrations = applyMigrations(database);
     this.knowledge = new KnowledgeStore(database);
+    this.learnerState = new LearnerStateStore(database);
   }
 
   static open(databasePath: string): LocalDataStore {

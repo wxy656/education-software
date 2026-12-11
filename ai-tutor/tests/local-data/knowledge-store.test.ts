@@ -19,10 +19,10 @@ import {
   applyMigrations,
   KnowledgeStore,
   LOCAL_DATA_MIGRATIONS,
-  LocalDataStore,
   validateLocalDataDatabase,
 } from "../../src/local-data/index.js";
 
+const v5Migrations = LOCAL_DATA_MIGRATIONS.slice(0, 5);
 const now = "2026-06-01T10:00:00Z";
 const later = "2026-06-02T10:00:00Z";
 const learnerId = "learner-1";
@@ -54,29 +54,33 @@ async function databaseFile(context: TestContext): Promise<string> {
   return path.join(directory, "learner.sqlite");
 }
 
+function openV5(file: string): KnowledgeStore {
+  const database = new DatabaseSync(file);
+  applyMigrations(database, v5Migrations);
+  return new KnowledgeStore(database);
+}
+
 test("v5 upgrades a v4 database, is idempotent, and passes backup validation", async (context) => {
   const file = await databaseFile(context);
   const original = new DatabaseSync(file);
   const v4 = applyMigrations(original, LOCAL_DATA_MIGRATIONS.slice(0, 4));
   original.close();
 
-  const store = LocalDataStore.open(file);
-  const upgraded = store.appliedMigrations;
-  assert.deepEqual(upgraded.slice(0, 4), v4);
-  assert.equal(upgraded[4]?.name, "knowledge_ssot");
-  store.knowledge.importKnowledgeBundle(bundle);
-  store.close();
-
-  assert.doesNotThrow(() => validateLocalDataDatabase(file));
   const migrated = new DatabaseSync(file);
   context.after(() => migrated.close());
-  assert.deepEqual(applyMigrations(migrated), upgraded);
-  assert.deepEqual(applyMigrations(migrated), upgraded);
+  const upgraded = applyMigrations(migrated, v5Migrations);
+  assert.deepEqual(upgraded.slice(0, 4), v4);
+  assert.equal(upgraded[4]?.name, "knowledge_ssot");
+  new KnowledgeStore(migrated).importKnowledgeBundle(bundle);
+
+  assert.doesNotThrow(() => validateLocalDataDatabase(file));
+  assert.deepEqual(applyMigrations(migrated, v5Migrations), upgraded);
+  assert.deepEqual(applyMigrations(migrated, v5Migrations), upgraded);
 });
 
 test("bundle imports are atomic and FTS5 stays in sync on insert, update, and delete", (context) => {
   const db = new DatabaseSync(":memory:");
-  applyMigrations(db);
+  applyMigrations(db, v5Migrations);
   const store = new KnowledgeStore(db);
   context.after(() => store.close());
 
@@ -114,7 +118,7 @@ test("bundle imports are atomic and FTS5 stays in sync on insert, update, and de
 
 test("learner ledger drills into units and skills and preserves review evidence across restarts", async (context) => {
   const file = await databaseFile(context);
-  let store = KnowledgeStore.open(file);
+  let store = openV5(file);
   context.after(() => store.close());
   store.importKnowledgeBundle(bundle);
   const otherUnit = {
@@ -171,7 +175,7 @@ test("learner ledger drills into units and skills and preserves review evidence 
 
   store.close();
   validateLocalDataDatabase(file);
-  store = KnowledgeStore.open(file);
+  store = openV5(file);
   assert.deepEqual(store.getDimensionalMastery(learnerId, unit.unitKey, "listening"), listening);
   assert.deepEqual(store.searchKnowledgeUnits("reflected"), [unit]);
   assert.deepEqual(store.getActiveWeeklyPlan(plan.curriculumId), plan);

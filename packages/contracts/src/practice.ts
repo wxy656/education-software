@@ -13,7 +13,7 @@ const QuestionPresentationModeSchema = Type.Union([
 ]);
 export type QuestionPresentationMode = Static<typeof QuestionPresentationModeSchema>;
 
-const AssessmentWeightSchema = Type.Union([
+export const AssessmentWeightSchema = Type.Union([
   Type.Literal('daily_practice'),
   Type.Literal('reading_quiz'),
   Type.Literal('unit_test'),
@@ -47,6 +47,10 @@ export interface Question {
   readOptionsOnFocus?: boolean;
   audioLocale?: string;
   canonicalUnitKeys?: string[];
+  conceptIds?: string[];
+  atomId?: string;
+  trapIds?: string[];
+  skillDimension?: string;
   skillTags?: string[];
   sourceAnchor?: SourceAnchor;
   assessmentWeight?: AssessmentWeight;
@@ -116,6 +120,10 @@ const QuestionSchema = Type.Object({
   readOptionsOnFocus: Type.Optional(Type.Boolean()),
   audioLocale: Type.Optional(Text),
   canonicalUnitKeys: Type.Optional(Type.Array(Text)),
+  conceptIds: Type.Optional(Type.Array(Text)),
+  atomId: Type.Optional(Text),
+  trapIds: Type.Optional(Type.Array(Text)),
+  skillDimension: Type.Optional(Text),
   skillTags: Type.Optional(Type.Array(Text)),
   sourceAnchor: Type.Optional(SourceAnchorSchema),
   assessmentWeight: Type.Optional(AssessmentWeightSchema),
@@ -172,6 +180,12 @@ export interface QuestionState extends QuestionRecord {
 
 export interface Attempt extends QuestionState {
   selectedOptionIds: string[];
+  conceptIds?: string[];
+  atomId?: string;
+  trapIds?: string[];
+  skillDimension?: string;
+  assessmentWeight?: AssessmentWeight;
+  sourceAnchor?: SourceAnchor;
 }
 
 export interface Progress {

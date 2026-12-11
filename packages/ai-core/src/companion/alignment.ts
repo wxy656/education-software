@@ -24,6 +24,21 @@ export interface AlignmentPromptOptions {
   activeFocusTerms?: readonly string[];
   knownTraps?: readonly string[];
   weakUnitAnchors?: readonly WeakUnitAnchorBrief[];
+  lessonBrief?: {
+    title?: string;
+    objectives?: readonly string[];
+    focusConcepts?: readonly string[];
+    traps?: readonly string[];
+    storyContinuity?: string;
+    crossSeriesHooks?: readonly string[];
+    guideMode?: "timed_asr" | "page_or_chapter_manual";
+  };
+  adhocWorkContext?: {
+    title: string;
+    storyUniverse?: string;
+    characters?: readonly string[];
+    synopsis?: string;
+  };
 }
 
 export interface CompanionSystemPromptParts {
@@ -184,12 +199,29 @@ export function buildCompanionSystemPrompt(
 ): CompanionSystemPromptParts {
   const { role, rules, learner, parentNote } = options?.languagePolicy || options?.subjectAdapter
     ? policyAlignmentSections(pack, options) : legacyAlignmentSections(pack);
-  const { activeFocusTerms, knownTraps, weakUnitAnchors } = options ?? {};
+  const { activeFocusTerms, knownTraps, weakUnitAnchors, lessonBrief, adhocWorkContext } = options ?? {};
   const staticPrefix = [
     role,
     ...rules,
     activeFocusTerms?.length && `Active focus terms: ${activeFocusTerms.join(", ")}`,
     knownTraps?.length && `Known traps: ${knownTraps.join("; ")}`,
+    ...(!lessonBrief ? [] : [
+      `Lesson brief${lessonBrief.title ? `: ${lessonBrief.title}` : ""}`,
+      lessonBrief.objectives?.length && `Objectives: ${lessonBrief.objectives.join("; ")}`,
+      lessonBrief.focusConcepts?.length && `Focus concepts: ${lessonBrief.focusConcepts.join(", ")}`,
+      lessonBrief.traps?.length && `Lesson traps: ${lessonBrief.traps.join("; ")}`,
+      lessonBrief.storyContinuity && `L2 story continuity: ${lessonBrief.storyContinuity}`,
+      lessonBrief.crossSeriesHooks?.length && `L3 cross-series hooks: ${lessonBrief.crossSeriesHooks.join("; ")}`,
+      lessonBrief.guideMode === "page_or_chapter_manual" &&
+        "Guide mode: page_or_chapter_manual. For AJ video without second-level ASR, ask the learner to pause manually at the relevant page or chapter and resume when ready. Use visible page or chapter cues and avoid assuming precise timestamps.",
+      lessonBrief.guideMode === "timed_asr" && "Guide mode: timed_asr.",
+    ]),
+    ...(!adhocWorkContext ? [] : [
+      `Current work: ${adhocWorkContext.title}`,
+      adhocWorkContext.storyUniverse && `Story universe: ${adhocWorkContext.storyUniverse}`,
+      adhocWorkContext.characters?.length && `Characters: ${adhocWorkContext.characters.join(", ")}`,
+      adhocWorkContext.synopsis && `Synopsis: ${adhocWorkContext.synopsis}`,
+    ]),
   ].filter(Boolean).join("\n");
   const dynamicSuffix = [
     ...learner,
@@ -202,7 +234,7 @@ export function buildCompanionSystemPrompt(
 
 export function formatAlignmentInstructions(pack: CompanionAlignmentPack, options?: AlignmentPromptOptions): string {
   if (options?.languagePolicy || options?.subjectAdapter || options?.activeFocusTerms?.length
-    || options?.knownTraps?.length || options?.weakUnitAnchors?.length) {
+    || options?.knownTraps?.length || options?.weakUnitAnchors?.length || options?.lessonBrief || options?.adhocWorkContext) {
     return buildCompanionSystemPrompt(pack, options).fullInstructions;
   }
   const { role, rules, learner, parentNote } = legacyAlignmentSections(pack);

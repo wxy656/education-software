@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { on, once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { GraphWork, KnowledgeGraphPackage, LearningAtom, StandingPolicy } from '@education-software/contracts';
+import { DEFAULT_ENGLISH_TAXONOMIES, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
+import { strToU8, zipSync } from 'fflate';
+import { LocalDataStore } from '../../src/local-data/index.js';
+
+const tutorRoot = fileURLToPath(new URL('../../', import.meta.url));
+const learnerId = 'learner_44444444-4444-4444-8444-444444444401';
+const timestamp = '2026-12-07T00:00:00.000Z';
+const weekLabel = '2026-W50';
+const seriesId = 'series:aj';
+const sideSeries = 'series:stories';
+const conceptId = 'en:chunk:put_on';
+const alias = 'en:chunk:putting_on';
+const trapId = 'trap:put-on';
+const skillDimension = 'listening_comprehension';
+
+function work(workId: string, seriesId: string, order: number, title: string): GraphWork {
+  return { workId, seriesId, order, title, themeIds: ['clothing'], skillDimensionIds: [skillDimension], strategyIds: [] };
+}
+function lecture(workId: string): LearningAtom {
+  return {
+    atomId: `${workId}:video`, workId, order: 0, atomType: 'lecture_segment', durationMs: 120_000,
+    interactionFormId: 'video_lesson_watch', origin: 'native', trustStatus: 'human_verified',
+    sourceAnchor: { assetId: `asset:${workId}`, printedPage: '5' },
+  };
+}
+const previous = work('previous', seriesId, 1, 'The Missing Boots');
+const current = {
+  ...work('current', seriesId, 2, 'Rainy Day'), storyUniverse: 'Robin’s street', characters: ['Robin', 'Kit'],
+  synopsis: 'Robin puts on boots before going outside.',
+};
+const side = work('side', sideSeries, 1, 'A Walk in the Rain');
+const works = [previous, current, side];
+const practice: LearningAtom = {
+  ...lecture(current.workId), atomId: 'current:practice', order: 1, atomType: 'paper_task', durationMs: 60_000,
+  interactionFormId: 'sentence_writing', prompt: 'Write an instruction using “put on”.',
+};
+const atoms = [...works.map(row => lecture(row.workId)), practice];
+const graph: KnowledgeGraphPackage = {
+  schemaVersion: '1.0.0', generatedAt: timestamp, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
+  series: [
+    { seriesId, title: 'AJ Lessons', subjectId: 'english', genre: 'structured_textbook' },
+    { seriesId: sideSeries, title: 'Street Stories', subjectId: 'english', genre: 'graded_reader' },
+  ],
+  works, atoms,
+  resourceAssets: works.map(row => ({
+    assetId: `asset:${row.workId}`, collection: row.seriesId, localRelPath: `${row.workId}.mp4`,
+    mediaKind: 'video', trustStatus: 'human_verified',
+  })),
+  concepts: [{ conceptId, language: 'en', subtype: 'chunk', prototype: 'put on', displayText: 'put on' }],
+  conceptAliases: [{ aliasKey: alias, canonicalKey: conceptId }],
+  appearances: atoms.map(atom => ({
+    atomId: atom.atomId, conceptId, sourceAnchor: atom.sourceAnchor, clarity: 1,
+    pedagogicalRole: atom === practice ? 'deliberate_practice'
+      : atom.workId === side.workId ? 'clear_authentic_context' : 'systematic_teach',
+  })),
+  traps: [{ trapId, conceptIds: [conceptId], description: 'Confuses “put on” with “take off”.', evidenceAnchors: [atoms[1].sourceAnchor] }],
+  edges: [
+    { type: 'precedes', fromId: previous.workId, toId: current.workId },
+    { type: 'continues_story', fromId: previous.workId, toId: current.workId, note: 'Remember who found the boots.' },
+  ],
+};
+
+test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separate databases', { timeout: 60_000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'tutor-v6-protocols-'));
+  const database = path.join(directory, 'learner.sqlite');
+  const graphPath = path.join(directory, 'knowledge-graph.sqlite');
+  const banks = path.join(directory, 'banks');
+  const child = spawn(process.execPath, ['dist/mvp/server.js'], {
+    cwd: tutorRoot,
+    env: {
+      ...process.env, PORT: '0', HOST: '127.0.0.1', HTTPS_CERT_FILE: '', HTTPS_KEY_FILE: '', OPENAI_API_KEY: '',
+      COURSE_INDEX_FILE: path.join(directory, 'index.json'), COURSE_LIBRARY_ROOT: directory,
+      COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'), COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'),
+      LEARNER_DB_PATH: database, KNOWLEDGE_GRAPH_DB_PATH: graphPath, LOCAL_LEARNER_ID: learnerId,
+      PRACTICE_BANKS_DIR: banks,
+    },
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill(); await closed; await rm(directory, { recursive: true, force: true }); });
+  let stderr = '';
+  let stdout = '';
+  let origin: string | undefined;
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  for await (const [chunk] of on(child.stdout, 'data', { close: ['end'], signal: AbortSignal.timeout(15_000) })) {
+    stdout += String(chunk);
+    origin = stdout.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (origin) break;
+  }
+  assert.ok(origin, stderr);
+  child.stdout.resume();
+  async function request(route: string, body?: unknown, status = 200) {
+    const response = await fetch(origin + '/api/' + route, {
+      signal: AbortSignal.timeout(5000),
+      ...(body === undefined ? {} : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }),
+    });
+    const data = await response.json();
+    assert.equal(response.status, status, JSON.stringify(data));
+    return data;
+  }
+
+  await request('graph/taxonomies', undefined, 503);
+  writeKnowledgeGraphSqlite(graphPath, graph);
+  const originalGraph = await readFile(graphPath);
+  const params = (values: Record<string, string>) => new URLSearchParams(values).toString();
+  const canonicalQuery = params({ conceptIds: conceptId, learnerId });
+
+  await t.test('Protocol A queries the mounted graph and resolves aliases', async () => {
+    assert.deepEqual(await request('graph/taxonomies'), graph.taxonomies);
+    assert.deepEqual(await request('graph/series'), graph.series);
+    const progression = await request(`graph/series/${seriesId}/progression?fromWorkId=current&limit=1`);
+    assert.deepEqual(progression, [current]);
+    assert.equal((await request('graph/works/current')).work.storyUniverse, current.storyUniverse);
+    await request('graph/works/missing', undefined, 404);
+    const neighborhood = await request(`graph/concepts/${alias}/neighborhood`);
+    assert.equal(neighborhood.concept.conceptId, conceptId);
+    assert.deepEqual(neighborhood.aliases, graph.conceptAliases);
+    assert.deepEqual((await request('graph/concepts/search?q=put+on&subtypes=chunk&limit=1')), graph.concepts);
+    for (const query of [params({ workId: 'current' }), params({ conceptIds: alias, excludeSeriesId: seriesId })]) {
+      assert.equal((await request('graph/matches?' + query)).conceptMatches[0].work.workId, 'side');
+    }
+    const found = await request('graph/atoms/find', { conceptIds: [alias], seriesIds: [seriesId] });
+    assert.equal(found.length, 3);
+    assert.ok(found.every((row: { appearances: { conceptId: string }[] }) => row.appearances[0].conceptId === conceptId));
+    await request('graph/atoms/find', { limit: 0 }, 400);
+  });
+
+  await t.test('Protocol B validates writes and reads filtered snapshots', async () => {
+    await request('learner/progress', {
+      learnerId, atomId: atoms[0].atomId, workId: 'previous', seriesId, status: 'external_completed', updatedAt: timestamp,
+    });
+    await request('learner/series-cursor', { learnerId, seriesId, nextWorkId: 'current', updatedAt: timestamp });
+    await request('learner/exposed-works', { learnerId, workId: 'side', seriesId: sideSeries, exposedAt: timestamp });
+    await request('learner/custom-concepts', { learnerId, conceptId: 'custom:boots', displayText: 'muddy boots', createdAt: timestamp });
+    await request('learner/evidence', {
+      learnerId, report: { kind: 'observation', conceptId, skillDimension, channel: 'paper_homework',
+        polarity: 'confirmed_gap', note: 'Review clothes verbs.', trapId, createdAt: timestamp },
+    });
+    await request('learner/evidence', { learnerId, report: { kind: 'invalid' } }, 400);
+    const snapshot = await request('learner/snapshot?' + params({
+      learnerId, seriesIds: seriesId, skillDimensions: skillDimension, reviewDueBy: timestamp,
+    }));
+    assert.equal(snapshot.atomProgress[0].status, 'external_completed');
+    assert.equal(snapshot.seriesCursors[0].nextWorkId, 'current');
+    assert.deepEqual(snapshot.exposedWorks, []);
+    assert.equal(snapshot.mastery[0].conceptId, conceptId);
+    assert.equal(snapshot.misconceptions[0].trapId, trapId);
+    assert.equal(snapshot.customConcepts[0].conceptId, 'custom:boots');
+
+    await request('observations/quick-log', {
+      unitKey: 'custom:raincoat', displayText: 'raincoat', channel: 'external_app_log',
+      polarity: 'positive_signal', note: 'Recognised a new word.',
+    }, 201);
+    assert.equal((await request('knowledge/units?q=raincoat')).units[0].unitKey, 'custom:raincoat');
+    const ledger = await request('learner/ledger?' + params({ unitKey: alias }));
+    assert.equal(ledger.knowledgeUnits[0].unitKey, conceptId);
+    assert.equal(ledger.observations[0].unitKey, conceptId);
+  });
+
+  let plannedSlot: { slotId: string; workId: string; atomId: string } | undefined;
+  await t.test('Module 3 translates, solves, validates and publishes atomically', async () => {
+    const standingPolicy: StandingPolicy = {
+      policyId: 'family', kind: 'standing', curriculumId: 'english-aj', weekdayMinutes: 10, weekendMinutes: 15,
+      seriesTargets: { [seriesId]: 1 }, carryOverUnfinished: true, skillWeights: { [skillDimension]: 1 },
+    };
+    const curriculumProfile = {
+      curriculumId: standingPolicy.curriculumId, mainSeriesId: seriesId,
+      tierByPedagogicalRole: { systematic_teach: 'tier1_productive' },
+    };
+    const approvedProposal = await request('planner/translate', {
+      learnerId, standingPolicy, weekLabel, mode: 'llm', request: 'This week: weekdays 8 minutes.',
+      patch: { weekdayMinutes: 8, focusConceptIds: [alias] },
+    });
+    assert.equal(approvedProposal.mode, 'direct');
+    assert.deepEqual(approvedProposal.proposedPolicy.focusConceptIds, [conceptId]);
+    const solved = await request('planner/solve', {
+      learnerId, standingPolicy, curriculumProfile, weekLabel, weeklyOverride: approvedProposal.proposedPolicy,
+      generatedAt: timestamp, planId: 'week-aj',
+    });
+    assert.equal(solved.effectivePolicy.weekdayMinutes, 8);
+    assert.equal(solved.validation.valid, true, JSON.stringify(solved.validation));
+    plannedSlot = solved.delivery.plan.slots.find((slot: { atomId: string }) => slot.atomId === 'current:video');
+    assert.ok(plannedSlot);
+    assert.ok(!solved.delivery.plan.slots.some((slot: { workId: string }) => slot.workId === 'previous'));
+    const publish = { learnerId, delivery: solved.delivery, effectivePolicy: solved.effectivePolicy, approvedProposal };
+    const invalid = structuredClone(solved.delivery);
+    invalid.lessonBriefs[0].conceptIds.push('unknown:concept');
+    const rejected = await request('planner/publish', { ...publish, delivery: invalid }, 422);
+    assert.equal(rejected.ok, false);
+    assert.equal(await request('planner/delivery/active'), null);
+
+    const injector = new DatabaseSync(database);
+    try {
+      injector.exec(`CREATE TRIGGER fixture_publish_failure BEFORE INSERT ON weekly_plans
+        BEGIN SELECT RAISE(ABORT, 'Fixture publication failure'); END;`);
+      await request('planner/publish', publish, 500);
+      const store = LocalDataStore.open(database);
+      try {
+        assert.equal(await store.learnerState.getPolicy(learnerId, approvedProposal.proposedPolicy.policyId), null);
+        assert.deepEqual(await store.learnerState.listWeeklyDeliveries(learnerId), []);
+      } finally { store.close(); }
+    } finally {
+      injector.exec('DROP TRIGGER fixture_publish_failure');
+      injector.close();
+    }
+    const result = await request('planner/publish', publish);
+    assert.equal(result.ok, true);
+    assert.equal(result.delivery.plan.status, 'active');
+    assert.deepEqual(await request('planner/delivery/active'), result.delivery);
+    assert.deepEqual(await request('planner/deliveries'), [result.delivery]);
+    const store = LocalDataStore.open(database);
+    try {
+      assert.deepEqual(await store.learnerState.getPolicy(learnerId, approvedProposal.proposedPolicy.policyId),
+        approvedProposal.proposedPolicy);
+    } finally { store.close(); }
+    const today = await request('practice/today?curriculumId=english-aj');
+    assert.equal(today.planId, 'week-aj');
+    const overview = await request('workspace/overview?curriculumId=english-aj');
+    assert.equal(overview.delivery.plan.planId, 'week-aj');
+    assert.equal(overview.plan.scheduledItems.find((slot: { atomId: string }) => slot.atomId === 'current:video').asset.assetId,
+      'asset:current');
+  });
+
+  await t.test('companion caches the session brief and queries the graph on demand', async () => {
+    assert.ok(plannedSlot);
+    const input = { mode: 'planned', inputKind: 'web_player', slotId: plannedSlot.slotId };
+    const planned = await request('companion/align', input);
+    for (const part of ['Rainy Day', 'Lesson brief', 'Objectives:', 'Focus concepts: put on', 'Confuses “put on”',
+      'L2 story continuity: The Missing Boots', 'Remember who found the boots.', 'L3 cross-series hooks: A Walk in the Rain',
+      'page_or_chapter_manual', 'pause manually']) assert.ok(planned.staticPrefix.includes(part), part);
+    const adhoc = await request('companion/align', { mode: 'adhoc', inputKind: 'camera', workId: 'current' });
+    for (const text of [current.storyUniverse, 'Robin, Kit', current.synopsis]) assert.ok(adhoc.staticPrefix.includes(text));
+    const lookup = await request('companion/graph-lookup?' + params({ conceptId: alias, workId: 'current' }));
+    assert.equal(lookup.concept.concept.conceptId, conceptId);
+    assert.equal(lookup.work.work.workId, 'current');
+    const again = await request('companion/align', { ...input, parentNote: 'Pause for questions.' });
+    assert.equal(again.staticPrefix, planned.staticPrefix);
+    assert.notEqual(again.dynamicSuffix, planned.dynamicSuffix);
+
+    const wrap = {
+      alignment: planned.alignment, sessionId: planned.alignment.sessionId, durationMs: 5000, turns: [],
+      workId: planned.workId, atomId: planned.atomId, observations: [
+        { unitKey: alias, skillDimension, polarity: 'positive_signal', note: 'Used the phrase in context.' },
+      ],
+    };
+    const result = await request('companion/wrap-up', wrap);
+    assert.equal(result.candidateEvidenceIds.length, 1);
+    assert.deepEqual((await request('companion/wrap-up', wrap)).candidateEvidenceIds, result.candidateEvidenceIds);
+    const ledger = await request(`learner/ledger?unitKey=${conceptId}`);
+    assert.ok(ledger.observations.some((row: { observationId: string }) => row.observationId === result.candidateEvidenceIds[0]));
+    await request('workspace/tasks/complete', {
+      kind: 'atom', atomId: practice.atomId, status: 'external_completed',
+    }, 201);
+    const snapshot = await request('learner/snapshot?' + canonicalQuery);
+    assert.ok(snapshot.atomProgress.some((row: { atomId: string; status: string }) =>
+      row.atomId === 'current:video' && row.status === 'completed'));
+    assert.ok(snapshot.atomProgress.some((row: { atomId: string; status: string }) =>
+      row.atomId === practice.atomId && row.status === 'external_completed'));
+    assert.ok(snapshot.exposedWorks.some((row: { workId: string }) => row.workId === 'current'));
+  });
+
+  await t.test('a saved practice attempt syncs once after both bank files are deleted', async () => {
+    await mkdir(banks);
+    const dataPath = path.join(banks, 'weekly.json');
+    const zipPath = path.join(banks, 'weekly.zip');
+    const bank = JSON.stringify({ bankId: 'weekly', version: '1', questions: [] });
+    await Promise.all([writeFile(dataPath, bank), writeFile(zipPath, zipSync({ 'questions.json': strToU8(bank) }))]);
+    assert.equal((await request('practice/today?curriculumId=english-aj')).banks[0].zipPath, '/api/practice/banks/weekly.zip');
+    const files = [dataPath, zipPath];
+    await Promise.all(files.map(file => rm(file)));
+    const attempt = {
+      attemptId: 'offline-attempt', bankId: 'weekly', questionId: 'q1', revision: 1, submittedAt: timestamp,
+      selectedOptionIds: ['wrong'], isCorrect: false, conceptIds: [alias, conceptId], atomId: practice.atomId,
+      trapIds: [trapId], skillDimension,
+    };
+    assert.deepEqual(await request('practice/attempts/sync', { learnerId, attempts: [attempt] }), {
+      acceptedAttemptIds: [attempt.attemptId], duplicateAttemptIds: [],
+    });
+    assert.deepEqual(await request('practice/attempts/sync', { learnerId, attempts: [attempt] }), {
+      acceptedAttemptIds: [], duplicateAttemptIds: [attempt.attemptId],
+    });
+    const snapshot = await request('learner/snapshot?' + canonicalQuery);
+    assert.equal(snapshot.mastery.length, 1);
+    assert.equal(snapshot.mastery[0].skillDimension, skillDimension);
+    assert.equal(snapshot.mastery[0].evidenceIds.filter((id: string) => id === attempt.attemptId).length, 1);
+    assert.equal(snapshot.misconceptions.find((row: { trapId: string }) => row.trapId === trapId).occurrenceCount, 2);
+  });
+
+  assert.deepEqual(await readFile(graphPath), originalGraph);
+});

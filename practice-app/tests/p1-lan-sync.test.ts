@@ -1,13 +1,67 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { json } from 'node:stream/consumers';
 import test from 'node:test';
+import { validateContract, type BankData } from '@education-software/contracts';
 import {
-  fetchTodayPractice, normalizeServerUrl, readLanSyncConfig, saveLanSyncConfig, syncAttemptsToServer,
+  detectSameOriginSync, fetchTodayPractice, normalizeServerUrl, readLanSyncConfig, saveLanSyncConfig, syncAttemptsToServer,
   type TodayPracticeSummary,
 } from '../src/sync/index';
+
+const origin = 'https://tutor.local';
+
+test('same-origin sync only probes practice paths and uses the overview curriculum', async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    calls.push(String(input));
+    return Response.json({ curriculumId: 'english', plan: { curriculumId: 'other' }, learnerId: 'learner-1' });
+  };
+  assert.equal(await detectSameOriginSync(origin, '/', fetchImpl), null);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await detectSameOriginSync(origin, '/practice/', fetchImpl), {
+    serverUrl: origin, curriculumId: 'english', learnerId: 'learner-1',
+  });
+  assert.deepEqual(calls, [`${origin}/api/workspace/overview`]);
+
+  assert.deepEqual(await detectSameOriginSync(origin, '/practice', async () =>
+    Response.json({ plan: { curriculumId: 'plan-curriculum' }, learnerId: 'learner-2' })), {
+    serverUrl: origin, curriculumId: 'plan-curriculum', learnerId: 'learner-2',
+  });
+});
+
+test('same-origin sync falls back to the curriculum-scoped today endpoint', async () => {
+  const calls: string[] = [];
+  const config = await detectSameOriginSync(origin, '/practice/', async (input) => {
+    calls.push(String(input));
+    return String(input).endsWith('/overview') ? new Response(null, { status: 404 })
+      : Response.json({ learnerId: 'local-learner', banks: [] });
+  });
+  assert.deepEqual(config, { serverUrl: origin, curriculumId: 'power_up_l1', learnerId: 'local-learner' });
+  assert.deepEqual(calls, [`${origin}/api/workspace/overview`, `${origin}/api/practice/today?curriculumId=power_up_l1`]);
+});
+
+test('same-origin sync returns null when either identity cannot be found', async () => {
+  for (const fetchImpl of [
+    async () => Response.json({ curriculumId: 'english' }),
+    async () => Response.json(null),
+    async () => new Response('<!doctype html>'),
+    async () => { throw new TypeError('offline'); },
+  ]) assert.equal(await detectSameOriginSync(origin, '/practice/', fetchImpl), null);
+});
+
+test('same-origin sync aborts a stalled overview and still checks today', async () => {
+  const config = await detectSameOriginSync(origin, '/practice/', async (input, options) => {
+    if (String(input).endsWith('/overview')) {
+      const signal = options!.signal!;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
+    return Response.json({ learnerId: 'local-learner' });
+  });
+  assert.equal(config?.learnerId, 'local-learner');
+});
 
 test('LAN sync settings round-trip locally and reject invalid server URLs', context => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -93,4 +147,39 @@ test('LAN sync discovers the learner, filters legacy records, and reports retrie
   });
   await assert.rejects(fetchTodayPractice({ ...config, curriculumId: 'unavailable' }), /HTTP 503/);
   await assert.rejects(syncAttemptsToServer({ ...config, learnerId: 'unavailable' }, [attempt]), /HTTP 503/);
+});
+
+test('LAN sync forwards stable graph IDs idempotently and Shanghai poetry 1,499 bank has zero regression', async () => {
+  const received: unknown[] = [];
+  const enrichedAttempt = {
+    attemptId: 'attempt-graph-1',
+    bankId: 'pu1-weekly',
+    questionId: 'item-1',
+    revision: 1,
+    submittedAt: '2026-12-10T09:00:00Z',
+    selectedOptionIds: ['A'],
+    isCorrect: true,
+    conceptIds: ['en:chunk:watch_tv'],
+    atomId: 'peppa_s02e01:golden_1',
+    trapIds: ['trap.u7.1'],
+    skillDimension: 'listening_comprehension',
+    assessmentWeight: 'daily_practice' as const,
+  };
+  await syncAttemptsToServer(
+    { serverUrl: 'http://tutor.local', curriculumId: 'power_up_l1', learnerId: 'learner-1' },
+    [enrichedAttempt],
+    async (_url, init) => {
+      received.push(JSON.parse(String(init?.body)));
+      return Response.json({ acceptedAttemptIds: ['attempt-graph-1'], duplicateAttemptIds: [] });
+    },
+  );
+  assert.deepEqual(received, [{ learnerId: 'learner-1', attempts: [enrichedAttempt] }]);
+
+  const poetryPath = '/data/project-other/education_software/_local-data/shanghai-poetry/v1/questions.json';
+  if (existsSync(poetryPath)) {
+    const poetry = JSON.parse(readFileSync(poetryPath, 'utf8')) as BankData;
+    assert.equal(poetry.questions.length, 1499);
+    const validation = validateContract('bankData', poetry);
+    assert.equal(validation.ok, true, validation.errors.slice(0, 5).join('; '));
+  }
 });

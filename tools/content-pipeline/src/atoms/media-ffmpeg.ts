@@ -7,6 +7,17 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const maxWebpBytes = 300 * 1024;
 
+// Self-contained fixtures for source-free preview slots. The MP3 contains two silent MPEG-1 Layer III frames.
+const silentFrame = Buffer.from(
+  "//tQxAADwAABpAAAACAAADSAAAAETEFNRTQuMSAoYWxwaGEgMClVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUU0LjEgKGFscGhhIDApVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==",
+  "base64",
+);
+export const syntheticMedia: ReadonlyMap<string, Buffer> = new Map([
+  [".mp3", Buffer.concat([silentFrame, silentFrame])],
+  [".webp", Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAdQ+KLXvP+BiOh/AAA=", "base64")],
+  [".png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN48eEZAAWCAr/EFLVPAAAAAElFTkSuQmCC", "base64")],
+]);
+
 function executable(path: string): string | undefined {
   try {
     accessSync(path, constants.X_OK);

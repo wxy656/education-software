@@ -1,10 +1,14 @@
 export * from "./api.js";
 export * from "./companion.js";
+export * from "./evidence-protocol.js";
+export * from "./graph-protocol.js";
 export * from "./knowledge-graph.js";
 export * from "./learner-ssot.js";
 export * from "./primitives.js";
 export type { MemoryContext, RecalledMemoryItem } from "./memory-context.js";
 export type * from "./module-result.js";
+export * from "./pipeline-protocols.js";
+export * from "./planning-protocol.js";
 export * from "./practice.js";
 export * from "./resource-index.js";
 export * from "./schemas.js";

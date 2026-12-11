@@ -3,28 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>统一伴学</title>
+  <title>AI 伴学 · AI 家庭学习中心</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/workspace-ui.css">
   <link rel="stylesheet" href="/companion.css">
   <script type="module" src="/companion.js"></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <span class="brand">统一伴学</span>
+<body class="ws-page">
+  <header class="workspace-topbar">
+    <div class="workspace-nav">
+      <a class="workspace-brand" href="/">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6a8 8 0 0 0-9-2v14a8 8 0 0 1 9 2 8 8 0 0 1 9-2V4a8 8 0 0 0-9 2Zm0 0v14M6 8l3 1m-3 3 3 1m6-4 3-1m-3 5 3-1"/></svg>
+        AI 家庭学习中心
+      </a>
       <nav aria-label="主导航">
-        <a href="/">视频课堂</a>
-        <a href="/library.html">课程库</a>
-        <a href="/live.html">实时伴学</a>
-        <a href="/quick-log.html">快速记录</a>
-        <a href="/ledger.html">学情账本</a>
-        <button id="historyToggle" type="button" aria-controls="history" aria-expanded="false">伴学档案</button>
+        <a href="/">今日学习</a>
+        <a href="/companion.html" aria-current="page">AI 伴学</a>
+        <a href="/practice/">互动练习</a>
+        <a href="/parent">家长中心</a>
       </nav>
+      <div class="workspace-nav-end">
+        <span class="workspace-unit ws-pill ws-pine" id="workspaceUnit" hidden></span>
+        <details class="workspace-menu">
+          <summary>更多</summary>
+          <div class="workspace-menu-links">
+            <a href="/classroom">旧版视频课堂</a>
+            <a href="/library.html">本地课程库</a>
+          </div>
+        </details>
+      </div>
     </div>
   </header>
   <main>
     <section id="setup" class="setup" aria-labelledby="setupTitle">
-      <h1 id="setupTitle" tabindex="-1">开始伴学</h1>
+      <div class="ws-heading">
+        <h1 id="setupTitle" tabindex="-1">AI 伴学</h1>
+        <button id="historyToggle" type="button" aria-controls="history" aria-expanded="false">伴学档案</button>
+      </div>
+      <section id="recommended" class="ws-stack" aria-labelledby="recommendedTitle" hidden>
+        <h2 id="recommendedTitle">本周推荐视频 · 点开直接看</h2>
+        <div id="recommendedCards" class="ws-grid ws-recommendations"></div>
+      </section>
       <form id="setupForm">
         <fieldset id="setupControls" class="setup-controls" disabled>
           <fieldset>
@@ -32,54 +51,57 @@
             <div id="inputSources" class="source-options"></div>
           </fieldset>
 
-          <div class="setup-grid">
-            <div class="setup-panel">
-              <fieldset>
-                <legend>选择伴学方式</legend>
-                <div class="choices">
-                  <label class="choice"><input type="radio" name="mode" value="planned" id="planned">备课伴学</label>
-                  <label class="choice"><input type="radio" name="mode" value="adhoc" id="adhoc" checked>随心伴学</label>
-                </div>
-              </fieldset>
-              <div id="plannedFields" class="mode-fields" hidden>
-                <label for="course">已预处理课程</label>
-                <select id="course"></select>
-                <details>
-                  <summary id="lessonOutline">本课教案</summary>
-                  <ul id="lessonPoints"></ul>
-                </details>
-              </div>
-              <div id="adhocFields" class="mode-fields">
-                <div id="fileField" class="mode-fields">
-                  <label for="videoFile">本地视频</label>
-                  <input id="videoFile" type="file" accept="video/*">
-                </div>
-                <fieldset>
-                  <legend class="small-label">选择场景</legend>
-                  <div id="scenePresets" class="choices"></div>
-                </fieldset>
-                <p id="sceneDescription" class="muted"></p>
-              </div>
-              <p id="modeNote" class="muted"></p>
-              <label for="tutorProfileSelect">老师配置</label>
-              <select id="tutorProfileSelect"></select>
-              <label for="languagePolicySelect">语言策略</label>
-              <select id="languagePolicySelect"></select>
-            </div>
-
-            <div class="setup-panel learner-panel">
-              <h2>学习者背景</h2>
-              <p id="learnerProfile" class="muted"></p>
-              <dl>
-                <dt>近期需要关注</dt>
-                <dd id="weakConcepts"></dd>
-                <dt>有效的教学方式</dt>
-                <dd id="effectiveApproaches"></dd>
-              </dl>
-              <label for="parentNote">家长今日嘱咐 <span class="muted">（选填）</span></label>
-              <textarea id="parentNote" rows="2" maxlength="500" placeholder="今天可以多留一点时间，让学习者自己想一想。"></textarea>
-            </div>
+          <div id="fileField" class="mode-fields">
+            <label for="videoFile">选择视频文件</label>
+            <input id="videoFile" type="file" accept="video/*">
           </div>
+          <details class="ws-card">
+            <summary>伴学偏好设置（老师风格 / 语言策略 / 旧课程 / 家长嘱咐）</summary>
+            <div class="setup-grid">
+              <div class="setup-panel">
+                <fieldset>
+                  <legend>选择伴学方式</legend>
+                  <div class="choices">
+                    <label class="choice"><input type="radio" name="mode" value="planned" id="planned">备课伴学</label>
+                    <label class="choice"><input type="radio" name="mode" value="adhoc" id="adhoc" checked>随心伴学</label>
+                  </div>
+                </fieldset>
+                <div id="plannedFields" class="mode-fields" hidden>
+                  <label for="course">已预处理课程</label>
+                  <select id="course"></select>
+                  <details>
+                    <summary id="lessonOutline">本课教案</summary>
+                    <ul id="lessonPoints"></ul>
+                  </details>
+                </div>
+                <div id="adhocFields" class="mode-fields">
+                  <fieldset>
+                    <legend class="small-label">选择场景</legend>
+                    <div id="scenePresets" class="choices"></div>
+                  </fieldset>
+                  <p id="sceneDescription" class="muted"></p>
+                </div>
+                <p id="modeNote" class="muted"></p>
+                <label for="tutorProfileSelect">老师配置</label>
+                <select id="tutorProfileSelect"></select>
+                <label for="languagePolicySelect">语言策略</label>
+                <select id="languagePolicySelect"></select>
+              </div>
+
+              <div class="setup-panel learner-panel">
+                <h2>学习者背景</h2>
+                <p id="learnerProfile" class="muted"></p>
+                <dl>
+                  <dt>近期需要关注</dt>
+                  <dd id="weakConcepts"></dd>
+                  <dt>有效的教学方式</dt>
+                  <dd id="effectiveApproaches"></dd>
+                </dl>
+                <label for="parentNote">家长今日嘱咐 <span class="muted">（选填）</span></label>
+                <textarea id="parentNote" rows="2" maxlength="500" placeholder="今天可以多留一点时间，让学习者自己想一想。"></textarea>
+              </div>
+            </div>
+          </details>
           <div class="setup-footer">
             <button class="primary" type="submit">开始伴学</button>
             <p id="engineNote" class="muted"></p>
@@ -93,7 +115,10 @@
     <section id="stage" aria-labelledby="stageTitle" hidden>
       <div class="stage-heading">
         <h1 id="stageTitle" tabindex="-1"></h1>
-        <span id="stageMode" class="badge"></span>
+        <div class="ws-row">
+          <span id="stageMode" class="badge"></span>
+          <button id="stageHistory" type="button">伴学档案</button>
+        </div>
       </div>
       <div class="stage-grid">
         <div class="stage-main">
@@ -118,16 +143,21 @@
             <div class="toolbar">
               <button id="realtimeToggle" type="button" aria-pressed="false" aria-describedby="stageStatus">实时通话：关闭</button>
               <button id="proactive" type="button" aria-describedby="proactiveNote">主动开口：仅提问时答</button>
+              <button id="subtitlesToggle" type="button" aria-pressed="true" hidden>英文字幕</button>
               <button id="mute" type="button" aria-pressed="false">静音</button>
               <button id="interrupt" type="button" hidden>打断</button>
               <button id="endSession" type="button">结束伴学</button>
             </div>
             <p id="proactiveNote" class="muted" role="status" hidden></p>
           </div>
+          <section id="lessonFocus" class="lesson-focus ws-stack ws-stack-sm" aria-labelledby="lessonFocusTitle" hidden>
+            <h2 id="lessonFocusTitle">本课重点词句</h2>
+            <div id="lessonFocusTerms" class="ws-pills"></div>
+          </section>
           <details class="alignment">
-            <summary>对齐信息 / 家长查看</summary>
+            <summary>本次伴学安排</summary>
             <p id="tutorSummary"></p>
-            <p id="alignmentDetails"></p>
+            <ul id="alignmentDetails"></ul>
           </details>
         </div>
 
@@ -161,7 +191,10 @@
     </section>
 
     <section id="history" class="summary" aria-labelledby="historyTitle" hidden>
-      <h1 id="historyTitle" tabindex="-1">伴学档案</h1>
+      <div class="ws-heading">
+        <h1 id="historyTitle" tabindex="-1">伴学档案</h1>
+        <button id="historyBack" type="button">返回伴学</button>
+      </div>
       <p id="historyStatus" role="status"></p>
       <div id="historyContent" hidden>
         <section class="summary-panel history-overview" aria-labelledby="masteryTitle">
@@ -176,7 +209,10 @@
     </section>
 
     <section id="summary" class="summary" aria-labelledby="summaryTitle" hidden>
-      <h1 id="summaryTitle" tabindex="-1">伴学小结</h1>
+      <div class="ws-heading">
+        <h1 id="summaryTitle" tabindex="-1">伴学小结</h1>
+        <button id="summaryHistory" type="button">伴学档案</button>
+      </div>
       <div class="summary-panel">
         <dl class="summary-facts">
           <div><dt>来源</dt><dd id="summarySource"></dd></div>

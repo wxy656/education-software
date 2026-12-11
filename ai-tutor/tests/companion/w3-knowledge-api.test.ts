@@ -13,8 +13,10 @@ import { fileURLToPath } from 'node:url';
 import { formatAlignmentInstructions } from '@education-software/ai-core';
 import {
   validateContract, type BankData, type CanonicalKnowledgeUnit, type ContractName, type DimensionalMasteryState,
-  type LearnerLedgerResponse, type WeeklyPlan,
+  type LearnerLedgerResponse, type ResourceAsset, type WeeklyPlan,
 } from '@education-software/contracts';
+import { SqliteKnowledgeGraphClient } from '@education-software/knowledge-graph';
+import { writeUnitGraph } from '../fixtures/graph-fixture.js';
 import { openCompanionHistory } from '../../mvp/companion-history.js';
 import { companionRealtimeReadiness } from '../../mvp/companion-realtime-proxy.js';
 import { createCompanionService } from '../../mvp/companion-service.js';
@@ -29,11 +31,13 @@ const english = 'english-early-native.v1';
 const fixture = JSON.parse(await readFile(new URL('../fixtures/w1-english-unit7/unit7-e2e-fixture.json', import.meta.url), 'utf8')) as {
   learnerId: string;
   knowledgeUnits: CanonicalKnowledgeUnit[];
+  resourceAssets: ResourceAsset[];
   weeklyPlan: WeeklyPlan;
   dimensionalMastery: DimensionalMasteryState[];
   bankData: BankData;
 };
-const { learnerId, knowledgeUnits, weeklyPlan, dimensionalMastery, bankData } = fixture;
+const { learnerId, knowledgeUnits, resourceAssets, weeklyPlan, dimensionalMastery, bankData } = fixture;
+const otherUnit = { ...knowledgeUnits[0], unitKey: 'out-of-scope', unitId: 'other-work', curriculumId: 'another-curriculum' };
 const { curriculumId } = weeklyPlan;
 const putOn = 'en.chunk.put_on';
 const phonics = 'en.phonics.sh';
@@ -101,23 +105,24 @@ async function companionFixture(context: TestContext) {
   const store = LocalDataStore.open(':memory:');
   const learner = store.getOrCreateLocalLearner();
   const history = openCompanionHistory(path.join(directory, 'learner.sqlite'));
-  context.after(() => { history.close(); store.close(); });
-  store.knowledge.importKnowledgeBundle({ knowledgeUnits, weeklyPlans: [weeklyPlan] });
+  const graphFile = path.join(directory, 'knowledge-graph.sqlite');
+  writeUnitGraph(graphFile, [...knowledgeUnits, otherUnit], resourceAssets);
+  const graph = SqliteKnowledgeGraphClient.open(graphFile);
+  context.after(() => { history.close(); store.close(); graph.close(); });
+  store.knowledge.saveWeeklyPlan(weeklyPlan);
   const profileRegistry = await loadProfileRegistry({ profilesDir, defaultTutorProfileFile: defaultFile });
   const service = createCompanionService({
     courseCatalog: new CourseCatalog(), tutorProfile: profileRegistry.defaultTutorProfile, profileRegistry,
-    knowledgeStore: store.knowledge, readLearner: () => learner, readStoredCourses: () => [],
+    graphClient: graph, learnerState: store.learnerState, readLearner: () => learner, readStoredCourses: () => [],
     speech: { remoteTTS: false, remoteStreamingASR: false, remoteBufferedASR: false, browserFallback: true },
     realtime: companionRealtimeReadiness({}), history,
   });
-  return { service, knowledge: store.knowledge };
+  return { service, knowledge: store.knowledge, state: store.learnerState, graph };
 }
 
 test('companion alignment puts bilingual policy, weekly focus and traps in the cache prefix', async context => {
   const { service, knowledge } = await companionFixture(context);
   for (const state of dimensionalMastery) knowledge.upsertDimensionalMastery(state);
-  const otherUnit = { ...knowledgeUnits[0], unitKey: 'out-of-scope', curriculumId: 'another-curriculum' };
-  knowledge.upsertKnowledgeUnit(otherUnit);
   knowledge.upsertDimensionalMastery({ ...dimensionalMastery[1], unitKey: otherUnit.unitKey });
   const request = { ...alignRequest, tutorProfileId: english, curriculumId };
   const aligned = await service.align({ ...request, parentNote: 'Give extra time' });
@@ -143,7 +148,7 @@ test('companion alignment puts bilingual policy, weekly focus and traps in the c
 });
 
 test('companion wrap-up persists explicit and derived observations with asymmetric mastery', async context => {
-  const { service, knowledge } = await companionFixture(context);
+  const { service, state, graph } = await companionFixture(context);
   const { alignment } = await service.align(alignRequest);
   const linkedOnly = 'en.chunk.take_off';
   const body = {
@@ -156,21 +161,22 @@ test('companion wrap-up persists explicit and derived observations with asymmetr
         note: 'Needed a cue for the auxiliary.', trapId: 'missing-be' },
     ],
   };
-  assert.throws(() => service.wrapUp({
+  await assert.rejects(service.wrapUp({
     ...body, observations: [...body.observations, { unitKey: putOn, polarity: 'invalid' }],
   }), { statusCode: 400 });
-  assert.equal(knowledge.listObservations(learnerId).length, 0);
-  const result = service.wrapUp(body);
+  assert.equal(state.listObservations(learnerId).length, 0);
+  const result = await service.wrapUp(body);
   assert.equal(result.candidateEvidenceIds.length, 3);
-  const saved = knowledge.listObservations(learnerId, { sessionId: alignment.sessionId, channel: 'companion_voice' });
+  const saved = state.listObservations(learnerId, { sessionId: alignment.sessionId, channel: 'companion_voice' });
   assert.deepEqual(new Set(result.candidateEvidenceIds), new Set(saved.map(({ observationId }) => observationId)));
   assert.equal(saved.find(observation => observation.unitKey === linkedOnly)?.polarity, 'hesitation_or_hint');
   assert.equal(saved.find(observation => observation.unitKey === putOn)?.polarity, 'positive_signal');
-  assert.equal(knowledge.getKnowledgeUnit(linkedOnly)?.displayText, linkedOnly);
-  assert.deepEqual(knowledge.getKnowledgeUnit(putOn), knowledgeUnits.find(unit => unit.unitKey === putOn));
-  assert.equal(knowledge.getDimensionalMastery(learnerId, putOn, 'listening')?.status, 'learning');
-  assert.equal(knowledge.listMisconceptions(learnerId, { unitKey: putOn }).length, 0);
-  assert.equal(knowledge.listMisconceptions(learnerId, { unitKey: presentContinuous })[0].trapId, 'missing-be');
+  assert.equal(await graph.getConceptNeighborhood(linkedOnly), null);
+  assert.equal((await graph.getConceptNeighborhood(putOn))?.concept.displayText, 'put on');
+  const snapshot = await state.queryLearnerSnapshot({ learnerId });
+  assert.equal(snapshot.mastery.find(row => row.conceptId === putOn && row.skillDimension === 'listening')?.status, 'learning');
+  assert.equal(snapshot.misconceptions.some(row => row.conceptId === putOn), false);
+  assert.equal(snapshot.misconceptions.find(row => row.conceptId === presentContinuous)?.trapId, 'missing-be');
 });
 
 test('W3 live routes share the profile, plan and learner ledger across clients and restarts', { timeout: 70000 }, async context => {
@@ -191,9 +197,9 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
   await writeFile(path.join(banksDir, 'invalid.json'), '{');
   const store = LocalDataStore.open(database);
   store.getOrCreateLocalLearner();
-  store.knowledge.importKnowledgeBundle({
-    knowledgeUnits: knowledgeUnits.filter(unit => unit.unitKey !== putOn), weeklyPlans: [weeklyPlan],
-  });
+  writeUnitGraph(path.join(directory, 'knowledge-graph.sqlite'), knowledgeUnits.map(unit =>
+    unit.unitKey === putOn ? { ...unit, unitId: 'peppa_s01e15' } : unit), resourceAssets);
+  store.knowledge.saveWeeklyPlan(weeklyPlan);
   store.knowledge.upsertDimensionalMastery(dimensionalMastery[1]);
   store.close();
 
@@ -209,8 +215,14 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
       transcriptionForms.push(form);
       res.end(JSON.stringify({ text: 'put on your boots' }));
     } else {
-      explanationMessages.push(JSON.parse(bytes.toString()).messages);
-      res.end(JSON.stringify({ choices: [{ message: { content: 'Use Can I to ask permission.' } }] }));
+      const { messages, response_format } = JSON.parse(bytes.toString());
+      if (response_format?.type === 'json_object') {
+        const content = JSON.stringify({ kind: 'weekly_override', patch: { weekdayMinutes: 8, focusConceptIds: [putOn] } });
+        res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      } else {
+        explanationMessages.push(messages);
+        res.end(JSON.stringify({ choices: [{ message: { content: 'Use Can I to ask permission.' } }] }));
+      }
     }
   }).listen(0, '127.0.0.1');
   context.after(() => { provider.closeAllConnections(); provider.close(); });
@@ -221,7 +233,7 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
     const child = spawn(process.execPath, ['dist/mvp/server.js'], {
       env: {
         ...process.env, PORT: '0', OPENAI_API_KEY: 'fixture-key', OPENAI_BASE_URL: `http://127.0.0.1:${providerPort}`,
-        LEARNER_DB_PATH: database, LOCAL_LEARNER_ID: learnerId, COURSE_LIBRARY_ROOT: directory,
+        KNOWLEDGE_GRAPH_DB_PATH: '', LEARNER_DB_PATH: database, LOCAL_LEARNER_ID: learnerId, COURSE_LIBRARY_ROOT: directory,
         COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'), COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'),
         COURSE_INDEX_FILE: path.join(directory, 'index.json'), TUTOR_PROFILE_FILE: defaultFile, PRACTICE_BANKS_DIR: banksDir,
         PRACTICE_APP_ORIGIN: 'https://fixture.example, https://second.example',
@@ -280,7 +292,7 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
   assert.equal(chunks.learnerId, learnerId);
   assert.deepEqual(chunks.units.map((unit: CanonicalKnowledgeUnit) => unit.unitKey), [putOn]);
   assert.equal(chunks.units[0].tier, 'tier2_receptive');
-  assert.deepEqual(chunks.units[0].expectedSkills, ['listening_comprehension']);
+  assert.deepEqual(chunks.units[0].expectedSkills, ['listening']);
 
   const transcribe = (query: string, headers: Record<string, string> = {}) => request(`/api/transcribe?${query}`, {
     method: 'POST', headers: { 'Content-Type': 'audio/wav', ...headers }, body: audio,
@@ -300,6 +312,13 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
   await json('/api/practice/explain', 200, { ...explanationInput, languagePolicyId: english });
   await json('/api/practice/explain', 404, { ...explanationInput, languagePolicyId: 'missing' });
   assert.match(JSON.stringify(explanationMessages[0]), /Explain briefly in zh-CN/);
+  const translated = await json('/api/planner/translate', 200, {
+    mode: 'llm', request: 'This week focus on put on.', weekLabel: weeklyPlan.weekLabel,
+    standingPolicy: { policyId: 'household', kind: 'standing', curriculumId, weekdayMinutes: 10, weekendMinutes: 15,
+      carryOverUnfinished: true, seriesTargets: {}, skillWeights: {} },
+  });
+  assert.equal(translated.mode, 'llm');
+  assert.deepEqual(translated.proposedPolicy.focusConceptIds, [putOn]);
 
   const sync = '/api/practice/attempts/sync';
   const wrong = {

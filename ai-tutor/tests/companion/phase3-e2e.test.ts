@@ -17,6 +17,7 @@ import {
   type PracticeTodayResponse, type QuickLogObservationResponse, type ResourceAsset, type WeeklyPlan,
 } from '@education-software/contracts';
 import type { CompanionAlignmentPack, CompanionWrapUpResult } from '@education-software/contracts/companion';
+import { writeUnitGraph } from '../fixtures/graph-fixture.js';
 import { LocalDataStore } from '../../src/local-data/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -35,7 +36,7 @@ async function tutorFixture(context: TestContext) {
     COURSE_INDEX_FILE: path.join(directory, 'index.json'), COURSE_LIBRARY_ROOT: directory,
     COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'), COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'),
     TUTOR_PROFILE_FILE: path.join(tutorRoot, 'profiles/tutors/default.v1.json'),
-    LEARNER_DB_PATH: database, PRACTICE_BANKS_DIR: banksDir, PRACTICE_APP_ORIGIN: '',
+    KNOWLEDGE_GRAPH_DB_PATH: '', LEARNER_DB_PATH: database, PRACTICE_BANKS_DIR: banksDir, PRACTICE_APP_ORIGIN: '',
   };
   let stop: (() => Promise<void>) | undefined;
   context.after(async () => {
@@ -115,7 +116,7 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
   }
   const {
     buildKnowledgeGraph, scheduleWeeklyPlan, generatePlannedExercises, materializeBankMedia,
-    packPracticeBankZip, verifyPracticeBankZip, writeKnowledgeBundleToSqlite, readLearnerSignalsFromSqlite,
+    packPracticeBankZip, verifyPracticeBankZip, readLearnerSignalsFromSqlite,
   } = await import(pipelineEntry.href);
   const fixture: {
     learnerId: string; bankData: BankData; weeklyPlan: WeeklyPlan; cadenceConfig: CadenceConfig;
@@ -128,7 +129,7 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
   const putOn = 'en.chunk.put_on';
   const paperUnit = 'en.grammar.present_continuous';
   const paperTrap = 'trap_present_continuous_missing_be';
-  const { database, banksDir, start } = await tutorFixture(context);
+  const { directory, database, banksDir, start } = await tutorFixture(context);
   const spellingOptions = fixture.bankData.questions.find(question => question.canonicalUnitKeys?.includes(phonics))!.options;
   const { knowledgeUnits, materialCards } = buildKnowledgeGraph({
     backboneUnits: fixture.knowledgeUnits.map(unit => unit.unitKey === phonics
@@ -164,9 +165,11 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
     writeFile(path.join(banksDir, 'unit 7.json'), JSON.stringify(bank)),
     writeFile(path.join(banksDir, zipFile), zipBytes),
   ]);
-  writeKnowledgeBundleToSqlite(database, {
-    resourceAssets, knowledgeUnits, materialCards, weeklyPlans: [{ ...plan, status: 'active' }],
-  });
+  writeUnitGraph(path.join(directory, 'knowledge-graph.sqlite'), knowledgeUnits, resourceAssets);
+  const store = LocalDataStore.open(database);
+  store.getOrCreateLocalLearner(learnerId);
+  store.knowledge.saveWeeklyPlan({ ...plan, status: 'active' });
+  store.close();
   const origin = await start({ LOCAL_LEARNER_ID: learnerId });
   assert.match(origin, /^http:\/\/127\.0\.0\.1:/);
   const request = (route: string, body?: unknown) => fetch(origin + route, {
@@ -252,7 +255,7 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
     });
     const store = LocalDataStore.open(database);
     try {
-      const saved = store.knowledge.listObservations(learnerId, { sessionId, channel: 'companion_voice' });
+      const saved = store.learnerState.listObservations(learnerId, { sessionId, channel: 'companion_voice' });
       assert.equal(saved.length, 1);
       assert.deepEqual(wrapUp.candidateEvidenceIds, [saved[0].observationId]);
       assert.equal(saved[0].note, note);

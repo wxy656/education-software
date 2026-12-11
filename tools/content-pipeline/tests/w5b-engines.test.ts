@@ -11,7 +11,8 @@ import {
   type SourceAnchor,
 } from "@education-software/contracts";
 
-import { LocalDataStore } from "../../../ai-tutor/src/local-data/store.js";
+import { KnowledgeStore } from "../../../ai-tutor/src/local-data/knowledge-store.js";
+import { applyMigrations, LOCAL_DATA_MIGRATIONS } from "../../../ai-tutor/src/local-data/migrations.js";
 import {
   buildKnowledgeGraph, loadPreparedEnglish, profileMaterial, readLearnerSignalsFromSqlite,
   scheduleWeeklyPlan, writeKnowledgeBundleToSqlite, type SchedulableMaterialCard,
@@ -195,7 +196,7 @@ test("schedules with exact weighted scores, learner review signals, and sequenti
   valid("weeklyPlan", plan);
 });
 
-test("SQLite bundles open in the tutor and keep FTS, signals, and upserts consistent", (t) => {
+test("SQLite bundles open with the v5 tutor schema and keep FTS, signals, and upserts consistent", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "w5b-sqlite-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, "learner.sqlite");
@@ -215,9 +216,13 @@ test("SQLite bundles open in the tutor and keep FTS, signals, and upserts consis
     resourceAssets: [asset], knowledgeUnits: [knowledge], materialCards: [material], weeklyPlans: [plan],
   });
 
-  const tutor = LocalDataStore.open(path);
+  const migrations = LOCAL_DATA_MIGRATIONS.filter(({ version }) => version <= 5);
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL");
+  const applied = applyMigrations(db, migrations);
+  const tutor = { knowledge: new KnowledgeStore(db) };
   try {
-    assert.deepEqual(tutor.appliedMigrations.map(({ version }) => version), [1, 2, 3, 4, 5]);
+    assert.deepEqual(applied.map(({ version }) => version), [1, 2, 3, 4, 5]);
     assert.deepEqual(tutor.knowledge.getResourceAsset(asset.assetId), asset);
     assert.deepEqual(tutor.knowledge.getMaterialCard(material.cardId), material);
     assert.deepEqual(tutor.knowledge.getWeeklyPlan(plan.planId), plan);
@@ -243,12 +248,12 @@ test("SQLite bundles open in the tutor and keep FTS, signals, and upserts consis
     });
     assert.equal(readLearnerSignalsFromSqlite(path).learnerId, "other");
   } finally {
-    tutor.close();
+    db.close();
   }
 
-  const reopened = LocalDataStore.open(path);
+  const reopened = new DatabaseSync(path);
   try {
-    assert.deepEqual(reopened.appliedMigrations, tutor.appliedMigrations);
+    assert.deepEqual(applyMigrations(reopened, migrations), applied);
   } finally {
     reopened.close();
   }

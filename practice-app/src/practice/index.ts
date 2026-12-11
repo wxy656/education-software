@@ -11,9 +11,11 @@ import { createStorage } from '../storage/index';
 import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 import { importBankJson, importBankZip } from '../banks/import';
-import { fetchTodayPractice, saveLanSyncConfig, syncAttemptsToServer, type LanSyncConfig } from '../sync/index';
+import {
+  detectSameOriginSync, fetchTodayPractice, readLanSyncConfig, saveLanSyncConfig, syncAttemptsToServer, type LanSyncConfig,
+} from '../sync/index';
 import type {
-  Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, Question, QuestionState, Settings, WrongItem,
+  Attempt, AudioKind, BankEntry, KeyAction, Question, QuestionState, Settings, WrongItem,
 } from '@education-software/contracts/practice';
 import type { Bank } from '../banks/index';
 import type { AudioState } from '../audio/index';
@@ -27,7 +29,8 @@ interface Draft {
 export interface PracticeState {
   banks: BankEntry[];
   bank: Bank | null;
-  screen: 'home' | 'practice' | 'wrongBook';
+  screen: 'home' | 'practice' | 'wrongBook' | 'settings';
+  todayBankIds: string[];
   position: number;
   optionCursor: number;
   results: Map<string, QuestionState>;
@@ -40,6 +43,7 @@ export interface PracticeState {
   importOnline: boolean;
   importCount: number;
   syncing: boolean;
+  syncConnected: boolean;
   syncMessage: string;
   syncError: string;
   storageStatus: string;
@@ -89,7 +93,6 @@ function calculateStats(bank: Bank, results: Map<string, QuestionState>) {
   return {
     total: bank.questions.length,
     completed,
-    remaining: bank.questions.length - completed,
     correct,
     incorrect,
     accuracy: completed ? `${(correct / completed * 100).toFixed(1)}%` : '—',
@@ -100,10 +103,10 @@ export function createPractice(offline: Offline) {
   const storage = createStorage();
   const listeners = new Set<(state: PracticeState) => void>();
   const state: PracticeState = {
-    banks: [], bank: null, screen: 'home', position: 0, optionCursor: 0,
+    banks: [], bank: null, screen: 'home', todayBankIds: [], position: 0, optionCursor: 0,
     results: new Map(), wrong: new Map(), drafts: {}, sessionResult: null, stats: null,
     importing: false, importOnline: false, importCount: 0, storageStatus: '',
-    syncing: false, syncMessage: '', syncError: '',
+    syncing: false, syncConnected: false, syncMessage: '', syncError: '',
     settings: { ...defaultSettings }, loading: false, submitting: false,
     error: '', notice: '',
     audio: { status: 'idle', kind: null, message: '' },
@@ -115,12 +118,30 @@ export function createPractice(offline: Offline) {
   let aiRequest: AbortController | null = null;
   let progressWrites = Promise.resolve();
   let settingsWrites = Promise.resolve();
+  let reviewPositions: number[] = [];
+  let waitingForWorker = import.meta.env.PROD && Boolean(navigator.serviceWorker) && !navigator.serviceWorker.controller;
   const notify = () => listeners.forEach((listener) => listener(state));
   offline.subscribe((status) => {
     state.offline = status;
     notify();
   });
   const currentQuestion = () => state.bank?.questions[state.position] ?? null;
+  const wrongQuestions = () => state.bank?.questions.filter((question) => {
+    const item = state.wrong.get(question.id);
+    return item?.active && item.revision === question.revision;
+  }) ?? [];
+  const navigation = () => reviewPositions.length
+    ? { index: reviewPositions.indexOf(state.position), total: reviewPositions.length, reviewing: true }
+    : { index: state.position, total: state.bank?.questions.length ?? 0, reviewing: false };
+  const inBankMenu = () => state.screen === 'home' || state.screen === 'settings';
+  const localMediaPending = () => Boolean(waitingForWorker && state.bank?.local &&
+    !navigator.serviceWorker.controller && !state.offline.error && (state.offline.audioTotal || state.offline.imageTotal));
+  if (waitingForWorker) setTimeout(() => {
+    // Cached question text remains available if the worker stalls or is bypassed.
+    const pending = localMediaPending();
+    waitingForWorker = false;
+    if (pending) notify();
+  }, 8000);
   const currentResult = () => {
     const question = currentQuestion();
     const result = state.sessionResult;
@@ -198,7 +219,8 @@ export function createPractice(offline: Offline) {
   }
 
   function progressSnapshot() {
-    return { bankId: state.bank!.bankId, questionId: currentQuestion()?.id ?? null };
+    return { bankId: state.bank!.bankId, questionId: reviewPositions.length
+      ? state.savedQuestionId ?? null : currentQuestion()?.id ?? null };
   }
 
   function saveProgress() {
@@ -217,6 +239,7 @@ export function createPractice(offline: Offline) {
   async function loadSelectedBank(entry: BankEntry) {
     const bank = await loadBank(entry);
     const saved = await storage.readBankState(entry.bankId);
+    const previous = state.bank;
     state.bank = bank;
     state.results = new Map(saved.states.map((item) => [item.questionId, item]));
     state.wrong = new Map(saved.wrong.map((item) => [item.questionId, item]));
@@ -225,10 +248,12 @@ export function createPractice(offline: Offline) {
     state.position = 0;
     state.stats = calculateStats(bank, state.results);
     state.savedQuestionId = saved.progress?.questionId ?? null;
-    state.screen = 'home';
     state.notice = '';
     state.audio = { status: 'idle', kind: null, message: '' };
     offline.selectBank(bank);
+    if (previous?.local && !state.banks.some(item => item.local && item.cacheName === previous.cacheName)) {
+      void caches.delete(previous.cacheName).catch(() => {});
+    }
     debugLog('题库恢复', {
       bankId: bank.bankId,
       version: bank.version,
@@ -243,14 +268,16 @@ export function createPractice(offline: Offline) {
     });
   }
 
+  async function loadCatalog() {
+    const [builtIn, catalog] = await Promise.all([loadBankIndex().catch(() => []), storage.readCatalog()]);
+    return [...builtIn.filter(item => !catalog.some(local => local.bankId === item.bankId)), ...catalog];
+  }
+
   async function initialize() {
     state.loading = true;
     notify();
     try {
-      const [settings, builtIn, catalog] = await Promise.all([
-        storage.readSettings(), loadBankIndex().catch(() => []), storage.readCatalog(),
-      ]);
-      const banks = [...builtIn.filter((item) => !catalog.some((local) => local.bankId === item.bankId)), ...catalog];
+      const [settings, banks] = await Promise.all([storage.readSettings(), loadCatalog()]);
       const savedSettings = settings ?? {};
       const { cancel, ...savedKeyMap } = savedSettings.keyMap ?? {};
       state.settings = {
@@ -269,6 +296,19 @@ export function createPractice(offline: Offline) {
     } finally {
       state.loading = false;
       notify();
+    }
+
+    if (!navigator.onLine) return;
+    try {
+      const { origin, pathname } = window.location;
+      const savedSync = readLanSyncConfig();
+      const detectedSync = savedSync ? null : await detectSameOriginSync(origin, pathname);
+      const activeSync = readLanSyncConfig() ?? detectedSync;
+      if (!activeSync) return;
+      saveLanSyncConfig(activeSync);
+      await runLanSync(() => refreshTodayBanks(activeSync, true), true);
+    } catch {
+      // The local catalog is already usable.
     }
   }
 
@@ -298,7 +338,7 @@ export function createPractice(offline: Offline) {
   }
 
   function enterQuestion(position: number) {
-    if (!state.bank?.questions[position] || state.submitting) return;
+    if (!state.bank?.questions[position] || state.submitting || localMediaPending()) return;
     resetQuestionExtras();
     player.stop();
     state.position = position;
@@ -309,8 +349,10 @@ export function createPractice(offline: Offline) {
     state.error = '';
     state.audio = { status: 'idle', kind: null, message: '' };
     const question = currentQuestion()!;
-    state.savedQuestionId = question.id;
-    saveProgress();
+    if (!reviewPositions.length) {
+      state.savedQuestionId = question.id;
+      saveProgress();
+    }
     debugLog('进入题目', {
       bankId: state.bank.bankId,
       version: state.bank.version,
@@ -339,7 +381,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function resetFromStart() {
-    if (!state.bank?.questions.length || state.loading || state.importing || state.submitting) return;
+    if (!state.bank?.questions.length || state.loading || state.importing || state.submitting || localMediaPending()) return;
     player.stop();
     state.loading = true;
     notify();
@@ -375,27 +417,31 @@ export function createPractice(offline: Offline) {
 
   function move(offset: number) {
     if (state.submitting) return;
-    const position = state.position + offset;
-    if (!state.bank?.questions[position]) {
+    const { index, total, reviewing } = navigation();
+    const next = index + offset;
+    if (next < 0 || next >= total) {
       state.notice = offset > 0 ? '已经是最后一题。' : '已经是第一题。';
       notify();
       return;
     }
     state.notice = '';
-    enterQuestion(position);
+    enterQuestion(reviewing ? reviewPositions[next] : next);
   }
 
   function backToBanks() {
     if (state.submitting) return;
     resetQuestionExtras();
     player.stop();
-    state.screen = 'home';
+    const reviewing = reviewPositions.length > 0;
+    state.screen = reviewing ? 'wrongBook' : 'home';
     state.drafts = {};
     state.sessionResult = null;
     state.error = '';
     state.notice = '';
-    saveProgress();
+    if (!reviewing) saveProgress();
+    reviewPositions = [];
     notify();
+    if (!reviewing) refreshSelectedBank();
   }
 
   function openWrongBook() {
@@ -408,6 +454,27 @@ export function createPractice(offline: Offline) {
   function closeWrongBook() {
     state.screen = 'home';
     state.error = '';
+    notify();
+    refreshSelectedBank();
+  }
+
+  function startWrongReview() {
+    if (state.loading || state.importing || state.screen !== 'wrongBook' || localMediaPending()) return;
+    reviewPositions = wrongQuestions().map(question => state.bank!.positionById.get(question.id)!);
+    if (reviewPositions.length) enterQuestion(reviewPositions[0]);
+  }
+
+  function openSettings() {
+    if (state.screen !== 'home') return;
+    state.screen = 'settings';
+    state.error = state.notice = '';
+    notify();
+  }
+
+  function closeSettings() {
+    if (state.screen !== 'settings') return;
+    state.screen = 'home';
+    state.error = state.notice = '';
     notify();
   }
 
@@ -499,7 +566,7 @@ export function createPractice(offline: Offline) {
     }
     const config = readAiConfig();
     if (!config) {
-      state.aiMessage = '请家长在题库管理页的“AI 讲解设置”中完成配置。';
+      state.aiMessage = '请家长在“家长与设备设置”中配置 AI 错题讲解。';
       notify();
       return;
     }
@@ -547,11 +614,19 @@ export function createPractice(offline: Offline) {
     state.voiceHint = '';
     player.stop();
     const graded = gradeQuestion(question, draft.selectedOptionIds);
+    const conceptIds = question.conceptIds?.length ? question.conceptIds : question.canonicalUnitKeys;
+    const skillDimension = question.skillDimension ?? question.skillTags?.[0];
     const attempt: Attempt = {
       bankId: state.bank!.bankId,
       questionId: question.id, revision: question.revision,
       selectedOptionIds: graded.selectedOptionIds,
       isCorrect: graded.isCorrect, submittedAt: new Date().toISOString(),
+      ...(conceptIds?.length && { conceptIds }),
+      ...(question.atomId && { atomId: question.atomId }),
+      ...(question.trapIds?.length && { trapIds: question.trapIds }),
+      ...(skillDimension && { skillDimension }),
+      ...(question.assessmentWeight && { assessmentWeight: question.assessmentWeight }),
+      ...(question.sourceAnchor && { sourceAnchor: question.sourceAnchor }),
     };
     const progress = progressSnapshot();
     state.submitting = true;
@@ -570,7 +645,7 @@ export function createPractice(offline: Offline) {
     let saved = false;
     try {
       await progressWrites.catch(() => {});
-      await storage.saveAttempt(attempt, progress);
+      const savedAttempt = await storage.saveAttempt(attempt, progress);
       state.drafts = {};
       state.sessionResult = attempt;
       state.results.set(question.id, {
@@ -583,6 +658,14 @@ export function createPractice(offline: Offline) {
       });
       state.stats = calculateStats(state.bank!, state.results);
       saved = true;
+      const config = readLanSyncConfig();
+      if (config && navigator.onLine) {
+        void syncAttemptsToServer(config, [savedAttempt]).then(() => {
+          state.syncConnected = true;
+          state.syncMessage = '作答已自动同步';
+          notify();
+        }).catch(() => {});
+      }
       debugLog('作答已保存', {
         bankId: attempt.bankId,
         questionId: question.id, result: attempt.isCorrect,
@@ -702,7 +785,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function importBackup(file: Blob) {
-    if (state.screen !== 'home' || state.loading || state.importing) return;
+    if (!inBankMenu() || state.loading || state.importing) return;
     state.loading = true;
     state.error = '';
     state.notice = '';
@@ -723,12 +806,12 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  async function installBank(fileOrUrl: Blob | string): Promise<boolean> {
-    if (state.screen !== 'home' || state.loading || state.importing || state.submitting) return false;
+  async function installBank(fileOrUrl: Blob | string, fromSync = false): Promise<boolean> {
+    if (state.loading || state.importing || (!fromSync && !inBankMenu())) return false;
     state.importing = true;
     state.importOnline = typeof fileOrUrl === 'string';
     state.importCount = 0;
-    state.error = '';
+    if (!fromSync) state.error = '';
     notify();
     try {
       let source: Blob | Response;
@@ -745,24 +828,29 @@ export function createPractice(offline: Offline) {
           state.importCount = count;
           notify();
         });
-      const previous = state.banks.find((item): item is LocalBankEntry => item.bankId === entry.bankId && Boolean(item.local));
-      const builtIn = await loadBankIndex().catch(() => []);
-      const catalog = await storage.readCatalog();
-      state.banks = [...builtIn.filter((item) => !catalog.some((local) => local.bankId === item.bankId)), ...catalog];
-      await loadSelectedBank(entry);
-      const persisted = await navigator.storage?.persist?.().catch(() => false);
-      const estimate = await navigator.storage?.estimate?.().catch(() => null);
-      state.storageStatus = `${estimate ? `本机已使用约 ${Math.round((estimate.usage ?? 0) / 1048576)} MiB；` : ''}${persisted
-        ? '浏览器已允许持久存储。' : '浏览器未承诺永久保留，学习记录可能丢失。'}`;
-      state.notice = `${entry.name} 已导入，本机可离线练习。${previous ? '旧版学习记录仍保留。' : ''}`;
+      const previous = state.banks.find(item => item.bankId === entry.bankId);
+      const activeBeforeImport = state.bank;
+      state.banks = await loadCatalog();
+      if (!fromSync) {
+        await loadSelectedBank(entry);
+        updateSettings({ lastBankId: entry.bankId });
+        const persisted = await navigator.storage?.persist?.().catch(() => false);
+        const estimate = await navigator.storage?.estimate?.().catch(() => null);
+        state.storageStatus = `${estimate ? `本机已使用约 ${Math.round((estimate.usage ?? 0) / 1048576)} MiB；` : ''}${persisted
+          ? '浏览器已允许持久存储。' : '浏览器未承诺永久保留，学习记录可能丢失。'}`;
+        state.notice = `${entry.name} 已导入，本机可离线练习。${previous ? '旧版学习记录仍保留。' : ''}`;
+      }
       recordLog('题库导入完成', {
         bankId: entry.bankId, version: entry.version, count: entry.questionCount,
       });
-      if (previous && previous.cacheName !== entry.cacheName) await caches.delete(previous.cacheName);
+      if (previous?.local && previous.cacheName !== entry.cacheName &&
+          (!activeBeforeImport?.local || previous.cacheName !== activeBeforeImport.cacheName)) {
+        await caches.delete(previous.cacheName).catch(() => {});
+      }
       return true;
     } catch (error) {
       const { message } = error as Error;
-      state.error = `导入题库失败：${message}`;
+      if (!fromSync) state.error = `导入题库失败：${message}`;
       recordLog('题库导入失败', { error: message });
       return false;
     } finally {
@@ -771,15 +859,16 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  async function runLanSync(operation: () => Promise<string>) {
-    if (state.syncing || state.loading || state.importing || state.screen !== 'home') return;
+  async function runLanSync(operation: () => Promise<string>, silent = false) {
+    if (state.syncing || (!silent && (state.loading || state.importing || !inBankMenu()))) return;
     state.syncing = true;
-    state.syncMessage = state.syncError = '';
+    if (!silent) state.syncMessage = state.syncError = '';
     notify();
     try {
-      state.syncMessage = await operation();
+      const message = await operation();
+      if (!silent) state.syncMessage = message;
     } catch (error) {
-      state.syncError = error instanceof TypeError
+      if (!silent) state.syncError = error instanceof TypeError
         ? '无法连接家庭同步服务，请检查网络和服务端地址。'
         : (error as Error).message;
     } finally {
@@ -788,18 +877,49 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  function pullTodayBanks(config: LanSyncConfig) {
-    return runLanSync(async () => {
-      const today = await fetchTodayPractice(config);
-      if (!config.learnerId?.trim()) saveLanSyncConfig({ ...config, learnerId: today.learnerId });
-      let imported = 0;
-      for (const bank of today.banks) {
+  async function refreshSelectedBank() {
+    const current = state.bank;
+    const entry = state.banks.find(bank => bank.bankId === current?.bankId);
+    if (entry && entry.dataPath !== current?.dataPath) await selectBank(entry.bankId);
+  }
+
+  async function preferredTodayBank(curriculumId: string) {
+    const entries = state.banks.filter(bank => state.todayBankIds.includes(bank.bankId));
+    const weekly = entries.find(bank => bank.bankId.includes('weekly'));
+    if (weekly) return weekly;
+    for (const entry of entries) {
+      const bank = await loadBank(entry).catch(() => null);
+      if (bank?.meta?.curriculumId === curriculumId || bank?.meta?.subjectId === 'english') return entry;
+    }
+    return entries[0];
+  }
+
+  async function refreshTodayBanks(config: LanSyncConfig, silent: boolean) {
+    const today = await fetchTodayPractice(config);
+    state.syncConnected = true;
+    if (!config.learnerId?.trim()) saveLanSyncConfig({ ...config, learnerId: today.learnerId });
+    state.todayBankIds = today.banks.map(bank => bank.bankId);
+    let ready = 0;
+    for (const bank of today.banks) {
+      const local = state.banks.find(item => item.bankId === bank.bankId);
+      if (silent && local?.version === bank.version && local.questionCount === bank.questionCount) ready += 1;
+      else {
         const url = new URL(bank.zipPath ?? bank.dataPath, `${config.serverUrl}/`);
-        if (await installBank(url.href)) imported += 1;
+        if (await installBank(url.href, true)) ready += 1;
       }
-      if (imported < today.banks.length) state.syncError = `有 ${today.banks.length - imported} 套题包未能导入。`;
-      return `已拉取今日题包：共 ${imported} 套（含待复习 ${today.dueReviewUnitKeys.length} 项）。`;
-    });
+    }
+    if (inBankMenu() && (!state.bank || !state.settings.lastBankId || state.settings.lastBankId === 'sample-50')) {
+      const preferred = await preferredTodayBank(config.curriculumId);
+      if (preferred && inBankMenu()) await selectBank(preferred.bankId);
+    } else if (inBankMenu()) {
+      await refreshSelectedBank();
+    }
+    if (!silent && ready < today.banks.length) state.syncError = `有 ${today.banks.length - ready} 套题包未能导入。`;
+    return `已拉取今日题包：共 ${ready} 套（含待复习 ${today.dueReviewUnitKeys.length} 项）。`;
+  }
+
+  function pullTodayBanks(config: LanSyncConfig) {
+    return runLanSync(() => refreshTodayBanks(config, false));
   }
 
   function syncAttemptsNow(config: LanSyncConfig) {
@@ -807,22 +927,30 @@ export function createPractice(offline: Offline) {
       await progressWrites;
       const { attempts } = await storage.exportSnapshot();
       const { acceptedAttemptIds, duplicateAttemptIds, learnerId } = await syncAttemptsToServer(config, attempts);
+      state.syncConnected = true;
       if (!config.learnerId?.trim()) saveLanSyncConfig({ ...config, learnerId });
       return `已回传 ${acceptedAttemptIds.length} 条新记录，跳过 ${duplicateAttemptIds.length} 条已同步记录。`;
     });
   }
 
   async function deleteLocalBank() {
-    if (!state.bank?.local || state.screen !== 'home' || state.loading || state.importing) return;
+    if (!state.bank?.local || !inBankMenu() || state.loading || state.importing || state.syncing) return;
     const { bankId, cacheName } = state.bank;
+    state.loading = true;
+    state.error = '';
+    notify();
     try {
       await storage.removeCatalog(bankId);
       await caches.delete(cacheName);
-      await initialize();
+      state.banks = await loadCatalog();
+      state.bank = null;
+      const entry = state.banks.find(bank => bank.bankId === bankId) ?? state.banks[0];
+      if (entry) await loadSelectedBank(entry);
       state.notice = '本机题库资源已删除，学习记录仍保留。';
-      notify();
     } catch (error) {
       state.error = `删除题库失败：${(error as Error).message}`;
+    } finally {
+      state.loading = false;
       notify();
     }
   }
@@ -830,7 +958,8 @@ export function createPractice(offline: Offline) {
   return {
     state, subscribe: (listener: (state: PracticeState) => void) => listeners.add(listener), currentQuestion, currentResult, currentDraft,
     initialize, selectBank, start, resetFromStart, jumpToNumber, move, backToBanks,
-    openWrongBook, closeWrongBook, removeWrong,
+    openWrongBook, closeWrongBook, removeWrong, wrongQuestions, startWrongReview, navigation, localMediaPending,
+    openSettings, closeSettings,
     selectOption, submit, redo, changeFontSize,
     listenForOption, explainAnswer, toggleAiSpeech,
     setKeyBinding, performAction,

@@ -327,6 +327,144 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_teaching_observations_learner ON teaching_observations(learner_id, julianday(created_at));
     `,
   },
+  {
+    version: 6,
+    name: "decouple_knowledge_graph_v6",
+    sql: `
+      CREATE TABLE dimensional_mastery_v6 (
+        learner_id TEXT NOT NULL,
+        unit_key TEXT NOT NULL,
+        skill_dimension TEXT NOT NULL,
+        data TEXT NOT NULL,
+        next_review_at TEXT GENERATED ALWAYS AS (json_extract(data, '$.repetition.nextReviewAt')),
+        PRIMARY KEY (learner_id, unit_key, skill_dimension)
+      ) STRICT;
+      INSERT INTO dimensional_mastery_v6 (learner_id, unit_key, skill_dimension, data)
+        SELECT learner_id, unit_key, skill_dimension, data FROM dimensional_mastery;
+      DROP TABLE dimensional_mastery;
+      ALTER TABLE dimensional_mastery_v6 RENAME TO dimensional_mastery;
+      CREATE INDEX idx_dimensional_mastery_unit ON dimensional_mastery(unit_key);
+      CREATE INDEX idx_dimensional_mastery_due
+        ON dimensional_mastery(learner_id, julianday(next_review_at)) WHERE next_review_at IS NOT NULL;
+
+      CREATE TABLE misconception_memory_v6 (
+        misconception_id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        learner_id TEXT GENERATED ALWAYS AS (json_extract(data, '$.learnerId')) NOT NULL,
+        unit_key TEXT GENERATED ALWAYS AS (coalesce(json_extract(data, '$.conceptId'), json_extract(data, '$.unitKey'))) NOT NULL,
+        occurrence_count INTEGER GENERATED ALWAYS AS (json_extract(data, '$.occurrenceCount')) NOT NULL
+          CHECK (occurrence_count >= 1),
+        last_occurred_at TEXT GENERATED ALWAYS AS (json_extract(data, '$.lastOccurredAt')) NOT NULL,
+        resolved_at TEXT GENERATED ALWAYS AS (json_extract(data, '$.resolvedAt'))
+      ) STRICT;
+      INSERT INTO misconception_memory_v6 (misconception_id, data)
+        SELECT misconception_id, data FROM misconception_memory;
+      DROP TABLE misconception_memory;
+      ALTER TABLE misconception_memory_v6 RENAME TO misconception_memory;
+      CREATE INDEX idx_misconception_memory_unit ON misconception_memory(unit_key, learner_id);
+      CREATE INDEX idx_misconception_memory_learner ON misconception_memory(learner_id, julianday(last_occurred_at));
+
+      CREATE TABLE teaching_observations_v6 (
+        observation_id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        learner_id TEXT GENERATED ALWAYS AS (json_extract(data, '$.learnerId')) NOT NULL,
+        unit_key TEXT GENERATED ALWAYS AS (coalesce(json_extract(data, '$.conceptId'), json_extract(data, '$.unitKey'))) NOT NULL,
+        session_id TEXT GENERATED ALWAYS AS (json_extract(data, '$.sessionId')),
+        skill_dimension TEXT GENERATED ALWAYS AS (json_extract(data, '$.skillDimension')),
+        channel TEXT GENERATED ALWAYS AS (json_extract(data, '$.channel')) NOT NULL
+          CHECK (channel IN ('companion_voice', 'paper_homework', 'external_app_log')),
+        created_at TEXT GENERATED ALWAYS AS (json_extract(data, '$.createdAt')) NOT NULL
+      ) STRICT;
+      INSERT INTO teaching_observations_v6 (observation_id, data)
+        SELECT observation_id, data FROM teaching_observations;
+      DROP TABLE teaching_observations;
+      ALTER TABLE teaching_observations_v6 RENAME TO teaching_observations;
+      CREATE INDEX idx_teaching_observations_unit ON teaching_observations(unit_key, learner_id);
+      CREATE INDEX idx_teaching_observations_learner ON teaching_observations(learner_id, julianday(created_at));
+
+      DROP TABLE material_cards;
+      DROP TRIGGER knowledge_units_ai;
+      DROP TRIGGER knowledge_units_au;
+      DROP TRIGGER knowledge_units_ad;
+      DROP TABLE knowledge_units_fts;
+      DROP TABLE knowledge_units;
+      DROP TABLE resource_assets;
+
+      CREATE TABLE weekly_plans_v6 (
+        learner_id TEXT NOT NULL DEFAULT '',
+        plan_id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        curriculum_id TEXT GENERATED ALWAYS AS (coalesce(json_extract(data, '$.plan.curriculumId'), json_extract(data, '$.curriculumId'))) NOT NULL,
+        week_label TEXT GENERATED ALWAYS AS (coalesce(json_extract(data, '$.plan.weekLabel'), json_extract(data, '$.weekLabel'))) NOT NULL,
+        status TEXT GENERATED ALWAYS AS (coalesce(json_extract(data, '$.plan.status'), json_extract(data, '$.status'))) NOT NULL
+          CHECK (status IN ('draft', 'approved', 'active', 'completed')),
+        PRIMARY KEY (learner_id, plan_id)
+      ) STRICT;
+      INSERT INTO weekly_plans_v6 (plan_id, data) SELECT plan_id, data FROM weekly_plans;
+      DROP TABLE weekly_plans;
+      ALTER TABLE weekly_plans_v6 RENAME TO weekly_plans;
+      CREATE INDEX idx_weekly_plans_curriculum ON weekly_plans(learner_id, curriculum_id, status, week_label DESC);
+
+      CREATE TABLE atom_progress_log (
+        learner_id TEXT NOT NULL,
+        atom_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('not_started', 'in_progress', 'completed', 'external_completed')),
+        work_id TEXT,
+        series_id TEXT,
+        position_ms INTEGER CHECK (position_ms IS NULL OR position_ms >= 0),
+        page TEXT,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, atom_id)
+      ) STRICT;
+      CREATE INDEX idx_atom_progress_series_work ON atom_progress_log(learner_id, series_id, work_id);
+
+      CREATE TABLE exposed_work_pool (
+        learner_id TEXT NOT NULL,
+        work_id TEXT NOT NULL,
+        series_id TEXT,
+        source TEXT,
+        exposed_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, work_id)
+      ) STRICT;
+      CREATE INDEX idx_exposed_work_series ON exposed_work_pool(learner_id, series_id, exposed_at DESC);
+
+      CREATE TABLE series_cursors (
+        learner_id TEXT NOT NULL,
+        series_id TEXT NOT NULL,
+        next_work_id TEXT NOT NULL,
+        next_atom_id TEXT,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, series_id)
+      ) STRICT;
+
+      CREATE TABLE learner_custom_concepts (
+        learner_id TEXT NOT NULL,
+        concept_id TEXT NOT NULL CHECK (concept_id LIKE 'custom:%'),
+        display_text TEXT NOT NULL,
+        mapped_canonical_id TEXT,
+        created_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, concept_id)
+      ) STRICT;
+      CREATE INDEX idx_learner_custom_concepts_mapped
+        ON learner_custom_concepts(mapped_canonical_id) WHERE mapped_canonical_id IS NOT NULL;
+
+      CREATE TABLE planning_policies (
+        learner_id TEXT NOT NULL,
+        policy_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('standing', 'weekly_override')),
+        curriculum_id TEXT NOT NULL,
+        week_label TEXT,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, policy_id)
+      ) STRICT;
+      CREATE INDEX idx_planning_policies_curriculum ON planning_policies(learner_id, curriculum_id, kind, week_label);
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

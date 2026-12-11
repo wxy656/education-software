@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>今日学习 · AI 家庭学习中心</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/workspace-ui.css">
+  <script type="module" src="/home.js"></script>
+</head>
+<body class="ws-page">
+  <header class="workspace-topbar">
+    <div class="workspace-nav">
+      <a class="workspace-brand" href="/">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6a8 8 0 0 0-9-2v14a8 8 0 0 1 9 2 8 8 0 0 1 9-2V4a8 8 0 0 0-9 2Zm0 0v14M6 8l3 1m-3 3 3 1m6-4 3-1m-3 5 3-1"/></svg>
+        AI 家庭学习中心
+      </a>
+      <nav aria-label="主导航">
+        <a href="/" aria-current="page">今日学习</a>
+        <a href="/companion.html">AI 伴学</a>
+        <a href="/practice/">互动练习</a>
+        <a href="/parent">家长中心</a>
+      </nav>
+      <div class="workspace-nav-end">
+        <span class="workspace-unit ws-pill ws-pine" id="workspaceUnit" hidden></span>
+        <details class="workspace-menu">
+          <summary>更多</summary>
+          <div class="workspace-menu-links">
+            <a href="/classroom">旧版视频课堂</a>
+            <a href="/library.html">本地课程库</a>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main class="ws-shell ws-stack ws-stack-lg">
+    <section class="ws-card ws-card-lg ws-week" aria-labelledby="todayTitle">
+      <div class="ws-intro">
+        <p class="ws-muted ws-small" id="weekHeading">家庭学习</p>
+        <h1 id="todayTitle">今日学习</h1>
+      </div>
+      <div id="weekProgress" class="ws-stack ws-stack-sm" hidden></div>
+      <nav id="dayTabs" class="ws-tabs ws-tabs-days" aria-label="选择学习日" hidden></nav>
+    </section>
+    <div id="homeContent" class="ws-split" hidden>
+      <div class="ws-stack ws-stack-lg">
+        <section class="ws-stack" aria-labelledby="dayTitle">
+          <div class="ws-heading"><h2 id="dayTitle"></h2><span id="dayCount" class="ws-meta"></span></div>
+          <div id="dayCards" class="ws-stack"></div>
+        </section>
+        <section id="practiceCard" class="ws-card ws-card-lg ws-stack" hidden></section>
+        <details id="paperTasks" class="ws-card" hidden>
+          <summary>纸笔与口语陪练</summary>
+          <div id="paperCards" class="ws-stack"></div>
+        </details>
+      </div>
+      <aside class="ws-stack">
+        <section class="ws-card ws-stack" aria-labelledby="itineraryTitle">
+          <h2 id="itineraryTitle">本周 7 天一览</h2>
+          <ol id="itinerary" class="ws-list ws-stack ws-stack-sm ws-itinerary"></ol>
+        </section>
+        <section class="ws-card ws-stack" aria-labelledby="focusTitle">
+          <div class="ws-heading"><h2 id="focusTitle">本周核心词句</h2><span id="focusCount" class="ws-meta"></span></div>
+          <ul id="weekFocus" class="ws-list ws-lines"></ul>
+          <p id="focusFeedback" class="ws-status ws-meta" role="status"></p>
+          <a href="/parent?tab=progress">查看全部掌握进度 →</a>
+        </section>
+        <section class="ws-card ws-stack" aria-labelledby="shortcutsTitle">
+          <h2 id="shortcutsTitle">快捷记录</h2>
+          <div class="ws-actions">
+            <a class="ws-btn" href="/parent?tab=log">10 秒读物/生词打卡</a>
+            <a class="ws-btn" href="/parent?tab=plan">查看完整周课表</a>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <section id="homeEmpty" class="ws-card ws-stack">
+      <p id="homeStatus" class="ws-status" role="status">正在加载本周安排…</p>
+      <div id="homeFallback" class="ws-actions" hidden>
+        <a class="ws-btn ws-primary" href="/companion.html">打开 AI 伴学</a>
+        <a class="ws-btn" href="/library.html">浏览本地课程库</a>
+      </div>
+    </section>
+    <p id="homeFeedback" class="ws-status" role="status"></p>
+  </main>
+</body>
+</html>

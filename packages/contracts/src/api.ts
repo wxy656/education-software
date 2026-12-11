@@ -1,6 +1,8 @@
 import { Type, type Static } from "@sinclair/typebox";
 
 import { ActiveKnowledgeWindowSchema, CanonicalKnowledgeUnitSchema } from "./knowledge-graph.js";
+import { AssessmentWeightSchema } from "./practice.js";
+import { SourceAnchorSchema } from "./resource-index.js";
 import {
   DimensionalMasteryStateSchema,
   MisconceptionRecordSchema,
@@ -44,6 +46,16 @@ export const PracticeAttemptsSyncRequestSchema = Type.Object({
     submittedAt: IsoDateTime,
     selectedOptionIds: Type.Array(Text),
     isCorrect: Type.Boolean(),
+    conceptIds: Type.Optional(Type.Array(Text)),
+    atomId: Type.Optional(Text),
+    trapIds: Type.Optional(Type.Array(Text)),
+    skillDimension: Type.Optional(Text),
+    unitKey: Type.Optional(Text),
+    unitKeys: Type.Optional(Type.Array(Text)),
+    trapId: Type.Optional(Text),
+    patternSummary: Type.Optional(Text),
+    assessmentWeight: Type.Optional(AssessmentWeightSchema),
+    sourceAnchor: Type.Optional(SourceAnchorSchema),
   })),
 });
 export type PracticeAttemptsSyncRequest = Static<typeof PracticeAttemptsSyncRequestSchema>;

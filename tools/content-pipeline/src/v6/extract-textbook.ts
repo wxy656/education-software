@@ -1,0 +1,220 @@
+import type { LearningAtom } from "@education-software/contracts/graph-protocol";
+import type { SourceAnchor } from "@education-software/contracts/resource-index";
+import { baseLexeme, concept, grammarBucket, normalizePrototype, taxonomyIds, themesFor } from "./canonical-key.js";
+import { detectNames, type ProfileBuilder, unique, wordsIn } from "./profile.js";
+import { lockAnchor, type RawAnchor, type TextbookItem, type TextbookSource } from "./source-data.js";
+import { adaptationDraft, answerKeyText, intrinsicForm, itemPassage, itemPrompt, objectiveOptions } from "./textbook-items.js";
+
+const farmNames = ["Jenny", "Jim", "Mr Friendly", "Mrs Friendly", "Harry", "Gracie", "Shelly", "Tom", "Eva", "Ben",
+  "Sophie", "Jack", "Sue", "Rob", "Oliver", "Amelia", "Alfie"];
+const placePhrases = /^(in front of|next to|behind|between|under|above|on the wall)$/i;
+const syllabusThemes: readonly string[][] = [
+  ["numbers_time", "colors_shapes", "family_friends"], ["school_classroom"], ["body_health", "family_friends"],
+  ["farm_animals"], ["food_drinks"], ["birthday_celebrations"], ["outings_transport", "pets_animals"],
+  ["sports_hobbies"], ["home_rooms"], ["holidays_weather"], ["school_classroom"],
+];
+
+function knowledgeFrom(row: TextbookSource["knowledge"][number]) {
+  const rawKey = row.unitKey.split(".").at(-1)!;
+  const mapped = ({ grammar_pattern: "grammar", phonics: "phonics", chunk: "chunk", pragmatics: "pragmatics",
+    sight_word: "sight_word" } as Record<string, string>)[row.unitType];
+  const subtype = rawKey === "can_permission" ? "pragmatics" : mapped ?? (placePhrases.test(row.displayText) ? "chunk" : "lexeme");
+  const prototype = subtype === "phonics" && /^i_e\b/.test(rawKey) ? "i_e"
+    : ["phonics", "grammar", "pragmatics", "chunk"].includes(subtype) ? rawKey : row.displayText;
+  return concept(subtype, row.displayText, {
+    prototype, meaningBrief: row.meaningZh, examples: row.canonicalExamples,
+    evidence: row.canonicalExamples?.join(" "),
+    bucket: placePhrases.test(row.displayText) ? "prepositions_of_place" : grammarBucket(rawKey, row.displayText),
+  });
+}
+
+function textbookItem(builder: ProfileBuilder, item: TextbookItem, conflictNote?: string): LearningAtom {
+  const workId = builder.profile.work.workId;
+  const sourceAnchor = lockAnchor(item.sourceAnchor, workId);
+  const form = intrinsicForm(item);
+  const prompt = itemPrompt(item);
+  const passage = itemPassage(item);
+  const base = { prompt, passage, answerKey: answerKeyText(item.answerKey), trustStatus: item.trustStatus ?? "ai_extracted" as const,
+    ...(conflictNote && { conflictFlag: true, conflictNote }) };
+  if (item.category === "adaptation") {
+    const draft = adaptationDraft(item, sourceAnchor);
+    return builder.atom(item.itemRef, "controlled_adaptation", draft.interactionFormId, sourceAnchor, {
+      ...base, origin: "ai_derived", preparedAdaptationDraft: draft, mediaStatus: "unverified",
+    });
+  }
+  const objective = objectiveOptions(item, form);
+  const direct = item.category === "objective" || item.category === "source"
+    && !item.hasVisualRequired && !item.audioAsset && (form === "true_false" || form === "single_choice")
+    && objective.correctOptionIds?.length;
+  return builder.atom(item.itemRef, direct ? "objective_item" : "paper_or_oral_item", form, sourceAnchor, { ...base, ...objective });
+}
+
+export function extractTextbook(builder: ProfileBuilder, source: TextbookSource): void {
+  const { profile, atom, asset, learn } = builder;
+  const { work } = profile;
+  const anchorFor = (anchor: RawAnchor, override?: Partial<SourceAnchor>) => lockAnchor(anchor, work.workId, override);
+  const byAsset = new Map<string, LearningAtom>();
+  const byItem = new Map<string, LearningAtom>();
+  const conceptsByKey = new Map<string, string>();
+  const anchorForConcept = new Map<string, SourceAnchor>();
+  const role = "systematic_teach";
+
+  for (const video of source.videos) {
+    const media = asset(video.assetId);
+    byAsset.set(video.assetId, atom(`aj_${video.ajIndex}`, video.lessonRole === "teaching" ? "lecture_segment" : "workbook_walkthrough",
+      "video_lesson_watch", anchorFor(video, { printedPage: video.pageMarker?.toString() }), {
+        title: video.title, durationMs: media.durationMs, mediaStatus: media.durationMs ? "ready" : "missing",
+      }));
+  }
+  for (const book of source.books.filter(book => book.role !== "teacher_book").slice(0, 2)) {
+    const anchor = book.sourceAnchor;
+    byAsset.set(anchor.assetId, atom(book.role, "textbook_pages", "story_read_aloud", anchor));
+  }
+  const addDocuments = (assessment: boolean) => {
+    for (const doc of source.documents) {
+      if ((doc.kind === "unit_assessment") !== assessment || byAsset.has(doc.assetId)) continue;
+      byAsset.set(doc.assetId, atom(`${doc.kind}:${doc.assetId}`, doc.kind, undefined, doc.sourceAnchor,
+        { title: doc.title, passage: doc.context?.filter(Boolean).join("\n") || undefined }));
+    }
+  };
+  const addItems = (assessment: boolean) => {
+    for (const item of source.items.filter(item => Boolean(item.assessment) === assessment)) {
+      const itemAtom = textbookItem(builder, item, source.conflicts[item.itemRef]);
+      byItem.set(item.itemRef, itemAtom);
+      if (item.itemId) byItem.set(item.itemId, itemAtom);
+      if (assessment) byItem.set(item.itemRef.replace(/:[^:]+:([^:]+)$/, ":$1"), itemAtom);
+      if (!assessment) byItem.set(item.itemRef.replace(/:asset_[^:]+:/, ":"), itemAtom);
+      if (!byAsset.has(itemAtom.sourceAnchor.assetId)) byAsset.set(itemAtom.sourceAnchor.assetId, itemAtom);
+    }
+  };
+  addDocuments(false);
+  addItems(false);
+  addDocuments(true);
+  addItems(true);
+
+  for (const row of source.knowledge) {
+    const knowledge = knowledgeFrom(row);
+    for (const raw of row.sourceAnchors) {
+      const anchor = anchorFor(raw);
+      let sourceAtom = byAsset.get(anchor.assetId);
+      if (!sourceAtom) {
+        sourceAtom = atom(`reference:${anchor.assetId}`, "source_reference", undefined, anchor);
+        byAsset.set(anchor.assetId, sourceAtom);
+      }
+      const id = learn(knowledge, sourceAtom, anchor, role);
+      conceptsByKey.set(row.unitKey, id);
+      if (!anchorForConcept.has(id)) anchorForConcept.set(id, anchor);
+    }
+  }
+
+  const addBeEvidence = (example: string, sourceAtom: LearningAtom, anchor: SourceAnchor) => {
+    if (/(?:\b(?:am|is|are)\s+|['’](?:m|s|re)\s+)(?:\w+\s+)?\w+ing\b/i.test(example) ||
+      /\b(?:i am|he is|she is|we are|they are)\b/i.test(example)) {
+      learn(concept("grammar", "be verb", { prototype: "be_verb", bucket: "be_verb_identity", examples: [example] }),
+        sourceAtom, anchor, role);
+    }
+  };
+  for (const doc of source.documents) {
+    const sourceAtom = byAsset.get(doc.assetId);
+    if (!sourceAtom) continue;
+    for (const { term, meaning, category } of doc.vocabulary ?? []) {
+      const display = term?.trim();
+      if (!display || !normalizePrototype(display)) continue;
+      const subtype = placePhrases.test(display) || (wordsIn(display).length > 1
+        && /phrase|collocation|action|habit|sports\/hobbies|expression/i.test(category ?? "")) ? "chunk" : "lexeme";
+      const match = display.match(/^([\w’'-]+)\s*\(([\w’'-]+)\)$/);
+      learn(concept(subtype, match?.[1] ?? display, { prototype: match?.[2], meaningBrief: meaning,
+        evidence: category, bucket: placePhrases.test(display) ? "prepositions_of_place" : undefined }),
+      sourceAtom, doc.sourceAnchor, role);
+    }
+    for (const { pattern, examples, note } of doc.grammar ?? []) {
+      if (!pattern || !normalizePrototype(pattern)) continue;
+      const bucket = grammarBucket(pattern, note);
+      const prototype = bucket === "can_permission" || bucket === "can_ability" ? bucket : pattern;
+      learn(concept(bucket === "can_permission" ? "pragmatics" : "grammar", pattern,
+        { prototype, bucket, examples, meaningBrief: note }), sourceAtom, doc.sourceAnchor, role);
+      for (const example of examples ?? []) {
+        addBeEvidence(example, sourceAtom, doc.sourceAnchor);
+        if (bucket === "present_continuous") {
+          const rules = [
+            [/\b(?:what|where|who)\b.+\b(?:am|is|are|doing)\b.*\?/i, "present_continuous_wh"],
+            [/^(?:am|is|are)\b.+\w+ing\b.*\?/i, "present_continuous_yes_no"],
+            [/(?:am|is|are|['’]m|['’]s|['’]re)\s+\w+ing\b/i, "present_continuous_statement"],
+          ] as const;
+          const match = rules.find(([regex]) => regex.test(example));
+          if (match) learn(concept("grammar", match[1].replaceAll("_", " "), { prototype: match[1], bucket,
+            examples: [example] }), sourceAtom, doc.sourceAnchor, role);
+        }
+      }
+    }
+    for (const { spelling, sound, examples } of doc.phonics ?? []) {
+      const form = spelling || sound;
+      if (form && normalizePrototype(form)) learn(concept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, doc.sourceAnchor, role);
+      for (const word of examples ?? []) {
+        if (normalizePrototype(word)) learn(concept("lexeme", word), sourceAtom, doc.sourceAnchor, "deliberate_practice");
+      }
+    }
+    for (const context of doc.context ?? []) {
+      const label = context.split(/:\s/)[0];
+      if (label && wordsIn(label).length <= 6 && normalizePrototype(label)) {
+        learn(concept("chunk", label, { meaningBrief: context }), sourceAtom, doc.sourceAnchor, role, 0.75);
+      }
+    }
+  }
+
+  for (const item of source.items) {
+    const sourceAtom = byItem.get(item.itemRef)!;
+    const itemRole = item.assessment ? "unit_assessment" : "deliberate_practice";
+    for (const key of item.linkedUnitKeys ?? []) {
+      const id = conceptsByKey.get(key);
+      const knowledge = id && profile.concepts.find(concept => concept.conceptId === id);
+      if (knowledge) learn(knowledge, sourceAtom, sourceAtom.sourceAnchor, itemRole);
+    }
+    const type = item.originalInteractionType ?? "";
+    const terms = [...(item.wordBank ?? []), ...(/vocab|word|anagram|picture.*writ|match/.test(type)
+      ? [typeof item.answerKey === "string" && item.answerKey] : [])];
+    for (const term of unique(terms)) {
+      if (!term || !/^[a-z][a-z '’-]*$/i.test(term) || !wordsIn(term).length || wordsIn(term).length > 4
+        || /^(?:[a-f]|yes|no|true|false)$/i.test(term)) continue;
+      const prototype = wordsIn(term).length === 1 ? baseLexeme(normalizePrototype(term)) : term;
+      const subtype = placePhrases.test(term) || wordsIn(term).length > 1 && /^(play|ride|watch|go|look|listen|take)\b/i.test(term)
+        ? "chunk" : "lexeme";
+      learn(concept(subtype, term, { prototype, evidence: sourceAtom.sourceAnchor.quote,
+        bucket: placePhrases.test(term) ? "prepositions_of_place" : undefined }), sourceAtom, sourceAtom.sourceAnchor, itemRole, 0.85);
+    }
+  }
+
+  for (const trap of source.traps) {
+    const conceptIds = unique(trap.linkedUnitKeys.flatMap(key => conceptsByKey.get(key) ?? []));
+    const evidenceRefs = [
+      ...(trap.evidenceItemIds ?? []), ...(trap.evidenceItemRefs ?? []), ...(trap.itemRefs ?? []),
+      ...(trap.evidenceTestItemRefs ?? []).map(ref => `t:${ref.testId}:${ref.itemId}`),
+      ...(trap.evidenceWorksheetRefs ?? []).map(ref => `w:${ref.documentId}:${ref.sectionNo}:${ref.itemNo}`),
+    ];
+    const anchors = [
+      ...evidenceRefs.flatMap(ref => byItem.get(ref)?.sourceAnchor ?? []),
+      ...source.items.filter(item => item.linkedTrapIds?.includes(trap.trapId)).map(item => byItem.get(item.itemRef)!.sourceAnchor),
+    ];
+    if (!conceptIds.length && anchors.length) {
+      const sourceAtom = profile.atoms.find(atom => atom.sourceAnchor === anchors[0])!;
+      const label = trap.exampleRight.trim();
+      if (normalizePrototype(label)) conceptIds.push(learn(concept("chunk", label), sourceAtom, anchors[0], "deliberate_practice", 0.75));
+    }
+    const evidenceAnchors = anchors.length ? anchors : conceptIds.flatMap(id => anchorForConcept.get(id) ?? []);
+    if (!conceptIds.length || !evidenceAnchors.length) throw new Error(`Trap lacks locked evidence: ${trap.trapId}`);
+    profile.traps.push({
+      trapId: trap.trapId, conceptIds, description: trap.descriptionZh, exampleWrong: trap.exampleWrong,
+      exampleRight: trap.exampleRight, remediationGuidance: trap.remediationGuidanceZh,
+      evidenceAnchors: [...new Map(evidenceAnchors.map(anchor => [JSON.stringify(anchor), anchor])).values()],
+    });
+  }
+
+  const context = source.documents.flatMap(doc => doc.context ?? []).join(" ");
+  work.storyUniverse = work.workId === "pu1_prea1" ? undefined : "Friendly Farm";
+  work.characters = detectNames([context, ...source.knowledge.flatMap(row => row.canonicalExamples ?? [])].join(" "), farmNames);
+  work.synopsis = source.documents.flatMap(doc => doc.context ?? []).find(Boolean);
+  work.themeIds = taxonomyIds("themes", [...(syllabusThemes[work.order] ?? []), ...themesFor(work.title, work.synopsis)]);
+  work.skillDimensionIds = taxonomyIds("skillDimensions", ["listening_comprehension", "decoding_reading", "oral_expression", "written_spelling"]);
+  work.conflictFlag = profile.atoms.some(atom => atom.conflictFlag) || undefined;
+  work.mediaStatus = source.videos.length ? source.videos.every(video => Boolean(asset(video.assetId).durationMs)) ? "ready" : "missing" : undefined;
+}

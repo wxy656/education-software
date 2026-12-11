@@ -1,6 +1,7 @@
 # Monorepo local-only directories
 _local-data/
 _backup/
+/runtime-data/
 /node_modules/
 /packages/*/dist/
 /tools/*/dist/

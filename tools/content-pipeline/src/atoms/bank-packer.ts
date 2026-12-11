@@ -8,7 +8,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 import type { MediaExtractionTask } from "../engines/exercise-generator.js";
 import { bankMediaKind, evaluatePracticeBankQuality, type PracticeBankQuality } from "../engines/quality-gate.js";
-import { cutAudioClip, extractKeyframeWebp, writeMediaAtomically } from "./media-ffmpeg.js";
+import { cutAudioClip, extractKeyframeWebp, syntheticMedia, writeMediaAtomically } from "./media-ffmpeg.js";
 
 export type BankMediaMode = "auto" | "real" | "synthetic";
 
@@ -24,17 +24,6 @@ export interface PracticeBankManifest {
 
 export const bankIdPattern = /^[a-z0-9][a-z0-9-]*$/u;
 export const bankVersionPattern = /^[A-Za-z0-9._-]+$/u;
-
-// Self-contained fixtures for source-free preview slots. The MP3 contains two silent MPEG-1 Layer III frames.
-const silentFrame = Buffer.from(
-  "//tQxAADwAABpAAAACAAADSAAAAETEFNRTQuMSAoYWxwaGEgMClVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUU0LjEgKGFscGhhIDApVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==",
-  "base64",
-);
-const syntheticMedia = new Map([
-  [".mp3", Buffer.concat([silentFrame, silentFrame])],
-  [".webp", Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAdQ+KLXvP+BiOh/AAA=", "base64")],
-  [".png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN48eEZAAWCAr/EFLVPAAAAAElFTkSuQmCC", "base64")],
-]);
 
 function assertContained(root: string, candidate: string) {
   const rel = relative(root, candidate);

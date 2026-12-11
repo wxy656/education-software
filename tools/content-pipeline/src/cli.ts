@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { CadenceConfig, WeeklyPlan } from "@education-software/contracts";
@@ -9,6 +9,7 @@ import { bankIdPattern, bankVersionPattern, materializeBankMedia, packPracticeBa
 import { resolveFfmpegBinary } from "./atoms/media-ffmpeg.js";
 import { readLearnerSignalsFromSqlite, writeKnowledgeBundleToSqlite } from "./atoms/sqlite-bundle.js";
 import { checkContract } from "./contract.js";
+import { outputPath } from "./output-path.js";
 import { scheduleWeeklyPlan } from "./engines/curriculum-scheduler.js";
 import { generatePlannedExercises } from "./engines/exercise-generator.js";
 import { buildKnowledgeGraph } from "./engines/knowledge-graph-builder.js";
@@ -31,30 +32,6 @@ const commonOptions = {
   "out-dir": stringOption,
 };
 const defaultCadence = new URL("../configs/english-pu1-cadence.v1.json", import.meta.url);
-const protectedRoots = [
-  "/data/英语资料",
-  "/data/project-other/education_software/_local-data/english-prepared",
-];
-
-function resolvedForWrite(path: string): string {
-  if (existsSync(path)) return realpathSync(path);
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error(`Output path is a dangling symlink: ${path}`);
-  }
-  return join(resolvedForWrite(dirname(path)), basename(path));
-}
-
-function outputPath(path: string): string {
-  const resolved = resolvedForWrite(resolve(path));
-  for (const root of protectedRoots) {
-    const rel = relative(resolvedForWrite(root), resolved);
-    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
-      throw new Error(`Output path is inside a read-only input directory: ${path}`);
-    }
-  }
-  return resolved;
-}
-
 function writeOutput(path: string, content: string | Uint8Array) {
   const target = outputPath(path);
   mkdirSync(dirname(target), { recursive: true });

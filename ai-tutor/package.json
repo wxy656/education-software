@@ -21,13 +21,15 @@
   "dependencies": {
     "@education-software/ai-core": "0.1.0",
     "@education-software/contracts": "0.1.0",
+    "@education-software/curriculum-planner": "0.1.0",
+    "@education-software/knowledge-graph": "0.1.0",
     "@education-software/learner-engine": "0.1.0",
+    "fflate": "^0.8.3",
     "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",
     "@types/ws": "^8.18.2",
-    "fflate": "^0.8.3",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   }

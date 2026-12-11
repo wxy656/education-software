@@ -1,13 +1,53 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from 'node:http';
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
-export async function serveLibraryMedia(req: IncomingMessage, res: ServerResponse, file: string) {
+const mediaTypes: Record<string, string> = {
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav',
+  '.pdf': 'application/pdf', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+};
+const contentTypes: Record<string, string> = {
+  ...mediaTypes,
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon',
+};
+
+const extension = (file: string) => path.extname(file).toLowerCase();
+export const fileContentType = (file: string) => contentTypes[extension(file)] ?? 'application/octet-stream';
+export const mediaContentType = (file: string) => mediaTypes[extension(file)] ?? 'application/octet-stream';
+
+function isRelativeFilePath(relative: string) {
+  return relative.length > 0 && !path.isAbsolute(relative) && !/[\\\0]/.test(relative)
+    && !/^[a-z]:/i.test(relative) && !relative.split('/').includes('..');
+}
+
+function isInside(root: string, file: string) {
+  const relative = path.relative(root, file);
+  return relative.length > 0 && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+}
+
+// Null means the requested path is outside the serving root. Undefined means the file is missing.
+export function resolveLocalFile(root: string, relative: string) {
+  const file = path.resolve(root, relative);
+  if (!isRelativeFilePath(relative) || !isInside(path.resolve(root), file)) return null;
+  if (!existsSync(file)) return undefined;
+  try {
+    const realFile = realpathSync(file);
+    if (!isInside(realpathSync(root), realFile)) return null;
+    return statSync(realFile).isFile() ? realFile : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+export async function serveLibraryMedia(
+  req: IncomingMessage, res: ServerResponse, file: string, headers: OutgoingHttpHeaders = {},
+) {
   const { size } = await fs.stat(file);
-  const types: Record<string, string> = { '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo' };
-  const type = types[path.extname(file).toLowerCase()] || 'video/mp4';
-  const headers: OutgoingHttpHeaders = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+  headers = { 'Content-Type': mediaTypes[extension(file)] ?? 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', ...headers };
   let start = 0;
   let end = size - 1;
   if (req.headers.range) {

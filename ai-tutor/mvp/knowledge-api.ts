@@ -1,17 +1,15 @@
-import { randomUUID } from 'node:crypto';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import {
-  validateContract, type BankData, type CanonicalKnowledgeUnit, type ContractName, type LearnerLedgerQuery,
-  type PracticeAttemptsSyncRequest, type PracticeAttemptsSyncResponse, type PracticeTodayQuery,
-  type PracticeTodayResponse, type QuickLogObservationRequest, type TeachingObservation, type WeeklyPlan,
+  validateContract, type BankData, type ContractName, type GraphProtocolClient, type LearnerLedgerQuery,
+  type LearnerCustomConcept, type PracticeAttemptsSyncRequest, type PracticeAttemptsSyncResponse, type PracticeTodayQuery,
+  type PracticeTodayResponse, type QuickLogObservationRequest,
 } from '@education-software/contracts';
+import type { LearnerStateStore, LocalDataStore } from '../src/local-data/index.js';
 import {
-  applyObjectivePracticeAttempt, applyTeachingObservation, rankForgettingQueue, type ObjectivePracticeAttempt,
-} from '@education-software/learner-engine';
-import { KnowledgeStore, type LocalDataStore } from '../src/local-data/index.js';
+  createLearningView, getLearningPlan, matchesUnit, readLearnerLedger, saveObservation, unique,
+} from './learning-view.js';
 
 export const requestError = (message: string, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 export const isText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
@@ -21,19 +19,6 @@ const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 
 export function requireContract(name: ContractName, value: unknown) {
   const validation = validateContract(name, value);
   if (!validation.ok) throw requestError(validation.errors.join('; '));
-}
-
-export function writeKnowledge<T>(store: LocalDataStore, write: (knowledge: KnowledgeStore) => T): T {
-  // Own the connection so evidence, mastery and misconceptions commit together.
-  const database = new DatabaseSync(store.databasePath, { timeout: 5000 });
-  try {
-    database.exec('BEGIN IMMEDIATE');
-    const result = write(new KnowledgeStore(database));
-    database.exec('COMMIT');
-    return result;
-  } finally {
-    database.close();
-  }
 }
 
 function isLocalOrigin(origin: string) {
@@ -64,54 +49,11 @@ export function applyCrossOriginHeaders(req: IncomingMessage, res: ServerRespons
   return false;
 }
 
-export function activeWindowUnits(knowledge: KnowledgeStore, plan: WeeklyPlan) {
-  const { tier1FocusKeys, tier2FreshKeys, rollingReviewKeys } = plan.activeKnowledgeWindow;
-  return knowledgeUnitsForKeys(knowledge, [...tier1FocusKeys, ...tier2FreshKeys, ...rollingReviewKeys]);
-}
+type Attempt = PracticeAttemptsSyncRequest['attempts'][number];
+type BankQuestion = BankData['questions'][number] & Pick<Attempt,
+  'atomId' | 'conceptIds' | 'skillDimension' | 'trapId' | 'trapIds' | 'patternSummary'> & { knowledgeUnitKeys?: string[] };
 
-export function knowledgeUnitsForKeys(knowledge: KnowledgeStore, keys: string[]) {
-  return [...new Set(keys)].flatMap(key => knowledge.getKnowledgeUnit(key) ?? []);
-}
-
-export function makeKnowledgeUnit(
-  unitKey: string, skillDimension: string, fields: Partial<CanonicalKnowledgeUnit> = {},
-): CanonicalKnowledgeUnit {
-  const { subjectId = 'general', unitType = 'concept', displayText = unitKey, tier = 'tier2_receptive' } = fields;
-  return { ...fields, unitKey, subjectId, unitType, displayText, tier, expectedSkills: [skillDimension], knownTraps: [] };
-}
-
-type ObservationFields = QuickLogObservationRequest & { trapId?: string };
-const misconceptionId = (...parts: string[]) => `mis_${JSON.stringify(parts)}`;
-
-export function recordTeachingObservation(
-  knowledge: KnowledgeStore, { trapId, ...fields }: ObservationFields, fallbackUnit: CanonicalKnowledgeUnit, createdAt: string,
-) {
-  const { unitKey, learnerId } = fields;
-  const unit = knowledge.getKnowledgeUnit(unitKey);
-  const skillDimension = fields.skillDimension ?? (unit ?? fallbackUnit).expectedSkills[0] ?? 'general';
-  const observation: TeachingObservation = { ...fields, observationId: `obs_${randomUUID()}`, createdAt, skillDimension };
-  if (!unit) knowledge.upsertKnowledgeUnit(fallbackUnit);
-  knowledge.appendObservation(observation);
-  const existing = knowledge.getDimensionalMastery(learnerId, unitKey, skillDimension);
-  const transition = applyTeachingObservation(existing, observation, {
-    trapId, misconceptionId: misconceptionId(learnerId, unitKey, trapId ?? observation.observationId),
-  });
-  knowledge.upsertDimensionalMastery(transition.state);
-  if (transition.misconception) knowledge.recordMisconception(transition.misconception);
-  return observation;
-}
-
-type AttemptLink = Partial<Pick<ObjectivePracticeAttempt,
-  'unitKey' | 'skillDimension' | 'assessmentWeight' | 'trapId' | 'patternSummary' | 'sourceAnchor'>> & { unitKeys?: string[] };
-type BankQuestion = BankData['questions'][number] & Pick<AttemptLink,
-  'skillDimension' | 'trapId' | 'patternSummary'> & { knowledgeUnitKeys?: string[] };
-const linkTextFields = ['skillDimension', 'trapId', 'patternSummary'] as const;
-
-function validLinkText(link: Partial<Record<typeof linkTextFields[number], unknown>>) {
-  return linkTextFields.every(key => link[key] === undefined || isText(link[key]));
-}
-
-async function loadBanks(directory: string) {
+export async function loadBanks(directory: string) {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const files = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name));
@@ -134,56 +76,50 @@ async function loadBanks(directory: string) {
   }
 }
 
-function syncAttempts(
-  knowledge: KnowledgeStore, { learnerId, attempts }: PracticeAttemptsSyncRequest, banks: Awaited<ReturnType<typeof loadBanks>>,
-): PracticeAttemptsSyncResponse {
-  const seen = new Set(knowledge.listDimensionalMastery(learnerId).flatMap(state => state.evidenceIds));
+async function syncAttempts(
+  state: LearnerStateStore, graph: GraphProtocolClient | undefined, { learnerId, attempts }: PracticeAttemptsSyncRequest,
+  banks: Awaited<ReturnType<typeof loadBanks>>,
+): Promise<PracticeAttemptsSyncResponse> {
   const questionKey = (bankId: string, questionId: string) => JSON.stringify([bankId, questionId]);
-  const questions = new Map(banks.flatMap(({ bank }) => (bank.questions as BankQuestion[])
-    .filter(question => validLinkText(question) && (!question.knowledgeUnitKeys || isTextList(question.knowledgeUnitKeys)))
-    .map(question => [questionKey(bank.bankId, question.id), { question, meta: bank.meta }] as const)));
-  const acceptedAttemptIds: string[] = [];
+  const questions = new Map(banks.flatMap(({ bank }) => (bank.questions as BankQuestion[]).map(question =>
+    [questionKey(bank.bankId, question.id), { question, meta: bank.meta }] as const)));
+  const view = createLearningView(graph);
+  const acceptedAttemptIds = [];
   const duplicates = new Set<string>();
-  for (const attempt of attempts as (PracticeAttemptsSyncRequest['attempts'][number] & AttemptLink)[]) {
-    if (seen.has(attempt.attemptId)) {
-      duplicates.add(attempt.attemptId);
-      continue;
-    }
-    const { question, meta } = questions.get(questionKey(attempt.bankId, attempt.questionId)) ?? {};
-    const linkedKeys = attempt.unitKeys?.length ? attempt.unitKeys : attempt.unitKey ? [attempt.unitKey] : undefined;
-    const bankKeys = (question?.knowledgeUnitKeys?.length ? question.knowledgeUnitKeys : question?.canonicalUnitKeys)?.filter(isText);
-    const unitKeys = linkedKeys ?? (bankKeys?.length ? bankKeys : [`practice.${attempt.bankId}.${attempt.questionId}`]);
+  for (const attempt of attempts) {
+    const { attemptId, bankId, questionId, submittedAt, isCorrect } = attempt;
+    const { question, meta } = questions.get(questionKey(bankId, questionId)) ?? {};
+    const bankKeys = [question?.conceptIds, question?.knowledgeUnitKeys, question?.canonicalUnitKeys]
+      .find(keys => isTextList(keys) && keys.length);
+    const keys = [attempt.conceptIds, attempt.unitKeys, attempt.unitKey ? [attempt.unitKey] : undefined, bankKeys]
+      .find(keys => keys?.length) ?? [`practice.${bankId}.${questionId}`];
+    const conceptIds = unique(await Promise.all(keys.map(view.canonicalId)));
+    const skillDimension = attempt.skillDimension ?? (isText(question?.skillDimension) ? question.skillDimension : undefined)
+      ?? question?.skillTags?.find(isText) ?? (await view.getUnit(conceptIds[0]))?.expectedSkills[0] ?? 'general';
     const trapId = attempt.trapId ?? question?.trapId;
-    for (const unitKey of new Set(unitKeys)) {
-      const unit = knowledge.getKnowledgeUnit(unitKey);
-      const skillDimension = attempt.skillDimension ?? question?.skillDimension ?? question?.skillTags?.find(isText)
-        ?? unit?.expectedSkills[0] ?? 'general';
-      if (!unit) knowledge.upsertKnowledgeUnit(makeKnowledgeUnit(unitKey, skillDimension, {
-        subjectId: meta?.subjectId || undefined, curriculumId: meta?.curriculumId || undefined, unitId: meta?.unitId || undefined,
-      }));
-      const existing = knowledge.getDimensionalMastery(learnerId, unitKey, skillDimension);
-      const transition = applyObjectivePracticeAttempt(existing, {
-        ...attempt, learnerId, unitKey, skillDimension, trapId,
-        assessmentWeight: attempt.assessmentWeight ?? question?.assessmentWeight ?? (meta?.isUnitTest ? 'unit_test' : undefined),
-        patternSummary: attempt.patternSummary ?? question?.patternSummary,
-        sourceAnchor: attempt.sourceAnchor ?? question?.sourceAnchor,
-        misconceptionId: misconceptionId(learnerId, unitKey, trapId ?? attempt.questionId),
-      });
-      knowledge.upsertDimensionalMastery(transition.state);
-      if (transition.misconception) knowledge.recordMisconception(transition.misconception);
-    }
-    seen.add(attempt.attemptId);
-    acceptedAttemptIds.push(attempt.attemptId);
+    const trapIds = attempt.trapIds ?? (attempt.trapId ? [attempt.trapId]
+      : isTextList(question?.trapIds) ? question.trapIds : isText(trapId) ? [trapId] : undefined);
+    const accepted = await state.recordEvidence(learnerId, {
+      kind: 'practice_attempt', attemptId, bankId, questionId, submittedAt, isCorrect, conceptIds, skillDimension,
+      trapIds: trapIds && unique(trapIds), atomId: attempt.atomId ?? question?.atomId,
+      assessmentWeight: attempt.assessmentWeight ?? question?.assessmentWeight ?? (meta?.isUnitTest ? 'unit_test' : undefined),
+      patternSummary: attempt.patternSummary ?? question?.patternSummary,
+      sourceAnchor: attempt.sourceAnchor ?? question?.sourceAnchor,
+    });
+    if (accepted) acceptedAttemptIds.push(attemptId);
+    else duplicates.add(attemptId);
   }
   return { acceptedAttemptIds, duplicateAttemptIds: [...duplicates] };
 }
 
 const getRoutes = new Set(['/api/practice/today', '/api/learner/ledger', '/api/knowledge/units']);
 const postRoutes = new Set(['/api/practice/attempts/sync', '/api/observations/quick-log']);
-const banksPath = '/api/practice/banks/';
+export const banksPath = '/api/practice/banks/';
 
-export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send }: {
+export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBanksDir, jsonBody, send }: {
   getStore: () => LocalDataStore;
+  graphClient?: GraphProtocolClient;
+  getGraph?: () => GraphProtocolClient | undefined;
   practiceBanksDir: string;
   jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   send: (res: ServerResponse, status: number, body: unknown) => void;
@@ -219,7 +155,8 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
     }
 
     const store = getStore();
-    const { knowledge } = store;
+    const { learnerState } = store;
+    const graph = getGraph?.() ?? graphClient;
     const localLearnerId = store.readLearner()!.learnerId;
     const param = (name: string) => searchParams.get(name) ?? undefined;
     const learnerId = param('learnerId') ?? localLearnerId;
@@ -234,15 +171,13 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
         if (Number.isNaN(Date.parse(asOfIso)) || new Date(asOfIso).toISOString().slice(0, 10) !== date) {
           throw requestError('Invalid practice date');
         }
-        const plan = knowledge.getActiveWeeklyPlan(curriculumId);
-        const inCurriculum = (unitKey: string) => {
-          const unit = knowledge.getKnowledgeUnit(unitKey);
-          return !unit?.curriculumId || unit.curriculumId === curriculumId;
-        };
-        const due = knowledge.listDueReviewStates(learnerId, asOfIso).filter(({ unitKey }) => inCurriculum(unitKey));
-        const weak = knowledge.listDimensionalMastery(learnerId)
-          .filter(({ status, unitKey }) => (status === 'unstable' || status === 'review_due') && inCurriculum(unitKey));
-        const dueReviewUnitKeys = [...new Set(rankForgettingQueue([...due, ...weak], asOfIso).map(({ state }) => state.unitKey))];
+        const { plan } = await getLearningPlan(learnerState, learnerId, curriculumId);
+        const view = createLearningView(graph, [], plan);
+        const due = await Promise.all(learnerState.listDueReviewStates(learnerId, asOfIso).map(async ({ unitKey }) => {
+          const unit = await view.getUnit(unitKey);
+          return matchesUnit(unit, { curriculumId }) ? unit?.unitKey ?? unitKey : undefined;
+        }));
+        const dueReviewUnitKeys = unique(due.filter(isText));
         const banks = (await loadBanks(practiceBanksDir)).flatMap(({ file, bank, zipFile }) =>
           bank.meta?.curriculumId && bank.meta.curriculumId !== curriculumId ? [] : [{
             bankId: bank.bankId, version: bank.version, dataPath: banksPath + encodeURIComponent(file),
@@ -260,46 +195,51 @@ export function createKnowledgeApi({ getStore, practiceBanksDir, jsonBody, send 
         const body = await jsonBody(req);
         requireContract('practiceAttemptsSyncRequest', body);
         const syncRequest = body as PracticeAttemptsSyncRequest;
-        for (const attempt of syncRequest.attempts as (PracticeAttemptsSyncRequest['attempts'][number] & AttemptLink)[]) {
-          if (!validLinkText(attempt) || (attempt.unitKey !== undefined && !isText(attempt.unitKey))
-              || (attempt.unitKeys !== undefined && !isTextList(attempt.unitKeys))
-              || (attempt.assessmentWeight !== undefined
-                && !['daily_practice', 'reading_quiz', 'unit_test'].includes(attempt.assessmentWeight))) {
-            throw requestError('Invalid practice attempt metadata');
-          }
-          if (attempt.sourceAnchor !== undefined) requireContract('sourceAnchor', attempt.sourceAnchor);
-        }
-        const banks = await loadBanks(practiceBanksDir);
-        send(res, 200, writeKnowledge(store, writer => syncAttempts(writer, syncRequest, banks)));
+        const banks = syncRequest.attempts.every(attempt => attempt.conceptIds?.length && attempt.skillDimension)
+          ? [] : await loadBanks(practiceBanksDir);
+        send(res, 200, await syncAttempts(learnerState, graph, syncRequest, banks));
         break;
       }
       case '/api/observations/quick-log': {
-        const { displayText, subjectId, curriculumId, unitId, unitType, meaningBrief, tier, trapId, ...body } = await jsonBody(req);
-        const payload = { learnerId: localLearnerId, ...body } as ObservationFields;
+        const { displayText, subjectId, meaningBrief, trapId, atomId, ...body } = await jsonBody(req);
+        const payload = { learnerId: localLearnerId, ...body } as QuickLogObservationRequest;
         requireContract('quickLogObservationRequest', payload);
-        if (trapId !== undefined && !isText(trapId)) throw requestError('Invalid trapId');
+        if ([trapId, atomId, displayText, subjectId, meaningBrief].some(value => value !== undefined && !isText(value))) {
+          throw requestError('Invalid observation metadata');
+        }
         const { learnerId, unitKey, skillDimension, channel, polarity, note, anchor, sessionId } = payload;
-        const fields = { learnerId, unitKey, skillDimension, channel, polarity, note, anchor, sessionId, trapId };
-        const candidate = makeKnowledgeUnit(unitKey, skillDimension ?? 'listening_comprehension', {
-          displayText, subjectId: subjectId === undefined ? 'english' : subjectId, curriculumId, unitId,
-          unitType: unitType === undefined ? 'chunk' : unitType, meaningBrief, tier,
-        } as Partial<CanonicalKnowledgeUnit>);
-        requireContract('canonicalKnowledgeUnit', candidate);
-        const observation = writeKnowledge(store, writer =>
-          recordTeachingObservation(writer, fields, candidate, new Date().toISOString()));
+        const view = createLearningView(graph);
+        const [canonical, unit] = await Promise.all([view.canonicalId(unitKey), view.getUnit(unitKey)]);
+        if (unitKey.startsWith('custom:')) {
+          const { customConcepts } = await learnerState.queryLearnerSnapshot({ learnerId, conceptIds: [unitKey] });
+          const existing = customConcepts[0];
+          const custom = {
+            ...existing, learnerId, conceptId: unitKey, displayText: displayText ?? existing?.displayText ?? unitKey.slice(7),
+            subjectId: subjectId ?? existing?.subjectId ?? 'english', meaningBrief: meaningBrief ?? existing?.meaningBrief,
+            note, sourceAnchor: anchor ?? existing?.sourceAnchor, createdAt: existing?.createdAt ?? new Date().toISOString(),
+            mappedCanonicalId: canonical !== unitKey ? canonical : existing?.mappedCanonicalId,
+          };
+          requireContract('learnerCustomConcept', custom);
+          await learnerState.logCustomConcept(custom as LearnerCustomConcept);
+        }
+        const observation = await saveObservation(learnerState, {
+          learnerId, unitKey: canonical, skillDimension: skillDimension ?? unit?.expectedSkills[0] ?? 'listening_comprehension',
+          channel, polarity, note, anchor, sessionId, trapId: trapId as string | undefined, atomId: atomId as string | undefined,
+        });
         send(res, 201, { observation });
         break;
       }
       case '/api/learner/ledger': {
         const query = { learnerId, ...filters, unitKey: param('unitKey'), skillDimension: param('skillDimension') };
         requireContract('learnerLedgerQuery', query);
-        send(res, 200, knowledge.readLearnerLedger(query as LearnerLedgerQuery));
+        send(res, 200, await readLearnerLedger(learnerState, graph, query as LearnerLedgerQuery));
         break;
       }
       case '/api/knowledge/units': {
-        const q = param('q')?.trim();
-        const units = q ? knowledge.searchKnowledgeUnits(`"${q.replaceAll('"', '""')}"*`, filters)
-          : knowledge.listKnowledgeUnits(filters);
+        const [{ customConcepts }, { plan }] = await Promise.all([
+          learnerState.queryLearnerSnapshot({ learnerId }), getLearningPlan(learnerState, learnerId, filters.curriculumId),
+        ]);
+        const units = await createLearningView(graph, customConcepts, plan).listUnits(filters, param('q')?.trim());
         send(res, 200, { units, learnerId });
         break;
       }

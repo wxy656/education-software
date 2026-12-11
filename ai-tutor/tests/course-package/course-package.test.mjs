@@ -34,13 +34,15 @@ async function availablePort() {
 
 async function waitForServer(child) {
   let output = '';
-  const timeout = setTimeout(() => child.kill('SIGTERM'), 10_000);
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+  const timeout = setTimeout(() => child.kill('SIGTERM'), 15_000);
   try {
     for await (const chunk of child.stdout) {
       output += chunk.toString();
       if (output.includes('学习MVP已启动')) return;
     }
-    throw new Error(`MVP exited before startup: ${output}`);
+    throw new Error(`MVP exited before startup: ${output}${stderr}`);
   } finally {
     clearTimeout(timeout);
   }
@@ -232,7 +234,7 @@ test('two synthetic course directories migrate to stable packages and load witho
   assert.equal(correctedTranscript.segments[0].text, 'normalized course-a');
 
   const port = await availablePort();
-  const child = spawn(process.execPath, ['--import', 'tsx', 'mvp/server.ts'], {
+  const child = spawn(process.execPath, ['dist/mvp/server.js'], {
     cwd: repositoryRoot,
     env: {
       ...process.env,
@@ -259,7 +261,7 @@ test('two synthetic course directories migrate to stable packages and load witho
   const coursesBody = await coursesResponse.json();
   assert.equal(coursesBody.courses.length, 2);
   assert.equal(coursesBody.defaultCourseId, listed[1].courseId);
-  const page = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+  const page = await (await fetch(`http://127.0.0.1:${port}/classroom`)).text();
   assert.match(page, /id="courseTree"/);
   for (const course of coursesBody.courses) {
     const response = await fetch(

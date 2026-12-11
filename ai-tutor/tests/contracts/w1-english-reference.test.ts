@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import {
@@ -25,7 +26,7 @@ import {
 import { strFromU8, unzipSync } from "fflate";
 
 import { buildMockMultimodalBankZip } from "../../scripts/build-w1-mock-zip.js";
-import { KnowledgeStore } from "../../src/local-data/index.js";
+import { applyMigrations, KnowledgeStore, LOCAL_DATA_MIGRATIONS } from "../../src/local-data/index.js";
 
 interface Unit7Fixture {
   learnerId: string;
@@ -106,7 +107,7 @@ test("the registered English adapter follows all four bilingual modes", () => {
   }
 });
 
-test("Unit 7 fixture validates and round-trips through the knowledge store", (context) => {
+test("Unit 7 fixture validates and round-trips through the historical v5 knowledge store", (context) => {
   const {
     learnerId, languagePolicy, resourceAssets, knowledgeUnits, materialCards, cadenceConfig,
     weeklyPlan, dimensionalMastery, misconceptions, observations, bankData,
@@ -125,7 +126,9 @@ test("Unit 7 fixture validates and round-trips through the knowledge store", (co
     for (const value of values) assertContract(name, value);
   }
 
-  const store = KnowledgeStore.open(":memory:");
+  const database = new DatabaseSync(":memory:");
+  applyMigrations(database, LOCAL_DATA_MIGRATIONS.slice(0, 5));
+  const store = new KnowledgeStore(database);
   context.after(() => store.close());
   store.importKnowledgeBundle({ resourceAssets, knowledgeUnits, materialCards, weeklyPlans: [weeklyPlan] });
   for (const state of dimensionalMastery) store.upsertDimensionalMastery(state);

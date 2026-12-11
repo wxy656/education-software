@@ -9,6 +9,7 @@ import {
   explainWrongPracticeQuestion, type PracticeExplanationInput,
 } from '@education-software/ai-core/practice-explainer';
 import { asRecord, type LanguagePolicy } from '@education-software/contracts';
+import { SqliteKnowledgeGraphClient } from '@education-software/knowledge-graph';
 import { LocalDataError, LocalDataStore } from '../src/local-data/index.js';
 import { DeterministicEvidenceEngine, exportWeakConceptsPracticeBank } from '@education-software/learner-engine';
 import { DeterministicTutorRuntime } from '../src/tutor-runtime/index.js';
@@ -18,7 +19,7 @@ import { DeterministicSessionPlanner } from '../src/session-planner/index.js';
 import { CourseCatalog } from '../src/course-catalog/catalog.js';
 import { processCloudCourses } from '../src/course-processing/cloud-pipeline.js';
 import { CourseLibrary } from './course-library/service.js';
-import { serveLibraryMedia } from './course-library/http.js';
+import { fileContentType, resolveLocalFile, serveLibraryMedia } from './course-library/http.js';
 import { openCompanionHistory } from './companion-history.js';
 import { companionRealtimeReadiness, createCompanionRealtimeProxy } from './companion-realtime-proxy.js';
 import {
@@ -34,16 +35,19 @@ import { createPreSessionService } from './pre-session-service.js';
 import { synthesizeRemoteTTS } from './tts-provider.js';
 import { explainLiveScene } from './live-companion.js';
 import {
-  activeWindowUnits, applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract, writeKnowledge,
+  applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
+import { createLearningView, getLearningPlan, unique, windowKeys } from './learning-view.js';
 import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
+import { createProtocolApi } from './protocol-api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, '..');
 const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
 const publicDir = path.join(root, 'mvp', 'public');
 const pageRoutes = new Map([
-  ['/', 'index.html'], ['/companion', 'companion.html'], ['/quick-log', 'quick-log.html'], ['/ledger', 'ledger.html'],
+  ['/', 'home.html'], ['/companion', 'companion.html'], ['/quick-log', 'quick-log.html'], ['/ledger', 'ledger.html'],
+  ['/classroom', 'index.html'], ['/parent', 'parent.html'], ['/home', 'home.html'],
 ]);
 const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
 const visualBufferModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/visual-buffer'));
@@ -69,6 +73,12 @@ const tutorProfileFile = resolveLocalPath(
   path.join(root, 'profiles', 'tutors', 'primary-math-lower-grades.v1.json'),
 );
 const practiceBanksDir = resolveLocalPath(process.env.PRACTICE_BANKS_DIR, path.join(root, 'runtime-data', 'practice-banks'));
+const learnerDataDir = path.dirname(learnerDatabaseFile);
+const graphDbPath = resolveLocalPath(process.env.KNOWLEDGE_GRAPH_DB_PATH, path.join(learnerDataDir, 'knowledge-graph.sqlite'));
+const mediaRoot = resolveLocalPath(process.env.LOCAL_MEDIA_ROOT, path.join(learnerDataDir, 'media'));
+const paperTasksFile = resolveLocalPath(process.env.PAPER_TASKS_FILE, path.join(learnerDataDir, 'paper-tasks.json'));
+const reviewMediaDir = resolveLocalPath(process.env.REVIEW_MEDIA_DIR, path.join(learnerDataDir, 'review-media'));
+const practiceAppDist = resolveLocalPath(process.env.PRACTICE_APP_DIST, path.join(root, '../practice-app/dist'));
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
 const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
@@ -156,13 +166,20 @@ function getAppServices() {
   return appServices ??= createAppServices();
 }
 
+let knowledgeGraph: SqliteKnowledgeGraphClient | undefined;
+function getGraph() {
+  if (!knowledgeGraph && fs.existsSync(graphDbPath)) knowledgeGraph = SqliteKnowledgeGraphClient.open(graphDbPath);
+  return knowledgeGraph;
+}
+
 let companionService: Promise<ReturnType<typeof import('./companion-service.js').createCompanionService>> | undefined;
 let companionHistory: ReturnType<typeof openCompanionHistory> | undefined;
+const getCompanionHistory = () => companionHistory ??= openCompanionHistory(learnerDatabaseFile);
 
 function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
-      courseCatalog, tutorProfile, profileRegistry, knowledgeStore: getAppServices().store.knowledge,
+      courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
         const { store } = getAppServices();
@@ -175,7 +192,7 @@ function getCompanionService() {
         browserFallback: true,
       },
       realtime: companionRealtimeReadiness(),
-      history: companionHistory ??= openCompanionHistory(learnerDatabaseFile),
+      history: getCompanionHistory(),
     }),
   );
 }
@@ -216,7 +233,20 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
   throw Object.assign(new Error('请求正文必须是 JSON 对象'), { statusCode: 400 });
 }
 
-const knowledgeApi = createKnowledgeApi({ getStore: () => getAppServices().store, practiceBanksDir, jsonBody, send });
+const getStore = () => getAppServices().store;
+const knowledgeApi = createKnowledgeApi({ getStore, getGraph, practiceBanksDir, jsonBody, send });
+const protocolApi = createProtocolApi({
+  getStore, getGraph, jsonBody, send,
+  getLlm: () => process.env.OPENAI_API_KEY ? { apiKey: process.env.OPENAI_API_KEY, baseUrl, model } : undefined,
+});
+type WorkspaceHandler = ReturnType<typeof import('./workspace-api.js').createWorkspaceApi>;
+let workspaceApi: Promise<WorkspaceHandler> | undefined;
+function getWorkspaceApi() {
+  return workspaceApi ??= import('./workspace-api.js').then(({ createWorkspaceApi }) => createWorkspaceApi({
+    getStore, getGraph, practiceBanksDir, mediaRoot, paperTasksFile, reviewMediaDir, jsonBody, send,
+    companionHistory: { list: () => getCompanionHistory().list() },
+  }));
+}
 
 async function explainPractice(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (!applyCrossOriginHeaders(req, res, url, 'POST')) return;
@@ -359,11 +389,35 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   } catch { send(res, 404, { error: 'not found' }); }
 }
 
+async function servePractice(req: IncomingMessage, res: ServerResponse, pathname: string) {
+  if (pathname === '/practice') {
+    res.writeHead(302, { Location: '/practice/' });
+    return res.end();
+  }
+  let relative: string;
+  try { relative = decodeURIComponent(pathname.slice('/practice/'.length)) || 'index.html'; }
+  catch { throw requestError('Invalid practice file path'); }
+  const file = resolveLocalFile(practiceAppDist, relative);
+  if (file === null) throw requestError('Practice file is outside the serving directory', 403);
+  if (!fs.existsSync(practiceAppDist)) throw requestError('Practice app build not found. Run npm run build:practice.', 404);
+  if (!file) throw requestError('Practice file not found', 404);
+  return serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(relative) });
+}
+
 async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {
   try {
     const protocol = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
     const requestUrl = new URL(req.url || '/', `${protocol}://${req.headers.host}`);
+    const rawPath = req.url?.startsWith('/') ? req.url.split('?')[0] : requestUrl.pathname;
+    if (rawPath.startsWith('/api/workspace/') || requestUrl.pathname.startsWith('/api/assets/')) {
+      const workspace = await getWorkspaceApi();
+      if (await workspace(req, res, requestUrl)) return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && (rawPath === '/practice' || rawPath.startsWith('/practice/'))) {
+      return await servePractice(req, res, rawPath);
+    }
     if (await knowledgeApi(req, res, requestUrl)) return;
+    if (await protocolApi(req, res, requestUrl)) return;
     const defaultCourseId = getDefaultCourseId();
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
     if (requestUrl.pathname === '/api/library' && req.method === 'GET') {
@@ -547,7 +601,11 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     if (requestUrl.pathname === '/api/companion/wrap-up' && req.method === 'POST') {
       const companion = await getCompanionService();
       const body = await jsonBody(req);
-      return send(res, 200, writeKnowledge(getAppServices().store, knowledge => companion.wrapUp(body, knowledge)));
+      return send(res, 200, await companion.wrapUp(body));
+    }
+    if (requestUrl.pathname === '/api/companion/graph-lookup' && req.method === 'GET') {
+      const companion = await getCompanionService();
+      return send(res, 200, await companion.lookupGraph(Object.fromEntries(requestUrl.searchParams)));
     }
     if (requestUrl.pathname === '/api/companion/history' && req.method === 'GET') {
       return send(res, 200, (await getCompanionService()).history());
@@ -588,9 +646,15 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       const curriculumId = audioParam('curriculumId', 'x-curriculum-id');
       let prompt = audioParam('prompt', 'x-asr-prompt');
       if (prompt === undefined && curriculumId) {
-        const { knowledge } = getAppServices().store;
-        const plan = knowledge.getActiveWeeklyPlan(curriculumId);
-        if (plan) prompt = [...new Set(activeWindowUnits(knowledge, plan).map(unit => unit.displayText))].join(', ');
+        const store = getStore();
+        const learnerId = store.readLearner()!.learnerId;
+        const [{ plan }, { customConcepts }] = await Promise.all([
+          getLearningPlan(store.learnerState, learnerId, curriculumId), store.learnerState.queryLearnerSnapshot({ learnerId }),
+        ]);
+        if (plan) {
+          const units = await createLearningView(getGraph(), customConcepts, plan).unitsForKeys(windowKeys(plan.activeKnowledgeWindow));
+          prompt = unique(units.map(unit => unit.displayText)).join(', ');
+        }
       }
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
         apiKey: process.env.OPENAI_API_KEY,
@@ -684,7 +748,8 @@ export async function startServer({ processCourses = processCloudCourses } = {})
   server.on('close', () => {
     appServices?.store.close();
     companionHistory?.close();
-    appServices = companionService = companionHistory = undefined;
+    knowledgeGraph?.close();
+    appServices = companionService = companionHistory = knowledgeGraph = undefined;
   });
   return server.listen(port, host, () => {
     const address = server.address();

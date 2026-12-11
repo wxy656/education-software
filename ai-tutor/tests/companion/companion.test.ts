@@ -284,12 +284,14 @@ test('compiled server serves the workbench and preserves wrap-ups and mastery ac
   localStore.close();
   const { call, stop } = await startServer(context, directory);
   const assets = [
-    ['/companion', 'text/html', /开始伴学/], ['/companion.html', 'text/html', /\/companion\.js/],
+    ['/companion', 'text/html', /AI 伴学/], ['/companion.html', 'text/html', /\/companion\.js/],
     ['/companion.css', 'text/css', /\.blackboard/], ['/companion.js', 'text/javascript', /api\/companion\/align/],
     ['/browser-media-sources.js', 'text/javascript', /from "\/companion-contract\.js"/],
     ['/visual-buffer.js', 'text/javascript', /createVisualContextBuffer/],
     ['/companion-contract.js', 'text/javascript', /DEFAULT_INPUT_CAPABILITIES/],
-    ['/', 'text/html', /href="\/companion\.html"/], ['/live.html', 'text/html', /href="\/companion\.html"/],
+    ['/', 'text/html', /id="todayTitle"/], ['/parent', 'text/html', /id="ledgerFilters"/],
+    ['/classroom', 'text/html', /id="player"/], ['/quick-log.html', 'text/html', /\/parent\?tab=log/],
+    ['/ledger.html', 'text/html', /\/parent\?tab=progress/], ['/live.html', 'text/html', /href="\/companion\.html"/],
     ['/library.html', 'text/html', /href="\/companion\.html"/],
   ] as const;
   for (const [url, mime, content] of assets) {

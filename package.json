@@ -8,13 +8,16 @@
   "workspaces": ["packages/*", "ai-tutor", "practice-app", "tools/*"],
   "scripts": {
     "build": "npm run build:packages && npm run build:tutor && npm run build:practice",
-    "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build",
+    "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build && npm --workspace=packages/knowledge-graph run build && npm --workspace=packages/curriculum-planner run build",
     "build:tutor": "npm --workspace=ai-tutor run build",
     "build:practice": "npm --workspace=practice-app run build",
     "typecheck:practice": "npm --workspace=practice-app run typecheck",
     "dev:practice": "npm --workspace=practice-app run dev --",
+    "start:english": "node ai-tutor/scripts/start-english.mjs",
     "test:tutor": "npm --workspace=ai-tutor run test",
-    "verify": "npm run build:packages && npm run typecheck:practice && npm run build:tutor && npm run build:practice && npm run test:tutor"
+    "test:graph": "npm --workspace=packages/knowledge-graph run test",
+    "test:planner": "npm --workspace=packages/curriculum-planner run test",
+    "verify": "npm run build:packages && npm run typecheck:practice && npm run build:tutor && npm run build:practice && npm run test:tutor && npm run test:graph && npm run test:planner"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

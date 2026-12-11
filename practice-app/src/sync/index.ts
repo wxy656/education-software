@@ -66,11 +66,39 @@ export function saveLanSyncConfig(config: LanSyncConfig | null): void {
   localStorage.setItem(CONFIG_KEY, JSON.stringify({ serverUrl, curriculumId, learnerId }));
 }
 
+export async function detectSameOriginSync(origin: string, pathname: string, fetchImpl = fetch): Promise<LanSyncConfig | null> {
+  if (!pathname.startsWith('/practice')) return null;
+  const fallbackCurriculum = 'power_up_l1';
+  for (const [path, curriculum] of [
+    ['/api/workspace/overview', null],
+    [`/api/practice/today?curriculumId=${fallbackCurriculum}`, fallbackCurriculum],
+  ] as const) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetchImpl(`${origin}${path}`, { signal: controller.signal, cache: 'no-store' });
+      if (!response.ok) continue;
+      const data = await response.json();
+      // The today endpoint can omit the curriculum ID supplied in its query.
+      const curriculumId = data?.curriculumId || data?.plan?.curriculumId || curriculum;
+      const learnerId = data?.learnerId;
+      if (typeof curriculumId === 'string' && curriculumId.trim() && typeof learnerId === 'string' && learnerId.trim()) {
+        return { serverUrl: origin, curriculumId: curriculumId.trim(), learnerId: learnerId.trim() };
+      }
+    } catch {
+      // A standalone or offline app can continue with its installed banks.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return null;
+}
+
 export async function fetchTodayPractice(config: LanSyncConfig, fetchImpl = fetch): Promise<TodayPracticeSummary> {
   const query = new URLSearchParams({ curriculumId: config.curriculumId });
   const learnerId = config.learnerId?.trim();
   if (learnerId) query.set('learnerId', learnerId);
-  const response = await fetchImpl(`${config.serverUrl}/api/practice/today?${query}`);
+  const response = await fetchImpl(`${config.serverUrl}/api/practice/today?${query}`, { cache: 'no-store' });
   if (!response.ok) throw new Error(`获取今日题包失败：HTTP ${response.status}`);
   return response.json();
 }
@@ -79,8 +107,18 @@ export async function syncAttemptsToServer(
   config: LanSyncConfig, attempts: readonly (Attempt & { attemptId?: string })[], fetchImpl = fetch,
 ): Promise<SyncAttemptsSummary> {
   const learnerId = config.learnerId?.trim() || (await fetchTodayPractice(config, fetchImpl)).learnerId;
-  const payload = attempts.flatMap(({ attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect }) =>
-    attemptId ? [{ attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect }] : []);
+  const payload = attempts.flatMap(({
+    attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect,
+    conceptIds, atomId, trapIds, skillDimension, assessmentWeight, sourceAnchor,
+  }) => attemptId ? [{
+    attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect,
+    ...(conceptIds?.length && { conceptIds }),
+    ...(atomId && { atomId }),
+    ...(trapIds?.length && { trapIds }),
+    ...(skillDimension && { skillDimension }),
+    ...(assessmentWeight && { assessmentWeight }),
+    ...(sourceAnchor && { sourceAnchor }),
+  }] : []);
   const response = await fetchImpl(`${config.serverUrl}/api/practice/attempts/sync`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ learnerId, attempts: payload }),
   });

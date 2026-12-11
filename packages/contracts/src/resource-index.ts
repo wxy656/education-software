@@ -47,6 +47,7 @@ export const SourceAnchorSchema = Type.Object({
   unitOrBookId: Type.Optional(Text),
   printedPage: Type.Optional(Text),
   pdfPage: Type.Optional(Type.Integer({ minimum: 1 })),
+  endPdfPage: Type.Optional(Type.Integer({ minimum: 1 })),
   startMs: Type.Optional(NonNegativeInteger),
   endMs: Type.Optional(NonNegativeInteger),
   originalItemNo: Type.Optional(Text),

@@ -1,0 +1,212 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import type { WeeklyDeliveryBundle } from "@education-software/contracts";
+import type { LearningAtom } from "@education-software/contracts/graph-protocol";
+import type { CleanSourceBundle, SeriesGraph, ShelfBridge, WorkProfile } from "@education-software/contracts/pipeline-protocols";
+import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, writeKnowledgeGraphSqlite } from "@education-software/knowledge-graph";
+import { checkContract } from "../contract.js";
+import { outputPath } from "../output-path.js";
+import { readJson, writeJson } from "./io.js";
+import { prepareOfflineMedia } from "./offline-media-prep.js";
+import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
+import { extractWorkProfile } from "./step1-extract.js";
+import { buildSeriesGraph } from "./step2-series-graph.js";
+import { buildShelfBridge } from "./step3-shelf-bridge.js";
+import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
+
+const commands = {
+  step0: ["prepared-dir", "media-root", "out-dir", "slice", "series"],
+  step1: ["in-dir", "out-dir"],
+  "prep-media": ["in-dir", "media-root", "out-dir", "media-mode", "errata"],
+  step2: ["in-dir", "out-dir"],
+  step3: ["in-dir", "out-dir"],
+  pack: ["step2-dir", "step3-file", "out-dir", "series"],
+  "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
+  "run-all": ["prepared-dir", "media-root", "out-dir", "slice", "media-mode", "series", "errata"],
+} as const;
+const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
+
+  step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--slice small|full] [--series <ids>]
+  step1 --in-dir <step0Dir> --out-dir <dir>
+  prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--media-mode real|synthetic] [--errata <path>]
+  step2 --in-dir <step1OrPreppedDir> --out-dir <dir>
+  step3 --in-dir <step2Dir> --out-dir <dir>
+  pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
+  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--slice small|full] [--media-mode real|synthetic]
+          [--series <ids>] [--errata <path>]`;
+
+const files = {
+  bundles: "clean-source-bundles.json",
+  profiles: "work-profiles.json",
+  graphs: "series-graphs.json",
+  bridge: "shelf-bridge.json",
+  pack: "knowledge-graph.sqlite",
+} as const;
+
+// The CLI carries the media files alongside stage artifacts. Graph construction consumes only the protocol objects.
+function carryMedia(atoms: readonly LearningAtom[], inDir: string, outDir: string, readonlyRoots: string[]): void {
+  if (resolve(inDir) === resolve(outDir)) return;
+  const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  for (const atom of atoms) {
+    if (atom.mediaStatus !== "ready") continue;
+    for (const slice of atom.preparedMediaSlices ?? []) {
+      for (const [relPath, checksum] of [[slice.audioRelPath, slice.sha256], [slice.keyframeRelPath, slice.keyframeSha256]]) {
+        if (!relPath) continue;
+        const dest = outputPath(join(outDir, relPath), readonlyRoots);
+        if (checksum && existsSync(dest) && hash(readFileSync(dest)) === checksum) continue;
+        const bytes = readFileSync(join(inDir, relPath));
+        if (!bytes.length || checksum && hash(bytes) !== checksum) throw new Error(`Prepared media checksum mismatch: ${relPath}`);
+        mkdirSync(dirname(dest), { recursive: true });
+        const staging = mkdtempSync(join(dirname(dest), ".graph-media-"));
+        try {
+          writeFileSync(join(staging, "media"), bytes);
+          renameSync(join(staging, "media"), dest);
+        } finally {
+          rmSync(staging, { recursive: true, force: true });
+        }
+      }
+    }
+  }
+}
+
+export async function runGraphCli([command, ...args]: string[]): Promise<void> {
+  if (!command || ["--help", "-h"].includes(command) || args.some(arg => ["--help", "-h"].includes(arg))) {
+    console.log(usage);
+    return;
+  }
+  if (!Object.hasOwn(commands, command)) throw new Error(`Unknown graph command: ${command}\n${usage}`);
+  const { values } = parseArgs({
+    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: "string" }])),
+  });
+  const value = (key: string) => typeof values[key] === "string" ? values[key] : undefined;
+  const requireArg = (key: string) => {
+    const arg = value(key);
+    if (!arg) throw new Error(`--${key} is required`);
+    return arg;
+  };
+  const readonlyRoots = [value("prepared-dir"), value("media-root")].filter(path => path !== undefined);
+  const outDir = outputPath(requireArg("out-dir"), readonlyRoots);
+  const seriesIds = value("series")?.split(",").map(id => seriesId(id.trim()));
+  const slice = value("slice") ?? "small";
+  if (slice !== "small" && slice !== "full") throw new Error("--slice must be small or full");
+  const mediaMode = value("media-mode") ?? "real";
+  if (mediaMode !== "real" && mediaMode !== "synthetic") throw new Error("--media-mode must be real or synthetic");
+  const write = (dir: string, file: string, data: unknown) => writeJson(join(dir, file), data, readonlyRoots);
+  const load = <T>(dir: string, file: string, contract: "cleanSourceBundle" | "workProfile" | "seriesGraph"): T[] => {
+    const path = join(dir, file);
+    const rows = readJson<T[]>(path);
+    if (!Array.isArray(rows) || !rows.length) throw new Error(`Expected a non-empty array: ${path}`);
+    for (const row of rows) checkContract(contract, row, path);
+    return rows;
+  };
+  const step0 = (directory: string) => {
+    const bundles = cleanSourceBundles({
+      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds,
+    });
+    write(directory, files.bundles, bundles);
+    return bundles;
+  };
+  const step1 = (bundles: CleanSourceBundle[], directory: string) => {
+    const profiles = bundles.map(extractWorkProfile);
+    write(directory, files.profiles, profiles);
+    return profiles;
+  };
+  const prep = async (profiles: WorkProfile[], directory: string) => {
+    const prepared = await prepareOfflineMedia(profiles, {
+      mediaRoot: requireArg("media-root"), outDir: directory, mediaMode, errataOverlayPath: value("errata"), readonlyRoots,
+    });
+    write(directory, files.profiles, prepared);
+    return prepared;
+  };
+  const step2 = (profiles: WorkProfile[], input: string, directory: string) => {
+    const found = new Set(profiles.map(profile => profile.work.seriesId));
+    const descriptions = ENGLISH_SERIES.filter(series => found.has(series.seriesId));
+    if (descriptions.length !== found.size) throw new Error("Step 2 found an unrecognized English series");
+    const graphs = descriptions.map(series => buildSeriesGraph(series, profiles.filter(profile => profile.work.seriesId === series.seriesId)));
+    carryMedia(graphs.flatMap(graph => graph.atoms), input, directory, readonlyRoots);
+    write(directory, files.graphs, graphs);
+    return graphs;
+  };
+  const step3 = (graphs: SeriesGraph[], directory: string) => {
+    const bridge = buildShelfBridge(graphs);
+    write(directory, files.bridge, bridge);
+    return bridge;
+  };
+  const pack = (graphs: SeriesGraph[], source: string, directory: string, bridge?: ShelfBridge) => {
+    if (bridge && (bridge.seriesIds.length !== graphs.length || graphs.some(graph => !bridge.seriesIds.includes(graph.series.seriesId)))) {
+      throw new Error("The shelf bridge must match the series being packed");
+    }
+    const pkg = assembleKnowledgeGraphPackage({ seriesGraphs: graphs, taxonomies: DEFAULT_ENGLISH_TAXONOMIES, shelfBridge: bridge });
+    const path = outputPath(join(directory, files.pack), readonlyRoots);
+    carryMedia(pkg.atoms, source, directory, readonlyRoots);
+    writeKnowledgeGraphSqlite(path, pkg);
+    console.log(`${path} · ${pkg.works.length} works · ${pkg.atoms.length} atoms · ${pkg.concepts.length} concepts`);
+  };
+
+  switch (command) {
+    case "step0": step0(outDir); break;
+    case "step1": step1(load<CleanSourceBundle>(requireArg("in-dir"), files.bundles, "cleanSourceBundle"), outDir); break;
+    case "prep-media": await prep(load<WorkProfile>(requireArg("in-dir"), files.profiles, "workProfile"), outDir); break;
+    case "step2": {
+      const input = requireArg("in-dir");
+      step2(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
+      break;
+    }
+    case "step3": step3(load<SeriesGraph>(requireArg("in-dir"), files.graphs, "seriesGraph"), outDir); break;
+    case "pack": {
+      const input = requireArg("step2-dir");
+      const graphs = load<SeriesGraph>(input, files.graphs, "seriesGraph");
+      if (seriesIds && seriesIds.length !== 1) throw new Error("pack --series takes one series ID");
+      const selected = seriesIds ? graphs.filter(graph => graph.series.seriesId === seriesIds[0]) : graphs;
+      if (!selected.length) throw new Error(`Series not found in Step 2: ${seriesIds?.[0]}`);
+      const bridgePath = value("step3-file");
+      const bridge = bridgePath ? readJson<ShelfBridge>(bridgePath) : undefined;
+      if (bridge) checkContract("shelfBridge", bridge, bridgePath!);
+      pack(selected, input, outDir, bridge);
+      break;
+    }
+    case "adapt-tv-bank": {
+      const deliveryFile = requireArg("delivery");
+      const delivery = readJson<WeeklyDeliveryBundle>(deliveryFile);
+      checkContract("weeklyDeliveryBundle", delivery, deliveryFile);
+      const bankId = value("bank-id") ?? `weekly-${delivery.plan.weekLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      const version = value("version") ?? "v1";
+      const adapted = adaptAssessmentSetToTvBank({
+        assessmentSet: delivery.assessmentSet,
+        preparedMediaDir: value("prepared-media-dir"),
+        mediaRoot: value("media-root"),
+        bankId,
+        version,
+        title: `${delivery.plan.weekLabel} · 客厅刷题包`,
+        curriculumId: delivery.plan.curriculumId,
+      });
+      write(outDir, `${bankId}.json`, adapted.bankData);
+      const zipPath = outputPath(join(outDir, `${bankId}-${version}.zip`), readonlyRoots);
+      mkdirSync(dirname(zipPath), { recursive: true });
+      writeFileSync(zipPath, adapted.zipBytes);
+      console.log(`${zipPath} · ${adapted.bankData.questions.length} questions · skipped ${adapted.skippedItemIds.length}`);
+      break;
+    }
+    case "run-all": {
+      const bundles = step0(join(outDir, "step0"));
+      const profiles = step1(bundles, join(outDir, "step1"));
+      const mediaDir = join(outDir, "prep-media");
+      const prepared = await prep(profiles, mediaDir);
+      const graphDir = join(outDir, "step2");
+      const graphs = step2(prepared, mediaDir, graphDir);
+      const bridge = step3(graphs, join(outDir, "step3"));
+      pack(graphs, graphDir, outDir, bridge);
+      break;
+    }
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  runGraphCli(process.argv.slice(2)).catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

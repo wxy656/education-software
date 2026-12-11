@@ -150,7 +150,8 @@ export function createStorage() {
   async function saveAttempt(attempt: Attempt, progress: Progress) {
     const transaction = await openTransaction([...learningStores], 'readwrite');
     const done = transactionDone(transaction);
-    transaction.objectStore('attempts').put({ ...attempt, attemptId: crypto.randomUUID() });
+    const savedAttempt = { ...attempt, attemptId: crypto.randomUUID() };
+    transaction.objectStore('attempts').put(savedAttempt);
     transaction.objectStore('questionStates').put({
       bankId: attempt.bankId,
       questionId: attempt.questionId,
@@ -168,6 +169,7 @@ export function createStorage() {
       bankId: attempt.bankId, questionId: attempt.questionId, isCorrect: attempt.isCorrect,
       progressQuestionId: progress.questionId,
     });
+    return savedAttempt;
   }
 
   function readSnapshot(transaction: IDBTransaction, merge?: (local: PracticeBackupSnapshot) => PracticeBackupSnapshot) {

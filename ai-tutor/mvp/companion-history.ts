@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { CompanionAlignmentPack, CompanionWrapUpResult } from '@education-software/contracts/companion';
 
 type HistoryEntry = Omit<CompanionWrapUpResult, 'candidateEvidenceIds'> &
-  Pick<CompanionAlignmentPack, 'inputKind' | 'mode'> & { title: string };
+  Pick<CompanionAlignmentPack, 'inputKind' | 'mode'> & { title: string; cardId?: string };
 
 export function openCompanionHistory(learnerDatabaseFile: string) {
   const directory = path.dirname(learnerDatabaseFile);

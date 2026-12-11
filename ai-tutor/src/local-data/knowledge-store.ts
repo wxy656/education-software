@@ -120,23 +120,33 @@ export class KnowledgeStore {
   }
 
   saveWeeklyPlan(plan: WeeklyPlan): void {
-    this.#upsert("weekly_plans", "plan_id", plan.planId, plan);
+    this.database.prepare(`
+      INSERT INTO weekly_plans (plan_id, data) VALUES (?, ?)
+      ON CONFLICT DO UPDATE SET data = excluded.data
+    `).run(plan.planId, JSON.stringify(plan));
   }
 
   getWeeklyPlan(planId: string): WeeklyPlan | undefined {
-    return this.#get("weekly_plans", "plan_id", planId);
+    return this.#readMany<WeeklyPlan>(`
+      SELECT data FROM weekly_plans WHERE plan_id = ? AND json_type(data, '$.plan') IS NULL
+    `, planId)[0];
   }
 
   getActiveWeeklyPlan(curriculumId: string): WeeklyPlan | undefined {
     const row = this.database.prepare(`
       SELECT data FROM weekly_plans WHERE curriculum_id = ? AND status = 'active'
+        AND json_type(data, '$.plan') IS NULL
       ORDER BY week_label DESC, plan_id LIMIT 1
     `).get(curriculumId);
     return row && JSON.parse(row.data as string) as WeeklyPlan;
   }
 
   listWeeklyPlans({ curriculumId, status }: Partial<Pick<WeeklyPlan, "curriculumId" | "status">> = {}): WeeklyPlan[] {
-    return this.#list("weekly_plans", "week_label DESC, plan_id", { curriculum_id: curriculumId, status });
+    return this.#readMany(`
+      SELECT data FROM weekly_plans WHERE json_type(data, '$.plan') IS NULL
+        AND (? IS NULL OR curriculum_id = ?) AND (? IS NULL OR status = ?)
+      ORDER BY week_label DESC, plan_id
+    `, curriculumId ?? null, curriculumId ?? null, status ?? null, status ?? null);
   }
 
   upsertDimensionalMastery(state: DimensionalMasteryState): void {

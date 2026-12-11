@@ -1,3 +1,6 @@
+import { formatAnchorHuman } from './workspace-labels.js';
+export { formatOffset } from './workspace-labels.js';
+
 export const skills = {
   listening_comprehension: '听力理解',
   oral_production: '口语表达',
@@ -33,17 +36,7 @@ export async function requestJson(url, options) {
   return data;
 }
 
-export function formatOffset(ms) {
-  const seconds = Math.floor(ms / 1000);
-  return [Math.floor(seconds / 60), seconds % 60].map(part => String(part).padStart(2, '0')).join(':');
-}
-
-export function formatAnchorLabel({ localRelPath, assetId, startMs, endMs, printedPage, pdfPage }) {
-  const location = startMs !== undefined
-    ? [startMs, endMs].filter(ms => ms !== undefined).map(formatOffset).join('–')
-    : (printedPage || pdfPage) ? `p.${printedPage || pdfPage}` : '';
-  return [localRelPath || assetId, location].filter(Boolean).join(' · ');
-}
+export const formatAnchorLabel = formatAnchorHuman;
 
 export function buildCompanionAnchorUrl({ courseId, startMs, endMs, assetId, localRelPath, printedPage, pdfPage }) {
   const params = new URLSearchParams();

@@ -37,6 +37,22 @@
       "types": "./dist/learner-ssot.d.ts",
       "default": "./dist/learner-ssot.js"
     },
+    "./evidence-protocol": {
+      "types": "./dist/evidence-protocol.d.ts",
+      "default": "./dist/evidence-protocol.js"
+    },
+    "./graph-protocol": {
+      "types": "./dist/graph-protocol.d.ts",
+      "default": "./dist/graph-protocol.js"
+    },
+    "./pipeline-protocols": {
+      "types": "./dist/pipeline-protocols.d.ts",
+      "default": "./dist/pipeline-protocols.js"
+    },
+    "./planning-protocol": {
+      "types": "./dist/planning-protocol.d.ts",
+      "default": "./dist/planning-protocol.js"
+    },
     "./api": {
       "types": "./dist/api.d.ts",
       "default": "./dist/api.js"

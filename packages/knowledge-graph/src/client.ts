@@ -1,0 +1,323 @@
+import { resolve } from "node:path";
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import type {
+  ConceptAtomAppearance,
+  CrossSeriesMatches,
+  CrossSeriesMatchesQuery,
+  FindAtomsQuery,
+  FindAtomsResponse,
+  GraphConcept,
+  GraphConceptNeighborhood,
+  GraphEdge,
+  GraphProgressionQuery,
+  GraphProtocolClient,
+  GraphSeries,
+  GraphTaxonomies,
+  GraphTrap,
+  GraphWork,
+  GraphWorkDetail,
+  LearningAtom,
+  SearchConceptsQuery,
+} from "@education-software/contracts/graph-protocol";
+import type { ResourceAsset } from "@education-software/contracts/resource-index";
+import { readAliases, readTaxonomies } from "./schema.js";
+
+function parseData<T>(data: SQLOutputValue): T {
+  return JSON.parse(data as string) as T;
+}
+
+// Bind a whole list in one parameter, including empty lists and large ID sets.
+function inList(column: string): string {
+  return `${column} IN (SELECT value FROM json_each(?))`;
+}
+
+export type ResourceAssetFilter = Partial<Pick<ResourceAsset, "collection" | "mediaKind">>;
+
+function immutableSqliteLocation(dbPath: string): string {
+  if (dbPath === ":memory:" || dbPath.startsWith("file:")) return dbPath;
+  return `${pathToFileURL(resolve(dbPath)).href}?immutable=1`;
+}
+
+export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
+  private readonly statements = new Map<string, StatementSync>();
+
+  constructor(private readonly db: DatabaseSync) {}
+
+  static open(dbPath: string): SqliteKnowledgeGraphClient {
+    return new SqliteKnowledgeGraphClient(
+      new DatabaseSync(immutableSqliteLocation(dbPath), { readOnly: true, timeout: 5000 }),
+    );
+  }
+
+  private statement(sql: string): StatementSync {
+    let stmt = this.statements.get(sql);
+    if (!stmt) {
+      stmt = this.db.prepare(sql);
+      this.statements.set(sql, stmt);
+    }
+    return stmt;
+  }
+
+  close(): void {
+    this.statements.clear();
+    this.db.close();
+  }
+
+  async resolveConceptId(conceptId: string): Promise<string | null> {
+    return this.resolveConceptIds([conceptId])[0] ?? null;
+  }
+
+  async getTaxonomies(): Promise<GraphTaxonomies> {
+    return readTaxonomies(this.db);
+  }
+
+  async listSeries(): Promise<GraphSeries[]> {
+    return this.readData("SELECT data FROM series ORDER BY series_id");
+  }
+
+  async getProgression({ seriesId, fromWorkId, limit }: GraphProgressionQuery): Promise<GraphWork[]> {
+    const start = fromWorkId === undefined ? "" : `
+      AND (work_order, work_id) >= (
+        SELECT work_order, work_id FROM works WHERE work_id = ? AND series_id = ?
+      )
+    `;
+    const parameters = fromWorkId === undefined ? [seriesId] : [seriesId, fromWorkId, seriesId];
+    return this.readData(`
+      SELECT data FROM works WHERE series_id = ? ${start}
+      ORDER BY work_order, work_id LIMIT ?
+    `, ...parameters, limit ?? -1);
+  }
+
+  async getWorkDetail(workId: string): Promise<GraphWorkDetail | null> {
+    const work = this.lookupWork(workId);
+    if (!work) return null;
+
+    const atoms = this.readData<LearningAtom>(`
+      SELECT data FROM learning_atoms WHERE work_id = ? ORDER BY atom_order, atom_id
+    `, workId);
+    const appearances = this.readData<ConceptAtomAppearance>(`
+      SELECT ca.data FROM learning_atoms a JOIN concept_atoms ca ON ca.atom_id = a.atom_id
+      WHERE a.work_id = ?
+      ORDER BY a.atom_order, a.atom_id, ca.appearance_id
+    `, workId);
+    const storyContinuations = this.readData<GraphEdge>(`
+      SELECT data FROM graph_edges
+      WHERE edge_type = 'continues_story' AND (from_id = ? OR to_id = ?)
+      ORDER BY from_id, to_id, edge_id
+    `, workId, workId);
+    const thematicWorks = this.findThematicWorks(work, "same");
+
+    return {
+      work,
+      atoms,
+      appearances,
+      storyContinuations,
+      themePredecessors: thematicWorks.filter(related => related.order < work.order),
+      themeSuccessors: thematicWorks.filter(related => related.order > work.order),
+    };
+  }
+
+  async getConceptNeighborhood(conceptId: string): Promise<GraphConceptNeighborhood | null> {
+    const canonicalId = this.resolveConceptIds([conceptId])[0];
+    if (canonicalId === undefined) return null;
+
+    const row = this.statement("SELECT data FROM concepts WHERE concept_id = ?").get(canonicalId)!;
+    const aliases = readAliases(this.statement(`
+      SELECT * FROM concept_aliases WHERE canonical_key = ? ORDER BY alias_key
+    `), canonicalId);
+    const edges = this.readData<GraphEdge>(`
+      SELECT data FROM graph_edges WHERE from_id = ? OR to_id = ?
+      ORDER BY edge_type, from_id, to_id, edge_id
+    `, canonicalId, canonicalId);
+    const appearances = this.readData<ConceptAtomAppearance>(`
+      SELECT ca.data FROM concept_atoms ca
+      JOIN works w ON w.work_id = ca.work_id
+      JOIN learning_atoms a ON a.atom_id = ca.atom_id
+      WHERE ca.concept_id = ?
+      ORDER BY ca.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id, ca.appearance_id
+    `, canonicalId);
+    const traps = this.readData<GraphTrap>(`
+      SELECT t.data FROM trap_concepts tc JOIN traps t ON t.trap_id = tc.trap_id
+      WHERE tc.concept_id = ? ORDER BY t.trap_id
+    `, canonicalId);
+    return { concept: parseData<GraphConcept>(row.data), aliases, edges, appearances, traps };
+  }
+
+  async getCrossSeriesMatches(query: CrossSeriesMatchesQuery): Promise<CrossSeriesMatches> {
+    let conceptIds: string[];
+    let excludedSeries: string | null;
+    let themeMatches: GraphWork[] = [];
+    if ("workId" in query) {
+      const work = this.lookupWork(query.workId);
+      if (!work) return { conceptMatches: [], themeMatches };
+      excludedSeries = work.seriesId;
+      conceptIds = this.statement(`
+        SELECT DISTINCT ca.concept_id FROM learning_atoms a
+        JOIN concept_atoms ca ON ca.atom_id = a.atom_id WHERE a.work_id = ?
+      `).all(work.workId).map(row => row.concept_id as string);
+      themeMatches = this.findThematicWorks(work, "other");
+    } else {
+      conceptIds = this.resolveConceptIds(query.conceptIds);
+      excludedSeries = query.excludeSeriesId ?? null;
+    }
+    if (conceptIds.length === 0) return { conceptMatches: [], themeMatches };
+
+    const matches = new Map<string, CrossSeriesMatches["conceptMatches"][number]>();
+    const rows = this.statement(`
+      SELECT w.work_id, w.data AS work_data, ca.data AS appearance_data
+      FROM concept_atoms ca
+      JOIN works w ON w.work_id = ca.work_id
+      JOIN learning_atoms a ON a.atom_id = ca.atom_id
+      WHERE ${inList("ca.concept_id")} AND (? IS NULL OR ca.series_id <> ?)
+      ORDER BY ca.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id, ca.appearance_id
+    `).all(JSON.stringify(conceptIds), excludedSeries, excludedSeries);
+    for (const row of rows) {
+      const workId = row.work_id as string;
+      let match = matches.get(workId);
+      if (!match) {
+        match = { work: parseData<GraphWork>(row.work_data), appearances: [] };
+        matches.set(workId, match);
+      }
+      match.appearances.push(parseData<ConceptAtomAppearance>(row.appearance_data));
+    }
+    return { conceptMatches: [...matches.values()], themeMatches };
+  }
+
+  async findAtoms(query: FindAtomsQuery): Promise<FindAtomsResponse> {
+    const clauses: string[] = [];
+    const parameters: SQLInputValue[] = [];
+    const appearanceClauses: string[] = [];
+    const appearanceParameters: SQLInputValue[] = [];
+    for (const [column, values] of [
+      ["a.origin", query.origins],
+      ["a.interaction_form_id", query.interactionFormIds],
+      ["a.series_id", query.seriesIds],
+      ["a.trust_status", query.trustStatuses],
+    ] as const) {
+      if (values === undefined) continue;
+      clauses.push(inList(column));
+      parameters.push(JSON.stringify(values));
+    }
+    if (query.themeIds !== undefined) {
+      clauses.push(`EXISTS (
+        SELECT 1 FROM work_themes wt WHERE wt.work_id = a.work_id AND ${inList("wt.theme_id")}
+      )`);
+      parameters.push(JSON.stringify(query.themeIds));
+    }
+    if (query.strategyIds !== undefined) {
+      // An atom inherits its work's strategies when it has no strategy annotation.
+      clauses.push(`EXISTS (
+        SELECT 1 FROM json_each(coalesce(a.data -> '$.strategyIds', w.data -> '$.strategyIds')) s
+        WHERE ${inList("s.value")}
+      )`);
+      parameters.push(JSON.stringify(query.strategyIds));
+    }
+    if (query.maxDurationMs !== undefined) {
+      clauses.push("a.duration_ms <= ?");
+      parameters.push(query.maxDurationMs);
+    }
+    if (!query.includeConflicts) clauses.push("a.conflict_flag = 0");
+    if (!query.includeUnreadyMedia) clauses.push("(a.media_status IS NULL OR a.media_status = 'ready')");
+
+    if (query.conceptIds !== undefined) {
+      const conceptIds = this.resolveConceptIds(query.conceptIds);
+      if (conceptIds.length === 0) return [];
+      appearanceClauses.push(inList("ca.concept_id"));
+      appearanceParameters.push(JSON.stringify(conceptIds));
+    }
+    if (query.pedagogicalRoles !== undefined) {
+      appearanceClauses.push(inList("ca.pedagogical_role"));
+      appearanceParameters.push(JSON.stringify(query.pedagogicalRoles));
+    }
+    if (query.minClarity !== undefined) {
+      appearanceClauses.push("ca.clarity >= ?");
+      appearanceParameters.push(query.minClarity);
+    }
+    const appearanceFilter = appearanceClauses.length ? `AND ${appearanceClauses.join(" AND ")}` : "";
+    if (appearanceClauses.length) {
+      clauses.push(`a.atom_id IN (
+        SELECT ca.atom_id FROM concept_atoms ca WHERE ${appearanceClauses.join(" AND ")}
+      )`);
+      parameters.push(...appearanceParameters);
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const atoms = this.readData<LearningAtom>(`
+      SELECT a.data FROM learning_atoms a JOIN works w ON w.work_id = a.work_id
+      ${where}
+      ORDER BY a.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id
+      LIMIT ?
+    `, ...parameters, query.limit ?? -1);
+    if (atoms.length === 0) return [];
+
+    const matches = new Map<string, FindAtomsResponse[number]>(
+      atoms.map(atom => [atom.atomId, { atom, appearances: [] }]),
+    );
+    const appearances = this.readData<ConceptAtomAppearance>(`
+      SELECT ca.data FROM concept_atoms ca WHERE ${inList("ca.atom_id")} ${appearanceFilter}
+      ORDER BY ca.appearance_id
+    `, JSON.stringify([...matches.keys()]), ...appearanceParameters);
+    for (const appearance of appearances) matches.get(appearance.atomId)!.appearances.push(appearance);
+    return [...matches.values()];
+  }
+
+  async searchConcepts({ text, subtypes, limit }: SearchConceptsQuery): Promise<GraphConcept[]> {
+    const tokens = text.match(/[\p{L}\p{M}\p{N}]+/gu);
+    if (!tokens) return [];
+    // Quote each term so FTS operators in user input are searched as text.
+    const match = tokens.map(token => `"${token}"`).join(" AND ");
+    const subtypeFilter = subtypes === undefined ? "" : `AND ${inList("c.subtype")}`;
+    const parameters = subtypes === undefined ? [match] : [match, JSON.stringify(subtypes)];
+    return this.readData(`
+      SELECT c.data FROM concepts_fts JOIN concepts c ON c.rowid = concepts_fts.rowid
+      WHERE concepts_fts MATCH ? ${subtypeFilter}
+      ORDER BY concepts_fts.rank, c.concept_id LIMIT ?
+    `, ...parameters, limit ?? -1);
+  }
+
+  async getResourceAsset(assetId: string): Promise<ResourceAsset | null> {
+    const row = this.statement("SELECT data FROM resource_assets WHERE asset_id = ?").get(assetId);
+    return row ? parseData<ResourceAsset>(row.data) : null;
+  }
+
+  async listResourceAssets({ collection, mediaKind }: ResourceAssetFilter = {}): Promise<ResourceAsset[]> {
+    return this.readData(`
+      SELECT data FROM resource_assets
+      WHERE (? IS NULL OR collection = ?) AND (? IS NULL OR media_kind = ?)
+      ORDER BY asset_id
+    `, collection ?? null, collection ?? null, mediaKind ?? null, mediaKind ?? null);
+  }
+
+  private resolveConceptIds(ids: readonly string[]): string[] {
+    return this.statement(`
+      SELECT DISTINCT coalesce(c.concept_id, a.canonical_key) AS concept_id
+      FROM json_each(?) requested
+      LEFT JOIN concepts c ON c.concept_id = requested.value
+      LEFT JOIN concept_aliases a ON a.alias_key = requested.value
+      WHERE c.concept_id IS NOT NULL OR a.canonical_key IS NOT NULL
+    `).all(JSON.stringify(ids)).map(row => row.concept_id as string);
+  }
+
+  private lookupWork(workId: string): GraphWork | null {
+    const row = this.statement("SELECT data FROM works WHERE work_id = ?").get(workId);
+    return row ? parseData<GraphWork>(row.data) : null;
+  }
+
+  private findThematicWorks(work: GraphWork, scope: "same" | "other"): GraphWork[] {
+    const seriesComparison = scope === "same" ? "=" : "<>";
+    return this.readData(`
+      SELECT w.data FROM works w
+      WHERE w.series_id ${seriesComparison} ? AND w.work_id IN (
+        SELECT related.work_id FROM work_themes wt
+        JOIN work_themes related ON related.theme_id = wt.theme_id
+        WHERE wt.work_id = ? AND related.work_id <> wt.work_id
+      )
+      ORDER BY w.series_id, w.work_order, w.work_id
+    `, work.seriesId, work.workId);
+  }
+
+  private readData<T>(sql: string, ...parameters: SQLInputValue[]): T[] {
+    return this.statement(sql).all(...parameters).map(row => parseData<T>(row.data));
+  }
+}

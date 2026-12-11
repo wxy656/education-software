@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { validateContract, type LearnerLedgerResponse } from '@education-software/contracts';
+import { writeUnitGraph } from '../fixtures/graph-fixture.js';
 
 const publicModule = (name: string) => pathToFileURL(path.resolve('mvp/public', name)).href;
 const { createLiveASRController } = await import(publicModule('live-asr.js'));
@@ -16,9 +17,17 @@ const { buildCompanionAnchorUrl, formatAnchorLabel } = await import(publicModule
 
 test('W3 pages, navigation and capture payloads work through the MVP HTTP routes', { timeout: 30000 }, async context => {
   const directory = await mkdtemp(path.join(tmpdir(), 'tutor-w3-ui-'));
+  const graphPath = path.join(directory, 'knowledge-graph.sqlite');
+  writeUnitGraph(graphPath, [
+    { unitKey: 'en.book.raz_f.book_12', subjectId: 'english', unitType: 'book_progress', displayText: 'Book 12',
+      tier: 'tier3_exposure', expectedSkills: ['reading_fluency'], knownTraps: [] },
+    { unitKey: 'en.phonics.sh', subjectId: 'english', unitType: 'phonics', displayText: 'sh',
+      tier: 'tier1_productive', expectedSkills: ['decoding'], knownTraps: [] },
+  ]);
   const server = spawn(process.execPath, ['dist/mvp/server.js'], {
     env: {
       ...process.env, PORT: '0', OPENAI_API_KEY: '', COURSE_LIBRARY_MODE: 'mock',
+      KNOWLEDGE_GRAPH_DB_PATH: graphPath,
       LEARNER_DB_PATH: path.join(directory, 'learner.sqlite'), COURSE_LIBRARY_ROOT: directory,
       COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'), COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'),
       COURSE_INDEX_FILE: path.join(directory, 'index.json'),
@@ -43,20 +52,20 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
   const request = (route: string, init?: RequestInit) =>
     fetch(origin + route, { signal: AbortSignal.timeout(4000), ...init });
 
-  const quickLogHooks = [/role="tablist"/, ...['book', 'chunk', 'paper'].map(tab => new RegExp(`id="${tab}Tab"`)), /id="quickLogStatus"/];
-  const ledgerHooks = [/id="ledgerFilters"/, ...['subjectId', 'curriculumId', 'unitId', 'skillDimension', 'q']
-    .map(field => new RegExp(`name="${field}"`))];
-  const topbarLinks = ['/', '/companion.html', '/quick-log.html', '/ledger.html', '/library.html'];
+  const topbarLinks = ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html'];
   const routes = [
-    ['/quick-log', 'text/html', quickLogHooks, topbarLinks],
-    ['/quick-log.html', 'text/html', quickLogHooks, topbarLinks],
-    ['/ledger', 'text/html', ledgerHooks, topbarLinks],
-    ['/ledger.html', 'text/html', ledgerHooks, topbarLinks],
-    ['/knowledge-ui.css', 'text/css'],
+    ['/', 'text/html', [/id="dayTabs"/, /今日学习/], topbarLinks],
+    ['/home', 'text/html', [/id="dayCards"/], topbarLinks],
+    ['/parent', 'text/html', [/id="parentTabs"/, /id="bank-review"/, /id="logForms"/], topbarLinks],
+    ['/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], topbarLinks],
+    ['/classroom', 'text/html', [/id="player"/], topbarLinks],
+    ['/quick-log', 'text/html', [/href="\/parent\?tab=log"/], topbarLinks],
+    ['/quick-log.html', 'text/html', [/href="\/parent\?tab=log"/], topbarLinks],
+    ['/ledger', 'text/html', [/href="\/parent\?tab=progress"/], topbarLinks],
+    ['/ledger.html', 'text/html', [/href="\/parent\?tab=progress"/], topbarLinks],
+    ['/workspace-ui.css', 'text/css'],
+    ['/workspace-labels.js', 'text/javascript'],
     ['/quick-log.js', 'text/javascript'],
-    ['/ledger.js', 'text/javascript'],
-    ['/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/], topbarLinks.slice(2)],
-    ['/', 'text/html', [], topbarLinks.slice(1)],
   ] as const;
   await Promise.all(routes.map(async ([route, type, hooks = [], links = []]) => {
     const response = await request(route);
@@ -64,10 +73,11 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.ok(response.headers.get('content-type')?.startsWith(type), route);
     const body = await response.text();
     for (const hook of hooks) assert.match(body, hook, route);
+    if (type === 'text/html') assert.doesNotMatch(body, /name="(?:unitKey|curriculumId|trapId)"/, route);
     for (const href of links) assert.ok(body.includes(`href="${href}"`), `${route}: ${href}`);
   }));
 
-  assert.equal(suggestUnitKey('chunk', ' Put on! '), 'en.chunk.put_on');
+  assert.equal(suggestUnitKey('chunk', ' Put on! '), 'custom:put_on');
   assert.equal(suggestUnitKey('book', 'Book 12', 'RAZ-F'), 'en.book.raz_f.book_12');
   const anchor = { assetId: 'video&1', localRelPath: 'clips/put on.mp4', startMs: 0, endMs: 61000 };
   const payloads = [
@@ -76,7 +86,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
       ['curriculumId', 'power_up_l1'], ['note', 'Read fluently'],
     ])),
     { ...buildQuickLogPayload('chunk', new Map([
-      ['unitKey', 'en.chunk.put_on'], ['displayText', 'Put on'], ['skillDimension', 'oral_production'],
+      ['unitKey', 'custom:put_on'], ['displayText', 'Put on'], ['skillDimension', 'oral_production'],
       ['polarity', 'hesitation_or_hint'], ['meaningBrief', '  '], ['sourceNote', 'Episode 2'], ['note', 'Needed a cue'],
     ])), anchor },
     buildQuickLogPayload('paper', new Map([
@@ -107,8 +117,8 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
   const saved = ledger.observations.find(item => item.channel === 'companion_voice');
   assert.match(saved?.note ?? '', /Episode 2/);
   assert.deepEqual(saved?.anchor, anchor);
-  assert.equal(formatAnchorLabel(saved?.anchor), 'clips/put on.mp4 · 00:00–01:01');
-  assert.equal(formatAnchorLabel({ assetId: 'guide', printedPage: '12' }), 'guide · p.12');
+  assert.equal(formatAnchorLabel(saved?.anchor), '视频课片段 · 00:00–01:01');
+  assert.equal(formatAnchorLabel({ assetId: 'guide', printedPage: '12' }), '学习资料 · 第 12 页');
   const jump = new URL(buildCompanionAnchorUrl(saved?.anchor), origin);
   assert.equal(jump.pathname, '/companion.html');
   assert.deepEqual(Object.fromEntries(jump.searchParams), {
