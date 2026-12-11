@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const types = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
-  '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.png': 'image/png'
+  '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.png': 'image/png',
+  '.wav': 'audio/wav'
 };
 const port = Number(process.env.PORT || 4173);
 

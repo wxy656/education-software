@@ -22,9 +22,14 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Ignore additional artwork except the conduit used by the stage.
+# Keep additional artwork local and include the conduit and game audio.
 assets/*
 !assets/rail_conduit.png
+!assets/sfx_wav/
+assets/sfx_wav/*
+!assets/sfx_wav/blacksmith_hammer.wav
+!assets/sfx_wav/three_units_upgrade.wav
+!assets/sfx_wav/map_levelup_upgrade.wav
 
 # Local agent settings
 .claude/

@@ -1,4 +1,4 @@
-import { POOL_SPLASH_TIMES } from './audio.js';
+import { MEDAL_ECHO_DELAY } from './audio.js';
 
 // Effects share the artwork's 4:3 coordinate system, even while the camera moves.
 const W = 1000;
@@ -14,7 +14,6 @@ export function createFx(canvas, world) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let effects = [];
   let frame = 0;
-  let frozenAt = null;
 
   function resize() {
     const ratio = Math.min(devicePixelRatio, 2);
@@ -44,24 +43,16 @@ export function createFx(canvas, world) {
   function effect(ms, paint, medalAction = false) {
     if (!ctx || motion.matches) return;
     effects.push({ start: performance.now(), ms, paint, medalAction });
-    if (!frame && frozenAt === null) frame = requestAnimationFrame(draw);
-  }
-  function freeze(on) {
-    if (on) {
-      frozenAt = performance.now();
-      cancelAnimationFrame(frame);
-      frame = 0;
-    } else if (frozenAt !== null) {
-      const elapsed = performance.now() - frozenAt;
-      effects.forEach(item => { item.start += elapsed; });
-      frozenAt = null;
-      if (effects.length) frame = requestAnimationFrame(draw);
-    }
+    if (!frame) frame = requestAnimationFrame(draw);
   }
   if (ctx) {
     new ResizeObserver(resize).observe(world);
     motion.addEventListener('change', () => {
-      if (motion.matches) { effects = []; ctx.clearRect(0, 0, W, H); }
+      if (!motion.matches) return;
+      effects = [];
+      cancelAnimationFrame(frame);
+      frame = 0;
+      ctx.clearRect(0, 0, W, H);
     });
     resize();
   }
@@ -73,22 +64,85 @@ export function createFx(canvas, world) {
     ctx.lineWidth = width;
     ctx.stroke();
   }
-  function ring({ x, y }, from, to, color, ms, { alpha = .65, medalAction = false } = {}) {
-    effect(ms, t => {
+  function ring({ x, y }, from, to, color, ms, { alpha = .65, delay = 0, medalAction = false } = {}) {
+    const duration = ms + delay;
+    effect(duration, progress => {
+      const t = (progress * duration - delay) / ms;
+      if (t < 0) return;
       const r = to + (from - to) * (1 - t) ** 2;
       const band = ctx.createRadialGradient(x, y, r * .72, x, y, r);
       band.addColorStop(0, 'transparent');
       band.addColorStop(.88, color);
       band.addColorStop(1, 'transparent');
-      ctx.globalAlpha = alpha * (1 - t);
+      ctx.globalAlpha = alpha * (1 - t) * (delay ? Math.min(1, t * ms / 90) : 1);
       ctx.fillStyle = band;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
       ellipse(x, y, r, r, color, 1.6);
     }, medalAction);
   }
-  function spawnHeatwave(point, furnace = false) {
-    ring(point, 12, furnace ? 592 : 96, furnace ? '#ffab36' : '#950f2b', furnace ? 1000 : 490,
-      { medalAction: furnace });
+  function sparkle(x, y, size, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x + size * .17, y - size * .18);
+    ctx.lineTo(x + size * .68, y);
+    ctx.lineTo(x + size * .17, y + size * .18);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x - size * .17, y + size * .18);
+    ctx.lineTo(x - size * .68, y);
+    ctx.lineTo(x - size * .17, y - size * .18);
+    ctx.fill();
+    ctx.fillStyle = '#fffcef';
+    ctx.fillRect(x - size * .09, y - size * .23, size * .18, size * .46);
+  }
+  function spawnHeartForge(point) {
+    const { x, y } = point;
+    const sparks = burst(10, i => {
+      const angle = (i + random(-.3, .3)) * TAU / 10;
+      const dx = Math.cos(angle), dy = Math.sin(angle), speed = random(95, 180);
+      return { x: x + 22 * dx, y: y + 22 * dy, vx: speed * dx, vy: speed * dy, width: random(.8, 1.7) };
+    });
+    ring(point, 16, 68, '#b8322b', 340, { alpha: .48 });
+    effect(190, t => {
+      const r = 48 - 26 * (1 - t) ** 2;
+      ctx.globalAlpha = (1 - t) ** 2;
+      ellipse(x, y, r, r, '#a92725', 5);
+      ellipse(x, y, r, r, '#ffcc76', 1.7);
+    });
+    effect(430, t => {
+      const seconds = t * .43, tail = Math.max(0, seconds - .032), gravity = 340;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = (1 - t) ** 1.4;
+      ctx.shadowColor = '#f46723';
+      ctx.shadowBlur = 4;
+      ctx.strokeStyle = t < .24 ? '#fff3cb' : t < .60 ? '#ffad49' : '#c04428';
+      for (const p of sparks) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + p.vx * tail, p.y + p.vy * tail + .5 * gravity * tail ** 2);
+        ctx.lineTo(p.x + p.vx * seconds, p.y + p.vy * seconds + .5 * gravity * seconds ** 2);
+        ctx.lineWidth = p.width;
+        ctx.stroke();
+      }
+    });
+    disturbCaustics(340, .38, { x, y: POOL + 14, angle: -.055, height: .12 });
+  }
+  function spawnMedalSparkles({ x, y }, color, focused = false) {
+    const ms = focused ? 900 : 1280;
+    const waves = [
+      { start: 0, end: focused ? 420 : 550, strength: 1, stars: [[-71, -38, 11], [49, -64, 13], [27, 75, 9]] },
+      { start: focused ? 340 : 460, end: ms, strength: .72, stars: [[-59, 63, 9], [-21, -81, 10], [79, 23, 8]] }
+    ];
+    effect(ms, t => {
+      for (const { start, end, strength, stars } of waves) {
+        const age = (t * ms - start) / (end - start);
+        if (age < 0 || age >= 1) continue;
+        for (const [i, [dx, dy, size]] of stars.entries()) {
+          const flash = Math.min(1, age / (.105 + i * .087), (1 - age) / (.78 - i * .087));
+          ctx.globalAlpha = strength * flash;
+          sparkle(x + dx * (1 + age * .08), y + dy * (1 + age * .08), size * (.45 + flash * .55), color);
+        }
+      }
+    }, true);
   }
   function clearMedalAction() {
     effects = effects.filter(effect => !effect.medalAction);
@@ -123,7 +177,11 @@ export function createFx(canvas, world) {
     undoMotes(point, 22, 610, 61, [color, '#fff0cd', color]);
   }
   function spawnReturnStream(from, to, color, ms = 320) {
-    const control = { x: from.x + (to.x - from.x) * .18 + 75, y: to.y - 76 };
+    const dx = to.x - from.x;
+    const control = {
+      x: Math.max(24, Math.min(W - 24, from.x + dx * .28 + Math.sign(dx) * 64)),
+      y: from.y + (to.y - from.y) * .72
+    };
     const at = t => ({
       x: (1 - t) ** 2 * from.x + 2 * (1 - t) * t * control.x + t * t * to.x,
       y: (1 - t) ** 2 * from.y + 2 * (1 - t) * t * control.y + t * t * to.y
@@ -149,27 +207,19 @@ export function createFx(canvas, world) {
       ctx.stroke();
     });
   }
-  function spawnDust() {
-    const dust = burst(36, () => ({ x: random(90, 910), y: random(30, 68), v: random(12, 60), size: random(.65, 2) }));
-    effect(950, t => {
-      ctx.fillStyle = '#f2e4c9';
-      ctx.globalAlpha = .82 * (1 - t);
-      for (const p of dust) ctx.fillRect(p.x + 4 * Math.sin(t * 5 + p.x), p.y + p.v * t + 75 * t * t, p.size, p.size);
-    });
-  }
-  function disturbCaustics(ms = 500, strength = .7) {
+  function disturbCaustics(ms = 500, strength = .7, { x = 655, y = 585, angle = -.45, height = .72 } = {}) {
     effect(ms, t => {
-      ctx.translate(655, 585);
-      ctx.rotate(-.45);
-      ctx.scale(1, .72);
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(1, height);
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = strength * Math.sin(Math.PI * t);
       for (let i = 0; i < 22; i++) {
-        const x = Math.sin(i * 7.6 + t * 13) * (62 + i * 2);
-        const y = Math.cos(i * 3.9 + t * 9) * 85;
+        const dx = Math.sin(i * 7.6 + t * 13) * (62 + i * 2);
+        const dy = Math.cos(i * 3.9 + t * 9) * 85;
         ctx.beginPath();
-        ctx.moveTo(x - 28, y + 13);
-        ctx.bezierCurveTo(x + 12, y - 18, x - 5, y + 24, x + 37, y - 15);
+        ctx.moveTo(dx - 28, dy + 13);
+        ctx.bezierCurveTo(dx + 12, dy - 18, dx - 5, dy + 24, dx + 37, dy - 15);
         ctx.strokeStyle = '#ffe8a4';
         ctx.lineWidth = .8 + Math.sin(t * 21 + i) ** 2 * 1.8;
         ctx.stroke();
@@ -191,6 +241,7 @@ export function createFx(canvas, world) {
     });
   }
   function spawnFlare({ x, y }) {
+    const stars = burst(8, i => ({ angle: i * TAU / 8 + .18, reach: i % 2 ? 95 : 128, size: i % 2 ? 11 : 17 }));
     effect(1120, t => {
       ctx.globalAlpha = (1 - t) ** 2;
       const wash = ctx.createRadialGradient(x, y, 2, x, y, 540);
@@ -200,6 +251,12 @@ export function createFx(canvas, world) {
       g.addColorStop(0, 'transparent'); g.addColorStop(.49, '#fffbd6'); g.addColorStop(.51, 'white'); g.addColorStop(1, 'transparent');
       ctx.fillStyle = g; ctx.fillRect(x - 10, 0, 20, H);
       ctx.fillStyle = '#fff'; ctx.fillRect(x - .85, 0, 1.7, H);
+      const flight = Math.sin(Math.PI * t ** .67);
+      ctx.globalAlpha = (1 - t) * Math.min(1, .48 + 8 * t);
+      for (const p of stars) {
+        sparkle(x + Math.cos(p.angle) * p.reach * flight, y + Math.sin(p.angle) * p.reach * flight,
+          p.size * (.26 + flight * .74), '#ffdb79');
+      }
     });
   }
   function spawnSparks({ x, y }, count) {
@@ -213,32 +270,60 @@ export function createFx(canvas, world) {
       }
     });
   }
-  function spawnSonarChart({ x, y }, focused) {
-    effect(focused ? 920 : 1500, t => {
-      const r = 6 + 980 * t;
-      ctx.globalAlpha = Math.min(1, (1 - t) * 3);
-      ellipse(x, y, r, r, '#7bceff', 2);
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU);
-      ctx.arc(x, y, Math.max(0, r - 200), 0, TAU, true);
-      ctx.clip('evenodd');
-      ctx.translate(x, y);
-      ctx.strokeStyle = '#c1e4ff99';
-      for (let i = 1; i < 13; i++) ellipse(0, 0, i * 76, i * 76, '#bcdfff9c', .8);
-      for (let i = 0; i < 48; i++) {
-        ctx.rotate(TAU / 48);
-        ctx.beginPath(); ctx.moveTo(70, 0); ctx.lineTo(920, 0); ctx.stroke();
-        for (let j = 1; j < 10; j++) {
-          const k = j * 76;
-          ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k + 59, 41); ctx.stroke();
-          ctx.fillStyle = '#e3f4ff'; ctx.fillRect(k - 1.4, -1.4, 2.8, 2.8);
-        }
+  function spawnHeatwave(point, focused = false) {
+    const { x, y } = point;
+    const ms = focused ? 1450 : 2050;
+    ring(point, 12, 360, '#ffab36', 1150, { medalAction: true });
+    ring(point, 38, 167, '#ffcc7a', ms - 240, { alpha: .37, delay: 240, medalAction: true });
+    const embers = burst(14, i => {
+      const angle = random(0, TAU);
+      return { x: x + Math.cos(angle) * random(57, 86), y: y + Math.sin(angle) * random(49, 77),
+        drift: random(-22, 22), rise: random(28, 79), size: random(1, 2.5),
+        delay: random(0, .32), color: i % 3 ? '#ffbd63' : '#ffe0a0' };
+    });
+    effect(ms, t => {
+      ctx.globalCompositeOperation = 'screen';
+      for (const [i, p] of embers.entries()) {
+        const age = (t - p.delay) / (1 - p.delay);
+        if (age < 0) continue;
+        const px = p.x + (p.drift + Math.sin(i + age * 5) * 6) * age;
+        const py = p.y - p.rise * age;
+        ctx.globalAlpha = .78 * Math.min(1, age * 9) * (1 - age) ** .8;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(px, py, p.size * (1 - age * .4), 0, TAU); ctx.fill();
       }
     }, true);
   }
+  function spawnShroudClearing(point, focused) {
+    const { x, y } = point;
+    const ms = focused ? 1500 : 2150;
+    const echoDelay = MEDAL_ECHO_DELAY * 1000;
+    const glints = burst(30, i => ({ angle: random(0, TAU), drift: random(-49, 49),
+      speed: i % 3 ? 1 : .24, size: random(1.3, 5) }));
+    effect(ms, t => {
+      const r = 8 + 640 * t;
+      const haze = ctx.createRadialGradient(x, y, r * .76, x, y, r + 82);
+      haze.addColorStop(0, 'transparent');
+      haze.addColorStop(.51, '#b7e5ff75');
+      haze.addColorStop(.68, '#5487be44');
+      haze.addColorStop(1, 'transparent');
+      const alpha = Math.min(1, t * 9, (1 - t) * 2);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = haze;
+      ctx.fillRect(x - r - 82, y - r - 82, 2 * (r + 82), 2 * (r + 82));
+      ellipse(x, y, r, r, '#cce8fa88', 1.4);
+      for (const [i, p] of glints.entries()) {
+        const distance = 8 + (640 * p.speed + p.drift) * t;
+        ctx.globalAlpha = alpha * (.58 + .42 * Math.sin(i + t * 9) ** 2);
+        sparkle(x + distance * Math.cos(p.angle), y + distance * Math.sin(p.angle),
+          p.size * (1 - t * .7), '#accffa');
+      }
+    }, true);
+    ring(point, 30, 300, '#79adf2', ms - echoDelay, { alpha: .28, delay: echoDelay, medalAction: true });
+  }
   function spawnCourtyardWind({ x, y }, focused) {
     const feathers = burst(46, () => ({ x: random(-600, 1020), y: random(25, 730), len: random(22, 85), speed: random(650, 1100) }));
-    effect(focused ? 950 : 1600, t => {
+    effect(focused ? 1650 : 2400, t => {
       ctx.globalAlpha = Math.sin(Math.PI * t);
       const ink = ctx.createRadialGradient(x, y, 1, x, y, 12 + t * 570);
       ink.addColorStop(0, '#082c2777'); ink.addColorStop(.72, '#14866977'); ink.addColorStop(1, 'transparent');
@@ -267,18 +352,16 @@ export function createFx(canvas, world) {
       ctx.stroke();
     });
   }
-  function spawnGlassShardsWithSplash({ x, y }, impactPause = 0) {
+  function spawnGlassShardsWithSplash({ x, y }) {
     const gravity = 790;
     const shards = burst(36, i => {
-      const vx = random(-225, 225), size = random(2, 6);
-      // Anchor the seven audible impacts to real shard trajectories.
-      const flight = i < POOL_SPLASH_TIMES.length ? POOL_SPLASH_TIMES[i] - impactPause : 0;
-      const vy = flight ? (POOL - y) / flight - gravity * flight / 2 : random(-235, 15);
-      const hit = flight || (-vy + Math.sqrt(vy * vy + 2 * gravity * (POOL - y))) / gravity;
+      const vx = random(-255, 140), size = random(2, 6);
+      const vy = random(-158, 90);
+      const hit = (-vy + Math.sqrt(vy * vy + 2 * gravity * (POOL - y))) / gravity;
       return { vx, vy, hit, size, spin: random(-9, 9), color: ['#690e20', '#a02232', '#410c1a'][i % 3] };
     });
-    effect(1930, t => {
-      const seconds = t * 1.93;
+    effect(1600, t => {
+      const seconds = t * 1.6;
       for (const p of shards) {
         const since = seconds - p.hit;
         if (since >= .75) continue;
@@ -303,23 +386,67 @@ export function createFx(canvas, world) {
       }
     });
   }
-  function spawnHeartAsh({ x, y }) {
-    const ash = burst(16, () => ({ x: random(-19, 19), rise: random(24, 78), size: random(.8, 2.6) }));
-    effect(960, t => {
+  function spawnStoneDustPuff({ x, y }) {
+    const dust = burst(18, () => ({
+      vx: random(-211, 211), vy: random(-44, 105), radius: random(15, 34), delay: random(0, .15)
+    }));
+    const grit = burst(26, () => ({ vx: random(-214, 214), vy: random(-92, 25), size: random(1, 4) }));
+    effect(900, t => {
+      for (const p of dust) {
+        if (t < p.delay) continue;
+        const age = (t - p.delay) / (1 - p.delay), spread = 1 - (1 - age) ** 2;
+        const px = x + p.vx * spread, py = y + p.vy * age + 41 * age ** 2;
+        const r = p.radius * (.5 + age * 1.4);
+        const puff = ctx.createRadialGradient(px - r * .2, py - r * .24, 1, px, py, r);
+        puff.addColorStop(0, '#e2c6a6b8');
+        puff.addColorStop(.48, '#a58d77a0');
+        puff.addColorStop(1, '#6c5b4800');
+        ctx.globalAlpha = Math.min(1, age * 15) * (1 - age) ** 1.5;
+        ctx.fillStyle = puff;
+        ctx.fillRect(px - r, py - r, r * 2, r * 2);
+      }
       ctx.globalAlpha = 1 - t;
-      for (const [i, p] of ash.entries()) {
-        const px = x + p.x * (1 + t) + 5 * Math.sin(t * 8 + i), py = y - t * p.rise;
-        ctx.fillStyle = '#302926'; ctx.fillRect(px, py, p.size, p.size);
-        if (i % 4 === 0) {
-          const r = 1 + t * 16, g = ctx.createRadialGradient(px, py, 0, px, py, r);
-          g.addColorStop(0, '#44343577'); g.addColorStop(1, 'transparent');
-          ctx.fillStyle = g; ctx.fillRect(px - r, py - r, 2 * r, 2 * r);
-        }
+      for (const p of grit) {
+        const px = x + p.vx * t, py = y + p.vy * t + 155 * t ** 2;
+        ctx.fillStyle = '#8d755d';
+        ctx.fillRect(px, py, p.size, p.size * .73);
+        ctx.fillStyle = '#e8d1ad';
+        ctx.fillRect(px, py, p.size, .7);
       }
     });
   }
-  return { getPoint, freeze, spawnHeatwave, spawnDust, disturbCaustics, spawnTraySurge, spawnFlare,
-    spawnSparks, spawnSonarChart, spawnCourtyardWind, spawnDrainFilament, spawnGlassShardsWithSplash,
-    spawnHeartAsh, spawnHeartUndo, spawnMedalUndo, spawnReturnStream, clearMedalAction,
-    spawnShockwave: point => ring(point, 12, 992, '#f3e8d6', 750) };
+  function spawnQuenchAsh({ x, y }, count = 14) {
+    const ashes = burst(count, i => ({
+      x: random(-17, 17), y: random(-9, 10), drift: random(-32, 32), rise: random(13, 41),
+      size: random(.9, 2.5), ember: i % 4 === 0
+    }));
+    const smoke = burst(4, i => ({
+      x: (i - 1.5) * 9, drift: random(-19, 19), rise: random(38, 68), radius: random(12, 22)
+    }));
+    effect(620, t => {
+      const spread = t * (2 - t);
+      for (const p of smoke) {
+        const px = x + p.x + p.drift * spread, py = y - 12 - p.rise * t ** .78;
+        const r = p.radius * (.65 + 1.3 * t);
+        const haze = ctx.createRadialGradient(px - r * .2, py + r * .15, 0, px, py, r);
+        haze.addColorStop(0, '#241d1a');
+        haze.addColorStop(.42, '#352b2580');
+        haze.addColorStop(1, '#352b2500');
+        ctx.globalAlpha = .76 * Math.min(1, t * 12) * (1 - t) ** 1.5;
+        ctx.fillStyle = haze;
+        ctx.fillRect(px - r, py - r, r * 2, r * 2);
+      }
+      for (const [i, p] of ashes.entries()) {
+        const px = x + p.x + p.drift * spread;
+        const py = y + p.y - p.rise * spread + 4 * Math.sin(i + t * 6) * t;
+        const size = p.size * (1 - .45 * t);
+        ctx.globalAlpha = .88 * (1 - t) ** (p.ember ? 2.5 : 1.4);
+        ctx.fillStyle = p.ember ? (t < .3 ? '#bb6438' : '#792d28') : '#302923';
+        ctx.fillRect(px, py, size, size * .7);
+      }
+    });
+  }
+  return { getPoint, spawnHeartForge, spawnMedalSparkles, disturbCaustics, spawnTraySurge, spawnFlare,
+    spawnSparks, spawnShroudClearing, spawnCourtyardWind, spawnDrainFilament, spawnGlassShardsWithSplash,
+    spawnStoneDustPuff, spawnQuenchAsh, spawnHeartUndo, spawnMedalUndo, spawnReturnStream, clearMedalAction, spawnHeatwave };
 }

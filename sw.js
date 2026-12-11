@@ -1,5 +1,5 @@
-const SHELL = 'paladin-sanctuary-shell-v8';
-const ART = 'paladin-sanctuary-art-v2';
+const SHELL = 'paladin-sanctuary-shell-v14';
+const ART = 'paladin-sanctuary-art-v3';
 const assetsPath = new URL('./assets/', self.registration.scope).pathname;
 const shellFiles = [
   './', './index.html', './styles.css', './manifest.webmanifest',

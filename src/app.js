@@ -19,6 +19,9 @@ const btnPromo = byId('btnPromo');
 const btnReset = byId('btnReset');
 const resetHelp = byId('resetHelp');
 const resetProgressArc = byId('resetProgressArc');
+const btnControlsMenu = byId('btnControlsMenu');
+const cornerControls = btnControlsMenu.parentElement;
+const controlsTray = byId('controlsTray');
 const btnSound = byId('btnSound');
 const btnLock = byId('btnLock');
 const btnSettings = byId('btnSettings');
@@ -44,7 +47,8 @@ const optProgressHearts = byId('optProgressHearts');
 const optProgressStages = byId('optProgressStages');
 const optNewPassword = byId('optNewPassword');
 const medals = ['medal1', 'medal2', 'medal3'].map(byId);
-const rails = ['rail1', 'rail2'].map(byId);
+const rails = ['rail1', 'rail2', 'rail3'].map(byId);
+const railsByStage = [[], rails.slice(0, 1), rails.slice(1)];
 const names = ['古钥匙', '船舵罗盘', '圣翼通道'];
 const cooldownUnits = { days: 86400, hours: 3600, minutes: 60, seconds: 1 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -61,7 +65,6 @@ let pendingConfirm = null;
 let pendingSettingsDraft = null;
 
 const sfx = createSfx(() => state.soundEnabled, () => state.resetHoldDuration);
-const fx = createFx(byId('fxCanvas'), world);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const heartSlots = Array.from({ length: MAX_HEARTS }, (_, index) => {
@@ -82,6 +85,7 @@ const heartSlots = Array.from({ length: MAX_HEARTS }, (_, index) => {
   heartsContainer.append(slot);
   return slot;
 });
+const fx = createFx(byId('fxCanvas'), world);
 
 function announce(message) {
   status.textContent = message;
@@ -135,6 +139,7 @@ function render() {
   }
 
   stage.classList.toggle('is-locked', state.locked);
+  btnControlsMenu.classList.toggle('has-active-status', state.locked || !state.soundEnabled);
   btnSound.classList.toggle('is-muted', !state.soundEnabled);
   btnSound.setAttribute('aria-pressed', state.soundEnabled);
   btnLock.setAttribute('aria-pressed', state.locked);
@@ -155,6 +160,9 @@ function render() {
   tray.style.setProperty('--pulse-period', `${1.17 + state.hearts * .09}s`);
   tray.style.setProperty('--pulse-strength', .22 + state.hearts * .095);
   const ready = state.hearts === MAX_HEARTS && !chargingStar;
+  world.dataset.stages = state.unlockedStages;
+  world.dataset.hearts = state.hearts;
+  world.classList.toggle('is-promo-ready', ready);
   btnPromo.dataset.state = ready ? 'ready' : state.hearts > 0 ? 'charging' : 'dormant';
   btnPromo.setAttribute('aria-label', ready ? '星核晋升，已充满' : `星核晋升，${state.hearts} / ${MAX_HEARTS} 颗爱心`);
 
@@ -164,7 +172,9 @@ function render() {
     medal.classList.toggle('is-lit', lit);
     medal.setAttribute('aria-label', `${names[index]}，${lit ? '已点亮' : '未点亮'}${canUndo ? '，双击回退' : ''}`);
   });
-  rails.forEach((rail, index) => rail.classList.toggle('is-lit', index + 2 <= state.unlockedStages));
+  railsByStage.forEach((stageRails, index) => {
+    stageRails.forEach(rail => rail.classList.toggle('is-lit', index < state.unlockedStages));
+  });
   for (const button of [btnPromo, btnReset, ...medals]) button.setAttribute('aria-disabled', blocked);
 
   const duration = `${state.resetHoldDuration.toFixed(1)} 秒`;
@@ -210,29 +220,29 @@ function renderLogs() {
 async function pressHeart(index) {
   const slot = heartSlots[index];
   sfx.heartAdd(index + 1);
-  animate(slot, 'just-settled', 'just-undone', 'just-restored');
-  await wait(80);
-  if (!slot.classList.contains('is-filled') || hold) return;
-  animate(world, 'press-jolt', 'collapse-jolt');
-  fx.spawnHeatwave(fx.getPoint(slot));
-  fx.spawnDust();
-  fx.disturbCaustics();
+  if (!reducedMotion.matches) {
+    animate(slot, 'just-settled', 'just-undone', 'just-restored');
+    animate(world, 'press-jolt', 'collapse-jolt');
+    fx.spawnHeartForge(fx.getPoint(slot));
+  }
   if (index !== MAX_HEARTS - 1) return;
 
-  // Let the socket contact speak before the tray surge.
-  await wait(42);
-  world.classList.add('is-eclipse');
+  await wait(95);
   sfx.promoReady();
-  const star = fx.getPoint(btnPromo);
-  const flange = fx.getPoint(tray, .886, .508);
-  fx.spawnTraySurge(fx.getPoint(heartSlots[0]), flange);
-  await wait(400);
-  animate(tray, 'tray-recoil');
+  const animated = !reducedMotion.matches;
+  if (animated) {
+    world.classList.add('is-eclipse');
+    fx.spawnTraySurge(fx.getPoint(heartSlots[0]), fx.getPoint(btnPromo));
+  }
+  await wait(animated ? 400 : 420);
+  if (animated && !reducedMotion.matches) {
+    animate(tray, 'tray-recoil');
+    fx.spawnFlare(fx.getPoint(btnPromo));
+    fx.disturbCaustics(1120);
+  }
   chargingStar = false;
   render();
-  fx.spawnFlare(star);
-  fx.disturbCaustics(1120);
-  await wait(1500);
+  if (animated && !reducedMotion.matches) await wait(1500);
   world.classList.remove('is-eclipse', 'press-jolt');
   isAnimating = false;
   render();
@@ -300,8 +310,16 @@ heartsContainer.addEventListener('animationend', (event) => {
   if (event.animationName === 'flash-warn') event.target.classList.remove('flash-warn');
 });
 reducedMotion.addEventListener('change', () => {
-  if (reducedMotion.matches) heartSlots.forEach(slot => slot.classList.remove('just-undone', 'just-restored'));
+  if (reducedMotion.matches) heartSlots.forEach(slot => slot.classList.remove('just-settled', 'just-undone', 'just-restored'));
 });
+
+function medalRim(medal, toward) {
+  const center = fx.getPoint(medal);
+  const dx = toward.x - center.x;
+  const dy = toward.y - center.y;
+  const direction = .45 / Math.hypot(dx, dy);
+  return fx.getPoint(medal, .5 + dx * direction, .5 + dy * direction);
+}
 
 btnPromo.addEventListener('click', async () => {
   if (isBlocked()) return;
@@ -324,44 +342,49 @@ btnPromo.addEventListener('click', async () => {
   sfx.promoConsume();
   await wait(570);
 
-  const rail = rails[index - 1];
+  const medal = medals[index];
+  const activeRails = unlocked ? railsByStage[index] : [];
   const star = fx.getPoint(btnPromo);
-  const entry = index ? fx.getPoint(medals[index], .07) : fx.getPoint(medals[0], .78, .18);
-  if (rail) {
-    const inlet = fx.getPoint(medals[index - 1], .93);
-    fx.spawnTraySurge(star, inlet, 220);
+  const target = fx.getPoint(medal);
+  const sources = activeRails.map((_, i) => medals[i]);
+  const entries = sources.length ? sources.map(source => medalRim(medal, fx.getPoint(source))) : [medalRim(medal, star)];
+  if (activeRails.length) {
+    const inlets = sources.map(source => medalRim(source, target));
+    inlets.forEach(inlet => fx.spawnTraySurge(star, inlet, 220));
     await wait(220);
-    animate(rail, 'rail-melt');
-    fx.spawnSparks(inlet, 4);
+    activeRails.forEach(rail => rail.classList.add('rail-melt'));
+    inlets.forEach(inlet => fx.spawnSparks(inlet, 4));
   } else {
-    fx.spawnTraySurge(star, entry, 720);
+    fx.spawnTraySurge(star, entries[0], 720);
   }
-  sfx.promoAscend();
+  const playedUpgradeSample = sfx.promoAscend();
   await wait(720);
-  fx.spawnSparks(entry, rail ? 4 : 8);
+  entries.forEach(entry => fx.spawnSparks(entry, activeRails.length ? 4 : 8));
   const message = unlocked ? `星核晋升成功：点亮【${names[index]}】勋章` : '满槽圣光圆满巡礼（全三阶勋章共鸣）';
   heartSlots.forEach(slot => slot.classList.remove('is-consuming', 'just-settled'));
   commit(promoteStage(state), message);
-  rail?.classList.remove('rail-melt');
+  activeRails.forEach(rail => rail.classList.remove('rail-melt'));
   announce(message);
-  sfx.medalUnlock();
-  illuminate(index, false);
+  if (!playedUpgradeSample) sfx.medalUnlock();
+  illuminate(index, false, { silentAudio: playedUpgradeSample });
   isAnimating = false;
   render();
 });
 
 const climates = ['climate-key', 'climate-compass', 'climate-wings'];
 
-function illuminate(index, focused) {
+function illuminate(index, focused, { silentAudio = false } = {}) {
   const medal = medals[index];
   const point = fx.getPoint(medal);
   wallLight.className = focused ? 'focused' : '';
   animate(wallLight, climates[index]);
+  animate(world, 'sunlit-wall');
   animate(medal.querySelector('.medal-bezel'), 'bezel-lock');
-  if (index === 0) fx.spawnHeatwave(point, true);
-  if (index === 1) fx.spawnSonarChart(point, focused);
+  if (!silentAudio) sfx.medalAction(index + 1, focused);
+  fx.spawnMedalSparkles(point, MEDAL_COLORS[index], focused);
+  if (index === 0) fx.spawnHeatwave(point, focused);
+  if (index === 1) fx.spawnShroudClearing(point, focused);
   if (index === 2) fx.spawnCourtyardWind(point, focused);
-  sfx.medalAction(index + 1, focused);
 }
 
 async function retractMedal(index) {
@@ -370,15 +393,16 @@ async function retractMedal(index) {
   lastHeartTap = -Infinity;
   const medal = medals[index];
   const bezel = medal.querySelector('.medal-bezel');
-  const rail = rails[index - 1];
+  const activeRails = railsByStage[index];
   const animated = !reducedMotion.matches;
   render();
   sfx.medalUndo(index + 1);
   wallLight.className = '';
+  world.classList.remove('sunlit-wall');
   fx.clearMedalAction();
   if (animated) {
     animate(bezel, 'bezel-unlock', 'bezel-lock');
-    rail?.classList.add('rail-drain');
+    activeRails.forEach(rail => rail.classList.add('rail-drain'));
     const point = fx.getPoint(medal);
     fx.spawnMedalUndo(point, index);
     fx.spawnReturnStream(point, fx.getPoint(heartSlots[0]), MEDAL_COLORS[index]);
@@ -396,7 +420,7 @@ async function retractMedal(index) {
   announce(message);
   if (animated && !reducedMotion.matches) await wait(250);
   bezel.classList.remove('bezel-unlock');
-  rail?.classList.remove('rail-drain');
+  activeRails.forEach(rail => rail.classList.remove('rail-drain'));
   isAnimating = false;
   render();
 }
@@ -414,7 +438,7 @@ medals.forEach((medal, index) => medal.addEventListener('click', () => {
   if (undo) {
     openConfirmation(
       '确认回退勋章',
-      `确定要回退【${names[index]}】勋章吗？回退后勋章将熄灭，上方爱心将恢复为 ${MAX_HEARTS - 1} / ${MAX_HEARTS} 颗。`,
+      `确定要回退【${names[index]}】勋章吗？回退后勋章将熄灭，下方爱心将恢复为 ${MAX_HEARTS - 1} / ${MAX_HEARTS} 颗。`,
       '确认回退',
       () => void retractMedal(index)
     );
@@ -453,40 +477,46 @@ async function executeReset() {
   endHoldInput();
   isAnimating = true;
   lastHeartTap = -Infinity;
-  heartSlots.forEach(slot => slot.classList.remove('just-undone', 'just-restored'));
-  const filled = heartSlots.slice(0, state.hearts).reverse();
+  heartSlots.forEach(slot => slot.classList.remove('just-undone', 'just-restored', 'just-settled'));
   sfx.syncDrone(0);
   sfx.silence();
-  render();
-  await wait(50);
-  world.classList.remove('is-strained');
-  world.classList.add('is-impact-frame');
-  fx.freeze(true);
-  sfx.hammerSmash();
-  const impactPause = 80;
-  await wait(impactPause);
-  fx.freeze(false);
-  world.classList.remove('is-impact-frame');
   clearCharge();
-  animate(world, 'collapse-jolt', 'press-jolt');
-  const origin = fx.getPoint(btnReset);
-  fx.spawnShockwave(origin);
-  fx.spawnGlassShardsWithSplash(origin, impactPause / 1000);
-  await wait(120);
-  rails.filter(rail => rail.classList.contains('is-lit')).forEach(rail => rail.classList.add('rail-short'));
-  await wait(140);
-  for (const slot of filled) {
-    fx.spawnHeartAsh(fx.getPoint(slot));
-    slot.classList.add('is-ash');
-    await wait(42);
+  wallLight.className = '';
+  world.classList.remove('sunlit-wall');
+  fx.clearMedalAction();
+  sfx.hammerSmash();
+  const litMedals = medals.slice(0, state.unlockedStages);
+  const litRails = rails.filter(rail => rail.classList.contains('is-lit'));
+  const filledHearts = heartSlots.slice(0, state.hearts).reverse();
+  if (!reducedMotion.matches) {
+    render();
+    // The audio graph uses the same lead-in to clear the winch before impact.
+    await wait(50);
+    animate(world, 'collapse-jolt', 'press-jolt');
+    const origin = fx.getPoint(btnReset);
+    fx.spawnGlassShardsWithSplash(origin);
+    fx.spawnStoneDustPuff(origin);
+    await wait(130);
+    world.classList.add('is-quenching');
+    litRails.forEach(rail => rail.classList.add('is-dispelled'));
+    for (const medal of litMedals) {
+      medal.classList.add('is-dispelled');
+      fx.spawnQuenchAsh(fx.getPoint(medal), 16);
+    }
+    await wait(110);
+    btnPromo.classList.add('is-dispelled');
+    for (const [index, slot] of filledHearts.entries()) {
+      if (index) await wait(32);
+      slot.classList.add('is-dispelled');
+      fx.spawnQuenchAsh(fx.getPoint(slot), 12);
+    }
+    await wait(180);
   }
-  // The last live rail must finish both shorts even on a medal-only reset.
-  await wait(250);
   const message = '圣骑士战锤碎锁：爱心与全部阶段勋章已彻底清零';
-  filled.forEach(slot => slot.classList.remove('is-ash', 'just-settled'));
-  rails.forEach(rail => rail.classList.remove('rail-short'));
   isAnimating = false;
   commit(applyFullReset(state), message);
+  [...litMedals, ...litRails, ...filledHearts, btnPromo].forEach(piece => piece.classList.remove('is-dispelled'));
+  world.classList.remove('collapse-jolt', 'is-quenching');
   announce(message);
 }
 
@@ -530,7 +560,7 @@ btnReset.addEventListener('pointermove', (event) => {
   const rect = btnReset.getBoundingClientRect();
   const x = event.clientX - rect.left - rect.width / 2;
   const y = event.clientY - rect.top - rect.height / 2;
-  if (Math.hypot(x, y) > rect.width / 2) cancelResetHold();
+  if (Math.max(Math.abs(x), Math.abs(y)) > Math.max(22, rect.width / 2)) cancelResetHold();
 });
 for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   btnReset.addEventListener(eventName, (event) => {
@@ -552,6 +582,26 @@ btnReset.addEventListener('blur', cancelResetHold);
 window.addEventListener('blur', cancelResetHold);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelResetHold();
+});
+
+function setControlsOpen(open, restoreFocus = false) {
+  controlsTray.hidden = !open;
+  btnControlsMenu.setAttribute('aria-expanded', open);
+  btnControlsMenu.setAttribute('aria-label', open ? '收起圣殿控制' : '展开圣殿控制');
+  if (restoreFocus) btnControlsMenu.focus();
+}
+
+btnControlsMenu.addEventListener('click', () => {
+  setControlsOpen(controlsTray.hidden);
+  sfx.cornerClick(330);
+});
+document.addEventListener('click', event => {
+  if (!controlsTray.hidden && !cornerControls.contains(event.target)) setControlsOpen(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !controlsTray.hidden && !document.querySelector('dialog[open]')) {
+    setControlsOpen(false, true);
+  }
 });
 
 btnSound.addEventListener('click', () => {
@@ -577,6 +627,7 @@ btnLock.addEventListener('click', () => {
 });
 
 btnSettings.addEventListener('click', () => {
+  setControlsOpen(false, true);
   cancelResetHold();
   lastHeartTap = -Infinity;
   sfx.cornerClick(310);
@@ -585,6 +636,7 @@ btnSettings.addEventListener('click', () => {
 });
 
 btnLog.addEventListener('click', () => {
+  setControlsOpen(false, true);
   cancelResetHold();
   lastHeartTap = -Infinity;
   sfx.cornerClick(340);

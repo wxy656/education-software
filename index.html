@@ -16,7 +16,44 @@
     <p id="status" class="sr-only" role="status"></p>
     <div id="world">
       <div class="wall" aria-hidden="true"></div>
+      <svg id="wallEngraving" viewBox="0 0 1000 750" aria-hidden="true">
+        <defs>
+          <g id="engravingGeometry">
+            <path d="M500 275v10m0 60v129m0 23v113M462 315h-13m89 0h13"/>
+            <path d="m500 281 6 22 16-10-10 16 23 6-23 6 10 16-16-10-6 22-6-22-16 10 10-16-23-6 23-6-10-16 16 10z"/>
+            <path class="engraving-fine" d="M500 281v68m-35-34h70m-57-22 44 44m0-44-44 44M451 342a56 56 0 1 1 98 0m-91 30a64 64 0 0 0 84 0m-68 12a48 48 0 0 0 52 0m-26 55 5 8-5 8-5-8z"/>
+          </g>
+          <g id="engravingLeft">
+            <path d="M394 185C345 154 274 118 175 112c18 21 69 25 109 52 19 12 29 32 28 54M306 193C209 234 148 353 189 420q16 26 44 41"/>
+            <path class="engraving-fine" d="M216 124c53 9 106 30 151 57m-100-29c25 8 49 22 68 41m-39 25C222 258 174 350 202 407m25 33 18 12"/>
+          </g>
+          <g id="engravingRight">
+            <use href="#engravingLeft" transform="translate(1000 0) scale(-1 1)"/>
+          </g>
+          <g id="engravingCrown">
+            <path d="M369 182a132 132 0 1 1 262 0m-258 16-28 9m43-119-48-33m79 4-27-32m63 15-10-24m55 13V11m45 31 10-24m26 41 27-32m4 61 48-33m-33 143 28 9"/>
+            <path class="engraving-fine" d="m364 131-26-7m37-19-21-13m47-24-16-17m50 1-9-20m51 1-4-17m54 17 4-17m38 36 9-20m25 36 16-17m10 54 21-13m-10 39 26-7M376 234a143 143 0 0 1-17-40m265 40a143 143 0 0 0 17-40"/>
+          </g>
+        </defs>
+        <g class="engraving-base">
+          <use class="engraving-groove" href="#engravingGeometry"/>
+          <use class="engraving-gold" href="#engravingGeometry"/>
+        </g>
+        <g class="engraving-s1">
+          <use class="engraving-groove" href="#engravingLeft"/>
+          <use class="engraving-gold" href="#engravingLeft"/>
+        </g>
+        <g class="engraving-s2">
+          <use class="engraving-groove" href="#engravingRight"/>
+          <use class="engraving-gold" href="#engravingRight"/>
+        </g>
+        <g class="engraving-s3">
+          <use class="engraving-groove" href="#engravingCrown"/>
+          <use class="engraving-gold" href="#engravingCrown"/>
+        </g>
+      </svg>
       <div id="wallLight" aria-hidden="true"></div>
+      <div id="poolReflect" aria-hidden="true"></div>
 
       <div class="top-bar-wrap">
         <div class="top-bar-tray">
@@ -40,6 +77,7 @@
       <div class="medals-row" role="group" aria-label="圣殿勋章">
         <span id="rail1" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
         <span id="rail2" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
+        <span id="rail3" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
         <button id="medal1" class="medal" type="button" aria-label="古钥匙">
           <span class="medal-gear" aria-hidden="true"></span>
           <img class="medal-art art-dim" src="./assets/key_dim.png" alt="" draggable="false">
@@ -84,34 +122,43 @@
     </div>
 
     <nav class="corner-controls" aria-label="圣殿控制">
-      <button id="btnSound" class="corner-button" type="button" title="音效" aria-label="音效" aria-pressed="true">
+      <button id="btnControlsMenu" class="corner-button controls-toggle" type="button" title="圣殿控制"
+        aria-label="展开圣殿控制" aria-expanded="false" aria-controls="controlsTray">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 9h4l5-4v14l-5-4H3z"/>
-          <path class="sound-waves" d="M15.5 9a4.5 4.5 0 0 1 0 6m2-8.5a7.7 7.7 0 0 1 0 11"/>
-          <path class="mute-mark" d="m16 10 5 5m0-5-5 5"/>
+          <path d="M6 12h.01m5.99 0h.01m5.99 0h.01"/>
         </svg>
+        <span class="controls-dot" aria-hidden="true"></span>
       </button>
-      <button id="btnLock" class="corner-button" type="button" title="界面锁定" aria-label="界面锁定" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="5" y="10" width="14" height="10" rx="2"/>
-          <path class="lock-closed" d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3"/>
-          <path class="lock-open" d="M8.5 10V7a3.5 3.5 0 0 1 6.7-1.4"/>
-          <path d="M12 14v2.5"/>
-        </svg>
-      </button>
-      <button id="btnSettings" class="corner-button" type="button" title="仪轨设置" aria-label="仪轨设置"
-        aria-haspopup="dialog" aria-controls="modalSettings">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10.1 3h3.8l.6 2.6 1.6.9 2.5-.8 1.9 3.3-1.9 1.8v2.4l1.9 1.8-1.9 3.3-2.5-.8-1.6.9-.6 2.6h-3.8l-.6-2.6-1.6-.9-2.5.8L3.5 15l1.9-1.8v-2.4L3.5 9l1.9-3.3 2.5.8 1.6-.9z"/>
-          <circle cx="12" cy="12" r="3"/>
-        </svg>
-      </button>
-      <button id="btnLog" class="corner-button" type="button" title="契约记录" aria-label="契约记录"
-        aria-haspopup="dialog" aria-controls="modalLog">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M6 5h12a2.5 2.5 0 0 1 0 5h-1V7.5H6a2.5 2.5 0 0 1 0-5m1 5v11a2.5 2.5 0 0 0 5 0V17h8v1.5a2.5 2.5 0 0 1-2.5 2.5H9.5M10 11h4m-4 3h4"/>
-        </svg>
-      </button>
+      <div id="controlsTray" class="controls-tray" hidden>
+        <button id="btnSound" class="corner-button" type="button" title="音效" aria-label="音效" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3z"/>
+            <path class="sound-waves" d="M15.5 9a4.5 4.5 0 0 1 0 6m2-8.5a7.7 7.7 0 0 1 0 11"/>
+            <path class="mute-mark" d="m16 10 5 5m0-5-5 5"/>
+          </svg>
+        </button>
+        <button id="btnLock" class="corner-button" type="button" title="界面锁定" aria-label="界面锁定" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="10" rx="2"/>
+            <path class="lock-closed" d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3"/>
+            <path class="lock-open" d="M8.5 10V7a3.5 3.5 0 0 1 6.7-1.4"/>
+            <path d="M12 14v2.5"/>
+          </svg>
+        </button>
+        <button id="btnSettings" class="corner-button" type="button" title="仪轨设置" aria-label="仪轨设置"
+          aria-haspopup="dialog" aria-controls="modalSettings">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10.1 3h3.8l.6 2.6 1.6.9 2.5-.8 1.9 3.3-1.9 1.8v2.4l1.9 1.8-1.9 3.3-2.5-.8-1.6.9-.6 2.6h-3.8l-.6-2.6-1.6-.9-2.5.8L3.5 15l1.9-1.8v-2.4L3.5 9l1.9-3.3 2.5.8 1.6-.9z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+        <button id="btnLog" class="corner-button" type="button" title="契约记录" aria-label="契约记录"
+          aria-haspopup="dialog" aria-controls="modalLog">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 5h12a2.5 2.5 0 0 1 0 5h-1V7.5H6a2.5 2.5 0 0 1 0-5m1 5v11a2.5 2.5 0 0 0 5 0V17h8v1.5a2.5 2.5 0 0 1-2.5 2.5H9.5M10 11h4m-4 3h4"/>
+          </svg>
+        </button>
+      </div>
     </nav>
 
   </main>
