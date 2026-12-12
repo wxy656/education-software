@@ -625,6 +625,9 @@ export function createPractice(offline: Offline) {
       ...(question.atomId && { atomId: question.atomId }),
       ...(question.trapIds?.length && { trapIds: question.trapIds }),
       ...(skillDimension && { skillDimension }),
+      ...(question.interactionFormId && { interactionFormId: question.interactionFormId }),
+      ...(question.independence && { independence: question.independence }),
+      ...(question.verificationAspect && { verificationAspect: question.verificationAspect }),
       ...(question.assessmentWeight && { assessmentWeight: question.assessmentWeight }),
       ...(question.sourceAnchor && { sourceAnchor: question.sourceAnchor }),
     };

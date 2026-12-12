@@ -13,12 +13,22 @@ import {
 } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
-import { KNOWLEDGE_GRAPH_SCHEMA, readAliases, readTaxonomies } from "./schema.js";
+import {
+  KNOWLEDGE_GRAPH_SCHEMA, linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
+} from "./schema.js";
 
 export function assertAcyclicRequires(edges: readonly GraphEdge[]): void {
+  assertAcyclic(edges, "requires");
+}
+
+export function assertAcyclicExtends(edges: readonly GraphEdge[]): void {
+  assertAcyclic(edges, "extends");
+}
+
+function assertAcyclic(edges: readonly GraphEdge[], kind: "requires" | "extends"): void {
   const adjacency = new Map<string, string[]>();
   for (const { type, fromId, toId } of edges) {
-    if (type !== "requires") continue;
+    if (type !== kind) continue;
     const neighbors = adjacency.get(fromId);
     if (neighbors) neighbors.push(toId);
     else adjacency.set(fromId, [toId]);
@@ -43,7 +53,7 @@ export function assertAcyclicRequires(edges: readonly GraphEdge[]): void {
       const cycleStart = active.get(next.value);
       if (cycleStart !== undefined) {
         const cycle = [...stack.slice(cycleStart).map(frame => frame.id), next.value];
-        throw new Error(`requires cycle: ${cycle.join(" -> ")}`);
+        throw new Error(`${kind} cycle: ${cycle.join(" -> ")}`);
       }
       if (complete.has(next.value)) continue;
       active.set(next.value, stack.length);
@@ -79,6 +89,51 @@ function projectAliases(aliases: readonly ConceptAlias[]): Map<string, ConceptAl
   return projected;
 }
 
+function computeStats({ works, atoms, appearances, concepts }: Pick<KnowledgeGraphPackage,
+  "works" | "atoms" | "appearances" | "concepts">) {
+  const workByAtom = new Map(atoms.map(atom => [atom.atomId, atom.workId]));
+  const seriesByWork = new Map(works.map(work => [work.workId, work.seriesId]));
+  const counts = new Map(concepts.map(({ conceptId }) => [conceptId, {
+    corpus: new Set<string>(), focus: new Set<string>(), contextCount: 0,
+  }]));
+  for (const { conceptId, atomId, pedagogicalRole } of appearances) {
+    const count = counts.get(conceptId)!;
+    const workId = workByAtom.get(atomId)!;
+    count.contextCount++;
+    count.corpus.add(workId);
+    if (pedagogicalRole !== "incidental") count.focus.add(workId);
+  }
+  const idf = (df: number) => Math.round((Math.log((works.length + 1) / (df + 1)) + 1) * 10000) / 10000;
+  return [...counts].map(([conceptId, { corpus, focus, contextCount }]) => {
+    const series = new Map<string, number>();
+    for (const workId of corpus) {
+      const id = seriesByWork.get(workId)!;
+      series.set(id, (series.get(id) ?? 0) + 1);
+    }
+    return {
+      conceptId, corpusWorkDf: corpus.size, focusWorkDf: focus.size, seriesCount: series.size,
+      perSeriesWorkCount: Object.fromEntries(series), contextCount, corpusIdf: idf(corpus.size), focusIdf: idf(focus.size),
+    };
+  });
+}
+
+function lemmaLinks(concepts: GraphConcept[]) {
+  const lexemes = new Map<string, string[]>();
+  for (const concept of concepts) {
+    if (concept.subtype !== "lexeme") continue;
+    const lemma = normalizeLemma(concept.lemma ?? concept.prototype);
+    const ids = lexemes.get(lemma) ?? [];
+    ids.push(concept.conceptId);
+    lexemes.set(lemma, ids);
+  }
+  return concepts.filter(c => c.subtype === "sight_word").flatMap(concept => {
+    const lemma = normalizeLemma(concept.lemma ?? concept.prototype);
+    return (lexemes.get(lemma) ?? []).map(lexemeConceptId => ({
+      lemma, sightWordConceptId: concept.conceptId, lexemeConceptId,
+    }));
+  });
+}
+
 export function assembleKnowledgeGraphPackage({
   taxonomies,
   seriesGraphs,
@@ -91,16 +146,21 @@ export function assembleKnowledgeGraphPackage({
   generatedAt?: string;
 }): KnowledgeGraphPackage {
   const graphs = [...seriesGraphs].sort((a, b) => a.series.seriesId.localeCompare(b.series.seriesId, "en"));
-  for (const graph of graphs) assertAcyclicRequires(graph.edges);
+  for (const graph of graphs) {
+    assertAcyclicRequires(graph.edges);
+    assertAcyclicExtends(graph.edges);
+  }
 
-  const aliases = projectAliases(shelfBridge?.conceptAliases ?? []);
+  const aliases = projectAliases([
+    ...graphs.flatMap(graph => graph.conceptAliases ?? []), ...(shelfBridge?.conceptAliases ?? []),
+  ]);
   const canonicalId = (id: string) => aliases.get(id)?.canonicalKey ?? id;
   const assets = new Map<string, ResourceAsset>();
   const concepts = new Map<string, GraphConcept>();
   const traps = new Map<string, GraphTrap>();
   const edges = new Map<string, GraphEdge>();
   const appearances: KnowledgeGraphPackage["appearances"] = [];
-  const downgradedRequires = new Set<string>();
+  const downgradedPairs = new Set<string>();
 
   function addConcept(concept: GraphConcept): void {
     if (canonicalId(concept.conceptId) === concept.conceptId && !concepts.has(concept.conceptId)) {
@@ -128,12 +188,12 @@ export function assembleKnowledgeGraphPackage({
   }
 
   for (const concept of shelfBridge?.canonicalConcepts ?? []) addConcept(concept);
-  // Keep the bridge's decisions and suppress the original requires edges they downgraded.
+  // Keep the bridge's decisions and suppress the original progression edges they downgraded.
   for (const bridgeEdge of [...(shelfBridge?.unifiedConceptEdges ?? []), ...(shelfBridge?.cycleReviewQueue ?? [])]) {
     const edge = { ...bridgeEdge, fromId: canonicalId(bridgeEdge.fromId), toId: canonicalId(bridgeEdge.toId) };
     addEdge(edge);
     if (edge.type === "related_to" && edge.conflictType === "cross_series_cycle") {
-      downgradedRequires.add(JSON.stringify([edge.fromId, edge.toId]));
+      downgradedPairs.add(JSON.stringify([edge.fromId, edge.toId]));
     }
   }
 
@@ -158,14 +218,15 @@ export function assembleKnowledgeGraphPackage({
       traps.set(trap.trapId, { ...(previous ?? trap), conceptIds, evidenceAnchors });
     }
     for (const edge of graph.edges) {
-      if (!shelfBridge || edge.type === "precedes" || edge.type === "continues_story") {
+      if ((!shelfBridge && !aliases.size) || edge.type === "precedes" || edge.type === "continues_story") {
         addEdge(edge);
         continue;
       }
       const fromId = canonicalId(edge.fromId);
       const toId = canonicalId(edge.toId);
-      if (fromId === toId && edge.type !== "requires") continue;
-      if (edge.type === "requires" && downgradedRequires.has(JSON.stringify([fromId, toId]))) continue;
+      if (fromId === toId && edge.type !== "requires" && edge.type !== "extends") continue;
+      if ((edge.type === "requires" || edge.type === "extends") && downgradedPairs.has(JSON.stringify([fromId, toId]))
+        && !edges.has(JSON.stringify([edge.type, fromId, toId, edge.conflictType]))) continue;
       addEdge({
         ...edge,
         fromId,
@@ -177,15 +238,22 @@ export function assembleKnowledgeGraphPackage({
 
   const assembledEdges = [...edges.values()];
   assertAcyclicRequires(assembledEdges);
+  assertAcyclicExtends(assembledEdges);
+  const works = graphs.flatMap(graph => graph.works);
+  const atoms = graphs.flatMap(graph => graph.atoms);
+  const canonicalConcepts = [...concepts.values()];
   return {
     schemaVersion: KnowledgeGraphPackageSchema.properties.schemaVersion.const,
     generatedAt,
     taxonomies,
     resourceAssets: [...assets.values()],
     series: graphs.map(graph => graph.series),
-    works: graphs.flatMap(graph => graph.works),
-    atoms: graphs.flatMap(graph => graph.atoms),
-    concepts: [...concepts.values()],
+    works,
+    atoms,
+    concepts: canonicalConcepts,
+    textChunks: graphs.flatMap(graph => graph.textChunks ?? []),
+    conceptStats: computeStats({ works, atoms, appearances, concepts: canonicalConcepts }),
+    crossSubtypeLemmaLinks: lemmaLinks(canonicalConcepts),
     conceptAliases: [...aliases.values()],
     appearances,
     traps: [...traps.values()],
@@ -200,9 +268,13 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
     db.prepare("INSERT INTO graph_meta (key, value) VALUES ('schemaVersion', ?), ('generatedAt', ?)")
       .run(pkg.schemaVersion, pkg.generatedAt);
 
-    const taxonomy = db.prepare("INSERT INTO taxonomies (kind, id, label) VALUES (?, ?, ?)");
-    for (const [kind, entries] of Object.entries(pkg.taxonomies)) {
-      for (const { id, label } of entries) taxonomy.run(kind, id, label);
+    const { versions, ...tables } = pkg.taxonomies;
+    db.prepare("INSERT INTO graph_meta VALUES ('taxonomyVersions', ?)").run(JSON.stringify(versions));
+    const taxonomy = db.prepare("INSERT INTO taxonomies VALUES (?, ?, ?, ?, ?, ?)");
+    for (const [kind, entries] of Object.entries(tables)) {
+      for (const entry of entries) {
+        taxonomy.run(kind, entry.id, entry.label, entry.groupId ?? null, entry.parentId ?? null, entry.description ?? null);
+      }
     }
 
     const asset = db.prepare(`
@@ -223,11 +295,13 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
       INSERT INTO works (work_id, series_id, work_order, title, story_universe, media_status, conflict_flag, data)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const workTheme = db.prepare("INSERT INTO work_themes (work_id, theme_id) VALUES (?, ?)");
+    const workTheme = db.prepare("INSERT INTO work_themes (work_id, theme_id, is_primary) VALUES (?, ?, ?)");
     for (const item of pkg.works) {
       work.run(item.workId, item.seriesId, item.order, item.title, item.storyUniverse ?? null,
         item.mediaStatus ?? null, Number(item.conflictFlag ?? false), JSON.stringify(item));
-      for (const themeId of item.themeIds) workTheme.run(item.workId, themeId);
+      for (const [index, themeId] of item.themeIds.entries()) {
+        workTheme.run(item.workId, themeId, Number(themeId === item.primaryThemeId || (!item.primaryThemeId && index === 0)));
+      }
     }
 
     const atom = db.prepare(`
@@ -244,13 +318,30 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
 
     const concept = db.prepare(`
       INSERT INTO concepts (
-        concept_id, language, subtype, prototype, sense, grammar_bucket_id, display_text, meaning_brief, data
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        concept_id, language, subtype, prototype, sense, taxonomy_rule_id, taxonomy_group_id,
+        lemma, lexical_feature, display_text, meaning_brief, data
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const item of pkg.concepts) {
       concept.run(item.conceptId, item.language, item.subtype, item.prototype, item.sense ?? null,
-        item.grammarPragmaticsBucketId ?? null, item.displayText ?? null, item.meaningBrief ?? null,
+        item.taxonomyRuleId ?? null, item.taxonomyGroupId ?? null, item.lemma ?? null, item.lexicalFeature ?? null,
+        item.displayText ?? null, item.meaningBrief ?? null,
         JSON.stringify(item));
+    }
+
+    const chunk = db.prepare("INSERT INTO atom_text_chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const item of pkg.textChunks ?? []) {
+      chunk.run(item.chunkId, item.atomId, item.workId, item.seriesId, item.locator, item.startMs ?? null,
+        item.endMs ?? null, item.pdfPage ?? null, item.text, item.isIntro === undefined ? null : Number(item.isIntro));
+    }
+    const stats = db.prepare("INSERT INTO concept_stats VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const item of pkg.conceptStats ?? computeStats(pkg)) {
+      stats.run(item.conceptId, item.corpusWorkDf, item.focusWorkDf, item.seriesCount,
+        JSON.stringify(item.perSeriesWorkCount), item.contextCount, item.corpusIdf, item.focusIdf);
+    }
+    const link = db.prepare("INSERT INTO cross_subtype_lemma_links VALUES (?, ?, ?)");
+    for (const item of pkg.crossSubtypeLemmaLinks ?? lemmaLinks(pkg.concepts)) {
+      link.run(item.lemma, item.sightWordConceptId, item.lexemeConceptId);
     }
 
     const alias = db.prepare(`
@@ -261,13 +352,13 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
     }
 
     const appearance = db.prepare(`
-      INSERT INTO concept_atoms (concept_id, atom_id, work_id, series_id, pedagogical_role, clarity, data)
+      INSERT INTO concept_atoms (concept_id, atom_id, work_id, series_id, pedagogical_role, clarity, evidence_origin, data)
       VALUES (?, ?, (SELECT work_id FROM learning_atoms WHERE atom_id = ?),
-        (SELECT series_id FROM learning_atoms WHERE atom_id = ?), ?, ?, ?)
+        (SELECT series_id FROM learning_atoms WHERE atom_id = ?), ?, ?, ?, ?)
     `);
     for (const item of pkg.appearances) {
       appearance.run(item.conceptId, item.atomId, item.atomId, item.atomId,
-        item.pedagogicalRole, item.clarity, JSON.stringify(item));
+        item.pedagogicalRole, item.clarity, item.evidenceOrigin ?? null, JSON.stringify(item));
     }
 
     const trap = db.prepare("INSERT INTO traps (trap_id, data) VALUES (?, ?)");
@@ -351,6 +442,9 @@ export function exportKnowledgeGraphPackage(dbPath: string): KnowledgeGraphPacka
       works: readData("works"),
       atoms: readData("learning_atoms"),
       concepts: readData("concepts"),
+      textChunks: readChunks(db.prepare("SELECT * FROM atom_text_chunks ORDER BY rowid")),
+      conceptStats: readStats(db.prepare(`SELECT ${statsColumns} FROM concept_stats ORDER BY rowid`)),
+      crossSubtypeLemmaLinks: readLinks(db.prepare(`SELECT ${linkColumns} FROM cross_subtype_lemma_links ORDER BY rowid`)),
       conceptAliases: readAliases(db.prepare("SELECT * FROM concept_aliases ORDER BY rowid")),
       appearances: readData("concept_atoms"),
       traps: readData("traps"),

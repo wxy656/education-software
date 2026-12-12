@@ -250,6 +250,8 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
         try {
           if (code !== 0) throw new Error(job.error ?? `图谱构建失败（${signal ?? `退出码 ${code}`}）。请查看任务日志。`);
           if (graphOutDir !== graphDirectory) {
+            const qualityReport = path.join(graphOutDir, 'quality-report.json');
+            if (existsSync(qualityReport)) renameSync(qualityReport, path.join(graphDirectory, 'quality-report.json'));
             renameSync(path.join(graphOutDir, metaFile), path.join(graphDirectory, metaFile));
             renameSync(path.join(graphOutDir, graphFilename), graphDbPath);
           }

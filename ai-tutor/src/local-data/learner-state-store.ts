@@ -13,7 +13,10 @@ import type {
   LearnerSnapshot,
   LearnerSnapshotQuery,
   MisconceptionRecord,
+  MisconceptionRemediationPatch,
+  ParentDiagnosisCard,
   SeriesCursorRecord,
+  StageInterventionRecord,
   StandingPolicy,
   TeachingObservation,
   WeeklyDeliveryBundle,
@@ -27,7 +30,6 @@ import {
 } from "@education-software/learner-engine";
 
 import { LocalDataError } from "./errors.js";
-import { KnowledgeStore } from "./knowledge-store.js";
 import { applyMigrations } from "./migrations.js";
 
 type PlanningPolicy = StandingPolicy | WeeklyOverride;
@@ -72,12 +74,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     }
   }
 
-  // Reuse the learner-memory writes shared with the legacy local data API.
-  readonly #memory: KnowledgeStore;
-
-  constructor(private readonly database: DatabaseSync) {
-    this.#memory = new KnowledgeStore(database);
-  }
+  constructor(private readonly database: DatabaseSync) {}
 
   close(): void {
     if (this.database.isOpen) this.database.close();
@@ -97,22 +94,22 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       const { conceptIds, skillDimension, attemptId, trapIds, questionId } = report;
       // An offline retry can arrive after graph aliases or bank metadata have changed.
       const applied = this.database.prepare(`
-        SELECT 1 FROM dimensional_mastery, json_each(data, '$.evidenceIds')
-        WHERE learner_id = ? AND value = ? LIMIT 1
-      `).get(learnerId, attemptId);
-      if (applied) return false;
-      for (const unitKey of new Set(conceptIds)) {
-        const existing = this.#memory.getDimensionalMastery(learnerId, unitKey, skillDimension);
+        INSERT INTO evidence_idempotency_log (learner_id, attempt_id, applied_at) VALUES (?, ?, ?)
+        ON CONFLICT DO NOTHING
+      `).run(learnerId, attemptId, new Date().toISOString());
+      if (!applied.changes) return false;
+      for (const conceptId of new Set(conceptIds)) {
+        const existing = this.getDimensionalMastery(learnerId, conceptId, skillDimension);
 
-        const transition = applyObjectivePracticeAttempt(existing, { ...report, learnerId, unitKey });
-        this.#memory.upsertDimensionalMastery(transition.state);
+        const transition = applyObjectivePracticeAttempt(existing, { ...report, learnerId, unitKey: conceptId });
+        this.upsertDimensionalMastery(transition.state);
         if (!transition.misconception) continue;
 
         for (const trapId of trapIds?.length ? trapIds : [undefined]) {
-          this.#memory.recordMisconception({
+          this.recordMisconception({
             ...transition.misconception,
             trapId,
-            misconceptionId: misconceptionId(learnerId, unitKey, trapId ?? questionId),
+            misconceptionId: misconceptionId(learnerId, conceptId, trapId ?? questionId),
           });
         }
       }
@@ -133,14 +130,14 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     const observation = {
       ...details, learnerId, unitKey, skillDimension, createdAt, observationId: `obs_${randomUUID()}`,
     };
-    this.#memory.appendObservation(observation);
-    const existing = this.#memory.getDimensionalMastery(learnerId, unitKey, skillDimension);
+    this.appendObservation(observation);
+    const existing = this.getDimensionalMastery(learnerId, unitKey, skillDimension);
     const transition = applyTeachingObservation(existing, observation, {
       trapId: report.trapId,
       misconceptionId: misconceptionId(learnerId, unitKey, report.trapId ?? observation.observationId),
     });
-    this.#memory.upsertDimensionalMastery(transition.state);
-    if (transition.misconception) this.#memory.recordMisconception(transition.misconception);
+    this.upsertDimensionalMastery(transition.state);
+    if (transition.misconception) this.recordMisconception(transition.misconception);
     return observation;
   }
 
@@ -232,19 +229,161 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     });
   }
 
-  listObservations(learnerId: string, { conceptId, unitKey = conceptId, ...filters }: ObservationFilters = {}): TeachingObservation[] {
-    return this.#memory.listObservations(learnerId, { ...filters, unitKey }).map(
-      ({ conceptId, ...observation }: TeachingObservation & { conceptId?: string }) =>
-        ({ ...observation, unitKey: conceptId ?? observation.unitKey }),
-    );
+  upsertDimensionalMastery(state: DimensionalMasteryState): void {
+    this.database.prepare(`
+      INSERT INTO dimensional_mastery (learner_id, unit_key, skill_dimension, data) VALUES (?, ?, ?, ?)
+      ON CONFLICT (learner_id, unit_key, skill_dimension) DO UPDATE SET data = excluded.data
+    `).run(state.learnerId, state.unitKey, state.skillDimension, JSON.stringify(state));
   }
 
-  resolveMisconception(misconceptionId: string, resolvedAt: string, note?: string): boolean {
-    return this.#memory.resolveMisconception(misconceptionId, resolvedAt, note);
+  getDimensionalMastery(learnerId: string, unitKey: string, skillDimension: string): DimensionalMasteryState | undefined {
+    const row = this.database.prepare(`
+      SELECT data FROM dimensional_mastery WHERE learner_id = ? AND unit_key = ? AND skill_dimension = ?
+    `).get(learnerId, unitKey, skillDimension);
+    return row && JSON.parse(row.data as string) as DimensionalMasteryState;
+  }
+
+  listDimensionalMastery(
+    learnerId: string, { unitKey, skillDimension }: Partial<Pick<DimensionalMasteryState, "unitKey" | "skillDimension">> = {},
+  ): DimensionalMasteryState[] {
+    return this.#list("dimensional_mastery", learnerId, "unit_key, skill_dimension", {
+      unit_key: unitKey, skill_dimension: skillDimension,
+    });
+  }
+
+  recordMisconception(
+    occurrence: Omit<MisconceptionRecord, "occurrenceCount"> & { occurrenceCount?: number },
+  ): MisconceptionRecord {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const previous = this.#get<MisconceptionRecord & { conceptId?: string }>(
+        "SELECT data FROM misconception_memory WHERE misconception_id = ?", occurrence.misconceptionId,
+      );
+      if (previous && (previous.learnerId !== occurrence.learnerId
+        || (previous.conceptId ?? previous.unitKey) !== occurrence.unitKey)) {
+        throw new LocalDataError("conflict", `Misconception ID already in use: ${occurrence.misconceptionId}`);
+      }
+      const anchors = [...(previous?.sourceAnchors ?? []), ...occurrence.sourceAnchors];
+      const defined = Object.fromEntries(Object.entries(occurrence).filter(([, value]) => value !== undefined)) as typeof occurrence;
+      const record: MisconceptionRecord = {
+        ...previous, ...defined,
+        occurrenceCount: (previous?.occurrenceCount ?? 0) + (occurrence.occurrenceCount ?? 1),
+        sourceAnchors: [...new Map(anchors.map(anchor => [JSON.stringify(anchor, Object.keys(anchor).sort()), anchor])).values()],
+      };
+      if (previous?.triedApproaches || occurrence.triedApproaches) {
+        record.triedApproaches = [...new Set([...(previous?.triedApproaches ?? []), ...(occurrence.triedApproaches ?? [])])];
+      }
+      if (previous && Date.parse(previous.lastOccurredAt) > Date.parse(record.lastOccurredAt)) {
+        record.lastOccurredAt = previous.lastOccurredAt;
+      }
+      if (record.resolvedAt && Date.parse(record.lastOccurredAt) > Date.parse(record.resolvedAt)) {
+        delete record.resolvedAt;
+        record.status = "active";
+      } else if (record.resolvedAt) {
+        record.status = "resolved";
+      }
+      this.database.prepare(`
+        INSERT INTO misconception_memory (misconception_id, data) VALUES (?, ?)
+        ON CONFLICT (misconception_id) DO UPDATE SET data = excluded.data
+      `).run(record.misconceptionId, JSON.stringify(record));
+      return record;
+    });
+  }
+
+  resolveMisconception(misconceptionId: string, resolvedAt: string, effectiveRemediationNote?: string): boolean {
+    const patch = JSON.stringify({ resolvedAt, status: "resolved", effectiveRemediationNote });
+    return this.database.prepare(`
+      UPDATE misconception_memory SET data = json_patch(data, ?) WHERE misconception_id = ?
+    `).run(patch, misconceptionId).changes > 0;
+  }
+
+  async updateMisconceptionRemediation(
+    learnerId: string, misconceptionId: string, { triedApproach, resolvedAt, ...patch }: MisconceptionRemediationPatch,
+  ): Promise<void> {
+    this.#transaction("BEGIN IMMEDIATE", () => {
+      const record = this.#get<MisconceptionRecord>(
+        "SELECT data FROM misconception_memory WHERE learner_id = ? AND misconception_id = ?", learnerId, misconceptionId,
+      );
+      if (!record) return;
+      const status = patch.status ?? record.status ?? (record.resolvedAt ? "resolved" : "active");
+      const cleanPatch = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
+      const updated = { ...record, ...cleanPatch, status };
+      if (triedApproach) updated.triedApproaches = [...new Set([...(record.triedApproaches ?? []), triedApproach])];
+      if (status === "resolved") updated.resolvedAt = resolvedAt ?? record.resolvedAt ?? new Date().toISOString();
+      else delete updated.resolvedAt;
+      this.database.prepare("UPDATE misconception_memory SET data = ? WHERE misconception_id = ?")
+        .run(JSON.stringify(updated), misconceptionId);
+    });
+  }
+
+  listMisconceptions(
+    learnerId: string, { unitKey, unresolvedOnly }: { unitKey?: string; unresolvedOnly?: boolean } = {},
+  ): MisconceptionRecord[] {
+    return this.#list("misconception_memory", learnerId, "julianday(last_occurred_at) DESC, misconception_id", {
+      unit_key: unitKey, status: unresolvedOnly ? ["active", "probe_pending", "escalated"] : undefined,
+    });
+  }
+
+  appendObservation(observation: TeachingObservation): void {
+    this.database.prepare("INSERT INTO teaching_observations (observation_id, data) VALUES (?, ?)")
+      .run(observation.observationId, JSON.stringify(observation));
+  }
+
+  listObservations(learnerId: string, filters: ObservationFilters = {}): TeachingObservation[] {
+    const { conceptId, unitKey = conceptId, skillDimension, channel, sessionId } = filters;
+    return this.#list<TeachingObservation & { conceptId?: string }>(
+      "teaching_observations", learnerId, "julianday(created_at) DESC, observation_id",
+      { unit_key: unitKey, skill_dimension: skillDimension, channel, session_id: sessionId },
+    ).map(({ conceptId, ...row }) => ({ ...row, unitKey: conceptId ?? row.unitKey }));
   }
 
   listDueReviewStates(learnerId: string, asOfIso: string): DimensionalMasteryState[] {
-    return dueReviewStates(this.#memory.listDimensionalMastery(learnerId), asOfIso);
+    return dueReviewStates(this.listDimensionalMastery(learnerId), asOfIso);
+  }
+
+  async saveStageIntervention(record: StageInterventionRecord): Promise<void> {
+    this.database.prepare(`
+      INSERT INTO stage_interventions
+        (intervention_id, learner_id, plan_id, concept_id, action, status, created_at, updated_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (intervention_id) DO UPDATE SET
+        plan_id = excluded.plan_id, concept_id = excluded.concept_id, action = excluded.action,
+        status = excluded.status, created_at = excluded.created_at, updated_at = excluded.updated_at, data = excluded.data
+      WHERE learner_id = excluded.learner_id
+    `).run(record.interventionId, record.learnerId, record.planId, record.conceptId, record.action,
+      record.status, record.createdAt, record.updatedAt, JSON.stringify(record));
+  }
+
+  async listStageInterventions(
+    learnerId: string, { planId, status }: { planId?: string; status?: StageInterventionRecord["status"] } = {},
+  ): Promise<StageInterventionRecord[]> {
+    return this.#list("stage_interventions", learnerId, "created_at DESC, intervention_id", { plan_id: planId, status });
+  }
+
+  async saveParentDiagnosisCard(card: ParentDiagnosisCard): Promise<void> {
+    this.database.prepare(`
+      INSERT INTO parent_diagnosis_cards
+        (card_id, learner_id, concept_id, misconception_id, status, created_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (card_id) DO UPDATE SET
+        concept_id = excluded.concept_id, misconception_id = excluded.misconception_id,
+        status = excluded.status, created_at = excluded.created_at, data = excluded.data
+      WHERE learner_id = excluded.learner_id
+    `).run(card.cardId, card.learnerId, card.conceptId, card.misconceptionId, card.status, card.createdAt, JSON.stringify(card));
+  }
+
+  async listParentDiagnosisCards(
+    learnerId: string, { status }: { status?: ParentDiagnosisCard["status"] } = {},
+  ): Promise<ParentDiagnosisCard[]> {
+    return this.#list("parent_diagnosis_cards", learnerId, "created_at DESC, card_id", { status });
+  }
+
+  async acknowledgeParentDiagnosisCard(
+    learnerId: string, cardId: string, status: "acknowledged" | "resolved", acknowledgedAt = new Date().toISOString(),
+  ): Promise<ParentDiagnosisCard | null> {
+    return this.#get(`
+      UPDATE parent_diagnosis_cards SET status = ?, data = json_patch(data, ?)
+      WHERE learner_id = ? AND card_id = ? RETURNING data
+    `, status, JSON.stringify({ status, acknowledgedAt }), learnerId, cardId);
   }
 
   async savePolicy(learnerId: string, policy: PlanningPolicy): Promise<void> {
@@ -303,8 +442,25 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     `, learnerId, curriculumId ?? null, curriculumId ?? null);
   }
 
-  listLegacyWeeklyPlans(filters?: Partial<Pick<WeeklyPlan, "curriculumId" | "status">>): WeeklyPlan[] {
-    return this.#memory.listWeeklyPlans(filters);
+  saveLegacyWeeklyPlan(plan: WeeklyPlan): void {
+    this.database.prepare(`
+      INSERT INTO weekly_plans (plan_id, data) VALUES (?, ?)
+      ON CONFLICT DO UPDATE SET data = excluded.data
+    `).run(plan.planId, JSON.stringify(plan));
+  }
+
+  getLegacyWeeklyPlan(planId: string): WeeklyPlan | undefined {
+    return this.#get<WeeklyPlan>(`
+      SELECT data FROM weekly_plans WHERE plan_id = ? AND json_type(data, '$.plan') IS NULL
+    `, planId) ?? undefined;
+  }
+
+  listLegacyWeeklyPlans({ curriculumId, status }: Partial<Pick<WeeklyPlan, "curriculumId" | "status">> = {}): WeeklyPlan[] {
+    return this.database.prepare(`
+      SELECT data FROM weekly_plans WHERE json_type(data, '$.plan') IS NULL
+        AND (? IS NULL OR curriculum_id = ?) AND (? IS NULL OR status = ?)
+      ORDER BY week_label DESC, plan_id
+    `).all(curriculumId ?? null, curriculumId ?? null, status ?? null, status ?? null).map(({ data }) => JSON.parse(data as string));
   }
 
   async listWeeklyDeliveries(learnerId: string): Promise<WeeklyDeliveryBundle[]> {
@@ -320,12 +476,13 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   #list<T>(
-    table: string, learnerId: string, orderBy: string, filters: Record<string, readonly string[] | undefined> = {},
+    table: string, learnerId: string, orderBy: string, filters: Record<string, string | readonly string[] | undefined> = {},
   ): T[] {
     const conditions = Object.entries(filters).filter(([, values]) => values !== undefined);
-    const where = conditions.map(([column]) => `AND ${column} IN (SELECT value FROM json_each(?))`).join(" ");
+    const where = conditions.map(([column, values]) => typeof values === "string"
+      ? `AND ${column} = ?` : `AND ${column} IN (SELECT value FROM json_each(?))`).join(" ");
     return this.database.prepare(`SELECT data FROM ${table} WHERE learner_id = ? ${where} ORDER BY ${orderBy}`)
-      .all(learnerId, ...conditions.map(([, values]) => JSON.stringify(values)))
+      .all(learnerId, ...conditions.map(([, values]) => typeof values === "string" ? values : JSON.stringify(values)))
       .map(({ data }) => JSON.parse(data as string) as T);
   }
 

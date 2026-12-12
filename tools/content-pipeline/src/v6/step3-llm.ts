@@ -1,7 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ConceptAlias } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
-import { cachedSemantic, stageRequest, validateSemanticJson, type SemanticStageOptions } from "./semantic-cache.js";
+import { cachedTask, stageRequest, validateSemanticJson, type SemanticStageOptions } from "./semantic-cache.js";
 import { buildShelfBridge } from "./step3-shelf-bridge.js";
 
 export interface ShelfBridgeModeOptions extends SemanticStageOptions {
@@ -16,8 +16,9 @@ const schema = Type.Object({
 
 const systemPrompt = [
   "Find true surface variants inside the supplied English concept clusters.",
-  "Alias only concepts of the same subtype, dictionary sense, grammar bucket, and pragmatic function.",
-  "Keep variants with different syntax, meaning, or communicative purpose distinct even within a bucket.",
+  "Alias only concepts of the same subtype, dictionary sense, taxonomy rule, and pragmatic function.",
+  "Never collapse ride_a_bike/ride_a_bicycle, play_football/play_soccer, watch_tv/watch_television or differences in register.",
+  "Keep variants with different syntax, meaning, pronunciation, or communicative purpose distinct.",
   "Use only the exact concept IDs supplied in each cluster. Choose one canonical form and give a short reason.",
 ].join("\n");
 
@@ -28,20 +29,16 @@ export async function buildShelfBridgeWithMode(
   if (semanticMode === "rule") return buildShelfBridge(seriesGraphs, { customAliases });
   const ask = stageRequest(options);
   return buildShelfBridge(seriesGraphs, {
-    customAliases, modelBucketAliases: true,
-    resolveBucketAliases: async buckets => {
-      const groups = [...buckets].sort(([a], [b]) => a.localeCompare(b, "en")).flatMap(([bucket, concepts]) => {
-        return ["grammar", "pragmatics", "chunk"].flatMap(subtype => {
-          const candidates = concepts.filter(concept => concept.subtype === subtype)
-            .sort((a, b) => a.conceptId.localeCompare(b.conceptId, "en"));
-          if (candidates.length < 2) return [];
-          return [{ bucket, subtype, concepts: candidates.map(({ examples, ...concept }) =>
-            ({ ...concept, example: examples?.[0]?.slice(0, 180) })) }];
-        });
-      });
+    customAliases,
+    resolveRuleAliases: async rules => {
+      const chunks = [...rules.values()].filter(group => group[0].subtype === "chunk");
+      const unique = new Map(chunks.map(group => [JSON.stringify(group.map(c => c.conceptId)), group]));
+      const groups = [...unique.values()].map(group =>
+        group.map(({ conceptId, displayText, meaningBrief, examples, taxonomyRuleId }) =>
+          ({ conceptId, displayText, meaningBrief, example: examples?.[0], taxonomyRuleId })));
       if (!groups.length) return [];
       const request = { systemPrompt, userPrompt: JSON.stringify(groups), schemaName: "shelf_aliases", schema };
-      const result = await cachedSemantic(options, "step3", "", request,
+      const result = await cachedTask(options, "step3", "shelf", request.schemaName, "1", {}, request,
         value => validateSemanticJson(schema, value, "Shelf alias cache"), () => ask(request));
       return result.aliases;
     },

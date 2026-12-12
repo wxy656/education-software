@@ -1,7 +1,8 @@
+import { extractPdfTexts, uniqueStoryPages } from "../src/v6/pdf-text-extract.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,7 +19,7 @@ import { runGraphCli } from "../src/v6/graph-cli.js";
 import { adaptAssessmentSetToTvBank } from "../src/v6/tv-practice-adapter.js";
 import { verifyPracticeBankZip } from "../src/atoms/bank-packer.js";
 import { isWebp, MAX_WEBP_BYTES, resolveFfmpegBinary, syntheticMedia } from "../src/atoms/media-ffmpeg.js";
-import { baseLexeme, grammarBucket, themesFor } from "../src/v6/canonical-key.js";
+import { canonicalSense, inferLexicalFeature, baseLexeme, grammarRuleId, themesFor } from "../src/v6/canonical-key.js";
 import { buildSeriesGraph, buildShelfBridge, canonicalKey, cleanSourceBundles, concept, extractWorkProfile, prepareOfflineMedia } from "../src/v6/index.js";
 
 function json(path: string, value: unknown) {
@@ -99,8 +100,9 @@ function fixtures(root: string) {
   });
   json(join(prepared, "02-powerup/u7-u8-guides-v2.json"), { documents: [{
     ...guide, unitId, lessonCode: "U7_guide", originalFileTitle: "U7 guide", sourceAnchor: itemAnchor,
+    learningObjectives: ["Talk about sports"], homeworkTasks: ["Read page 82"], commonTrapsAndNotes: ["Check spelling"],
     coreVocabulary: [...Array.from({ length: 30 }, (_, i) => ({ term: `term ${i}`, meaning: "word" })),
-      { displayText: "socks ／ shoes / boots" }, { term: "eye / eyes" }, { term: "camera / take photos" }],
+      { displayText: "socks ／ shoes / boots / bike" }, { term: "eye / eyes" }, { term: "camera / take photos" }],
     crossCurricularPoints: ['Cross-curricular lesson "Shapes around us"'],
     keySentencesAndGrammar: [{ pattern: "Present continuous", examples: ["I am playing.", "What are you doing?"] }],
     phonicsPoints: [{ spelling: "i_e", sound: "long i", examples: ["ride", "bike"] }],
@@ -123,7 +125,9 @@ function fixtures(root: string) {
       srtAssetId: srt?.assetId, srtLocalRelPath: srt?.localRelPath, originalSrtEpisodeNum: srt ? 4 : undefined,
     }] });
     json(join(prepared, `03-peppa/s${season}-transcripts/${episodeId}.json`),
-      { title: "Telescope in the Muddy Puddles", cleanedCues: cues, wordCount: 82 });
+      { title: "Telescope in the Muddy Puddles", cleanedCues: [
+        { index: 0, startMs: 2000, endMs: 6000, text: "I'm Peppa Pig. This is my little brother, George." }, ...cues,
+      ], wordCount: 82 });
     const curated = cues[7];
     json(join(prepared, `06-selection-and-extraction/peppa-s${season}-selection.json`), {
       topSelections: { pu1_u7: [episodeId] },
@@ -216,6 +220,19 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.equal(bundles.find(b => b.work.workId === "peppa_s01e01")!.misfiledResolutions?.length, 1);
   renameSync(cached, join(media, narration));
   const pu1 = extractWorkProfile(bundles[0]);
+  const [raw] = cleanSourceBundles({ preparedDir: prepared, mediaRoot: media, outDir: stage("l0"),
+    semanticMode: "llm", workIds: ["pu1_u7"] });
+  assert.equal(raw.metadata!.legacyKnowledge, undefined);
+  assert.equal(raw.metadata!.legacyTraps, undefined);
+  assert.ok(pu1.appearances.some(a => a.evidenceOrigin === "legacy_curated"));
+  assert.ok(pu1.appearances.some(a => a.evidenceOrigin === "institution_guide"));
+  assert.equal(pu1.work.primaryThemeId, pu1.work.themeIds[0]);
+  for (const value of ["Talk about sports", "Read page 82", "Check spelling", "I am watching television."]) {
+    assert.ok(pu1.textChunks?.some(chunk => chunk.text.includes(value)));
+  }
+  const bodyWords = cues.map(cue => cue.text.split(" ").length).reduce((a, b) => a + b);
+  assert.equal(bundles[1].metadata!.wordsPerMinute, Math.round(bodyWords * 60000 / (cues.at(-1)!.endMs - cues[0].startMs)));
+  assert.equal(extractWorkProfile(bundles[1]).textChunks?.[0].isIntro, true);
   assert.ok(pu1.concepts.length > 30);
   assert.equal(pu1.work.durationMs, 20000);
   assert.equal(pu1.work.errata?.length, 2);
@@ -233,12 +250,12 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.ok(![...ids].some(id => /plane_bus|dad_father|foot_feet|big_small|camera_photos|shapes_around_us/.test(id)));
   assert.ok(pu1.appearances.some(a => a.conceptId === "en:lexeme:arm" && a.surfaceForm === "arms"));
   assert.ok(pu1.appearances.some(a => a.conceptId === "en:lexeme:foot" && a.surfaceForm === "feet"));
-  assert.equal(pu1.concepts.find(c => c.conceptId === "en:grammar:have_got_question")?.grammarPragmaticsBucketId, "have_got_possession");
+  assert.equal(pu1.concepts.find(c => c.conceptId === "en:grammar:have_got_question")?.taxonomyRuleId, "have_got_question");
   assert.equal(pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:1"))?.conflictFlag, true);
   assert.equal(pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:2"))?.conflictFlag, undefined);
   const fill = pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:4"));
   assert.equal(fill?.interactionFormId, "fill_in_blank");
-  assert.equal(fill?.preparedAdaptationDraft, undefined);
+  assert.equal(fill?.preparedAdaptationDraft?.interactionFormId, "fill_in_blank");
   const choice = pu1.atoms.find(a => a.atomId.endsWith("w:guide:1:5"))?.preparedAdaptationDraft;
   assert.equal(choice?.interactionFormId, "single_choice");
   assert.ok(choice!.options.length >= 3);
@@ -256,7 +273,10 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.equal(single.conceptAliases.length, 0);
   assert.equal(single.atoms.find(atom => atom.atomId === "pu1_u7:w:guide:1:1")!.conflictFlag, false);
   assert.ok(single.works[0].errata?.some(entry => entry.note === "Confirmed against the source."));
-  assert.ok(single.edges.some(edge => edge.type === "requires" && edge.fromId === "en:grammar:be_verb"));
+  assert.ok(!ids.has("en:grammar:be_verb"));
+  assert.ok(!ids.has("en:lexeme:ride"));
+  assert.equal(single.concepts.find(c => c.prototype === "i_e")?.taxonomyGroupId, "long_vowel_magic_e");
+  assert.equal(single.conceptStats?.length, single.concepts.length);
   assert.ok(single.edges.some(edge => edge.type === "requires" && edge.fromId === "en:grammar:verb_ing_form"));
   assert.ok(single.edges.some(edge => edge.type === "combines_with" && edge.fromId === "en:phonics:i_e" && edge.toId === "en:lexeme:bike"));
   assert.ok(!single.edges.some(edge => edge.type === "requires" && edge.fromId.startsWith("en:phonics:")));
@@ -268,7 +288,8 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   const dbPath = join(stage("shelf"), "knowledge-graph.sqlite");
   const shelf = exportKnowledgeGraphPackage(dbPath);
   assert.equal(shelf.works.length, 5);
-  assert.ok(shelf.conceptAliases.some(alias => alias.aliasKey === "en:chunk:watch_television" && alias.canonicalKey === "en:chunk:watch_tv"));
+  assert.ok(shelf.textChunks?.some(chunk => chunk.startMs === cues[0].startMs && chunk.text === cues[0].text));
+  assert.ok(!shelf.conceptAliases.some(alias => alias.aliasKey === "en:chunk:watch_television" && alias.canonicalKey === "en:chunk:watch_tv"));
   for (const bundle of bundles.filter(b => b.genre === "authentic_video")) {
     assert.doesNotMatch(JSON.stringify(bundle.metadata), /unitAlignments|u7Alignment|targetUnit|topSelections|usageNote/);
   }
@@ -307,6 +328,7 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   }
   assert.deepEqual(shelf.atoms.filter(a => a.atomType === "chapter_reading").map(a => [a.sourceAnchor.pdfPage, a.sourceAnchor.endPdfPage]),
     [[3, 5], [6, 8], [9, 11]]);
+  assert.ok(shelf.textChunks?.some(chunk => chunk.pdfPage && chunk.atomId.includes("chapter_")));
   assert.equal(shelf.atoms.filter(a => a.atomType === "chapter_qa").length, 3);
   assert.equal(shelf.atoms.filter(a => a.atomType === "retell_scaffold").length, 3);
   const video = bundles.find(b => b.work.workId === "peppa_s01e01")!;
@@ -350,6 +372,66 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
     "--out-dir", join(stage("input-link"), "child")]), /read-only input directory/);
 });
 
+test("run-all preserves sealed series and prepared media across imports", async t => {
+  const root = mkdtempSync(join(tmpdir(), "v6-incremental-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prepared, media } = fixtures(root);
+  const out = join(root, "out");
+  const graphs = join(out, "step2", "series-graphs");
+  const build = (series: string) => runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media,
+    "--out-dir", out, "--series", series, "--slice", "full", "--media-mode", "synthetic"]);
+  await build("pu1");
+  const pu1 = readFileSync(join(graphs, "pu1.json"));
+  await build("peppa_s1");
+  const peppa = readFileSync(join(graphs, "peppa_s1.json"));
+  await build("raz_f");
+  assert.deepEqual(readdirSync(graphs).sort(), ["peppa_s1.json", "pu1.json", "raz_f.json"]);
+  assert.deepEqual(readFileSync(join(graphs, "pu1.json")), pu1);
+  assert.deepEqual(readFileSync(join(graphs, "peppa_s1.json")), peppa);
+  const shelf = exportKnowledgeGraphPackage(join(out, "knowledge-graph.sqlite"));
+  assert.deepEqual(shelf.series.map(s => s.seriesId).sort(), ["series:peppa_s1", "series:pu1", "series:raz_f"]);
+  const image = shelf.atoms.find(a => a.atomType === "controlled_adaptation")?.preparedAdaptationDraft?.imageRelPath;
+  assert.ok(image && image.startsWith("prepared-media/pu1/"));
+  assert.deepEqual(readFileSync(join(out, image)), syntheticMedia.get(".webp"));
+  const peppaWorks = shelf.works.filter(w => w.seriesId === "series:peppa_s1");
+  assert.ok(peppaWorks.length);
+  for (const work of peppaWorks) {
+    const slices = shelf.atoms.filter(a => a.workId === work.workId).flatMap(a => a.preparedMediaSlices ?? []);
+    assert.ok(slices.length, work.workId);
+    for (const slice of slices) {
+      assert.equal(createHash("sha256").update(readFileSync(join(out, slice.audioRelPath))).digest("hex"), slice.sha256);
+      assert.ok(slice.keyframeRelPath);
+      assert.equal(createHash("sha256").update(readFileSync(join(out, slice.keyframeRelPath))).digest("hex"), slice.keyframeSha256);
+    }
+  }
+});
+
+test("rule L2 resolves taxonomy conflicts and scans only eligible text once per atom", () => {
+  const series: GraphSeries = { seriesId: "series:test", title: "Test", genre: "graded_reader", subjectId: "english" };
+  const { seriesId } = series;
+  const sourceAnchor = { assetId: "book", localRelPath: "book.pdf", pdfPage: 1 };
+  const kite = concept("lexeme", "kite");
+  const profiles: WorkProfile[] = ["first", "second"].map((workId, order) => ({
+    work: { workId, seriesId, title: workId, order, themeIds: [], skillDimensionIds: [], strategyIds: [] },
+    resourceAssets: [{ assetId: "book", localRelPath: "book.pdf", collection: "test", mediaKind: "pdf", trustStatus: "human_verified" }],
+    concepts: [kite, concept("chunk", "look for"), concept("chunk", "put on"), concept("lexeme", "ice cream"),
+      concept("sight_word", "saw"), concept("grammar", "boots"), concept("phonics", "on"),
+      concept("phonics", "short_i"), concept("phonics", "i_e"),
+      concept("grammar", "present_continuous_wh", { ruleId: order ? "present_continuous_wh" : "present_continuous" })],
+    atoms: [{ atomId: workId, workId, order, sourceAnchor, origin: "native", atomType: "reading", trustStatus: "human_verified" }],
+    textChunks: ["Kite saw", "Kites! Looking for ice cream. Put your boots on. See!", "Kite"].map((text, i) =>
+      ({ atomId: workId, workId, seriesId, chunkId: workId + i, locator: String(i), pdfPage: i + 2, text, isIntro: i === 0 })),
+    appearances: order ? [] : [{ conceptId: kite.conceptId, atomId: workId, sourceAnchor, pedagogicalRole: "systematic_teach", clarity: 1 }],
+    traps: [],
+  }));
+  const result = buildSeriesGraph(series, profiles);
+  assert.equal(result.concepts.find(c => c.prototype === "present_continuous_wh")!.taxonomyRuleId, "present_continuous_wh");
+  assert.ok(result.edges.some(e => e.type === "extends" && e.fromId === "en:phonics:short_i" && e.toId === "en:phonics:i_e"));
+  const hits = result.appearances.filter(a => a.pedagogicalRole === "incidental");
+  assert.deepEqual(hits.map(a => a.surfaceForm), ["Looking for", "ice cream", "Put your boots on", "Kites", "Looking for", "ice cream", "Put your boots on"]);
+  assert.ok(hits.every(a => a.sourceAnchor.pdfPage === 3 && a.clarity === 0.65 && a.evidenceOrigin === "source_text"));
+});
+
 test("run-all selects work IDs and records LLM provenance that standalone pack can reuse", async t => {
   const root = mkdtempSync(join(tmpdir(), "v6-llm-cli-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -367,12 +449,16 @@ test("run-all selects work IDs and records LLM provenance that standalone pack c
     const { response_format } = JSON.parse(Buffer.concat(chunks).toString());
     const name = response_format.json_schema.name;
     requests.push(name);
-    const response = name === "episode_profile" ? {
-      storyUniverse: "Peppa Pig", characters: ["Peppa"], synopsis: "Peppa learns to play together.", themeIds: ["sports_hobbies"],
-      goldenClips: [0, 1, 2].map(i => ({ startCueIndex: i, endCueIndex: i, focusTitle: `Focus ${i}`, sceneSummary: `Scene ${i}` })),
-      concepts: [{ subtype: "chunk", displayText: "watch TV", prototype: "watch TV", sense: "default", meaningBrief: "看电视",
-        grammarPragmaticsBucketId: "action_verb_collocations", cueIndex: 0, pedagogicalRole: "clear_authentic_context", clarity: 1 }],
-    } : { storyContinuations: [], requiresEdges: [], confusableEdges: [], combinesWithEdges: [], polysemyLinks: [] };
+    const response = name === "peppa_t1_scenes" ? {
+      storyUniverse: "Peppa Pig", characters: ["Peppa"], synopsis: "Peppa learns to play together.",
+      primaryThemeId: "sports_hobbies", secondaryThemeIds: [], storyArcNote: null,
+      discourseProfile: { kind: "video_episode", scenes: [], coreEvent: "Playing", punchline: null },
+      goldenClips: [1, 2, 3].map(i => ({ startCueIndex: i, endCueIndex: i, listeningSkillId: "audio_visual_mapping",
+        listeningFocusNote: `Focus ${i}`, sceneSummary: `Scene ${i}` })),
+    } : name === "peppa_t2_language" ? {
+      concepts: [{ subtype: "chunk", displayText: "watch TV", prototype: "watch TV", sense: null, meaningBrief: "看电视",
+        taxonomyRuleId: "action_verb_collocations", cueIndex: 1, surfaceForm: "watch TV", collocationTarget: "TV", contextBrief: "看电视" }],
+    } : assert.fail(name);
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(response) } }] }));
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -385,7 +471,8 @@ test("run-all selects work IDs and records LLM provenance that standalone pack c
   await runGraphCli(["check-llm", "--config", config]);
   await runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media, "--out-dir", out,
     "--config", config, "--work-ids", "peppa_s01e01", "--series", "peppa_s1", "--media-mode", "synthetic", "--llm-model", "override-model"]);
-  assert.deepEqual(requests, ["episode_profile", "series_relationships"]);
+  assert.deepEqual(requests, ["peppa_t1_scenes", "peppa_t2_language"]);
+  assert.equal(JSON.parse(readFileSync(join(out, "quality-report.json"), "utf8")).reviewQueue.length, 3);
   const metadata = JSON.parse(readFileSync(join(out, "build-meta.json"), "utf8"));
   assert.ok(Number.isFinite(Date.parse(metadata.builtAt)));
   assert.deepEqual(metadata, { builtAt: metadata.builtAt, semanticMode: "llm", llmModel: "override-model",
@@ -426,8 +513,8 @@ test("L3 preserves senses and pragmatic functions, merges aliases and downgrades
   const first = graph("a", [farm, food, permission, ability, tv, ride, football, grab], [
     { type: "requires", fromId: tv.conceptId, toId: grab.conceptId },
   ]);
-  const second = graph("b", [farm, food, permission, ability, television, bicycle, soccer, grabbed], [
-    { type: "requires", fromId: grabbed.conceptId, toId: television.conceptId },
+  const second = graph("b", [farm, food, permission, ability, tv, television, bicycle, soccer, grabbed], [
+    { type: "requires", fromId: grabbed.conceptId, toId: tv.conceptId },
     { type: "related_to", fromId: farm.conceptId, toId: food.conceptId },
   ]);
   const initial = structuredClone([first, second]);
@@ -437,10 +524,9 @@ test("L3 preserves senses and pragmatic functions, merges aliases and downgrades
   ] });
   assert.deepEqual([first, second], initial);
   assert.deepEqual(bridge.conceptAliases.map(alias => [alias.aliasKey, alias.canonicalKey]).sort(), [
-    [bicycle.conceptId, ride.conceptId], [grabbed.conceptId, grab.conceptId],
-    [soccer.conceptId, football.conceptId], [television.conceptId, tv.conceptId],
+    [grabbed.conceptId, grab.conceptId],
   ].sort());
-  for (const entry of [farm, food, permission, ability]) {
+  for (const entry of [farm, food, permission, ability, bicycle, soccer, television]) {
     assert.ok(bridge.canonicalConcepts.some(concept => concept.conceptId === entry.conceptId));
   }
   assert.deepEqual(bridge.crossSeriesThemeIndex.food_drinks, ["a", "b"]);
@@ -521,7 +607,10 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
   assert.equal(verified.ok, true, verified.errors.join("; "));
 });
 
-test("canonical forms keep inflections, senses and controlled buckets consistent", async () => {
+test("canonical forms keep inflections, senses and controlled rules consistent", async () => {
+  for (const sense of ["music_theater", "sport_game", "writing_tool", "measuring_tool"]) assert.equal(canonicalSense("lexeme", sense), sense);
+  for (const sense of ["default", "none", "in_the_house"]) assert.equal(canonicalSense("lexeme", sense), undefined);
+  assert.equal(inferLexicalFeature("in_front_of", "chunk"), "spatial_preposition");
   for (const [word, expected] of Object.entries({
     bus: "bus", dress: "dress", glass: "glass", grass: "grass", class: "class", chess: "chess", tennis: "tennis",
     yes: "yes", this: "this", has: "has", is: "is", was: "was", boots: "boot", shoes: "shoe", socks: "sock",
@@ -540,40 +629,68 @@ test("canonical forms keep inflections, senses and controlled buckets consistent
     ["fly", "Birds can fly.", "verb"], ["play", "play the guitar", "music_theater"], ["play", "play football", "sport_game"],
     ["orange", "colours", "color"], ["orange", "fruit", "fruit"], ["ruler", "king", "leader"], ["ruler", "pencil", "measuring_tool"],
   ]) assert.equal(concept("lexeme", word, { evidence }).sense, sense);
-  for (const [prototype, bucket] of Object.entries({
-    like_statements: "likes_preferences", do_you_like: "likes_preferences", does_like: "likes_preferences",
-    want_statements: "likes_preferences", want_questions: "likes_preferences", can_i_have: "requests_offers",
-    would_you_like: "requests_offers", demonstratives: "plurals_determiners", there_question: "there_is_are",
-    some_any: "plurals_determiners", wearing: "present_continuous", be_description: "comparatives_descriptions",
-    whose_questions: "possessives_pronouns", quotation_marks: "past_simple_narrative", nouns: "plurals_determiners",
-    ending_er: "comparatives_descriptions",
-  })) assert.equal(grammarBucket(prototype), bucket);
+  for (const [prototype, ruleId] of Object.entries({
+    like_statements: "like_statements", do_you_like: "like_questions", does_like: "like_questions",
+    want_statements: "want_statements", want_questions: "want_questions", can_i_have: "requests",
+    would_you_like: "offers", demonstratives: "demonstratives", there_question: "there_is_are",
+    some_any: "some_any", wearing: "present_continuous", be_description: "be_description",
+    whose_questions: "whose_questions", quotation_marks: "quotation_marks", nouns: "nouns",
+    ending_er: "comparatives",
+  })) assert.equal(grammarRuleId(prototype), ruleId);
   for (const prototype of ["can_i_have", "would_you_like", "here_you_are", "lets_suggestion", "thank_you", "excuse_me", "sorry", "can_permission"]) {
     assert.equal(concept("grammar", prototype).subtype, "pragmatics");
   }
 
+  assert.equal(concept("phonics", "Digraph ee").taxonomyRuleId, "ee");
+  assert.equal(concept("phonics", "Short vowel Aa").taxonomyGroupId, "short_vowel");
+  assert.deepEqual(buildShelfBridge([graph("a", [concept("lexeme", "bicycle"), concept("lexeme", "bike"),
+    concept("lexeme", "mother"), concept("lexeme", "mum")])]).conceptAliases, []);
   const pairs = [
-    ["bicycle", "bike"], ["mummy", "mum"], ["mother", "mum"], ["father", "dad"], ["grandfather", "grandpa"],
-    ["grandmother", "grandma"], ["television", "tv"], ["soccer", "football"], ["color", "colour"],
-    ["favorite", "favourite"], ["gray", "grey"], ["math", "maths"],
+    ["color", "colour"], ["favorite", "favourite"], ["gray", "grey"],
   ].map(pair => pair.map(term => concept("lexeme", term)));
-  pairs.push(...[
-    ["there_affirmative", "there_is_are"], ["like_likes_and_dont_like_doesnt_like", "like_statements"],
-    ["want_wants_questions_and_answers", "want_questions"], ["have_got_plural", "have_got_affirmative"],
-  ].map(pair => pair.map(term => concept("grammar", term))));
   const equivalent = concept("grammar", "existence", { prototype: "there_existential" });
   const distinct = concept("grammar", "possessive nouns");
   const alias = { aliasKey: equivalent.conceptId, canonicalKey: "en:grammar:there_is_are" };
   const graphs = [graph("a", [...new Map(pairs.map(([from]) => [from.conceptId, from])).values(), equivalent, distinct]),
-    graph("b", [...new Map(pairs.map(([, to]) => [to.conceptId, to])).values()])];
-  const sync = buildShelfBridge(graphs, { resolveBucketAliases: () => [alias] });
-  const asyncBridge = await buildShelfBridge(graphs, { resolveBucketAliases: async buckets => {
-    assert.ok(buckets.get("there_is_are")?.some(c => c.conceptId === equivalent.conceptId));
+    graph("b", [concept("grammar", "there_is_are"), ...new Map(pairs.map(([, to]) => [to.conceptId, to])).values()])];
+  const sync = buildShelfBridge(graphs, { resolveRuleAliases: () => [alias] });
+  const asyncBridge = await buildShelfBridge(graphs, { resolveRuleAliases: async ruleIds => {
+    assert.ok(ruleIds.get("there_is_are")?.some(c => c.conceptId === equivalent.conceptId));
     return [alias, { aliasKey: distinct.conceptId, canonicalKey: alias.canonicalKey }];
   } });
   assert.deepEqual(sync, asyncBridge);
   for (const [from, to] of pairs) assert.ok(sync.conceptAliases.some(a => a.aliasKey === from.conceptId && a.canonicalKey === to.conceptId));
   assert.ok(sync.conceptAliases.some(a => a.aliasKey === alias.aliasKey && a.canonicalKey === alias.canonicalKey));
+});
+
+test("RAZ text cache preserves first spread, excludes covers and keeps different rotated pages", t => {
+  const out = mkdtempSync(join(tmpdir(), "v6-folded-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const path = join(out, "reader.pdf");
+  assert.deepEqual(extractPdfTexts([path], out)(path), []);
+  if (spawnSync("python3", ["-c", "import pypdfium2"]).status !== 0) return t.skip("Requires pypdfium2");
+  execFileSync("python3", ["-c", String.raw`
+import ctypes, sys
+import pypdfium2 as pdfium
+from pypdfium2 import raw
+with pdfium.PdfDocument.new() as pdf:
+    for i, label in enumerate(["Cover", "Title", "First spread", "First spread", "Second", "Different", "www.readinga-z.com"]):
+        page = pdf.new_page(280, 120)
+        text = raw.FPDFPageObj_NewTextObj(pdf, b"Helvetica", 12)
+        encoded = ctypes.create_string_buffer(label.encode("utf-16-le") + b"\0\0")
+        raw.FPDFText_SetText(text, ctypes.cast(encoded, ctypes.POINTER(ctypes.c_ushort)))
+        raw.FPDFPageObj_Transform(text, 1, 0, 0, 1, 10, 50)
+        raw.FPDFPage_InsertObject(page, text)
+        if i in (3,5):
+            page.set_rotation(180)
+        page.gen_content()
+        page.close()
+    pdf.save(sys.argv[1])
+`, path]);
+  const pages = extractPdfTexts([path], out)(path);
+  assert.deepEqual(uniqueStoryPages(pages).map(p => [p.pdfPage, p.rotationDegrees]), [[3, 0], [5, 0], [6, 180]]);
+  assert.deepEqual(extractPdfTexts([path], out)(path), pages);
+  assert.equal(Object.keys(JSON.parse(readFileSync(join(out, "pdf-text-cache.json"), "utf8"))).length, 1);
 });
 
 test("PU1 illustrations match PDF question text when the page is omitted", async t => {

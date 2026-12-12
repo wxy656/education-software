@@ -31,21 +31,25 @@ export function stageRequest({ llmConfig, requestJson }: SemanticStageOptions) {
   };
 }
 
+export class InvalidSemanticJson extends Error {}
+
 export function validateSemanticJson<S extends TSchema>(schema: S, value: unknown, context: string): Static<S> {
   if (!Value.Check(schema, value)) {
     const error = Value.Errors(schema, value).First();
-    throw new Error(`${context}: invalid LLM JSON at ${error?.path || "/"} (${error?.message}).`);
+    throw new InvalidSemanticJson(`${context}: invalid LLM JSON at ${error?.path || "/"} (${error?.message}).`);
   }
   return value;
 }
 
-export async function cachedSemantic<T>(
-  options: SemanticStageOptions, stage: "step1" | "step2" | "step3", prefix: string, input: unknown,
+export async function cachedTask<T>(
+  options: SemanticStageOptions, stage: "step1" | "step2" | "step3", scopeId: string, taskId: string,
+  promptVersion: string, taxonomyVersions: Record<string, string>, input: unknown,
   validate: (value: unknown) => T, build: () => Promise<T>,
 ): Promise<T> {
   const { cacheDir, llmConfig, readonlyRoots } = options;
+  const hash = semanticHash([stage, taskId, llmConfig?.baseUrl, llmConfig?.model, promptVersion, taxonomyVersions, input]);
   const path = cacheDir && outputPath(
-    join(cacheDir, stage, `${prefix}${semanticHash([llmConfig?.baseUrl, llmConfig?.model, input])}.json`), readonlyRoots,
+    join(cacheDir, stage, encodeURIComponent(scopeId), `${taskId}.${hash}.json`), readonlyRoots,
   );
   if (path) {
     const existing = optionalJson<unknown>(path);

@@ -105,8 +105,17 @@ export function coarseSense(prototype: string, ...evidence: Array<string | undef
   return Object.hasOwn(defaults, base) ? defaults[base] : undefined;
 }
 
-type TaxonomyKind = keyof GraphTaxonomies;
-const allowed = Object.fromEntries(Object.entries(DEFAULT_ENGLISH_TAXONOMIES)
+type TaxonomyKind = Exclude<keyof GraphTaxonomies, "versions">;
+const { versions, ...tables } = DEFAULT_ENGLISH_TAXONOMIES;
+const { phonicsRules, grammarRules, pragmaticsFunctions } = tables;
+const rulesById = new Map([...phonicsRules, ...grammarRules, ...pragmaticsFunctions].map(rule => [rule.id, rule]));
+
+export function taxonomyFields(id?: string | null) {
+  const rule = id ? rulesById.get(id) : undefined;
+  return { taxonomyRuleId: rule?.id, taxonomyGroupId: rule?.groupId };
+}
+
+const allowed = Object.fromEntries(Object.entries(tables)
   .map(([kind, values]) => [kind, new Set(values.map(({ id }: { id: string }) => id))])) as Record<TaxonomyKind, Set<string>>;
 
 export function taxonomyIds(kind: TaxonomyKind, ids: readonly string[]): string[] {
@@ -119,6 +128,7 @@ export function interactionForm(id: string): string {
 }
 
 const strategyRules: Array<[string, RegExp]> = [
+  ["authors_purpose", /^author['’]s purpose/i], ["reality_and_fantasy", /^reality\/fantasy/i],
   ["retell", /^retell/i], ["sequence", /\bsequence\b/i], ["cause_and_effect", /cause.and.effect/i],
   ["analyze_characters", /analy[sz]e characters|^identify characters\s*$/i],
   ["compare_and_contrast", /compare.and.contrast/i], ["main_idea_and_details", /main idea/i],
@@ -173,63 +183,123 @@ export function themesFor(...fields: Array<string | undefined>): string[] {
   return taxonomyIds("themes", themeRules.filter(([, rule]) => rule.test(source)).map(([id]) => id));
 }
 
-const grammarRules: Array<[string, RegExp]> = [
-  ["requests_offers", /can_i_have|would_you_like|here_you_are|\brequests?\b|\boffers?\b/],
-  ["can_permission", /can_(?:(?:cant_)?for_)?permission|permission.*can|prohibition|can_holiday|holiday_place_phrases_and_can/],
+const rulePatterns: Array<[string, RegExp]> = [
+  ["prepositions", /^with_feature$/], ["want_questions", /^want_wants_in_questions/],
+  ["dialogue", /^identify_dialogue$/], ["plural_nouns", /^plurals$/],
+  ["simple_present", /^present_tense_verbs$/], ["subject_pronouns", /^pronoun_she$/],
+  ["proper_nouns", /^proper_nouns_names_of_people$/],
+  ["how_old", /^age$|asking_and_stating_age/], ["wh_questions", /^(?:where|who|age_quantity)(?:_|$)/],
+  ["be_verb_identity", /^(?:introduce_others|introducing_yourself|asking_and_stating_a_name)/],
+  ["be_description", /^adjectives_with_be/], ["irregular_plurals", /^sheep_plural$/],
+  ["whose_questions", /^(?:ask_)?whose_/],
+  ["possessive_adjectives", /^possessive_adjectives_/], ["some_any", /^some_(?:food|any)/],
+  ["like_enjoy_ing", /^like_enjoy_/], ["like_questions", /^likes$/],
+  ["imperatives", /^imperatives_/], ["prepositions_of_place", /^prepositions_of_place_/],
+  ["demonstratives", /^this_these/], ["present_continuous", /^actions$/],
+  ["requests", /can_i_have|^requests?$/],
+  ["offers", /would_you_like|here_you_are|^offers?$/],
+  ["permission", /can_(?:(?:cant_)?for_)?permission|permission.*can|prohibition|^can_holiday$/],
   ["can_ability", /can_(?:for_)?ability|ability.*can|can_short_answer/],
-  ["likes_preferences", /(?:^|_)(?:do_you_like|does_like|likes?|want|wants|preference)(?:_|$)/],
-  ["there_is_are", /there_(?:is|are|be|negative|affirmative|question|arent|isnt)|^theres(?:_|$)|(?:is|are)_there|existence/],
-  ["have_got_possession", /ha(?:ve|s)_got|have_(?:statement|question)|ha(?:ve|s)_(?:[a-z]+_){1,4}got|(?:it|he|she|they|we|you|i)(?:s|ve|_hasnt|_havent)_got|possession/],
-  ["present_continuous", /present_continuous|verb_ing|present_participle|^wearing$|(?:^|_)(?:am|is|are)_[a-z]+ing(?:_|$)/],
-  ["prepositions_of_place", /prepositions?|in_front_of|next_to|spatial/],
-  ["imperatives_suggestions", /imperative|suggestion|^lets(?:_|$)/],
-  ["greetings_politeness", /greeting|politeness|thank_you|excuse_me|^sorry$|whats_your_name/],
-  ["possessives_pronouns", /possessive|pronoun|whose/],
-  ["wh_questions", /wh_questions?|question_words|^(?:who|where)$|where_questions?/],
-  ["yes_no_questions", /yes_no_question|interrogative|question_marks|sentence_types/],
-  ["past_simple_narrative", /past_simple|past_tense|quotation_marks|dialogue/],
-  ["connectors_cause_sequence", /connector|conjunction/],
-  ["comparatives_descriptions", /comparative|adjectives?|describing_words|be_description|with_feature|ending_er/],
-  ["be_verb_identity", /be_verb|introduc\w*_(?:yourself|others)|stat\w*_(?:a_)?(?:name|age)|my_name_is|how_old|^age(?:_|$)|simple_(?:subjects|sentences)|complete_sentences|capitalization|(?:exclamation_marks|exclamatory_sentences)/],
-  ["plurals_determiners", /plural|determiner|articles?|demonstratives|(?:this|these)_(?:these|that)|^am_are_blind$|some_(?:any|food)|number_agreement|nouns?/],
-  ["action_verb_collocations", /action_verb_collocation|^(?:present_tense_)?verbs?(?:_|$)|^verbs_as_action_words/],
-  ["daily_routine_chunks", /daily_routine/],
+  ["suggestions", /suggestion|^lets(?:_|$)/],
+  ["thanking", /^thank_you/], ["apologies", /^sorry$/],
+  ["greetings_politeness", /greeting|politeness|excuse_me|whats_your_name/],
+  ["like_questions", /do_you_like|does_like/],
+  ["like_statements", /^like_likes/], ["want_questions", /^want_wants_questions/],
+  ["there_is_are", /^there_(?:is|are|be|negative|affirmative|question|existential)|^existence$/],
+  ["have_got_possession", /ha(?:ve|s)_got|ha(?:ve|s)_(?:[a-z]+_){1,4}got|possession/],
+  ["present_continuous", /present_continuous|present_participle|^wearing$/],
+  ["prepositions_of_place", /in_front_of|next_to|spatial/],
+  ["past_simple_narrative", /past_simple|past_tense/],
+  ["comparatives", /comparative|ending_er/],
+  ["adjectives", /describing_words/], ["be_verb_identity", /^be_verb$/],
+  ["action_verbs", /verbs_as_action_words/],
 ];
 
-export function grammarBucket(...fields: Array<string | undefined>): string | undefined {
+export function grammarRuleId(...fields: Array<string | undefined>): string | undefined {
   for (const field of fields) {
     if (!field) continue;
     const prototype = normalizePrototype(field);
-    const bucket = grammarRules.find(([, rule]) => rule.test(prototype))?.[0];
-    if (bucket) return bucket;
+    if (allowed.grammarRules.has(prototype) || allowed.pragmaticsFunctions.has(prototype)) return prototype;
+    const ruleId = rulePatterns.find(([, rule]) => rule.test(prototype))?.[0];
+    if (ruleId) return ruleId;
   }
 }
 
 export function grammarSubtype(prototype: string): "pragmatics" | "grammar" {
-  return /^(?:can_i_have|would_you_like|here_you_are|lets|thank_you|excuse_me|sorry|can_permission)(?:_|$)/.test(normalizePrototype(prototype))
-    ? "pragmatics" : "grammar";
+  return allowed.pragmaticsFunctions.has(grammarRuleId(prototype) ?? "") ? "pragmatics" : "grammar";
+}
+
+function phonicsRuleId(prototype: string): string | undefined {
+  if (allowed.phonicsRules.has(prototype)) return prototype;
+  const vowel = prototype.match(/^(?:identify_|discriminate_)?short_(?:vowel_)?([aeiou])\1?(?:_|$)/);
+  if (vowel) return `short_${vowel[1]}`;
+  const family = prototype.match(/^(?:initial_consonant_|final_)([lnrs]_blends)$/);
+  if (family) return family[1];
+  if (/^word_families_/.test(prototype)) return "word_families";
+  if (/^rhyme_/.test(prototype)) return "rhyming_words";
+  if (/^vce_pattern_/.test(prototype)) return "vce_pattern";
+  if (/^word_awareness_/.test(prototype)) return "word_awareness";
+  const consonant = prototype.match(/(?:consonant|initial|final)_([a-z])\1?(?:_sound|_on_the_board|$)/);
+  if (consonant) return consonant[1];
+  const cluster = prototype.match(/(?:digraph_|blend_|consonant_)([a-z]{2})(?:_blend|_digraph|_sound|$)/);
+  if (cluster) return cluster[1];
+  return ({
+    vowel_digraphs_ee_and_ea: "long_e_digraphs", discriminate_long_vowel_sounds: "long_vowel_sounds",
+    vce_long_o_sound: "o_e", blend_phonemes: "phoneme_blending", segment_phonemes: "phoneme_segmentation",
+    blend_onset_and_rime: "onset_and_rime", segment_onset_and_rime: "onset_and_rime", segment_syllables: "syllables",
+    rhyme: "rhyming_words", produce_rhyme: "rhyming_words", long_e_vowel_digraphs: "long_e_digraphs",
+    r_family_blends: "r_blends", l_family_blends: "l_blends", s_family_blends: "s_blends",
+    inflectional_ending_s: "ending_s", suffix_ed: "ending_ed", suffix_s: "ending_s", alphabetizing: "alphabetical_order",
+  } as Record<string, string>)[prototype];
+}
+
+export function canonicalSense(subtype: string, sense: string): string | undefined {
+  const key = normalizePrototype(sense);
+  return subtype === "lexeme" && /^[a-z]+(?:_[a-z]+)?$/.test(key) && !["none", "default"].includes(key) ? key : undefined;
+}
+
+export function chunkContent(prototype: string): string[] {
+  return [...new Set(prototype.split("_").filter(word => inferLexicalFeature(word, "lexeme") === "content_word"
+    && !/^(up|down|out|off|away|back|him|hers|ours|theirs|been|being)$/.test(word)).map(baseLexeme))];
+}
+
+export function inferLexicalFeature(prototype: string, subtype: string): GraphConcept["lexicalFeature"] {
+  if (!["lexeme", "sight_word", "chunk"].includes(subtype)) return undefined;
+  if (/^(in|on|at|by|above|below|behind|over|under|near|between|beside|next_to|in_front_of|into|across|through|around|inside|outside)$/.test(prototype)) return "spatial_preposition";
+  if (/^(and|or|but|so|then|because|if|when|while|although|before|after|however|therefore)$/.test(prototype)) return "logical_connector";
+  if (/^(can|could|may|might|must|shall|should|will|would|always|usually|often|sometimes|rarely|never)$/.test(prototype)) return "modal_frequency";
+  if (/^(a|an|the|this|that|these|those|i|me|my|you|your|he|she|it|we|they|them|us|his|her|our|their|its|to|of|for|from|with|as|be|am|is|are|was|were|do|does|did|have|has|had|not|some|any|what|which|who|how|there)$/.test(prototype)) return "function_word";
+  return "content_word";
+}
+
+export function canonicalConcept(subtype: string, prototype: string, displayText: string, sense?: string,
+  ruleId?: string | null, meaningBrief?: string, examples?: string[]): GraphConcept {
+  const lexical = subtype === "lexeme" || subtype === "sight_word";
+  if (subtype === "lexeme") prototype = baseLexeme(prototype);
+  return {
+    conceptId: canonicalKey("en", subtype, prototype, sense), language: "en", subtype, prototype, sense,
+    lexicalFeature: inferLexicalFeature(prototype, subtype), displayText, meaningBrief, examples,
+    ...taxonomyFields(ruleId), ...(lexical ? { lemma: baseLexeme(prototype) } : {}),
+  };
 }
 
 function makeConcept(
   rawSubtype: string, displayText: string,
-  options: { prototype?: string; evidence?: string; fallbackEvidence?: string; meaningBrief?: string; bucket?: string; examples?: string[] } = {},
+  options: { prototype?: string; evidence?: string; fallbackEvidence?: string; meaningBrief?: string; ruleId?: string; examples?: string[] } = {},
   inferSense = true,
 ): GraphConcept {
-  let prototype = normalizePrototype(options.prototype ?? displayText);
+  const prototype = normalizePrototype(options.prototype ?? displayText);
   let subtype = rawSubtype === "lexeme"
     && /^(?:watch|ride|play|kick|bounce|catch|throw|go|take|look|put|get|have|make|clean|brush|listen|talk)_/.test(prototype)
     ? "chunk" : rawSubtype;
-  if (subtype !== "phonics" && grammarSubtype(prototype) === "pragmatics") subtype = "pragmatics";
-  if (subtype === "lexeme" || subtype === "sight_word") prototype = baseLexeme(prototype);
-  const grammarPragmaticsBucketId = options.bucket ?? (subtype === "chunk" && /^(?:watch_(?:tv|television)|ride_a_(?:bike|bicycle)|play_(?:football|soccer))$/.test(prototype)
-    ? "action_verb_collocations" : ["grammar", "pragmatics"].includes(subtype) ? grammarBucket(prototype, displayText) : undefined);
+  if (subtype === "grammar") subtype = grammarSubtype(prototype);
+  const taxonomyRuleId = options.ruleId ?? (subtype === "phonics" ? phonicsRuleId(prototype)
+    : subtype === "chunk" && /^(?:watch_(?:tv|television)|ride_a_(?:bike|bicycle)|play_(?:football|soccer))$/.test(prototype)
+    ? "action_verb_collocations" : ["grammar", "pragmatics"].includes(subtype) ? grammarRuleId(prototype, displayText) : undefined);
   const sense = inferSense && subtype === "lexeme"
     ? coarseSense(prototype, options.meaningBrief, options.evidence, displayText, options.fallbackEvidence)
     : undefined;
-  return {
-    conceptId: canonicalKey("en", subtype, prototype, sense), language: "en", subtype, prototype, sense,
-    displayText, meaningBrief: options.meaningBrief, examples: options.examples, grammarPragmaticsBucketId,
-  };
+  return canonicalConcept(subtype, prototype, displayText, sense, taxonomyRuleId, options.meaningBrief, options.examples);
 }
 
 export const concept = (subtype: string, displayText: string, options?: Parameters<typeof makeConcept>[2]) =>

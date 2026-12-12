@@ -41,8 +41,16 @@ export const StandingPolicySchema = Type.Object({
 }, Closed);
 export type StandingPolicy = Static<typeof StandingPolicySchema>;
 
+export const StageFocusSchema = Type.Union([
+  Type.Literal("regular"),
+  Type.Literal("unit_assessment_sprint"),
+  Type.Literal("remediation_focus"),
+]);
+export type StageFocus = Static<typeof StageFocusSchema>;
+
 const WeeklySettings = {
   focusConceptIds: Type.Optional(Ids),
+  stageFocus: Type.Optional(StageFocusSchema),
   focusThemeIds: Type.Optional(Ids),
   excludedWorkIds: Type.Optional(Ids),
   notes: Type.Optional(Text),
@@ -91,9 +99,32 @@ export const PolicyTranslationProposalSchema = Type.Object({
 }, Closed);
 export type PolicyTranslationProposal = Static<typeof PolicyTranslationProposalSchema>;
 
+export const UnlockAfterEvidenceSchema = Type.Object({
+  conceptId: Text,
+  skillDimension: Text,
+  minElapsedHours: Type.Number({ minimum: 0 }),
+  requiredAspect: Type.Optional(Text),
+}, Closed);
+export type UnlockAfterEvidence = Static<typeof UnlockAfterEvidenceSchema>;
+
+export const TaskTierSchema = Type.Union([
+  Type.Literal("primary"),
+  Type.Literal("conditional"),
+  Type.Literal("reserve"),
+]);
+export type TaskTier = Static<typeof TaskTierSchema>;
+
+const TaskSettings = {
+  taskTier: Type.Optional(TaskTierSchema),
+  unlockAfterAtomIds: Type.Optional(Ids),
+  unlockAfterEvidence: Type.Optional(UnlockAfterEvidenceSchema),
+};
+
 export const PlanSlotSchema = Type.Object({
   slotId: Text,
-  dayIndex: Type.Integer({ minimum: 1, maximum: 7 }),
+  dayIndex: Type.Optional(Type.Integer({ minimum: 1, maximum: 7 })),
+  sequenceOrder: Type.Optional(Type.Integer({ minimum: 1 })),
+  ...TaskSettings,
   workId: Text,
   atomId: Text,
   seriesId: Type.Optional(Text),
@@ -162,7 +193,27 @@ export const LessonBriefSchema = Type.Object({
     seriesId: Text,
     workId: Text,
     title: Text,
+    atomId: Type.Optional(Text),
+    teacherCue: Type.Optional(Text),
+    relationType: Type.Optional(Text),
+    conditionAtomIds: Type.Optional(Ids),
   }, Closed))),
+  topologyNotes: Type.Optional(Type.Array(Type.Object({
+    edgeType: Type.Union([
+      Type.Literal("requires"), Type.Literal("extends"), Type.Literal("confusable_with"),
+      Type.Literal("polysemy_link"), Type.Literal("combines_with"),
+    ]),
+    fromConceptId: Text,
+    toConceptId: Text,
+    note: Text,
+  }, Closed))),
+  lookaheadFocus: Type.Optional(Type.Array(Type.Object({
+    conceptId: Text,
+    upcomingWorkId: Text,
+    upcomingTitle: Type.Optional(Text),
+    note: Text,
+  }, Closed))),
+  dynamicInterventionNotes: Type.Optional(Type.Array(Text)),
   hasTimedAsr: Type.Optional(Type.Boolean()),
   guideMode: Type.Optional(Type.Union([
     Type.Literal("timed_asr"),
@@ -174,6 +225,8 @@ export type LessonBrief = Static<typeof LessonBriefSchema>;
 const Draft = PreparedAdaptationDraftSchema.properties;
 
 export const NeutralAssessmentItemSchema = Type.Object({
+  ...TaskSettings,
+  verificationAspect: Type.Optional(Text),
   itemId: Text,
   atomId: Text,
   workId: Type.Optional(Text),
@@ -205,6 +258,9 @@ export const AssessmentSetSchema = Type.Object({
 export type AssessmentSet = Static<typeof AssessmentSetSchema>;
 
 export const OfflineTaskCardSchema = Type.Object({
+  ...TaskSettings,
+  skillDimension: Type.Optional(Text),
+  interactionFormId: Type.Optional(Text),
   taskId: Text,
   kind: Type.Union([Type.Literal("paper"), Type.Literal("oral")]),
   slotId: Type.Optional(Text),
@@ -214,7 +270,95 @@ export const OfflineTaskCardSchema = Type.Object({
 }, Closed);
 export type OfflineTaskCard = Static<typeof OfflineTaskCardSchema>;
 
+export const UnitCoverageStatusSchema = Type.Union([
+  Type.Literal("taught"),
+  Type.Literal("scheduled_for_check"),
+  Type.Literal("verified"),
+]);
+export type UnitCoverageStatus = Static<typeof UnitCoverageStatusSchema>;
+
+export const UnitCoverageCellSchema = Type.Object({
+  conceptId: Text,
+  displayText: Text,
+  skillDimension: Text,
+  aspect: Type.Optional(Text),
+  status: UnitCoverageStatusSchema,
+}, Closed);
+export type UnitCoverageCell = Static<typeof UnitCoverageCellSchema>;
+
+export const UnitCoverageLedgerSchema = Type.Object({
+  workId: Text,
+  unitTitle: Text,
+  stageProgressLabel: Type.Optional(Text),
+  cells: Type.Array(UnitCoverageCellSchema),
+  summary: Type.Object({
+    total: Count,
+    taught: Count,
+    scheduledForCheck: Count,
+    verified: Count,
+  }, Closed),
+}, Closed);
+export type UnitCoverageLedger = Static<typeof UnitCoverageLedgerSchema>;
+
+export const InterventionActionSchema = Type.Union([
+  Type.Literal("defer_to_lookahead"),
+  Type.Literal("activate_reserve"),
+  Type.Literal("embed_light_probe"),
+  Type.Literal("advance_remediation_round"),
+  Type.Literal("close_misconception"),
+  Type.Literal("escalate_to_parent"),
+]);
+export type InterventionAction = Static<typeof InterventionActionSchema>;
+
+export const ThreeAxisDiagnosisSchema = Type.Object({
+  errorNature: Text,
+  weakSkillAspect: Text,
+  knowledgeCause: Text,
+}, Closed);
+export type ThreeAxisDiagnosis = Static<typeof ThreeAxisDiagnosisSchema>;
+
+export const StageInterventionRecordSchema = Type.Object({
+  interventionId: Text,
+  learnerId: Text,
+  planId: Text,
+  action: InterventionActionSchema,
+  conceptId: Text,
+  misconceptionId: Type.Optional(Text),
+  targetAtomId: Type.Optional(Text),
+  targetWorkId: Type.Optional(Text),
+  activatedItemIds: Type.Optional(Ids),
+  nextLessonNote: Type.Optional(Text),
+  diagnosis: Type.Optional(ThreeAxisDiagnosisSchema),
+  newApproach: Type.Optional(Text),
+  rationale: Type.Optional(Text),
+  status: Type.Union([Type.Literal("active"), Type.Literal("applied"), Type.Literal("dismissed")]),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+}, Closed);
+export type StageInterventionRecord = Static<typeof StageInterventionRecordSchema>;
+
+export const ParentDiagnosisCardSchema = Type.Object({
+  cardId: Text,
+  learnerId: Text,
+  conceptId: Text,
+  misconceptionId: Text,
+  weakSkillAspect: Text,
+  summary: Text,
+  triedRounds: Type.Array(Type.Object({
+    round: Type.Integer({ minimum: 1 }),
+    approach: Text,
+    outcome: Text,
+  }, Closed)),
+  suggestedParentActions: Type.Array(Text),
+  status: Type.Union([Type.Literal("pending"), Type.Literal("acknowledged"), Type.Literal("resolved")]),
+  createdAt: IsoDateTime,
+  acknowledgedAt: Type.Optional(IsoDateTime),
+}, Closed);
+export type ParentDiagnosisCard = Static<typeof ParentDiagnosisCardSchema>;
+
 export const WeeklyDeliveryBundleSchema = Type.Object({
+  unitCoverage: Type.Optional(UnitCoverageLedgerSchema),
+  stageFocus: Type.Optional(StageFocusSchema),
   plan: WeeklyPlanV2Schema,
   lessonBriefs: Type.Array(LessonBriefSchema),
   assessmentSet: AssessmentSetSchema,

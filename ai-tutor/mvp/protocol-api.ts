@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   asRecord, type AtomProgressRecord, type CrossSeriesMatchesQuery, type CurriculumProfile, type EffectivePlanningPolicy,
-  type EvidenceReport, type ExposedWorkRecord, type FindAtomsQuery, type GraphProtocolClient, type LearnerCustomConcept,
+  type EvidenceReport, type ExposedWorkRecord, type FindAtomsQuery, type SearchAtomTextQuery, type GraphProtocolClient, type LearnerCustomConcept,
   type PolicyTranslationProposal, type SeriesCursorRecord, type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
 } from '@education-software/contracts';
 import {
+  buildParentQuickReview, computeUnitCoverageLedger, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
+  evaluateStageUnlocks, runMidStageDiagnosis,
   createOpenAiPlanReranker, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
   translatePolicyRequest, validateWeeklyDelivery, type TranslatePolicyRequestParams,
@@ -14,13 +16,15 @@ import { applyCrossOriginHeaders, isText, requestError, requireContract } from '
 import { openAiUnavailable, testOpenAiConnection } from './pipeline-api.js';
 
 const reads = new Set([
+  '/api/graph/concepts/stats', '/api/graph/lemma-links',
   '/api/graph/taxonomies', '/api/graph/series', '/api/graph/concepts/search', '/api/graph/matches',
   '/api/learner/snapshot', '/api/planner/policies', '/api/planner/delivery/active', '/api/planner/deliveries',
+  '/api/planner/coverage', '/api/planner/unlocks', '/api/planner/interventions', '/api/planner/diagnosis-cards',
 ]);
 const writes = new Set([
-  '/api/graph/atoms/find', '/api/learner/evidence', '/api/learner/progress', '/api/learner/exposed-works',
+  '/api/graph/text/search', '/api/graph/atoms/find', '/api/learner/evidence', '/api/learner/progress', '/api/learner/exposed-works',
   '/api/learner/series-cursor', '/api/learner/custom-concepts',
-  '/api/planner/translate', '/api/planner/solve', '/api/planner/publish',
+  '/api/planner/translate', '/api/planner/solve', '/api/planner/publish', '/api/planner/diagnose',
 ]);
 
 function pathId(value: string) {
@@ -28,9 +32,9 @@ function pathId(value: string) {
   catch { throw requestError('Invalid URL path'); }
 }
 
-function strictOpenAiCall<Input, Output>(call: (input: Input) => Promise<Output>) {
-  return async (input: Input) => {
-    try { return await call(input); }
+function strictOpenAiCall<Args extends unknown[], Output>(call: (...args: Args) => Promise<Output>) {
+  return async (...args: Args) => {
+    try { return await call(...args); }
     catch { throw openAiUnavailable('OpenAI 模型调用失败，请检查接口地址、模型名称和 API Key'); }
   };
 }
@@ -65,7 +69,8 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
       || (detail[1] === 'works' && !detail[3])
       || (detail[1] === 'concepts' && detail[3] === '/neighborhood')
     );
-    const method = reads.has(pathname) || detailRoute ? 'GET' : writes.has(pathname) ? 'POST' : undefined;
+    const acknowledge = /^\/api\/planner\/diagnosis-cards\/([^/]+)\/acknowledge$/.exec(pathname);
+    const method = reads.has(pathname) || detailRoute ? 'GET' : writes.has(pathname) || acknowledge ? 'POST' : undefined;
     if (!method || (req.method !== method && req.method !== 'OPTIONS')) return false;
     if (!applyCrossOriginHeaders(req, res, url, method)) return true;
 
@@ -102,6 +107,17 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
           requireContract('searchConceptsQuery', query);
           return respond(await graph.searchConcepts({ ...query, text: query.text! }));
         }
+        case '/api/graph/concepts/stats': return respond(await graph.getConceptStats(ids('conceptIds')));
+        case '/api/graph/lemma-links': {
+          const query = { conceptIds: ids('conceptIds'), lemmas: ids('lemmas') };
+          requireContract('crossSubtypeLemmaLinksQuery', query);
+          return respond(await graph.getCrossSubtypeLemmaLinks(query));
+        }
+        case '/api/graph/text/search': {
+          const query = await jsonBody(req);
+          requireContract('searchAtomTextQuery', query);
+          return respond(await graph.searchAtomText(query as SearchAtomTextQuery));
+        }
         case '/api/graph/matches': {
           const workId = param('workId');
           const conceptIds = ids('conceptIds');
@@ -109,7 +125,8 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
           if (workId !== undefined && (conceptIds || excludeSeriesId !== undefined)) {
             throw requestError('Specify workId or conceptIds with optional excludeSeriesId');
           }
-          const query = workId !== undefined ? { workId } : { conceptIds, excludeSeriesId };
+          const themeTier = param('themeTier');
+          const query = workId !== undefined ? { workId, themeTier } : { conceptIds, excludeSeriesId, themeTier };
           requireContract('crossSeriesMatchesQuery', query);
           return respond(await graph.getCrossSeriesMatches(query as CrossSeriesMatchesQuery));
         }
@@ -139,14 +156,83 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
         const [policies, series] = await Promise.all([evidence.listPolicies(learnerId), getGraph()?.listSeries() ?? []]);
         return respond({ learnerId, policies, defaultCurriculumProfile: DEFAULT_PU1_CURRICULUM_PROFILE, series });
       }
-      return respond(pathname === '/api/planner/delivery/active'
-        ? await evidence.getActiveWeeklyDelivery(learnerId) : await evidence.listWeeklyDeliveries(learnerId));
+      if (pathname === '/api/planner/deliveries') return respond(await evidence.listWeeklyDeliveries(learnerId));
+      const status = param('status');
+      if (pathname === '/api/planner/interventions') {
+        if (status !== undefined && status !== 'active' && status !== 'applied' && status !== 'dismissed') throw requestError('Invalid intervention status');
+        return respond(await evidence.listStageInterventions(learnerId, { planId: param('planId'), status }));
+      }
+      if (pathname === '/api/planner/diagnosis-cards') {
+        if (status !== undefined && status !== 'pending' && status !== 'acknowledged' && status !== 'resolved') throw requestError('Invalid card status');
+        return respond(await evidence.listParentDiagnosisCards(learnerId, { status }));
+      }
+      const delivery = await evidence.getActiveWeeklyDelivery(learnerId);
+      if (pathname === '/api/planner/unlocks') {
+        if (!delivery) return respond({ unlockedSlotIds: [], unlockedAssessmentItemIds: [], unlockedOfflineTaskIds: [] });
+        const nowIso = param('nowIso') ?? new Date().toISOString();
+        if (!Number.isFinite(Date.parse(nowIso))) throw requestError('Invalid nowIso');
+        return respond(evaluateStageUnlocks({ delivery, snapshot: await evidence.queryLearnerSnapshot({ learnerId }), nowIso }));
+      }
+      if (pathname === '/api/planner/coverage') {
+        let workId = param('workId') ?? delivery?.unitCoverage?.workId;
+        if (!workId && delivery) {
+          const series = await requireGraph().listSeries();
+          workId = delivery.plan.slots.find(slot => series.some(s =>
+            s.seriesId === slot.seriesId && s.genre === 'structured_textbook'))?.workId;
+        }
+        const workDetail = workId && await requireGraph().getWorkDetail(workId);
+        if (!workDetail) return respond(null);
+        const ledger = delivery?.unitCoverage;
+        return respond(computeUnitCoverageLedger({
+          workDetail, snapshot: await evidence.queryLearnerSnapshot({ learnerId }),
+          assessmentItems: delivery?.assessmentSet.items ?? [], offlineTaskCards: delivery?.offlineTaskCards ?? [],
+          stageProgressLabel: ledger?.workId === workId ? ledger?.stageProgressLabel : undefined,
+          labels: new Map(ledger?.cells.map(cell => [cell.conceptId, cell.displayText])),
+        }));
+      }
+      if (!delivery) return respond(null);
+      const active = await evidence.listStageInterventions(learnerId, { planId: delivery.plan.planId, status: 'active' });
+      for (const { nextLessonNote, targetAtomId, targetWorkId, conceptId } of active) {
+        if (!nextLessonNote) continue;
+        for (const brief of delivery.lessonBriefs) {
+          if ((targetAtomId && brief.atomId === targetAtomId) || (targetWorkId && brief.workId === targetWorkId)
+              || (!targetAtomId && !targetWorkId && brief.conceptIds.includes(conceptId))) {
+            const notes = brief.dynamicInterventionNotes ??= [];
+            if (!notes.includes(nextLessonNote)) notes.push(nextLessonNote);
+          }
+        }
+      }
+      return respond(delivery);
     }
 
     const body = { learnerId: localLearnerId, ...await jsonBody(req) } as Record<string, unknown>;
     const { learnerId } = body;
     if (!isText(learnerId)) throw requestError('Invalid learnerId');
+    if (acknowledge) {
+      const { status = 'acknowledged' } = body;
+      if (status !== 'acknowledged' && status !== 'resolved') throw requestError('Invalid card status');
+      const card = await evidence.acknowledgeParentDiagnosisCard(learnerId, pathId(acknowledge[1]), status);
+      if (!card) throw requestError('Diagnosis card not found', 404);
+      return respond({ card });
+    }
     switch (pathname) {
+      case '/api/planner/diagnose': {
+        const { planId, mode = getSemanticMode(), nowIso } = body;
+        const triggerEvent = asRecord(body.triggerEvent);
+        if (mode !== 'rule' && mode !== 'llm') throw requestError('Invalid diagnosis mode');
+        if (!triggerEvent || !isText(triggerEvent.conceptId ?? (Array.isArray(triggerEvent.conceptIds) && triggerEvent.conceptIds[0]))
+            || (planId !== undefined && !isText(planId))
+            || (nowIso !== undefined && (!isText(nowIso) || !Number.isFinite(Date.parse(nowIso))))) {
+          throw requestError('Invalid diagnosis request');
+        }
+        const delivery = planId ? await evidence.getWeeklyDelivery(learnerId, planId) : await evidence.getActiveWeeklyDelivery(learnerId);
+        if (!delivery) throw requestError('Delivery not found', 404);
+        const context = { learnerId, planId: delivery.plan.planId, delivery, graph: requireGraph(), evidence, triggerEvent, nowIso };
+        const intervention = mode === 'llm'
+          ? await runMidStageDiagnosis({ ...context, mode, llm: strictOpenAiCall(createOpenAiDiagnosticianLlm(providerOptions(requireLlm()))) })
+          : await runMidStageDiagnosis({ ...context, mode });
+        return respond({ intervention });
+      }
       case '/api/learner/evidence': {
         const { learnerId: _learnerId, report, ...fields } = body;
         const payload = report ?? fields;
@@ -222,6 +308,7 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
         if (llm) await testOpenAiConnection(llm);
         const planSolver = llm ? new DefaultPlanSolver({
           rerankCandidates: strictOpenAiCall(createOpenAiPlanReranker(providerOptions(llm))),
+          stageLlm: { rerankAndRefine: strictOpenAiCall(createOpenAiStageLlm(providerOptions(llm)).rerankAndRefine) },
         }) : solver;
         const [delivery, snapshot] = await Promise.all([
           planSolver.solve({
@@ -232,7 +319,12 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
           evidence.queryLearnerSnapshot({ learnerId }),
         ]);
         const validation = await validateWeeklyDelivery({ delivery, effectivePolicy, graph, snapshot });
-        return respond({ delivery, validation, effectivePolicy });
+        const quickReview = buildParentQuickReview({
+          delivery, validation, snapshot, seriesList: await graph.listSeries(),
+          diagnosisCards: await evidence.listParentDiagnosisCards(learnerId),
+          interventions: await evidence.listStageInterventions(learnerId, { planId: delivery.plan.planId }),
+        });
+        return respond({ delivery, validation, effectivePolicy, quickReview });
       }
       case '/api/planner/publish': {
         const graph = requireGraph();

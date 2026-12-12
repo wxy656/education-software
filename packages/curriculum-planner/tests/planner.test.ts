@@ -3,13 +3,16 @@ import { test, type TestContext } from "node:test";
 import {
   validateContract, type EvidenceProtocolClient, type GraphSeries, type GraphWork, type KnowledgeGraphPackage,
   type LearnerSnapshot, type LearnerSnapshotQuery, type LearningAtom, type NeutralAssessmentItem, type PlanSlot,
-  type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
+  type ParentDiagnosisCard, type StageInterventionRecord, type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
 } from "@education-software/contracts";
 import {
   DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
 import {
   DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver, computePolicyDiff, createOpenAiPlanReranker, createOpenAiPolicyLlm, deriveConceptTiers,
+  createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
+  buildAntiSpoilerContext, buildParentQuickReview, computeUnitCoverageLedger, evaluateStageUnlocks, gateConceptByPurpose,
+  recallStageEnrichment, refineStage, runMidStageDiagnosis, shouldTriggerMidStageDiagnosis,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy, translatePolicyRequest, validateWeeklyDelivery,
 } from "../src/index.js";
 
@@ -340,18 +343,25 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   }).solve(context);
   const { slots } = delivery.plan;
   const at = (atomId: string) => slots.findIndex(slot => slot.atomId === atomId);
-  assert.equal(data.evidence.lastQuery?.reviewDueBy, "2026-12-13T00:00:00.000Z");
+  assert.deepEqual(data.evidence.lastQuery, { learnerId });
   assert.equal(at("external-lecture"), -1);
   assert.equal(slots[0].atomId, "carry-workbook");
   assert.equal(slots[0].isCarryover, true);
   assert.equal(slots[0].estimatedMinutes, 2);
   assert.deepEqual(slots[0].playback, { startMs: 180_000, endMs: 300_000 });
-  for (const id of ["feedback", "pu-q1", "pu-unit-test"]) assert.ok(at(id) > 0, id);
+  assert.equal(at("feedback"), -1);
+  for (const id of ["pu-q1", "pu-unit-test"]) assert.ok(at(id) > 0, id);
   assert.ok(at("raz-read") >= 0 && at("raz-read") < at("raz-quiz1"));
   assert.ok(at("chapter-read") >= 0 && at("chapter-read") < at("chapter-qa"));
   assert.ok(at("chapter-read") < at("chapter-retell"));
   assert.deepEqual(slots.filter(slot => slot.activityKind === "review_clip").map(slot => slot.workId), [exposed]);
-  assert.ok(delivery.lessonBriefs.find(brief => brief.atomId === "manual-lecture")?.guideMode === "page_or_chapter_manual");
+  assert.equal(at("manual-lecture"), -1);
+  assert.deepEqual(slots[at("raz-quiz1")].unlockAfterAtomIds, ["raz-read"]);
+  assert.deepEqual(slots[at("chapter-retell")].unlockAfterAtomIds, ["chapter-read"]);
+  assert.deepEqual(slots.map(s => s.sequenceOrder), slots.map((_, i) => i + 1));
+  assert.ok(slots.every(s => s.dayIndex! >= 1 && s.dayIndex! <= 7));
+  assert.ok(slots.findLastIndex(s => s.taskTier === "primary") < slots.findIndex(s => s.taskTier === "conditional"));
+  assert.ok(slots.findLastIndex(s => s.taskTier === "conditional") < slots.findIndex(s => s.taskTier === "reserve"));
   assert.ok(delivery.lessonBriefs.find(brief => brief.atomId === `${exposed}:clip`)?.guideMode === "timed_asr");
   assert.ok(delivery.lessonBriefs.find(brief => brief.atomId === "carry-workbook")?.crossSeriesHooks?.some(hook => hook.workId === exposed));
   const { items } = delivery.assessmentSet;
@@ -366,153 +376,153 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   }
   const [first, second] = items.filter(item => item.conceptIds.includes(ride) && item.correctOptionIds?.length);
   assert.notEqual(first.atomId, second.atomId);
-  assert.ok((second.scheduledAfterDay ?? 1) >= (first.scheduledAfterDay ?? 1) + 1);
+  assert.ok(items.some(i => i.taskTier === "conditional" && i.unlockAfterEvidence?.minElapsedHours === 24));
+  assert.equal(clip?.taskTier, "reserve");
+  assert.deepEqual(first.trapIds, ["trap:ride"]);
   assert.ok(delivery.offlineTaskCards.some(card => card.kind === "paper" && card.slotId === slots[at("paper-workbook")].slotId));
   assert.ok(delivery.offlineTaskCards.some(card => card.kind === "oral" && card.slotId === slots[at("chapter-retell")].slotId));
   assert.ok(delivery.offlineTaskCards.some(card => card.conceptIds.includes(custom)));
   assert.equal(validateContract("weeklyDeliveryBundle", delivery).ok, true);
   const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
   assert.equal(result.valid, true, JSON.stringify(result));
-  assert.deepEqual(result.issues.map(issue => issue.code), ["LOW_OBJECTIVE_COVERAGE"]);
+  assert.deepEqual(result.issues.map(issue => issue.code), ["LOW_OBJECTIVE_COVERAGE", "UNSCHEDULED_TARGET"]);
 });
 
-test("lesson briefs carry story continuity alongside cross-series hooks", async t => {
-  const data = fixture(t);
-  const { lessonBriefs } = await new DefaultPlanSolver().solve(solveContext(data));
-  const brief = lessonBriefs.find(brief => brief.atomId === "manual-lecture");
-  assert.ok(brief);
-  assert.ok(brief.crossSeriesHooks?.some(hook => hook.workId === book));
-  assert.deepEqual(brief.storyContinuity, { prevWorkId: u7, prevTitle: u7, recapCue: "Recall the farm." });
-});
-
-test("solver batch hydrates labels and unique traps for briefs and assessments", async t => {
-  const pedal = "en:lexeme:pedal";
-  const data = fixture(t, { extend: pkg => {
-    pkg.concepts.push({ conceptId: pedal, language: "en", subtype: "lexeme", prototype: "pedal" });
-    for (const atomId of ["manual-lecture", "u8-practice"]) {
-      pkg.appearances.push({ conceptId: pedal, atomId, clarity: 1, pedagogicalRole: "systematic_teach",
-        sourceAnchor: { assetId: `asset:${u8}` } });
-    }
-    pkg.traps.push({ trapId: "trap:unit", conceptIds: [ride, pedal], description: "Confuses ride and pedal.",
-      evidenceAnchors: [{ assetId: `asset:${u8}` }] });
-  } });
-  const fetchNeighborhood = data.graph.getConceptNeighborhood.bind(data.graph);
-  const requested: string[] = [];
-  data.graph.getConceptNeighborhood = id => {
-    requested.push(id);
-    return fetchNeighborhood(id);
-  };
-  const context = solveContext(data, { focusConceptIds: [alias, custom] });
-  const delivery = await new DefaultPlanSolver().solve(context);
-  const brief = delivery.lessonBriefs.find(brief => brief.atomId === "manual-lecture");
-  assert.deepEqual(brief?.trapIds, ["trap:unit", "trap:ride"]);
-  assert.deepEqual(new Set(brief?.objectives), new Set(["Use “ride” independently", "Use “pedal” independently"]));
-  const item = delivery.assessmentSet.items.find(item => item.atomId === "u8-practice");
-  assert.deepEqual(new Set(item?.trapIds), new Set(["trap:unit", "trap:ride"]));
-  assert.equal(item?.trapIds?.length, 2);
-  assert.deepEqual(requested.toSorted(), [pedal, ride]);
-  assert.equal((await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot })).valid, true);
-});
-
-test("supplemental chapters, books, episodes and clips spread across the week", async t => {
-  const data = fixture(t, { extend: pkg => {
-    for (const chapter of [2, 3]) {
-      const pdfPage = chapter * 3;
-      const sourceAnchor = { assetId: `asset:${flyBook}`, pdfPage, endPdfPage: pdfPage + 2 };
-      pkg.atoms.push(
-        atom(flyBook, `chapter-${chapter}-read`, "chapter_reading", chapter * 3, { sourceAnchor }),
-        atom(flyBook, `chapter-${chapter}-qa`, "chapter_qa", chapter * 3 + 1, { sourceAnchor }),
-        atom(flyBook, `chapter-${chapter}-retell`, "retell_scaffold", chapter * 3 + 2, { sourceAnchor }),
-      );
-    }
-    for (const i of [2, 3, 4]) {
-      const clip = { ...pkg.atoms.find(atom => atom.atomId === `${exposed}:clip`)!, atomId: `${exposed}:clip${i}`, order: i };
-      pkg.atoms.push(clip);
-      pkg.appearances.push({ atomId: clip.atomId, conceptId: ride, clarity: 1,
-        pedagogicalRole: "clear_authentic_context", sourceAnchor: clip.sourceAnchor });
-    }
-  } });
-  const context = solveContext(data, { seriesTargets: { [raz]: 2, [peppa]: 2 } });
-  const delivery = await new DefaultPlanSolver().solve(context);
-  const { slots } = delivery.plan;
-  const day = (id: string) => slots.find(slot => slot.atomId === id)!.dayIndex;
-  assert.ok(day("chapter-read") < day("chapter-2-read") && day("chapter-2-read") < day("chapter-3-read"));
-  assert.ok(day("raz-read") < day("next-raz-read"));
-  assert.ok(day(`${exposed}:episode`) < day(`${unseen}:episode`));
-  for (const chapter of ["chapter", "chapter-2", "chapter-3"]) {
-    for (const followUp of ["qa", "retell"]) {
-      assert.ok([day(`${chapter}-read`), day(`${chapter}-read`) + 1].includes(day(`${chapter}-${followUp}`)));
-    }
-  }
-  assert.ok(day("raz-quiz1") <= day("raz-read") + 1);
-  assert.equal(new Set(slots.filter(slot => slot.activityKind === "review_clip").map(slot => slot.dayIndex)).size, 4);
-  const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
-  assert.deepEqual(result.issues, []);
-});
-
-test("under-covered concepts are grouped into readable verification cards by work and kind", async t => {
-  const words = Array.from({ length: 200 }, (_, i) => ({
-    conceptId: `en:lexeme:word_${i}`, language: "en", subtype: "lexeme" as const, prototype: `word ${i}`,
-    ...(i === 199 && { displayText: "last word" }),
-  }));
-  const data = fixture(t, { extend: pkg => {
-    pkg.concepts.push(...words);
-    pkg.appearances.push(...words.map(({ conceptId }, i) => ({
-      conceptId, atomId: i >= 197 ? "manual-lecture" : "external-lecture", clarity: 1,
-      pedagogicalRole: "systematic_teach" as const, sourceAnchor: { assetId: `asset:${i >= 197 ? u8 : u7}` },
-    })));
-  } });
-  const weak = words[197].conceptId;
-  const focus = words[199].conceptId;
-  data.snapshot.misconceptions.push({ learnerId, conceptId: weak, misconceptionId: "mis:word", patternSummary: "Mixes up the word",
-    occurrenceCount: 4, lastOccurredAt: generatedAt, sourceAnchors: [] });
-  const context = solveContext(data, { focusConceptIds: [focus, custom, ride] });
-  const { offlineTaskCards } = await new DefaultPlanSolver().solve(context);
-  const grouped = offlineTaskCards.filter(card => !card.slotId);
-  assert.ok(offlineTaskCards.some(card => card.slotId && card.instructions === "Write a new sentence by hand."));
-  assert.ok(grouped.length < 10);
-  assert.deepEqual(grouped[0].conceptIds.slice(0, 2), [focus, weak]);
-  assert.match(grouped[0].instructions, /last word, word 197/);
-  assert.ok(grouped.every(card => card.conceptIds.length <= 6 && !card.instructions.includes("en:lexeme:")));
-  assert.ok(grouped.some(card => card.conceptIds.length === 6 && card.sourceAnchors.every(a => a.assetId === `asset:${u7}`)));
-  assert.ok(grouped.every(card => card.sourceAnchors.length <= 1 && !card.conceptIds.includes(ride)));
-  const singleton = grouped.find(card => card.conceptIds.includes(custom));
-  assert.ok(singleton);
-  assert.deepEqual(singleton.conceptIds, [custom]);
-  assert.match(singleton.instructions, /skateboarding/);
-});
-
-test("single-series solver resumes a cursor and splits video without unlocking practice early", async t => {
-  const data = fixture(t, { single: true, longLectureMs: 23 * 60_000 });
+test("whole video ignores minute budgets, resumes once and rejects fabricated slices", async t => {
+  const data = fixture(t, { single: true, longLectureMs: 2400000 });
   data.snapshot.seriesCursors.push({ learnerId, seriesId: pu, nextWorkId: u8, updatedAt: generatedAt });
-  const context = solveContext(data, { weekdayMinutes: 5, weekendMinutes: 10, seriesTargets: { [pu]: 1 }, carryOverUnfinished: false });
-  const delivery = await new DefaultPlanSolver().solve(context);
-  assert.ok(delivery.plan.slots.every(slot => slot.workId === u8));
-  const parts = delivery.plan.slots.filter(slot => slot.atomId === "manual-lecture");
-  assert.deepEqual(parts.map(slot => slot.dayIndex), [1, 2, 3, 4, 5]);
-  assert.equal(parts[0].playback?.startMs, 0);
-  assert.equal(parts.at(-1)?.playback?.endMs, 23 * 60_000);
-  assert.ok(delivery.plan.slots.findIndex(slot => slot.atomId === "u8-practice") > delivery.plan.slots.indexOf(parts.at(-1)!));
-  const brief = delivery.lessonBriefs.find(entry => entry.workId === u8);
-  assert.equal(brief?.storyContinuity?.prevWorkId, u7);
-  assert.equal(brief?.crossSeriesHooks, undefined);
-  const valid = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
-  assert.equal(valid.valid, true, JSON.stringify(valid));
-  const early = structuredClone(delivery);
-  early.plan.slots.find(slot => slot.atomId === "u8-practice")!.dayIndex = 1;
-  const blocked = await validateWeeklyDelivery({ ...context, delivery: early, snapshot: data.snapshot });
-  assert.ok(blocked.issues.some(issue => issue.code === "UNLOCK_ORDER_VIOLATION"));
+  const context = solveContext(data, { carryOverUnfinished: false, weekdayMinutes: 10 });
+  const solver = new DefaultPlanSolver();
+  const delivery = await solver.solve(context);
+  const [video] = delivery.plan.slots;
+  assert.equal(video.atomId, "manual-lecture");
+  assert.equal(video.estimatedMinutes, 40);
+  assert.equal(video.playback, undefined);
+  assert.equal(delivery.plan.slots.filter(s => s.atomId === video.atomId).length, 1);
+  assert.equal(delivery.lessonBriefs[0].storyContinuity?.recapCue, "Recall the farm.");
+  const check = () => validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+  assert.ok((await check()).valid);
+  video.playback = { startMs: 0, endMs: 600000 };
+  assert.ok((await check()).issues.some(i => i.code === "SPLIT_CONTENT_VIOLATION"));
+  delete video.playback;
+  delivery.plan.slots.push({ ...video, slotId: "split" });
+  assert.ok((await check()).issues.some(i => i.code === "SPLIT_CONTENT_VIOLATION"));
+  data.snapshot.atomProgress.push({ learnerId, atomId: video.atomId, status: "in_progress", positionMs: 600000, updatedAt: generatedAt });
+  const resumed = await solver.solve(context);
+  assert.deepEqual(resumed.plan.slots[0].playback, { startMs: 600000, endMs: 2400000 });
+  assert.ok((await validateWeeklyDelivery({ ...context, delivery: resumed, snapshot: data.snapshot })).valid);
+});
 
-  const weekend = await new DefaultPlanSolver().solve({
-    ...context, effectivePolicy: { ...context.effectivePolicy, weekendMinutes: 25 },
-  });
-  assert.deepEqual(weekend.plan.slots.filter(slot => slot.atomId === "manual-lecture").map(slot => slot.dayIndex), [6]);
-  const unsplit = await new DefaultPlanSolver({ splitLongVideos: false }).solve(context);
-  assert.deepEqual(unsplit.plan.slots, []);
-  const excluded = await new DefaultPlanSolver().solve(solveContext(data, {
-    excludedWorkIds: [u7], seriesTargets: { [pu]: 1 },
-  }));
-  assert.ok(excluded.plan.slots.every(slot => slot.workId === u8));
+function mastery(skillDimension: string, status: LearnerSnapshot["mastery"][number]["status"] = "mastered"): LearnerSnapshot["mastery"][number] {
+  return { learnerId, conceptId: ride, skillDimension, status, confidence: 1, updatedAt: generatedAt,
+    repetition: { stabilityDays: 1, reviewCount: 2, lapseCount: 0 }, evidenceIds: [], distinctSuccessQuestionIds: [] };
+}
+
+test("syllabus ledger separates taught, authentic checks and verified aspects, gating by purpose", async t => {
+  const { graph, snapshot } = fixture(t);
+  const workDetail = (await graph.getWorkDetail(u7))!;
+  workDetail.work.skillDimensionIds = [];
+  const state = mastery("decoding_reading");
+  state.aspectStates = { decoding: { status: "mastered", passedCount: 2, distinctQuestionIds: [], distinctWorkIds: [] } };
+  snapshot.mastery.push(state);
+  const ledger = computeUnitCoverageLedger({ workDetail, snapshot, assessmentItems: [
+    makeItem("pu-q1", { verificationAspect: "meaning" }), makeItem("pu-q2", { skillDimension: "written_spelling" })],
+    offlineTaskCards: [{ taskId: "oral", kind: "oral", skillDimension: "oral_expression", interactionFormId: "oral_retell",
+      conceptIds: [ride], instructions: "Retell", sourceAnchors: [] }] });
+  assert.deepEqual(ledger.summary, { total: 5, taught: 2, scheduledForCheck: 2, verified: 1 });
+  assert.equal(ledger.cells.find(c => c.skillDimension === "written_spelling")?.status, "taught");
+  for (const purpose of ["teach", "verify"] as const) assert.deepEqual(gateConceptByPurpose({ purpose, mastery: state }), { allow: true, priorityBoost: 0 });
+  assert.equal(gateConceptByPurpose({ purpose: "scaffold", mastery: state }).priorityBoost, 2);
+  assert.equal(gateConceptByPurpose({ purpose: "review", mastery: state }).allow, false);
+  assert.equal(gateConceptByPurpose({ purpose: "review", concept: { lexicalFeature: "function_word" } }).allow, false);
+  state.repetition.nextReviewAt = generatedAt;
+  assert.equal(gateConceptByPurpose({ purpose: "review", mastery: state, reviewDueBy: generatedAt }).allow, true);
+});
+
+test("PU1 distributes trailing worksheet assets across video stage packs", async t => {
+  const data = fixture(t, { single: true, extend(pkg) {
+    pkg.atoms = Array.from({ length: 6 }, (_, i) => atom(u7, "video" + i, "lecture_segment", i));
+    pkg.appearances = [];
+    for (let i = 0; i < 3; i++) {
+      const sourceAnchor = { assetId: "sheet" + i };
+      pkg.resourceAssets.push({ ...pkg.resourceAssets[0], ...sourceAnchor });
+      pkg.atoms.push(atom(u7, "worksheet" + i, "worksheet", 10 + i * 2, { sourceAnchor }),
+        { ...question(u7, "exercise" + i, 11 + i * 2), sourceAnchor });
+    }
+  } });
+  const context = solveContext(data);
+  const delivery = await new DefaultPlanSolver().solve(context);
+  assert.equal(delivery.unitCoverage?.stageProgressLabel, "第 1/3 阶段包");
+  assert.deepEqual(new Set(delivery.plan.slots.map(s => s.atomId)), new Set(["video0", "video1", "worksheet0", "exercise0"]));
+  assert.ok((await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot })).valid);
+});
+
+test("PU1 packs paired practice, compresses external teaching and closes with an authentic sprint", async t => {
+  const data = fixture(t, { single: true, extend(pkg) {
+    pkg.works[0].skillDimensionIds = ["written_spelling"];
+    pkg.atoms.push(atom(u7, "guide", "guide", 2), atom(u7, "pages", "textbook_pages", 2),
+      atom(u7, "unlinked", "paper_or_oral_item", 3));
+    for (let i = 1; i <= 5; i++) {
+      pkg.atoms.push(atom(u7, "video" + i, i <= 2 ? "lecture_segment" : "workbook_walkthrough", 32 + i * 2),
+        { ...question(u7, "exercise" + i, 33 + i * 2), skillDimensionIds: ["written_spelling"] });
+    }
+  } });
+  const solve = (patch?: Partial<WeeklyOverride>) => new DefaultPlanSolver().solve(solveContext(data, patch));
+  const first = await solve();
+  assert.equal(first.unitCoverage?.stageProgressLabel, "第 1/3 阶段包");
+  assert.deepEqual(first.plan.slots.filter(s => s.activityKind === "teach").map(s => s.atomId), ["carry-workbook", "video1"]);
+  assert.ok(!first.plan.slots.some(s => ["guide", "feedback", "pages", "unlinked", "exercise3", "pu-unit-test"].includes(s.atomId)));
+  assert.ok((await validateWeeklyDelivery({ ...solveContext(data), delivery: first, snapshot: data.snapshot })).valid);
+  for (const atomId of ["carry-workbook", "video1"]) data.snapshot.atomProgress.push({
+    learnerId, atomId, status: "external_completed", updatedAt: generatedAt });
+  const next = await solve();
+  assert.equal(next.unitCoverage?.stageProgressLabel, "第 1/2 阶段包");
+  assert.ok(next.plan.slots.some(s => s.atomId === "exercise1"));
+  assert.ok(!next.plan.slots.some(s => s.atomId === "video1"));
+  const sprint = await solve({ stageFocus: "unit_assessment_sprint" });
+  assert.ok(sprint.plan.slots.some(s => s.atomId === "pu-unit-test"));
+  assert.ok(sprint.assessmentSet.items.every(i => i.skillDimension !== "written_spelling"));
+  assert.ok(sprint.offlineTaskCards.some(c => c.interactionFormId === "sentence_writing"));
+});
+
+test("chapter whitelist and conditional synergy protect later chapters, recap after three days", async t => {
+  const data = fixture(t, { extend(pkg) {
+    for (const n of [2, 3]) {
+      pkg.atoms.push(atom(flyBook, "ch" + n, "chapter_reading", n + 1));
+      pkg.appearances.push({ ...pkg.appearances[0], atomId: "ch" + n });
+    }
+  } });
+  data.snapshot.exposedWorks.push({ learnerId, workId: flyBook, exposedAt: generatedAt });
+  data.snapshot.atomProgress.push({ learnerId, workId: flyBook, atomId: "chapter-read", status: "completed", updatedAt: "2026-12-04T00:00:00Z" });
+  const guard = buildAntiSpoilerContext(data.snapshot);
+  assert.ok(guard.isAtomSafelyExposed(flyBook, "chapter-read"));
+  assert.ok(!guard.isAtomSafelyExposed(flyBook, "ch3"));
+  const context = solveContext(data);
+  const delivery = await new DefaultPlanSolver().solve(context);
+  assert.ok(delivery.lessonBriefs.find(b => b.atomId === "ch2")?.storyContinuity?.recapCue);
+  const hooks = delivery.lessonBriefs.flatMap(b => b.crossSeriesHooks ?? []);
+  assert.ok(hooks.some(h => h.relationType === "sameStageSynergy" && h.conditionAtomIds?.includes(h.atomId!)));
+  assert.ok(!hooks.some(h => h.atomId === "ch3"));
+  delivery.lessonBriefs[0].crossSeriesHooks = [{ conceptId: ride, title: "Fly Guy", seriesId: fly, workId: flyBook, atomId: "ch3" }];
+  const validation = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+  assert.ok(validation.issues.some(i => i.code === "SPOILER_HOOK_VIOLATION"));
+});
+
+test("RAZ future recurrence does not advance the cursor or insert drills", async t => {
+  const data = fixture(t, { extend(pkg) {
+    pkg.appearances = pkg.appearances.filter(a => !["next-raz-read", "unscheduled-raz"].includes(a.atomId));
+    for (const n of [23, 24, 25]) {
+      const workId = "raz-f" + n;
+      pkg.works.push({ ...pkg.works[2], workId, title: "Book " + n, order: n });
+      pkg.atoms.push(atom(workId, "read" + n, "reader_text", 0));
+      if (n === 24) pkg.appearances.push({ ...pkg.appearances[0], atomId: "read24" });
+    }
+  } });
+  data.snapshot.mastery.push(mastery("decoding_reading", "unstable"));
+  const delivery = await new DefaultPlanSolver().solve(solveContext(data, { seriesTargets: { [pu]: 0, [fly]: 0 } }));
+  assert.deepEqual(delivery.plan.slots.filter(s => s.activityKind === "read").map(s => s.workId), [book]);
+  assert.equal(delivery.lessonBriefs[0].lookaheadFocus?.[0].upcomingWorkId, "raz-f24");
+  assert.deepEqual(data.snapshot.seriesCursors, []);
 });
 
 function makeSlot(workId: string, atomId: string, dayIndex = 1, fields: Partial<PlanSlot> = {}): PlanSlot {
@@ -529,11 +539,13 @@ function makeDelivery(slots: PlanSlot[] = [], items: NeutralAssessmentItem[] = [
   };
 }
 
-test("validator blocks every hard failure and locates unsatisfied budgets and targets", async t => {
+test("validator blocks every hard failure while retaining coverage warnings", async t => {
   const data = fixture(t);
   const context = solveContext(data, { focusConceptIds: [alias, custom] });
   const delivery = makeDelivery([
-    makeSlot(u8, "manual-lecture"),
+    makeSlot(u8, "manual-lecture", 1, { unlockAfterAtomIds: ["pu-q2"] }),
+    makeSlot(u7, "pu-q2", 1, { taskTier: "reserve", unlockAfterAtomIds: ["manual-lecture"] }),
+    makeSlot(u7, "pu-q2"),
     makeSlot(u7, "external-lecture", 2, { estimatedMinutes: 200 }),
     makeSlot(book, "raz-quiz1", 1, { activityKind: "quiz" }),
     makeSlot(book, "raz-read", 2),
@@ -541,25 +553,26 @@ test("validator blocks every hard failure and locates unsatisfied budgets and ta
     makeSlot("fake-work", "fake-atom", 1, { focusConceptIds: ["fake-concept"] }),
     makeSlot(u7, "conflicted"),
   ], [
-    makeItem("conflicted"), makeItem("unready", { workId: undefined }),
+    makeItem("pu-q3", { skillDimension: "written_spelling" }), makeItem("conflicted"), makeItem("unready", { workId: undefined }),
     makeItem("pu-q1", { conceptIds: [alias, custom], trapIds: ["trap:ride", "fake-trap"] }),
   ]);
+  delivery.plan.weekLabel = "different";
   const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
   assert.equal(result.valid, false);
   const codes = new Set(result.issues.map(issue => issue.code));
-  for (const code of ["UNKNOWN_ID", "DURATION_BUDGET_EXCEEDED", "PROGRESSION_ORDER_VIOLATION", "UNLOCK_ORDER_VIOLATION",
+  for (const code of ["UNKNOWN_ID", "POLICY_MISMATCH", "DUPLICATE_SLOT_ID", "UNLOCK_CYCLE", "RESERVE_TIER_MIXED", "INAUTHENTIC_VERIFICATION_FORM", "PROGRESSION_ORDER_VIOLATION", "UNLOCK_ORDER_VIOLATION",
     "EXTERNAL_COMPLETED_RESCHEDULED", "CONFLICT_OR_UNREADY_ITEM", "LATERAL_UNEXPOSED_CLIP",
     "UNSCHEDULED_TARGET", "LOW_OBJECTIVE_COVERAGE"]) assert.ok(codes.has(code), code);
   const unknown = result.issues.filter(issue => issue.code === "UNKNOWN_ID").map(issue => issue.message);
   assert.ok(result.issues.some(issue => issue.code === "CONFLICT_OR_UNREADY_ITEM" && issue.slotId === "slot:conflicted"));
   for (const id of ["fake-work", "fake-atom", "fake-concept", "fake-trap"]) assert.ok(unknown.some(message => message.includes(id)));
   for (const id of [custom, alias, "trap:ride"]) assert.ok(!unknown.some(message => message.endsWith(id)), id);
-  assert.ok(result.conflictDiagnosis?.some(message => message.includes("Day 2") && message.includes("increase")));
   assert.ok(result.conflictDiagnosis?.some(message => message.includes("lower the target")));
 });
 
 test("validator counts distinct objective atoms across aliases and permits warning-only plans", async t => {
   const data = fixture(t);
+  data.snapshot.atomProgress.find(a => a.atomId === "carry-workbook")!.status = "completed";
   const context = solveContext(data, { focusConceptIds: [ride, custom], weekdayMinutes: 0, weekendMinutes: 0 });
   const delivery = makeDelivery([], [
     makeItem("pu-q1", { conceptIds: [alias, custom] }),
@@ -608,4 +621,236 @@ test("publish gate refuses invalid input, handles atomic failure, and locks appr
   const plain = await reviewAndPublishWeeklyPlan({ ...context, delivery, publishStatus: "approved" });
   assert.equal(plain.ok, true);
   assert.deepEqual(data.evidence.writes, ["publication", "delivery"]);
+});
+
+function gap(conceptId = ride): LearnerSnapshot["misconceptions"][number] {
+  return { learnerId, misconceptionId: "gap", conceptId, occurrenceCount: 2, status: "active",
+    patternSummary: "不能独立拼写 ride", weakSkillAspect: "written_spelling", sourceAnchors: [], lastOccurredAt: generatedAt };
+}
+
+test("seven recall channels, controlled topology, two-hop evidence and FTS-only cues", async t => {
+  const data = fixture(t);
+  const { graph, snapshot } = data;
+  const detail = (await graph.getWorkDetail(u7))!;
+  detail.work.strategyIds = ["predict"];
+  const edges = ["requires", "extends", "confusable_with", "polysemy_link", "combines_with"] as const;
+  const root = (await graph.getConceptNeighborhood(ride))!;
+  graph.getConceptNeighborhood = async id => ({ ...root, concept: { ...root.concept, conceptId: id, displayText: id, taxonomyRuleId: "rule" },
+    edges: id === ride ? [...edges.map(type => ({ fromId: type, toId: ride, type })),
+      { type: "requires", fromId: ride, toId: "dependent" }] :
+      id === "requires" ? [{ type: "requires", fromId: "foundation", toId: id },
+        { type: "requires", fromId: id, toId: ride }] : [], appearances: [] });
+  for (const id of edges.slice(1)) snapshot.mastery.push({ ...mastery("decoding_reading"), conceptId: id });
+  snapshot.mastery.push(mastery("listening_comprehension", "unstable"));
+  const target = (await graph.getWorkDetail(exposed))!;
+  const hit = (id: string, conceptId = ride) => {
+    const a = atom(exposed, id, "episode_full", 1);
+    target.atoms.push(a);
+    return { atom: a, appearances: [{ ...detail.appearances[0], atomId: id, conceptId }] };
+  };
+  const exact = hit("exact");
+  const application = hit("grammar");
+  const listening = hit("audio");
+  const strategy = hit("strategy");
+  const topology = hit("scaffold", "combines_with");
+  hit("quote");
+  graph.getCrossSeriesMatches = async q => q.themeTier === "primary" ? { conceptMatches: [], themeMatches: [target.work] } :
+    { conceptMatches: [{ work: target.work, appearances: exact.appearances }], themeMatches: [] };
+  graph.findAtoms = async q => q.taxonomyRuleIds ? [application] : q.listeningSkillIds ? [listening] :
+    q.strategyIds ? [strategy] : q.conceptIds?.includes("combines_with") ? [topology] : [];
+  graph.searchAtomText = async q => {
+    assert.deepEqual(q.workIds, [exposed]);
+    assert.ok(q.excludeIntro && q.limit === 3);
+    return [{ chunkId: "chunk", atomId: "quote", workId: exposed, seriesId: peppa, text: "Let's ride!", locator: "1" }];
+  };
+  const run = () => recallStageEnrichment({ graph, snapshot, works: [detail], reviewDueBy: generatedAt,
+    scheduledAtomIds: new Set(["external-lecture"]), getDetail: async () => target });
+  const first = await run();
+  assert.deepEqual(new Set(first.candidates.map(c => c.channel)), new Set(["exact", "application", "topology", "listening", "strategy", "theme", "fts"]));
+  assert.equal(first.clips.length, 0);
+  assert.ok(first.candidates.some(c => c.teacherCue?.includes("Let's ride!")));
+  assert.deepEqual(new Set(first.notes.get(u7)?.map(n => n.edgeType)), new Set(edges));
+  assert.equal(first.notes.get(u7)?.length, 5);
+  for (const target of ["requires", "extends"]) {
+    assert.ok(first.notes.get(u7)?.some(n => n.fromConceptId === ride && n.toConceptId === target));
+  }
+  assert.equal(first.discrimination.size, 0);
+  snapshot.misconceptions.push(gap("requires"), gap("confusable_with"));
+  const second = await run();
+  assert.ok(second.notes.get(u7)?.some(n => n.toConceptId === "foundation"));
+  assert.ok(second.discrimination.has("confusable_with"));
+  snapshot.misconceptions.push({ ...gap(), weakSkillAspect: "听不清弱读" });
+  const evidence = Object.assign(data.evidence, {
+    async saveStageIntervention() {},
+    async updateMisconceptionRemediation() {},
+  });
+  const params = { learnerId, graph, evidence, planId: "test", delivery: makeDelivery(), triggerEvent: { conceptId: ride } };
+  const probe = await runMidStageDiagnosis({ ...params, mode: "rule" });
+  assert.equal(probe.diagnosis?.weakSkillAspect, "listening_comprehension");
+  await runMidStageDiagnosis({ ...params, mode: "llm", llm: async ({ neighbors }) => {
+    assert.deepEqual(neighbors.filter(n => n.relation === "requires").map(n => n.id), ["requires", "foundation"]);
+    return { action: "embed_light_probe", diagnosis: { errorNature: "not_acquired",
+      knowledgeCause: "基础薄弱", weakSkillAspect: "listening_comprehension" } };
+  } });
+});
+
+test("stage LLM batches only above 24 and grounds global copies in supplied scenes", async () => {
+  for (const count of [24, 25]) {
+    const candidates = Array.from({ length: count }, (_, i) => ({
+      channel: "exact" as const, score: i, conceptId: ride, sourceWorkId: u7, seriesId: raz, title: "Reader",
+      workId: book, atomId: "scene" + i,
+    }));
+    const phases: string[] = [];
+    const brief: WeeklyDeliveryBundle["lessonBriefs"][number] = { slotId: "s", workId: u7, atomId: "lecture",
+      objectives: [], conceptIds: [ride], sourceAnchors: [] };
+    await refineStage({ candidates, briefs: [brief], works: [{ workId: u7, title: "Story", discourseProfile: { kind: "story" } }] }, {
+      async rerankAndRefine(input) {
+        phases.push(input.phase);
+        assert.equal(input.works[0].discourseProfile?.kind, "story");
+        return { orderedAtomIds: ["fake", ...input.candidates.map(c => c.atomId!)],
+          lessons: [{ slotId: "s", objectives: ["复述故事"] }], cues: [{ atomId: "scene0", teacherCue: "后来呢？" }] };
+      },
+    });
+    assert.deepEqual(phases, count > 24 ? ["score", "score", "global"] : ["global"]);
+    assert.deepEqual(brief.objectives, ["复述故事"]);
+    assert.equal(brief.crossSeriesHooks?.length, 3);
+    assert.equal(brief.crossSeriesHooks?.[0].teacherCue, "后来呢？");
+  }
+});
+
+test("conditional tasks require atom completion and both exact timestamps", t => {
+  const { snapshot } = fixture(t);
+  const state = mastery("decoding_reading", "learning");
+  state.firstIndependentSuccessAt = "2026-12-05T00:00:00Z";
+  state.aspectStates = { meaning: { firstSuccessAt: "2026-12-06T00:00:00Z", passedCount: 1, status: "learning",
+    distinctQuestionIds: ["q"], distinctWorkIds: [] } };
+  snapshot.mastery.push(state);
+  const settings = { taskTier: "conditional" as const, unlockAfterAtomIds: ["external-lecture"],
+    unlockAfterEvidence: { conceptId: ride, skillDimension: state.skillDimension, requiredAspect: "meaning", minElapsedHours: 24 } };
+  const delivery = makeDelivery([makeSlot(u7, "pu-q1", 1, settings)], [makeItem("pu-q1", settings)]);
+  delivery.offlineTaskCards.push({ ...settings, taskId: "card", kind: "oral", instructions: "Describe", conceptIds: [ride], sourceAnchors: [] });
+  const run = (nowIso = generatedAt) => evaluateStageUnlocks({ delivery, snapshot, nowIso });
+  assert.equal(run("2026-12-06T23:59:59.999Z").unlockedSlotIds.length, 0);
+  assert.deepEqual(run(), { unlockedSlotIds: ["slot:pu-q1"], unlockedAssessmentItemIds: ["pu-q1"], unlockedOfflineTaskIds: ["card"] });
+  snapshot.atomProgress[0].status = "in_progress";
+  assert.equal(run().unlockedAssessmentItemIds.length, 0);
+  for (const signal of [{ isCorrect: false }, { polarity: "confirmed_gap" }, { independence: "hinted" },
+    { independence: "guided" }, { struggle: true }, { anomaly: true }]) assert.ok(shouldTriggerMidStageDiagnosis({ wrapUp: { observations: [signal] } }));
+  assert.equal(shouldTriggerMidStageDiagnosis({ isCorrect: true }), false);
+});
+
+test("six intervention actions, reserve whitelist, rounds, independent closure and isolated writes", async t => {
+  const data = fixture(t);
+  const { snapshot, graph } = data;
+  snapshot.atomProgress.find(a => a.atomId === "carry-workbook")!.status = "completed";
+  const memory = gap();
+  snapshot.misconceptions.push(memory);
+  const state = mastery("written_spelling");
+  state.firstIndependentSuccessAt = "2026-12-06T00:00:00Z";
+  state.repetition.lastReviewAt = "2026-12-06T23:59:59.999Z";
+  state.distinctSuccessQuestionIds = ["a", "b"];
+  snapshot.mastery.push(state);
+  const original = structuredClone(snapshot.mastery);
+  const delivery = makeDelivery([], [makeItem("pu-q1", { taskTier: "reserve" }), makeItem("unready", { taskTier: "reserve" }),
+    makeItem("pu-q3", { taskTier: "conditional", unlockAfterAtomIds: ["manual-lecture"] })]);
+  delivery.lessonBriefs.push({ slotId: "s", workId: u7, atomId: "lecture", conceptIds: [ride], objectives: [], sourceAnchors: [],
+    lookaheadFocus: [{ conceptId: ride, upcomingWorkId: book, note: "Observe" }] });
+  const writes: StageInterventionRecord[] = [];
+  const cards: ParentDiagnosisCard[] = [];
+  const patches: unknown[] = [];
+  const evidence = Object.assign(data.evidence, {
+    async saveStageIntervention(r: StageInterventionRecord) { writes.push(r); },
+    async updateMisconceptionRemediation(_id: string, _mid: string, patch: unknown) { patches.push(patch); },
+    async saveParentDiagnosisCard(card: ParentDiagnosisCard) { cards.push(card); },
+  });
+  const params = { learnerId, graph, evidence, planId: "test", delivery, triggerEvent: { conceptId: ride, isCorrect: false }, nowIso: generatedAt };
+  const run = (action: StageInterventionRecord["action"], fields: Partial<StageInterventionRecord> = {}) =>
+    runMidStageDiagnosis({ ...params, mode: "llm", llm: async () => ({ action, ...fields,
+      diagnosis: { errorNature: "persistent_weakness", knowledgeCause: "形近混淆", weakSkillAspect: "written_spelling" } }) });
+  assert.equal((await runMidStageDiagnosis({ ...params, mode: "rule" })).action, "defer_to_lookahead");
+  for (const id of ["fake", "unready", "pu-q3"]) await assert.rejects(run("activate_reserve", { activatedItemIds: [id] }), /unavailable/);
+  await assert.rejects(run("embed_light_probe", { targetWorkId: unseen }), /unavailable/);
+  await assert.rejects(run("embed_light_probe", { targetAtomId: "fake" }), /unavailable/);
+  assert.equal((await run("activate_reserve", { activatedItemIds: ["pu-q1"] })).action, "activate_reserve");
+  assert.equal((await run("embed_light_probe", { nextLessonNote: "Try again." })).action, "embed_light_probe");
+  memory.triedApproaches = ["看图"];
+  const early = await run("escalate_to_parent", { newApproach: "看图" });
+  assert.equal(early.action, "advance_remediation_round");
+  assert.ok(early.newApproach && early.newApproach !== "看图");
+  assert.equal(cards.length, 0);
+  memory.triedApproaches.push(early.newApproach);
+  assert.equal((await run("escalate_to_parent")).action, "escalate_to_parent");
+  assert.equal(cards[0].triedRounds.length, 2);
+  assert.ok(validateContract("parentDiagnosisCard", cards[0]).ok);
+  await assert.rejects(run("close_misconception"), /Insufficient/);
+  assert.deepEqual(snapshot.mastery, original);
+  state.repetition.lastReviewAt = generatedAt;
+  state.distinctSuccessQuestionIds.pop();
+  await assert.rejects(run("close_misconception"), /Insufficient/);
+  state.distinctSuccessQuestionIds.push("b");
+  assert.equal((await run("close_misconception")).action, "close_misconception");
+  assert.equal(writes.length, 6);
+  assert.equal(patches.length, 6);
+});
+
+test("parent decisions and direct and LLM stage focus flow through the effective policy", async t => {
+  const data = fixture(t);
+  data.snapshot.misconceptions.push(gap());
+  for (const [request, focus] of [["准备 U7 单测", "unit_assessment_sprint"], ["单元测试", "unit_assessment_sprint"],
+    ["专项补弱", "remediation_focus"], ["薄弱专项", "remediation_focus"], ["常规推进", "regular"]]) {
+    const proposal = await translatePolicyRequest({ ...translateContext, standingPolicy: data.standingPolicy, request });
+    assert.equal(proposal.proposedPolicy.kind, "weekly_override");
+    assert.equal(effective(data.standingPolicy, proposal.proposedPolicy as WeeklyOverride).stageFocus, focus);
+  }
+  const proposal = await translatePolicyRequest({ ...translateContext, ...data, request: "加强复习", mode: "llm",
+    llm: async () => ({ patch: { stageFocus: "remediation_focus" } }) });
+  assert.equal((proposal.proposedPolicy as WeeklyOverride).stageFocus, "remediation_focus");
+  const context = solveContext(data, { stageFocus: "remediation_focus" });
+  const delivery = await new DefaultPlanSolver().solve(context);
+  const validation = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+  const cards = buildParentQuickReview({ delivery, validation, snapshot: data.snapshot, seriesList: await data.graph.listSeries() });
+  assert.deepEqual(Object.keys(cards), ["stageChecklist", "unitCoverage", "remediationAndDiagnosis", "validationSummary"]);
+  assert.ok(cards.stageChecklist.lines.some(line => line.includes("Power Up")));
+  assert.ok(cards.remediationAndDiagnosis.lines[0].includes("ride"));
+  assert.ok(!JSON.stringify(cards).includes(ride));
+});
+
+test("OpenAI stage and diagnosis adapters keep JSON grounded and persist only the validated action", async t => {
+  const data = fixture(t);
+  const { graph, evidence, snapshot } = data;
+  snapshot.misconceptions.push(gap());
+  const saved: StageInterventionRecord[] = [];
+  const requests: string[] = [];
+  const settings = { apiKey: "test", baseUrl: "https://example.invalid/v1", model: "test",
+    fetchImpl: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const format = body.response_format;
+      requests.push(format.type);
+      assert.ok(init?.signal);
+      if (format.type === "json_schema") {
+        assert.ok(format.json_schema.strict);
+        assert.equal(format.json_schema.schema.additionalProperties, false);
+        const context = JSON.parse(body.messages[1].content);
+        assert.equal(context.triggerEvent.response, "rid");
+        assert.equal(context.misconception.misconceptionId, "gap");
+        assert.ok(context.lookahead.some((w: GraphWork) => w.workId === "raz-f22"));
+      }
+      const result = format.type === "json_schema" ? { action: "embed_light_probe", targetWorkId: null,
+        targetAtomId: null, nextLessonNote: "请孩子独立拼写。", newApproach: null, activatedItemIds: [],
+        rationale: null, diagnosis: { errorNature: "not_acquired", weakSkillAspect: "written_spelling", knowledgeCause: "漏写词尾" } }
+        : { orderedAtomIds: [], lessons: [], cues: [] };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+    } };
+  const context = solveContext(data, { seriesTargets: { [pu]: 0, [fly]: 0 } });
+  const delivery = await new DefaultPlanSolver({ stageLlm: createOpenAiStageLlm(settings) }).solve(context);
+  const result = await runMidStageDiagnosis({ learnerId, planId: context.planId, delivery, graph,
+    triggerEvent: { conceptId: ride, response: "rid" }, mode: "llm", llm: createOpenAiDiagnosticianLlm(settings),
+    evidence: Object.assign(evidence, {
+      async saveStageIntervention(record: StageInterventionRecord) { saved.push(record); },
+      async updateMisconceptionRemediation() {},
+    }) });
+  assert.deepEqual(requests, ["json_object", "json_schema"]);
+  assert.deepEqual(saved, [result]);
+  assert.equal(result.targetWorkId, undefined);
+  assert.equal(result.action, "embed_light_probe");
 });

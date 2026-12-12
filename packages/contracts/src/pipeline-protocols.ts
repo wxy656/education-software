@@ -33,6 +33,7 @@ export const WorkProfileSchema = Type.Object({
   work: GraphWorkSchema,
   resourceAssets: Pack.resourceAssets,
   atoms: Pack.atoms,
+  textChunks: Pack.textChunks,
   concepts: Pack.concepts,
   appearances: Pack.appearances,
   traps: Pack.traps,
@@ -40,7 +41,8 @@ export const WorkProfileSchema = Type.Object({
 export type WorkProfile = Static<typeof WorkProfileSchema>;
 
 export const SeriesGraphSchema = Type.Object({
-  ...Type.Omit(KnowledgeGraphPackageSchema, ["series", "conceptAliases"]).properties,
+  ...Type.Omit(KnowledgeGraphPackageSchema, ["series", "conceptStats", "crossSubtypeLemmaLinks"]).properties,
+  conceptAliases: Type.Optional(Pack.conceptAliases),
   series: GraphSeriesSchema,
 }, Closed);
 export type SeriesGraph = Static<typeof SeriesGraphSchema>;
@@ -63,3 +65,13 @@ export const ShelfBridgeSchema = Type.Object({
   }, Closed)),
 }, Closed);
 export type ShelfBridge = Static<typeof ShelfBridgeSchema>;
+
+const QualityEntries = Type.Array(Type.Record(Text, Type.Unknown()));
+export const PipelineQualityReportSchema = Type.Object({
+  generatedAt: Pack.generatedAt,
+  unmappedTaxonomyQueue: QualityEntries,
+  stage2Retries: QualityEntries,
+  reviewQueue: QualityEntries,
+  cycleDowngrades: ShelfBridgeSchema.properties.cycleReviewQueue,
+}, Closed);
+export type PipelineQualityReport = Static<typeof PipelineQualityReportSchema>;

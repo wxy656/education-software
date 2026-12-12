@@ -1,11 +1,12 @@
 import { CONTRACT_SCHEMA_VERSION } from "@education-software/contracts";
 import type { GraphConcept, GraphEdge, GraphSeries, GraphTaxonomies, GraphWork } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
-import { assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
+import { assertAcyclicExtends, assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { checkContract } from "../contract.js";
-import { baseLexeme, normalizePrototype } from "./canonical-key.js";
+import { baseLexeme, grammarRuleId, normalizePrototype, taxonomyFields } from "./canonical-key.js";
 import { unique, wordsIn } from "./profile.js";
-import { refineWithLlm, type AsyncSeriesGraphOptions } from "./step2-llm.js";
+import { scanText } from "./step2-text-scan.js";
+import { mergeWithLlm, refineWithLlm, type AsyncSeriesGraphOptions } from "./step2-llm.js";
 
 export interface SeriesGraphOptions {
   refineSeriesGraph?: (graph: SeriesGraph) => SeriesGraph;
@@ -28,13 +29,14 @@ function byPrototype(concepts: readonly GraphConcept[]): Map<string, GraphConcep
 
 function mergeConcept(previous: GraphConcept, current: GraphConcept): GraphConcept {
   if (previous.sense !== current.sense || previous.language !== current.language || previous.subtype !== current.subtype
-    || previous.prototype !== current.prototype || (previous.grammarPragmaticsBucketId && current.grammarPragmaticsBucketId
-      && previous.grammarPragmaticsBucketId !== current.grammarPragmaticsBucketId)) {
+    || previous.prototype !== current.prototype) {
     throw new Error(`Inconsistent concept definitions: ${current.conceptId}`);
   }
+  const preferred = grammarRuleId(current.prototype, current.displayText);
+  const rule = current.taxonomyRuleId === preferred && preferred ? preferred : previous.taxonomyRuleId ?? current.taxonomyRuleId;
   return { ...previous, displayText: previous.displayText ?? current.displayText,
     meaningBrief: previous.meaningBrief ?? current.meaningBrief,
-    grammarPragmaticsBucketId: previous.grammarPragmaticsBucketId ?? current.grammarPragmaticsBucketId,
+    ...taxonomyFields(rule),
     examples: previous.examples || current.examples ? unique([...(previous.examples ?? []), ...(current.examples ?? [])]) : undefined };
 }
 
@@ -44,21 +46,18 @@ function continuationNote(previous: GraphWork, next: GraphWork): string {
   return `${cast.length ? cast.join(", ") : previous.storyUniverse}: ${recap}`;
 }
 
-function addStoryEdges(works: readonly GraphWork[], add: (edge: GraphEdge) => void): void {
-  const previousByThread = new Map<string, GraphWork>();
-  for (const work of works) {
-    const threads = [
-      ...(work.storyUniverse ? [`universe:${work.storyUniverse}`] : []),
-      ...(work.characters ?? []).map(character => `character:${character}`),
-    ];
-    // An established universe provides the nearest prior work. Character-only threads may skip unrelated works.
-    const universe = work.storyUniverse && previousByThread.get(`universe:${work.storyUniverse}`);
-    const previous = universe ? [universe] : unique(threads.flatMap(thread => previousByThread.get(thread) ?? []));
-    for (const from of previous) add({
-      type: "continues_story", fromId: from.workId, toId: work.workId, note: continuationNote(from, work),
-    });
-    for (const thread of threads) previousByThread.set(thread, work);
+function storyCandidates(works: readonly GraphWork[]): GraphEdge[] {
+  const edges: GraphEdge[] = [];
+  for (const [i, work] of works.entries()) {
+    const prior = works.slice(0, i).reverse().filter(from => from.order < work.order);
+    const universe = (from: GraphWork) => Boolean(work.storyUniverse && work.storyUniverse === from.storyUniverse);
+    const cast = (from: GraphWork) => work.characters?.some(name => from.characters?.includes(name));
+    const arc = work.storyArcNote?.trim() ? prior.filter(from => universe(from) || cast(from)).slice(0, 2) : [];
+    for (const from of unique([prior.find(universe), prior.find(cast), ...arc])) {
+      if (from) edges.push({ type: "continues_story", fromId: from.workId, toId: work.workId, note: continuationNote(from, work) });
+    }
   }
+  return edges;
 }
 
 const prerequisites: ReadonlyArray<readonly [string, string]> = [
@@ -76,7 +75,9 @@ const confusable: ReadonlyArray<readonly [string, string]> = [
   ["bath", "bathroom"], ["bed", "bedroom"], ["in_front_of", "behind"], ["can_ability", "can_permission"],
 ];
 
-function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): void {
+function knowledgeEdges(graph: SeriesGraph, useRules: boolean): void {
+  const edges = new Map<string, GraphEdge>();
+  const add = (edge: GraphEdge) => edges.set(conceptPairKey(edge), edge);
   const grouped = byPrototype(graph.concepts);
   const edge = (type: GraphEdge["type"], fromId: string, toId: string) => {
     if (fromId === toId) return;
@@ -92,6 +93,10 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
       }
     }
   }
+  if (!useRules) {
+    graph.edges.push(...edges.values());
+    return;
+  }
   for (const [first, second] of confusable) {
     for (const from of grouped.get(first) ?? []) for (const to of grouped.get(second) ?? []) {
       if (first !== "watch" || from.sense === "noun") edge("confusable_with", from.conceptId, to.conceptId);
@@ -106,7 +111,7 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
     const concepts = trap.conceptIds.map(id => byId.get(id)!);
     for (const [index, from] of concepts.entries()) for (const to of concepts.slice(index + 1)) {
       if (from.subtype === to.subtype && (from.prototype !== to.prototype || from.sense === to.sense)
-        && (from.grammarPragmaticsBucketId && from.grammarPragmaticsBucketId === to.grammarPragmaticsBucketId
+        && (from.taxonomyRuleId && from.taxonomyRuleId === to.taxonomyRuleId
           || changedSide(from) * changedSide(to) === -1)) edge("confusable_with", from.conceptId, to.conceptId);
     }
   }
@@ -118,12 +123,25 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
     }
   }
 
-  const chunksByBucket = new Map<string, GraphConcept[]>();
-  for (const concept of graph.concepts.filter(item => item.subtype === "chunk" && item.grammarPragmaticsBucketId)) {
-    const id = concept.grammarPragmaticsBucketId!;
-    const group = chunksByBucket.get(id) ?? [];
+  graph.edges.push(...edges.values());
+  edges.clear();
+  if (!textbook && graph.series.genre !== "graded_reader") return;
+  const { grammarRules, pragmaticsFunctions, phonicsRules } = graph.taxonomies;
+  const parents = new Map([...grammarRules, ...pragmaticsFunctions, ...phonicsRules].map(rule => [rule.id, rule.parentId]));
+  const progression = graph.concepts.filter(c => c.taxonomyRuleId && ["grammar", "pragmatics", "phonics", "chunk"].includes(c.subtype));
+  for (const to of progression) {
+    const id = to.taxonomyRuleId!;
+    const parent = parents.get(id) ?? (/^[aeiou]_e$/.test(id) ? "short_" + id[0] : undefined);
+    if (parent) for (const from of progression) {
+      if (from.taxonomyRuleId === parent) edge("extends", from.conceptId, to.conceptId);
+    }
+  }
+  const chunksByRule = new Map<string, GraphConcept[]>();
+  for (const concept of graph.concepts.filter(item => item.subtype === "chunk" && item.taxonomyRuleId)) {
+    const id = concept.taxonomyRuleId!;
+    const group = chunksByRule.get(id) ?? [];
     group.push(concept);
-    chunksByBucket.set(id, group);
+    chunksByRule.set(id, group);
   }
   for (const rule of graph.concepts) {
     if (rule.subtype === "phonics") {
@@ -135,15 +153,16 @@ function knowledgeEdges(graph: SeriesGraph, add: (edge: GraphEdge) => void): voi
 
       }
     }
-    if ((rule.subtype === "grammar" || rule.subtype === "pragmatics") && rule.grammarPragmaticsBucketId) {
+    if ((rule.subtype === "grammar" || rule.subtype === "pragmatics") && rule.taxonomyRuleId) {
       const examples = (rule.examples ?? []).map(normalizePrototype);
-      for (const chunk of chunksByBucket.get(rule.grammarPragmaticsBucketId) ?? []) {
+      for (const chunk of chunksByRule.get(rule.taxonomyRuleId) ?? []) {
         if (examples.some(example => `_${example}_`.includes(`_${chunk.prototype}_`))) {
           edge("combines_with", rule.conceptId, chunk.conceptId);
         }
       }
     }
   }
+  graph.edges.push(...edges.values());
 }
 
 function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: readonly WorkProfile[]): void {
@@ -156,14 +175,20 @@ function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: read
   const works = new Map(graph.works.map(work => [work.workId, work]));
   const atoms = new Map(graph.atoms.map(atom => [atom.atomId, atom]));
   const concepts = new Set(graph.concepts.map(concept => concept.conceptId));
+  for (const { aliasKey, canonicalKey } of graph.conceptAliases ?? []) {
+    expect(!concepts.has(aliasKey) && concepts.has(canonicalKey) && aliasKey !== canonicalKey, aliasKey);
+  }
+  assertAcyclicRequires(graph.edges);
+  assertAcyclicExtends(graph.edges);
   const assets = new Set(graph.resourceAssets.map(asset => asset.assetId));
   const inputAssets = new Set(profiles.flatMap(profile => profile.resourceAssets.map(asset => asset.assetId)));
   expect(inputWorks.size === profiles.length && works.size === inputWorks.size && works.size === graph.works.length, "works");
   expect(atoms.size === graph.atoms.length && concepts.size === graph.concepts.length, "atoms or concepts");
   expect(assets.size === graph.resourceAssets.length && graph.resourceAssets.every(asset => inputAssets.has(asset.assetId)), "assets");
-  const taxonomy = Object.fromEntries(Object.entries(graph.taxonomies).map(([kind, entries]) =>
-    [kind, new Set(entries.map(({ id }: { id: string }) => id))])) as Record<keyof GraphTaxonomies, Set<string>>;
-  const controlled = (kind: keyof GraphTaxonomies, ids: string[]) =>
+  const { versions, ...tables } = graph.taxonomies;
+  const taxonomy = Object.fromEntries(Object.entries(tables).map(([kind, entries]) =>
+    [kind, new Set(entries.map(({ id }: { id: string }) => id))])) as Record<keyof typeof tables, Set<string>>;
+  const controlled = (kind: keyof typeof tables, ids: string[]) =>
     ids.forEach(id => expect(taxonomy[kind].has(id), id));
   const anchor = (ref: { assetId: string; unitOrBookId?: string }) => {
     expect(assets.has(ref.assetId), ref.assetId);
@@ -187,8 +212,9 @@ function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: read
     if (atom.preparedAdaptationDraft) anchor(atom.preparedAdaptationDraft.sourceAnchor);
     for (const slice of atom.preparedMediaSlices ?? []) anchor(slice.sourceAnchor);
   }
-  for (const concept of graph.concepts) if (concept.grammarPragmaticsBucketId) {
-    controlled("grammarPragmaticsBuckets", [concept.grammarPragmaticsBucketId]);
+  for (const concept of graph.concepts) if (concept.taxonomyRuleId) {
+    const id = concept.taxonomyRuleId;
+    expect(taxonomy.grammarRules.has(id) || taxonomy.pragmaticsFunctions.has(id) || taxonomy.phonicsRules.has(id), id);
   }
   for (const appearance of graph.appearances) {
     expect(atoms.has(appearance.atomId) && concepts.has(appearance.conceptId), appearance.atomId);
@@ -210,7 +236,7 @@ function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: read
 
 function buildSkeleton(
   series: GraphSeries, profiles: readonly WorkProfile[], taxonomies: GraphTaxonomies,
-  useRules: boolean, generatedAt = new Date().toISOString(),
+  generatedAt = new Date().toISOString(),
 ): SeriesGraph {
   if (!profiles.length || profiles.some(profile => profile.work.seriesId !== series.seriesId)) {
     throw new Error(`Step 2 requires work profiles from exactly ${series.seriesId}`);
@@ -218,6 +244,7 @@ function buildSkeleton(
   const ordered = [...profiles].sort((a, b) => a.work.order - b.work.order || a.work.workId.localeCompare(b.work.workId, "en"));
   const graph: SeriesGraph = {
     schemaVersion: CONTRACT_SCHEMA_VERSION, generatedAt, taxonomies, series,
+    textChunks: ordered.flatMap(profile => profile.textChunks ?? []),
     works: ordered.map(profile => profile.work), atoms: [], concepts: [], appearances: [], traps: [], edges: [], resourceAssets: [],
   };
   const assets = new Map<string, WorkProfile["resourceAssets"][number]>();
@@ -226,7 +253,6 @@ function buildSkeleton(
   const add = (edge: GraphEdge) => edges.set(conceptPairKey(edge), edge);
   const precedes = (ids: string[]) => ids.slice(1).forEach((id, index) => add({ type: "precedes", fromId: ids[index], toId: id }));
   precedes(graph.works.map(work => work.workId));
-  if (useRules) addStoryEdges(graph.works, add);
 
   for (const profile of ordered) {
     const atoms = [...profile.atoms].sort((a, b) => a.order - b.order || a.atomId.localeCompare(b.atomId, "en"));
@@ -246,7 +272,6 @@ function buildSkeleton(
   }
   graph.resourceAssets = [...assets.values()];
   graph.concepts = [...concepts.values()];
-  if (useRules) knowledgeEdges(graph, add);
   graph.edges = [...edges.values()];
   return graph;
 }
@@ -254,7 +279,6 @@ function buildSkeleton(
 function validateSeriesGraph(result: SeriesGraph, series: GraphSeries, profiles: readonly WorkProfile[]): SeriesGraph {
   checkContract("seriesGraph", result, series.seriesId);
   validateClosure(result, series, profiles);
-  assertAcyclicRequires(result.edges);
   return result;
 }
 
@@ -262,7 +286,10 @@ export function buildSeriesGraph(
   series: GraphSeries, profiles: readonly WorkProfile[], taxonomies = DEFAULT_ENGLISH_TAXONOMIES,
   options: SeriesGraphOptions = {},
 ): SeriesGraph {
-  const graph = buildSkeleton(series, profiles, taxonomies, true, options.generatedAt);
+  const graph = buildSkeleton(series, profiles, taxonomies, options.generatedAt);
+  scanText(graph, false).apply();
+  knowledgeEdges(graph, true);
+  graph.edges.push(...storyCandidates(graph.works));
   const result = options.refineSeriesGraph ? options.refineSeriesGraph(structuredClone(graph)) : graph;
   return validateSeriesGraph(result, series, profiles);
 }
@@ -271,8 +298,14 @@ export async function buildSeriesGraphAsync(
   series: GraphSeries, profiles: readonly WorkProfile[], taxonomies = DEFAULT_ENGLISH_TAXONOMIES,
   options: AsyncSeriesGraphOptions = { semanticMode: "rule" },
 ): Promise<SeriesGraph> {
-  const graph = buildSkeleton(series, profiles, taxonomies, options.semanticMode === "rule", options.generatedAt);
-  if (options.semanticMode === "llm") graph.edges.push(...await refineWithLlm(graph, options));
+  const graph = buildSkeleton(series, profiles, taxonomies, options.generatedAt);
+  const llm = options.semanticMode === "llm";
+  if (llm) await mergeWithLlm(graph, options);
+  else scanText(graph, false).apply();
+  knowledgeEdges(graph, !llm);
+  const stories = storyCandidates(graph.works);
+  if (llm) await refineWithLlm(graph, stories, options);
+  else graph.edges.push(...stories);
   const result = options.refineSeriesGraph ? await options.refineSeriesGraph(structuredClone(graph)) : graph;
   return validateSeriesGraph(result, series, profiles);
 }

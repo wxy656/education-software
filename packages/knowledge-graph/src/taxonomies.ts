@@ -6,7 +6,15 @@ function entries(labels: Record<string, string>): GraphTaxonomies["themes"] {
   return table;
 }
 
-export const DEFAULT_ENGLISH_TAXONOMIES: GraphTaxonomies = Object.freeze({
+function rules(groups: Record<string, string>, parents: Record<string, string> = {}): GraphTaxonomies["grammarRules"] {
+  const table = Object.entries(groups).flatMap(([groupId, ids]) => ids.split(/\s+/).map(id => Object.freeze({
+    id, label: id.replaceAll("_", " "), groupId, ...(parents[id] && { parentId: parents[id] }),
+  })));
+  Object.freeze(table);
+  return table;
+}
+
+const tables = {
   themes: entries({
     school_classroom: "School and the classroom",
     family_friends: "Family and friends",
@@ -46,6 +54,8 @@ export const DEFAULT_ENGLISH_TAXONOMIES: GraphTaxonomies = Object.freeze({
     written_spelling: "Writing and spelling",
   }),
   strategies: entries({
+    authors_purpose: "Author's purpose",
+    reality_and_fantasy: "Reality and fantasy",
     retell: "Retell",
     sequence: "Sequence",
     cause_and_effect: "Cause and effect",
@@ -79,26 +89,69 @@ export const DEFAULT_ENGLISH_TAXONOMIES: GraphTaxonomies = Object.freeze({
     story_read_aloud: "Read a story aloud",
     video_lesson_watch: "Watch a video lesson",
   }),
-  grammarPragmaticsBuckets: entries({
-    be_verb_identity: "Identity with be",
-    have_got_possession: "Possession with have got",
-    present_continuous: "Present continuous",
-    can_ability: "Ability with can",
-    can_permission: "Permission with can",
-    prepositions_of_place: "Prepositions of place",
-    there_is_are: "There is and there are",
-    imperatives_suggestions: "Imperatives and suggestions",
-    wh_questions: "WH questions",
-    yes_no_questions: "Yes or no questions",
-    past_simple_narrative: "Past simple in narratives",
-    connectors_cause_sequence: "Connectors for cause and sequence",
-    possessives_pronouns: "Possessives and pronouns",
-    plurals_determiners: "Plurals and determiners",
-    likes_preferences: "Likes and preferences",
-    greetings_politeness: "Greetings and politeness",
-    requests_offers: "Requests and offers",
-    comparatives_descriptions: "Comparatives and descriptions",
-    action_verb_collocations: "Action verb collocations",
-    daily_routine_chunks: "Daily routine chunks",
+  phonicsRules: rules({
+    single_consonant: "b c d f g h j k l m n p q r s t v w x y z hard_c soft_c hard_g soft_g",
+    short_vowel: "short_a short_e short_i short_o short_u",
+    long_vowel_magic_e: "vce_pattern a_e e_e i_e o_e u_e",
+    digraph: "ch sh th th_voiced th_unvoiced wh ph ck ng qu kn wr tch dge",
+    blend: "l_blends r_blends s_blends n_blends bl cl fl gl pl sl br cr dr fr gr pr tr sc sk sm sn sp st sw tw spr str scr spl nd nt mp nk ft ld lt",
+    vowel_team: "long_e_digraphs ai ay ea ee ei ey ie igh oa oe ow oo oo_long oo_short ou oi oy au aw ew ue ui ea_short_e",
+    r_controlled: "ar er ir or ur air ear are ore",
+    phonological_awareness: "rhyming_words initial_sounds final_sounds medial_sounds syllables onset_and_rime " +
+      "sound_discrimination long_vowel_sounds word_awareness phoneme_blending phoneme_segmentation blend_and_segment_phonemes phoneme_isolation phoneme_substitution phoneme_deletion alliteration",
+    word_structure: "compound_words alphabetical_order antonyms synonyms onomatopoeia prefixes suffixes inflectional_endings double_consonants " +
+      "silent_letters word_families open_syllables closed_syllables ending_ing ending_ed ending_s ending_es sion names_spelling k_spellings",
   }),
+  grammarRules: rules({
+    nouns: "nouns common_nouns proper_nouns singular_nouns plural_nouns irregular_plurals possessive_s possessive_nouns collective_nouns",
+    pronouns: "pronouns subject_pronouns object_pronouns possessive_pronouns personal_pronouns possessive_adjectives",
+    determiners: "articles definite_article indefinite_articles demonstratives some_any quantifiers plurals_determiners",
+    verbs: "verbs action_verbs helping_verbs linking_verbs be_verb_identity be_description have_got_possession have_got_question " +
+      "have_got_affirmative have_got_negative can_ability subject_verb_agreement action_verb_collocations like_enjoy_ing",
+    tense_aspect: "simple_present third_person_s present_continuous present_continuous_statement present_continuous_wh " +
+      "present_continuous_yes_no verb_ing_form past_simple_narrative regular_past irregular_past future_tense",
+    modifiers: "adjectives adverbs prepositions frequency_adverbs comparatives superlatives prepositions_of_place prepositions_of_time",
+    sentence_structure: "simple_sentences simple_subjects predicates complete_sentences compound_sentences there_is_are imperatives " +
+      "negative_sentences declarative_sentences exclamatory_sentences interrogative_sentences sentence_types " +
+      "like_statements like_questions want_statements want_questions",
+    questions: "wh_questions yes_no_questions whose_questions short_answers how_many how_old",
+    connectors: "conjunctions connectors_cause_sequence coordinating_conjunctions",
+    mechanics: "capitalization capitalization_and_punctuation sentence_capitalization proper_noun_capitalization punctuation periods question_marks " +
+      "exclamation_marks quotation_marks commas commas_in_series apostrophes contractions dialogue",
+  }, {
+    action_verbs: "verbs", prepositions_of_place: "prepositions", prepositions_of_time: "prepositions",
+    have_got_question: "have_got_possession", have_got_affirmative: "have_got_possession",
+    have_got_negative: "have_got_possession", present_continuous_statement: "present_continuous",
+    present_continuous_wh: "present_continuous", present_continuous_yes_no: "present_continuous",
+    irregular_plurals: "plural_nouns", commas_in_series: "commas", whose_questions: "wh_questions",
+  }),
+  pragmaticsFunctions: entries({
+    greetings_politeness: "Greetings and politeness",
+    requests: "Requests",
+    offers: "Offers",
+    permission: "Asking for and granting permission",
+    suggestions: "Suggestions",
+    refusal_decline: "Refusing and declining",
+    likes_preferences: "Likes and preferences",
+    reminders_warnings: "Reminders and warnings",
+    comfort_reassurance: "Comfort and reassurance",
+    apologies: "Apologies",
+    thanking: "Thanking",
+    asking_for_help: "Asking for help",
+    sharing_turns: "Sharing and taking turns",
+  }),
+  listeningSkills: entries({
+    connected_speech_linking: "Linking in connected speech",
+    weak_forms: "Weak forms",
+    sentence_stress_negation: "Sentence stress and negation",
+    intonation_emotion: "Intonation and emotion",
+    continuous_stream_tracking: "Tracking continuous speech",
+    audio_visual_mapping: "Matching speech to visual cues",
+    multi_turn_dialogue: "Following multi-turn dialogue",
+  }),
+};
+
+export const DEFAULT_ENGLISH_TAXONOMIES: GraphTaxonomies = Object.freeze({
+  ...tables,
+  versions: Object.freeze(Object.fromEntries(Object.keys(tables).map(kind => [kind, "1.0.0"]))),
 });

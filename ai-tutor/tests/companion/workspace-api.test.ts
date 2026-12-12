@@ -115,23 +115,23 @@ test('workspace routes serve local learning data, media and practice on one orig
   const store = LocalDataStore.open(database);
   const { learnerId } = store.getOrCreateLocalLearner();
   writeUnitGraph(path.join(directory, 'knowledge-graph.sqlite'), units, assets, works);
-  store.knowledge.saveWeeklyPlan(plan);
-  store.knowledge.saveWeeklyPlan({ ...plan, planId: 'newer-draft', curriculumId: 'another-curriculum', status: 'draft', weekLabel: '2026-W06' });
+  store.learnerState.saveLegacyWeeklyPlan(plan);
+  store.learnerState.saveLegacyWeeklyPlan({ ...plan, planId: 'newer-draft', curriculumId: 'another-curriculum', status: 'draft', weekLabel: '2026-W06' });
   for (const [unitKey, status, nextReviewAt] of [
     ['known', 'mastered', '2099-01-01T00:00:00.000Z'],
     ['weak', 'unstable', date],
   ] as const) {
-    store.knowledge.upsertDimensionalMastery({
+    store.learnerState.upsertDimensionalMastery({
       learnerId, unitKey, skillDimension: 'listening', status, confidence: 0.5,
       repetition: { stabilityDays: 1, reviewCount: 1, lapseCount: 0, nextReviewAt },
       distinctSuccessQuestionIds: [], evidenceIds: [], updatedAt: date,
     });
   }
-  store.knowledge.appendObservation({
+  store.learnerState.appendObservation({
     observationId: 'obs-original', learnerId, unitKey: 'weak', skillDimension: 'listening',
     channel: 'paper_homework', polarity: 'confirmed_gap', note: 'Needed a hint', createdAt: date,
   });
-  store.knowledge.recordMisconception({
+  store.learnerState.recordMisconception({
     misconceptionId: 'wrong-word', learnerId, unitKey: 'weak', patternSummary: 'Needed a hint', sourceAnchors: [bookAnchor],
     lastOccurredAt: date,
   });

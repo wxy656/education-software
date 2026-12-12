@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import {
@@ -26,7 +25,7 @@ import {
 import { strFromU8, unzipSync } from "fflate";
 
 import { buildMockMultimodalBankZip } from "../../scripts/build-w1-mock-zip.js";
-import { applyMigrations, KnowledgeStore, LOCAL_DATA_MIGRATIONS } from "../../src/local-data/index.js";
+import { LocalDataStore } from "../../src/local-data/index.js";
 
 interface Unit7Fixture {
   learnerId: string;
@@ -107,12 +106,12 @@ test("the registered English adapter follows all four bilingual modes", () => {
   }
 });
 
-test("Unit 7 fixture validates and round-trips through the historical v5 knowledge store", (context) => {
+test("Unit 7 fixture validates and round-trips through the learner state store", (context) => {
   const {
     learnerId, languagePolicy, resourceAssets, knowledgeUnits, materialCards, cadenceConfig,
     weeklyPlan, dimensionalMastery, misconceptions, observations, bankData,
   } = fixture;
-  const { curriculumId, activeKnowledgeWindow, planId } = weeklyPlan;
+  const { activeKnowledgeWindow, planId } = weeklyPlan;
   const unitFilter = { unitId: "pu1_u7" };
   const query = { learnerId, ...unitFilter };
   for (const [name, value] of [
@@ -126,30 +125,23 @@ test("Unit 7 fixture validates and round-trips through the historical v5 knowled
     for (const value of values) assertContract(name, value);
   }
 
-  const database = new DatabaseSync(":memory:");
-  applyMigrations(database, LOCAL_DATA_MIGRATIONS.slice(0, 5));
-  const store = new KnowledgeStore(database);
-  context.after(() => store.close());
-  store.importKnowledgeBundle({ resourceAssets, knowledgeUnits, materialCards, weeklyPlans: [weeklyPlan] });
+  const local = LocalDataStore.open(":memory:");
+  context.after(() => local.close());
+  const store = local.learnerState;
+  store.saveLegacyWeeklyPlan(weeklyPlan);
   for (const state of dimensionalMastery) store.upsertDimensionalMastery(state);
   for (const misconception of misconceptions) store.recordMisconception(misconception);
   for (const observation of observations) store.appendObservation(observation);
 
-  assert.deepEqual(store.getActiveWeeklyPlan(curriculumId), weeklyPlan);
-  assert.deepEqual(store.searchKnowledgeUnits("put_on", unitFilter).map(({ unitKey }) => unitKey), ["en.chunk.put_on"]);
-  assert.deepEqual(store.searchKnowledgeUnits("present continuous", unitFilter).map(({ unitKey }) => unitKey),
-    ["en.grammar.present_continuous"]);
-
-  const ledger = store.readLearnerLedger(query);
+  assert.deepEqual(store.getLegacyWeeklyPlan(planId), weeklyPlan);
+  const ledger = {
+    learnerId, knowledgeUnits, dimensionalMastery: store.listDimensionalMastery(learnerId),
+    misconceptions: store.listMisconceptions(learnerId), observations: store.listObservations(learnerId),
+  };
   assertContract("learnerLedgerResponse", ledger);
-  assert.equal(ledger.knowledgeUnits.length, 6);
-  assert.deepEqual(new Set(ledger.knowledgeUnits), new Set(knowledgeUnits));
   assert.deepEqual(new Set(ledger.dimensionalMastery), new Set(dimensionalMastery));
   assert.deepEqual(ledger.misconceptions, misconceptions);
   assert.deepEqual(new Set(ledger.observations), new Set(observations));
-  const practiced = new Set(store.readLearnerLedger({ learnerId }).knowledgeUnits.map(({ unitKey }) => unitKey));
-  assert.deepEqual(ledger.knowledgeUnits.map(({ unitKey }) => unitKey).filter((unitKey) => !practiced.has(unitKey)),
-    ["en.chunk.jump_in", "en.grammar.can_permission"]);
 
   const due = store.listDueReviewStates(learnerId, "2026-12-08T00:00:00Z");
   assert.deepEqual(due, dimensionalMastery.filter(({ status }) => status === "review_due"));

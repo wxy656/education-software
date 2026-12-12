@@ -40,7 +40,7 @@ export async function getLearningPlan(state: LearnerStateStore, learnerId: strin
     ...delivery.plan,
     activeKnowledgeWindow: deliveryWindow(delivery),
     scheduledItems: delivery.plan.slots.map(slot => ({
-      ...slot, cardId: slot.workId, trackId: slot.seriesId ?? '',
+      ...slot, dayIndex: slot.dayIndex ?? 1, cardId: slot.workId, trackId: slot.seriesId ?? '',
       activityType: slot.activityKind ? activityTypes[slot.activityKind] : 'watch_lesson' as const,
     })),
   };

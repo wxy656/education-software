@@ -2,7 +2,12 @@ import { resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type {
+  AtomTextHit,
   ConceptAtomAppearance,
+  ConceptStats,
+  CrossSubtypeLemmaLink,
+  CrossSubtypeLemmaLinksQuery,
+  SearchAtomTextQuery,
   CrossSeriesMatches,
   CrossSeriesMatchesQuery,
   FindAtomsQuery,
@@ -21,7 +26,7 @@ import type {
   SearchConceptsQuery,
 } from "@education-software/contracts/graph-protocol";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
-import { readAliases, readTaxonomies } from "./schema.js";
+import { linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns } from "./schema.js";
 
 function parseData<T>(data: SQLOutputValue): T {
   return JSON.parse(data as string) as T;
@@ -144,6 +149,46 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return { concept: parseData<GraphConcept>(row.data), aliases, edges, appearances, traps };
   }
 
+  async getConceptStats(conceptIds?: string[]): Promise<ConceptStats[]> {
+    const where = conceptIds ? `WHERE ${inList("concept_id")}` : "";
+    const parameters = conceptIds ? [JSON.stringify(this.resolveConceptIds(conceptIds))] : [];
+    return readStats(this.statement(`SELECT ${statsColumns} FROM concept_stats ${where} ORDER BY rowid`), ...parameters);
+  }
+
+  async getCrossSubtypeLemmaLinks({ conceptIds, lemmas }: CrossSubtypeLemmaLinksQuery): Promise<CrossSubtypeLemmaLink[]> {
+    const clauses: string[] = [];
+    const parameters: string[] = [];
+    if (conceptIds) {
+      const ids = JSON.stringify(this.resolveConceptIds(conceptIds));
+      clauses.push(`(${inList("sight_word_concept_id")} OR ${inList("lexeme_concept_id")})`);
+      parameters.push(ids, ids);
+    }
+    if (lemmas) {
+      clauses.push(inList("lemma"));
+      parameters.push(JSON.stringify(lemmas.map(normalizeLemma)));
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    return readLinks(this.statement(`SELECT ${linkColumns} FROM cross_subtype_lemma_links ${where} ORDER BY rowid`),
+      ...parameters);
+  }
+
+  async searchAtomText({ text, workIds, seriesIds, excludeIntro = true, limit }: SearchAtomTextQuery): Promise<AtomTextHit[]> {
+    const tokens = text.match(/[\p{L}\p{M}\p{N}]+/gu);
+    if (!tokens) return [];
+    const clauses = ["atom_text_fts MATCH ?"];
+    const parameters = [tokens.map(token => `"${token}"`).join(" AND ")];
+    if (excludeIntro) clauses.push("c.is_intro = 0");
+    for (const [column, ids] of [["c.work_id", workIds], ["c.series_id", seriesIds]] as const) {
+      if (!ids) continue;
+      clauses.push(inList(column));
+      parameters.push(JSON.stringify(ids));
+    }
+    return readChunks(this.statement(`
+      SELECT c.*, atom_text_fts.rank FROM atom_text_fts JOIN atom_text_chunks c ON c.rowid = atom_text_fts.rowid
+      WHERE ${clauses.join(" AND ")} ORDER BY atom_text_fts.rank, c.chunk_id LIMIT ?
+    `), ...parameters, limit ?? -1);
+  }
+
   async getCrossSeriesMatches(query: CrossSeriesMatchesQuery): Promise<CrossSeriesMatches> {
     let conceptIds: string[];
     let excludedSeries: string | null;
@@ -156,7 +201,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
         SELECT DISTINCT ca.concept_id FROM learning_atoms a
         JOIN concept_atoms ca ON ca.atom_id = a.atom_id WHERE a.work_id = ?
       `).all(work.workId).map(row => row.concept_id as string);
-      themeMatches = this.findThematicWorks(work, "other");
+      themeMatches = this.findThematicWorks(work, "other", query.themeTier === "primary");
     } else {
       conceptIds = this.resolveConceptIds(query.conceptIds);
       excludedSeries = query.excludeSeriesId ?? null;
@@ -190,6 +235,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     const appearanceClauses: string[] = [];
     const appearanceParameters: SQLInputValue[] = [];
     for (const [column, values] of [
+      ["a.data ->> '$.listeningSkillId'", query.listeningSkillIds],
       ["a.origin", query.origins],
       ["a.interaction_form_id", query.interactionFormIds],
       ["a.series_id", query.seriesIds],
@@ -202,6 +248,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     if (query.themeIds !== undefined) {
       clauses.push(`EXISTS (
         SELECT 1 FROM work_themes wt WHERE wt.work_id = a.work_id AND ${inList("wt.theme_id")}
+        ${query.themeTier === "primary" ? "AND wt.is_primary = 1" : ""}
       )`);
       parameters.push(JSON.stringify(query.themeIds));
     }
@@ -225,6 +272,13 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
       if (conceptIds.length === 0) return [];
       appearanceClauses.push(inList("ca.concept_id"));
       appearanceParameters.push(JSON.stringify(conceptIds));
+    }
+    for (const [column, ids] of [
+      ["taxonomy_rule_id", query.taxonomyRuleIds], ["taxonomy_group_id", query.taxonomyGroupIds],
+    ] as const) {
+      if (!ids) continue;
+      appearanceClauses.push(`ca.concept_id IN (SELECT concept_id FROM concepts WHERE ${inList(column)})`);
+      appearanceParameters.push(JSON.stringify(ids));
     }
     if (query.pedagogicalRoles !== undefined) {
       appearanceClauses.push(inList("ca.pedagogical_role"));
@@ -304,7 +358,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return row ? parseData<GraphWork>(row.data) : null;
   }
 
-  private findThematicWorks(work: GraphWork, scope: "same" | "other"): GraphWork[] {
+  private findThematicWorks(work: GraphWork, scope: "same" | "other", primary = false): GraphWork[] {
     const seriesComparison = scope === "same" ? "=" : "<>";
     return this.readData(`
       SELECT w.data FROM works w
@@ -312,6 +366,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
         SELECT related.work_id FROM work_themes wt
         JOIN work_themes related ON related.theme_id = wt.theme_id
         WHERE wt.work_id = ? AND related.work_id <> wt.work_id
+          ${primary ? "AND wt.is_primary = 1 AND related.is_primary = 1" : ""}
       )
       ORDER BY w.series_id, w.work_order, w.work_id
     `, work.seriesId, work.workId);

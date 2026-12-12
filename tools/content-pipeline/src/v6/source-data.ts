@@ -1,3 +1,4 @@
+import type { PdfTextPage } from "./pdf-text-extract.js";
 import type { SourceAnchor, VerificationStatus } from "@education-software/contracts/resource-index";
 
 export type SourceRef = Pick<SourceAnchor, "assetId" | "localRelPath">;
@@ -16,6 +17,7 @@ export function lockAnchor(raw: RawAnchor, workId: string, evidence: Partial<Sou
 
 export interface Cue {
   index: number;
+  isIntro: boolean;
   startMs: number;
   endMs: number;
   text: string;
@@ -24,6 +26,8 @@ export interface EpisodeSource {
   video: SourceRef;
   transcript: SourceRef;
   cleanedCues: Cue[];
+  wordsPerMinute?: number;
+  pausesMs: number[];
   wordCount?: number;
   fullText?: string;
   synopsis?: string;
@@ -61,6 +65,7 @@ export interface ReaderQuiz {
   extendedResponse?: { prompt: string; referenceAnswer?: string; sourceAnchor: RawAnchor };
 }
 export interface ReaderSource {
+  uniqueStoryPages: PdfTextPage[];
   book: SourceRef;
   audio: SourceRef;
   lessonPlan: LessonPlan;
@@ -131,7 +136,11 @@ export interface TextbookItem {
 export interface TextbookSource {
   videos: Array<SourceRef & { ajIndex: number; title: string; lessonRole: string; pageMarker?: number | null }>;
   books: Array<{ role: string; sourceAnchor: SourceAnchor }>;
+  homePages?: PdfTextPage[];
   documents: Array<{
+    learningObjectives?: string[];
+    homeworkTasks?: string[];
+    commonTrapsAndNotes?: string[];
     assetId: string; title: string; kind: "guide" | "feedback" | "worksheet" | "unit_assessment";
     sourceAnchor: SourceAnchor;
     vocabulary?: Array<{ term?: string; displayText?: string; meaning?: string; category?: string }>;
@@ -140,11 +149,11 @@ export interface TextbookSource {
     context?: string[];
   }>;
   items: TextbookItem[];
-  knowledge: Array<{
+  legacyKnowledge?: Array<{
     unitKey: string; unitType: string; displayText: string; meaningZh: string; canonicalExamples?: string[];
     sourceAnchors: RawAnchor[];
   }>;
-  traps: Array<{
+  legacyTraps?: Array<{
     trapId: string; linkedUnitKeys: string[]; descriptionZh: string; exampleWrong: string; exampleRight: string;
     remediationGuidanceZh: string; evidenceItemIds?: string[]; evidenceItemRefs?: string[]; itemRefs?: string[];
     evidenceTestItemRefs?: Array<{ testId: string; sectionNo: string; itemId: string }>;

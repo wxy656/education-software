@@ -5,8 +5,7 @@ import { basename, extname, join, resolve } from "node:path";
 import type { AssessmentSet, BankData, NeutralAssessmentItem, Question, QuestionPresentationMode } from "@education-software/contracts";
 
 import { compressWebp, isWebp, MAX_WEBP_BYTES, resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
-import { packPracticeBankZip, verifyPracticeBankZip } from "../atoms/bank-packer.js";
-import type { PracticeBankQuality } from "../engines/quality-gate.js";
+import { packPracticeBankZip, verifyPracticeBankZip, type PracticeBankQuality } from "../atoms/bank-packer.js";
 
 const TV_COMPATIBLE_FORMS = new Set([
   "single_choice",

@@ -4,6 +4,7 @@ import { ActiveKnowledgeWindowSchema, CanonicalKnowledgeUnitSchema } from "./kno
 import { AssessmentWeightSchema } from "./practice.js";
 import { SourceAnchorSchema } from "./resource-index.js";
 import {
+  VerificationFields,
   DimensionalMasteryStateSchema,
   MisconceptionRecordSchema,
   TeachingObservationSchema,
@@ -54,6 +55,7 @@ export const PracticeAttemptsSyncRequestSchema = Type.Object({
     unitKeys: Type.Optional(Type.Array(Text)),
     trapId: Type.Optional(Text),
     patternSummary: Type.Optional(Text),
+    ...VerificationFields,
     assessmentWeight: Type.Optional(AssessmentWeightSchema),
     sourceAnchor: Type.Optional(SourceAnchorSchema),
   })),

@@ -310,6 +310,9 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     await request('planner/solve', { ...solve, mode: 'llm' }, 400);
     await request('planner/solve', { ...solve, useLlmRerank: true }, 400);
     const solved = await request('planner/solve', solve);
+    assert.deepEqual(Object.keys(solved.quickReview).sort(),
+      ['remediationAndDiagnosis', 'stageChecklist', 'unitCoverage', 'validationSummary']);
+    assert.equal(await request('planner/coverage'), null);
     assert.equal(solved.effectivePolicy.weekdayMinutes, 8);
     assert.equal(solved.validation.valid, true, JSON.stringify(solved.validation));
     plannedSlot = solved.delivery.plan.slots.find((slot: { atomId: string }) => slot.atomId === 'current:video');
@@ -341,6 +344,7 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.equal(result.delivery.plan.status, 'active');
     assert.deepEqual(await request('planner/delivery/active'), result.delivery);
     assert.deepEqual(await request('planner/deliveries'), [result.delivery]);
+    assert.deepEqual((await request('planner/unlocks')).unlockedOfflineTaskIds, []);
     const { policies } = await request('planner/policies');
     assert.deepEqual(policies.find((policy: StandingPolicy) => policy.kind === 'standing'), standingPolicy);
     assert.deepEqual(policies.find((policy: { kind: string }) => policy.kind === 'weekly_override'), approvedProposal.proposedPolicy);
@@ -420,6 +424,45 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.equal(snapshot.mastery[0].skillDimension, skillDimension);
     assert.equal(snapshot.mastery[0].evidenceIds.filter((id: string) => id === attempt.attemptId).length, 1);
     assert.equal(snapshot.misconceptions.find((row: { trapId: string }) => row.trapId === trapId).occurrenceCount, 2);
+  });
+
+  await t.test('Module 3 evaluates live coverage and unlocks, overlays notes and escalates to parents', async () => {
+    const sealed = await request('planner/delivery/active');
+    const { planId } = sealed.plan;
+    const coverage = await request('planner/coverage');
+    assert.equal(coverage.workId, current.workId);
+    assert.equal(coverage.cells[0].conceptId, conceptId);
+    assert.equal((await request('planner/coverage?workId=previous')).workId, previous.workId);
+    const conditional = sealed.offlineTaskCards.find((card: { taskTier: string }) => card.taskTier === 'conditional');
+    assert.ok(conditional);
+    assert.deepEqual((await request('planner/unlocks?nowIso=' + timestamp)).unlockedOfflineTaskIds, [conditional.taskId]);
+
+    const triggerEvent = { conceptId, skillDimension: 'oral_expression', isCorrect: false };
+    const diagnosis = { mode: 'rule', triggerEvent, nowIso: timestamp };
+    await request('planner/diagnose', { ...diagnosis, mode: 'direct' }, 400);
+    const { intervention } = await request('planner/diagnose', diagnosis);
+    assert.ok(intervention.nextLessonNote);
+    assert.equal(intervention.diagnosis.weakSkillAspect, triggerEvent.skillDimension);
+    assert.deepEqual(await request('planner/interventions?' + params({ planId, status: 'active' })), [intervention]);
+    await request('planner/diagnose', { ...diagnosis, planId });
+    const active = await request('planner/delivery/active');
+    const brief = active.lessonBriefs.find((b: { atomId: string }) => b.atomId === 'current:video');
+    assert.deepEqual(brief.dynamicInterventionNotes, [intervention.nextLessonNote]);
+    const store = LocalDataStore.open(database);
+    try {
+      assert.deepEqual(await store.learnerState.getWeeklyDelivery(learnerId, planId), sealed);
+      await store.learnerState.updateMisconceptionRemediation(learnerId, intervention.misconceptionId,
+        { triedApproach: '看图复述', remediationRound: 1 });
+    } finally { store.close(); }
+    assert.equal((await request('planner/diagnose', diagnosis)).intervention.action, 'advance_remediation_round');
+    assert.equal((await request('planner/diagnose', diagnosis)).intervention.action, 'escalate_to_parent');
+    const [card] = await request('planner/diagnosis-cards?status=pending');
+    assert.equal(card.triedRounds.length, 2);
+    const route = 'planner/diagnosis-cards/' + card.cardId + '/acknowledge';
+    assert.equal((await request(route, {})).card.status, 'acknowledged');
+    assert.deepEqual(await request('planner/diagnosis-cards?status=pending'), []);
+    assert.equal((await request(route, { status: 'resolved' })).card.status, 'resolved');
+    await request('planner/diagnosis-cards/missing/acknowledge', {}, 404);
   });
 
   assert.deepEqual(await readFile(graphPath), originalGraph);

@@ -264,6 +264,7 @@ function requestedWeek(request) {
 }
 
 const policyFields = {
+  stageFocus: '阶段重心',
   weekdayMinutes: '工作日每天', weekendMinutes: '周末每天', carryOverUnfinished: '补做未完成任务',
   focusConceptIds: '重点词句', focusThemeIds: '重点主题', excludedWorkIds: '本周跳过的内容', notes: '备注',
 };
@@ -281,6 +282,9 @@ function renderPolicyDiff() {
     if (!title) return [];
     const valueText = value => {
       if (value === undefined) return '未设置';
+      if (field === 'stageFocus') return ({
+        regular: '常规推进', unit_assessment_sprint: '单元验收冲刺', remediation_focus: '薄弱专项补救',
+      })[value];
       if (field === 'weekdayMinutes' || field === 'weekendMinutes') return `${value} 分钟`;
       if (field === 'seriesTargets') return value ? `每周 ${value} 项` : '暂停';
       if (typeof value === 'boolean') return value ? '补做' : '跳过';
@@ -305,37 +309,34 @@ function renderPolicyDiff() {
   plannerDiff.hidden = false;
 }
 
-function renderPlannerDraft(delivery, validation) {
+function renderPlannerDraft(delivery, validation, quickReview) {
   const { slots } = delivery.plan;
-  const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+  const count = tier => slots.filter(slot => (slot.taskTier ?? 'primary') === tier).length;
+  const cards = quickReview ? [quickReview.stageChecklist, quickReview.unitCoverage,
+    quickReview.remediationAndDiagnosis, quickReview.validationSummary] : [];
   const messages = validation.issues.map(({ code, message, conceptId }) => {
     const label = proposal.approvedProposal.groundedEntities?.find(entity => entity.id === conceptId)?.label;
     if (code === 'LOW_OBJECTIVE_COVERAGE') return `${formatContent(label, '部分重点词句')}的测评题较少，可用纸笔或口语补测。`;
     const target = /^(.+): fitted (\d+) of (\d+) targeted/.exec(message);
     if (code === 'UNSCHEDULED_TARGET' && target) return `${seriesName(target[1])}安排了 ${target[2]} / ${target[3]} 项。`;
     return ({
-      DURATION_BUDGET_EXCEEDED: '有一天超出学习时长。', UNLOCK_ORDER_VIOLATION: '有练习排在对应课程或阅读之前。',
+      SPLIT_CONTENT_VIOLATION: '有课程或章节被拆分，请保留完整内容。',
+      INAUTHENTIC_VERIFICATION_FORM: '测评方式无法验证目标能力，请调整题型。',
+      SPOILER_HOOK_VIOLATION: '复习提示提前透露了未学内容。',
+      RESERVE_TIER_MIXED: '备用资源混入了必做任务。',
+      UNLOCK_CYCLE: '有任务互相等待解锁，请调整先后顺序。',
+      UNLOCK_ORDER_VIOLATION: '有练习排在对应课程或阅读之前。',
       EXTERNAL_COMPLETED_RESCHEDULED: '有已学完的课程被重复安排，请重新生成草案。',
       INVALID_APPROVED_POLICY: '策略与发布周不符，请重新预览并生成草案。',
     })[code] ?? '有学习安排需要调整，请修改策略后重新生成草案。';
   });
-  const diagnosis = (validation.conflictDiagnosis ?? []).map(message => {
-    const day = /^Day ([1-7]): move or remove ([\d.]+) minutes/.exec(message);
-    if (day) return `${days[Number(day[1]) - 1]}可移走 ${number.format(day[2])} 分钟，或增加当天学习时长。`;
-    const target = /^(.+): lower the target to (\d+)/.exec(message);
-    if (target) return `${seriesName(target[1])}可减到每周 ${target[2]} 项、增加学习时长，或把未完成的内容留到下周。`;
-    return '可尝试减少每周学习数量，或调整每日学习时长。';
-  });
-  plannerDraft.replaceChildren(el('div', 'ws-row', el('h3', '', '七天排课草案'),
+  plannerDraft.replaceChildren(el('div', 'ws-row', el('h3', '', '阶段学习包'),
     pill(validation.valid ? '通过校验' : '需要调整', validation.valid ? 'ws-pine' : 'ws-warn')),
-  el('p', 'ws-small', `${slots.length} 项学习安排 · ${delivery.assessmentSet.items.length} 道测评题 · ${delivery.offlineTaskCards.length} 项纸笔或口语任务`),
-  el('ul', 'ws-list ws-pills', ...days.map((day, index) => {
-    const items = slots.filter(slot => slot.dayIndex === index + 1);
-    const minutes = number.format(items.reduce((total, slot) => total + slot.estimatedMinutes, 0));
-    return el('li', 'ws-pill', `${day} · ${items.length ? `${items.length} 项，${minutes} 分钟` : '自由复习'}`);
-  })),
-  ...[...new Set([...messages, ...diagnosis])].map(text => el('p', 'ws-callout ws-small', text)));
+  el('p', 'ws-small', `主任务 ${count('primary')} 项 · 条件任务 ${count('conditional')} 项 · 备用资源 ${count('reserve')} 项 · 测评题 ${delivery.assessmentSet.items.length} 道 · 线下任务卡 ${delivery.offlineTaskCards.length} 张`),
+  ...cards.map(({ title, lines }) => el('section', 'ws-card ws-stack', el('h4', '', title),
+    lines.length ? el('ul', 'ws-list ws-lines ws-small', ...lines.map(line => el('li', '', line)))
+      : el('p', 'ws-small ws-muted', '本阶段暂无相关内容。'))),
+  ...[...new Set(messages)].map(text => el('p', 'ws-callout ws-small', text)));
   plannerDraft.hidden = false;
 }
 
@@ -359,14 +360,14 @@ $('plannerPreview').addEventListener('click', () => {
 });
 $('plannerSolve').addEventListener('click', () => {
   clearPlannerDraft();
-  void runPlanner('正在安排七天学习内容…', async () => {
+  void runPlanner('正在生成阶段学习包…', async () => {
     const { approvedProposal, ...context } = proposal;
     const { proposedPolicy } = approvedProposal;
     draft = await post('/api/planner/solve', {
       ...context,
       [proposedPolicy.kind === 'standing' ? 'standingPolicy' : 'weeklyOverride']: proposedPolicy,
     });
-    renderPlannerDraft(draft.delivery, draft.validation);
+    renderPlannerDraft(draft.delivery, draft.validation, draft.quickReview);
     plannerStatus.textContent = draft.validation.valid ? '草案已生成，请审阅后确认发布。' : '草案未通过校验，请按提示调整后重新预览。';
   });
 });

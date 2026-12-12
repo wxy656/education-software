@@ -5,12 +5,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import type { GraphConcept } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
-import { DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
+import { checkTerms } from "../src/v6/step1-validator.js";
+import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import {
   buildSeriesGraphAsync, buildShelfBridgeWithMode, checkOpenAiReady, extractWorkProfile, extractWorkProfileAsync,
-  readPipelineConfig, renderPdfPages, renderVideoStoryboard, requestOpenAiJson, resolveOpenAiConfig,
+  QualityReportCollector, readPipelineConfig, renderPdfContactSheets, renderPdfPages, renderVideoStoryboard, requestOpenAiJson, resolveOpenAiConfig,
   resolvePipelineConfig, SemanticConfigError, writePipelineConfig, type OpenAiJsonRequest, type OpenAiJsonRequester,
 } from "../src/v6/index.js";
 
@@ -134,56 +136,99 @@ const cues = ["I can help.", "I watch television.", "She grabs the ruler.", "Let
   index: i + 10, startMs: 12000 + 5000 * i, endMs: 16000 + 5000 * i, text,
 }));
 function videoBundle() {
-  return bundle("authentic_video", "peppa_fixture", { video, transcript, cleanedCues: cues, audioSyncStatus: "unverified",
+  return bundle("authentic_video", "peppa_fixture", { video, transcript, cleanedCues: [{ index: 1, startMs: 0, endMs: 2000, text: "Peppa Pig.", isIntro: true }, ...cues], audioSyncStatus: "unverified",
     goldenAudioClips: [{ forbidden: "curated clip marker" }], extractedTier2Chunks: [{ forbidden: "curated chunk marker" }],
   }, [resource("video", "video", { localRelPath: video.localRelPath, durationMs: 35_000 }),
     resource("transcript", "subtitle", { localRelPath: transcript.localRelPath })]);
 }
-const annotation = { sense: "default", meaningBrief: "释义", grammarPragmaticsBucketId: null };
-const appearance = { ...annotation, pedagogicalRole: "clear_authentic_context", clarity: 0.96 };
+const annotation = { sense: null, meaningBrief: "释义", taxonomyRuleId: null };
+const scene = { storyUniverse: "Test", characters: ["Jo"], synopsis: "Jo helps a friend.",
+  primaryThemeId: "helping_sharing", secondaryThemeIds: [], storyArcNote: null };
+const narrative = { kind: "story", setting: "outside", characters: ["Jo"], problem: null, events: [], resolution: null };
+const appearance = { ...annotation, contextBrief: "Jo helps", collocationTarget: "grab", surfaceForm: "ruler" };
 const videoReply = {
-  ...story,
-  goldenClips: [0, 1, 2].map(i => ({ startCueIndex: i, endCueIndex: i, focusTitle: `Focus ${i}`, sceneSummary: `Summary ${i}` })),
-  concepts: [{ ...appearance, subtype: "lexeme", prototype: "ruler", displayText: "ruler", sense: "straightedge", cueIndex: 2 }],
+  ...scene, discourseProfile: { kind: "video_episode", scenes: ["Help"], coreEvent: "Help", punchline: null },
+  goldenClips: [10, 11, 12].map(i => ({ startCueIndex: i, endCueIndex: i, listeningSkillId: "audio_visual_mapping",
+    listeningFocusNote: `Focus ${i}`, sceneSummary: `Summary ${i}` })),
 };
+const videoLanguage = { concepts: [{ ...appearance, subtype: "lexeme", prototype: "ruler",
+  displayText: "ruler", sense: "measuring_tool", cueIndex: 12 }] };
 
-test("video inference locks cues, retries a bad reference once, and caches independently of curated data", async t => {
+test("video tasks retry locally, preserve cue IDs and invalidate only the relevant taxonomy", async t => {
   const mediaRoot = fixtureDir(t);
   const cacheDir = fixtureDir(t);
-  let calls = 0;
-  const options = { semanticMode: "llm" as const, mediaRoot, cacheDir, requestJson: requester(request => {
-    calls++;
-    assert.equal(request.schemaName, "episode_profile");
-    assert.match(request.userPrompt, /"cueIndex":0/);
-    assert.doesNotMatch(request.userPrompt, /curated|goldenAudioClips|extractedTier2Chunks/);
+  const quality = new QualityReportCollector();
+  const calls: string[] = [];
+  const options = { semanticMode: "llm" as const, mediaRoot, cacheDir, quality, requestJson: requester(request => {
+    calls.push(request.schemaName);
+    assert.match(request.userPrompt, /"cueIndex":10/);
+    assert.doesNotMatch(request.userPrompt, /curated|goldenAudioClips|extractedTier2Chunks|Peppa Pig\./);
     assert.deepEqual(request.images, []);
-    assert.match(request.systemPrompt, /audio_scene_choice/);
-    if (calls === 1) return { ...videoReply, concepts: [{ ...videoReply.concepts[0], cueIndex: -1 }] };
-    assert.match(request.userPrompt, /cueIndex -1 must reference/);
-    return videoReply;
+    if (request.schemaName === "peppa_t1_scenes") {
+      if (calls.length === 1) return { ...videoReply, primaryThemeId: "invalid" };
+      if (calls.length === 2) {
+        assert.match(request.userPrompt, /Invalid themes/);
+        return { ...videoReply, secondaryThemeIds: ["sports_hobbies", "family_friends"] };
+      }
+      if (calls.length === 3) assert.match(request.userPrompt, /Review teaching constraints/);
+      return videoReply;
+    }
+    if (calls.length === 4) return { concepts: [{ ...videoLanguage.concepts[0], cueIndex: -1 }] };
+    assert.match(request.userPrompt, /cueIndex or surfaceForm: -1/);
+    return videoLanguage;
   }) };
   const input = videoBundle();
   const result = await extractWorkProfileAsync(input, options);
-  assert.equal(calls, 2);
-  assert.match(readdirSync(join(cacheDir, "step1"))[0], /^peppa_fixture\.[a-f0-9]{64}\.json$/);
+  assert.equal(quality.stage2Retries.length, 1);
+  assert.equal(quality.reviewQueue.length, 3);
+  assert.equal(calls.length, 5);
+  assert.equal(readdirSync(join(cacheDir, "step1", "peppa_fixture")).length, 2);
   const cached = await extractWorkProfileAsync({ ...input, metadata: { ...input.metadata, goldenAudioClips: [] } }, options);
-  assert.deepEqual(JSON.parse(JSON.stringify(result)), cached);
-  assert.equal(calls, 2);
-  assert.equal(result.atoms[0].origin, "native");
+  assert.deepEqual(result, cached);
+  assert.equal(calls.length, 5);
+  await extractWorkProfileAsync(input, { ...options, taxonomyVersions: { listeningSkills: "2" } });
+  assert.deepEqual(calls.slice(5), ["peppa_t1_scenes"]);
+  assert.equal(result.work.primaryThemeId, "helping_sharing");
+  assert.equal(result.work.discourseProfile?.kind, "video_episode");
+  assert.equal(result.textChunks?.[0].isIntro, true);
+  assert.equal(result.textChunks?.[1].isIntro, false);
+  assert.equal(result.atoms[1].sceneSummary, "Summary 10");
+  assert.equal(result.atoms[1].listeningSkillId, "audio_visual_mapping");
+  assert.equal(result.atoms[1].audioFeatureStatus, "text_inferred");
   assert.deepEqual(result.atoms.slice(1).map(atom => [atom.origin, atom.mediaStatus, atom.options?.length, atom.sourceAnchor.quote]),
-    cues.slice(0, 3).map(cue => ["ai_derived", "unverified", 4, cue.text]));
+    cues.slice(0, 3).map(cue => ["ai_derived", "unverified", 3, cue.text]));
   const [use] = result.appearances;
-  assert.equal(use.conceptId, "en:lexeme:ruler:straightedge");
+  assert.equal(use.conceptId, "en:lexeme:ruler:measuring_tool");
+  assert.equal(use.collocationTarget, "grab");
   assert.equal(use.sourceAnchor.assetId, transcript.assetId);
   assert.equal(use.sourceAnchor.startMs, cues[2].startMs);
   assert.equal(use.sourceAnchor.quote, cues[2].text);
   let badCalls = 0;
   await assert.rejects(extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(() => {
     badCalls++;
-    return { ...videoReply, goldenClips: [videoReply.goldenClips[0], videoReply.goldenClips[0], videoReply.goldenClips[2]] };
+    return { ...videoReply, goldenClips: [videoReply.goldenClips[0], videoReply.goldenClips[0]] };
   }) }), /overlap/);
-  assert.equal(badCalls, 2);
+  assert.equal(badCalls, 3);
   await assert.rejects(extractWorkProfileAsync(input, { ...options, cacheDir: mediaRoot }), /read-only input directory/);
+  let failed = 0;
+  await assert.rejects(extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(() => {
+    failed++;
+    throw new Error("offline");
+  }) }), /offline/);
+  assert.equal(failed, 1);
+});
+
+test("noise and fragment review allows empty language after two corrections", async () => {
+  const quality = new QualityReportCollector();
+  const term = (prototype: string, subtype = "lexeme") => ({ ...videoLanguage.concepts[0], prototype, subtype });
+  const replies = [[term("okay")], [term("look"), term("look for", "chunk")], []];
+  const profile = await extractWorkProfileAsync(videoBundle(), { semanticMode: "llm", quality,
+    requestJson: requester(({ schemaName }) => schemaName === "peppa_t1_scenes" ? videoReply : { concepts: replies.shift() }),
+  });
+  assert.deepEqual(profile.concepts, []);
+  assert.equal(quality.stage2Retries.length, 2);
+  assert.match(String(quality.stage2Retries[0].reason), /noise/);
+  assert.match(String(quality.stage2Retries[1].reason), /fragment/);
 });
 
 test("chapter inference ignores curated checkpoints and chunks and verifies quotes and chapter ranges", async () => {
@@ -193,8 +238,8 @@ test("chapter inference ignores curated checkpoints and chunks and verifies quot
     pageText: [{ pdfPage: 3, text: sentence }], checkpoints: [{ marker: "forbidden checkpoint" }], chunks: [{ marker: "forbidden chunk" }],
   }, [resource("book", "pdf", { pageCount: 4 }), resource("audio", "audio")]);
   const reply = {
-    ...story, strategyIds: ["make_inferences"], qaCheckpoints: [{
-      chapterNo: 1, startPdfPage: 3, endPdfPage: 4, detailQuestionEn: "What did Jo see?", inferenceQuestionEn: "Why did Jo leave?",
+    checkpoints: [{
+      chapterNo: 1, startPdfPage: 3, endPdfPage: 4, detailCheckQuestionEn: "What did Jo see?", causeEffectOrInferenceQuestionEn: "Why did Jo leave?",
       expectedKeyPointsZh: ["太阳出来了"], oralRetellPromptEn: "Retell what Jo did.", targetSentenceFrames: ["Jo went outside because ___."],
     }],
     concepts: [
@@ -205,17 +250,22 @@ test("chapter inference ignores curated checkpoints and chunks and verifies quot
       ["flies", "lexeme", "insect", "flies"],
       ["puddles", "lexeme", "standing_water", "puddles"],
     ].map(([term, subtype, sense, quote]) =>
-      ({ ...appearance, subtype, sense, displayText: term, prototype: term, pdfPage: 3, quote })),
+      ({ ...appearance, surfaceForm: term, subtype, sense, displayText: term, prototype: term, pdfPage: 3, quote })),
   };
+  const discourse = { ...scene, strategyIds: ["make_inferences"], discourseProfile: narrative };
   let calls = 0;
-  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(({ userPrompt }) => {
+  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(({ userPrompt, schemaName }) => {
     assert.doesNotMatch(userPrompt, /forbidden/);
+    if (schemaName === "flyguy_t1_discourse") return discourse;
+    if (schemaName === "flyguy_t3_scaffolds") return { checkpoints: reply.checkpoints };
     assert.match(userPrompt, /"pdfPage":3/);
-    if (++calls === 1) return { ...reply, concepts: [{ ...reply.concepts[0], quote: "looked for" }, ...reply.concepts.slice(1)] };
-    assert.match(userPrompt, /no matching quote on source PDF page 3: "looked for"/);
-    return reply;
+    if (++calls === 1) return { concepts: [{ ...reply.concepts[0], quote: "looked for" }] };
+    assert.match(userPrompt, /PDF page 3: looked for/);
+    return { concepts: reply.concepts };
   }) });
   assert.equal(calls, 2);
+  assert.equal(result.textChunks?.[0].pdfPage, 3);
+  assert.equal(result.work.discourseProfile?.kind, "story");
   assert.deepEqual(result.atoms.map(atom => [atom.atomType, atom.origin, atom.sourceAnchor.pdfPage, atom.sourceAnchor.endPdfPage]), [
     ["chapter_reading", "native", 2, 4], ["chapter_qa", "ai_derived", 3, 4], ["retell_scaffold", "ai_derived", 3, 4],
   ]);
@@ -226,43 +276,56 @@ test("chapter inference ignores curated checkpoints and chunks and verifies quot
     ["en:lexeme:chicken:food", "food"],
     ["en:lexeme:chicken:animal", "animal"],
     ["en:lexeme:fly:insect", "insect"],
-    ["en:lexeme:puddle", undefined],
+    ["en:lexeme:puddle:standing_water", "standing_water"],
   ]);
   let badCalls = 0;
-  await assert.rejects(extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(() => {
+  await assert.rejects(extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(({ schemaName }) => {
+    if (schemaName === "flyguy_t1_discourse") return discourse;
+    if (schemaName === "flyguy_t2_language") return { concepts: [] };
     badCalls++;
-    return { ...reply, qaCheckpoints: [{ ...reply.qaCheckpoints[0], endPdfPage: 5 }] };
-  }) }), /invalid checkpoint page range/);
-  assert.equal(badCalls, 2);
+    return { checkpoints: [{ ...reply.checkpoints[0], endPdfPage: 5 }] };
+  }) }), /Invalid checkpoint page range/);
+  assert.equal(badCalls, 3);
 });
 
 test("reader inference preserves official atoms and binds quiz attributions to source item anchors", async () => {
   const input = bundle("graded_reader", "raz_fixture", {
     book: anchor("book"), audio: anchor("audio"),
+    uniqueStoryPages: [{ pdfPage: 4, rotationDegrees: 0, text: "Jo will order some juice." }],
     lessonPlan: { sourceAnchor: anchor("plan"), wordCount: 20, phonicsOrWordWork: ["Phonics: Long i"],
-      aboutTheBook: "Jo orders orange juice.", vocabulary: { storyWords: ["orange", "juice"], highFrequencyWords: ["they"] } },
+      aboutTheBook: "Jo orders orange juice.", vocabulary: { storyWords: ["orange", "juice"], highFrequencyWords: ["they", "the"] } },
     quiz: { objectiveQuestions: [{ itemNo: 1, stem: "What did Jo order?", options: ["A. Juice", "B. Milk"],
       correctOptionId: "A", sourceAnchor: anchor("quiz") }],
     extendedResponse: { prompt: "Retell the story.", sourceAnchor: { ...anchor("quiz"), pdfPage: 2 } } },
     quizFlags: { 1: ["answer_key_suspect"] }, worksheet: { sourceAnchor: anchor("worksheet"), instructions: "Write a sentence." },
   }, [resource("book", "pdf", { pageCount: 6 }), resource("audio", "audio"), resource("plan"), resource("quiz"), resource("worksheet")]);
+  const quality = new QualityReportCollector();
   let calls = 0;
-  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", requestJson: requester(({ userPrompt }) => {
+  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", quality, requestJson: requester(({ userPrompt, schemaName }) => {
+    if (schemaName === "raz_t1_plan") {
+      assert.match(userPrompt, /Phonics: Long i/);
+      return { strategyIds: ["main_idea_and_details"], unmappedStrategies: ["Trace character voice"],
+        targets: ["orange", "juice", "they", "the", "Long i"].map(word => ({
+          ...annotation, subtype: ["they", "the"].includes(word) ? "sight_word" : word === "Long i" ? "phonics" : "lexeme",
+          sourceText: word, prototype: word, displayText: word, sense: word === "orange" ? "fruit" : null,
+          meaningBrief: word === "orange" ? "柑橘" : "释义",
+        })) };
+    }
     assert.match(userPrompt, /What did Jo order/);
-    assert.match(userPrompt, /Phonics: Long i/);
     const pdfPage = ++calls === 1 ? 0 : 4;
-    if (calls === 2) assert.match(userPrompt, /refers to PDF page 0, outside 1–6/);
-    return { ...story, strategyIds: ["main_idea_and_details"],
-      vocabularyAnnotations: [
-        { word: "orange", ...annotation, sense: "fruit", meaningBrief: "柑橘" },
-        { word: "juice", ...annotation },
-        { word: "they", ...annotation, sense: "pronoun" },
-      ],
-      chunks: [{ sense: "default", meaningBrief: "点果汁", pdfPage, displayText: "order some juice", prototype: "order some juice" }],
-      quizAttributions: [{ itemNo: 1, conceptPrototypes: ["orange", "nonexistent"], strategyIds: ["make_inferences"] }],
+    if (calls === 2) assert.match(userPrompt, /Invalid PDF page 0/);
+    return { ...scene, discourseProfile: narrative, instances: [],
+      chunks: [{ ...appearance, surfaceForm: "order some juice", quote: "Jo will order some juice.", subtype: "chunk",
+        pdfPage, displayText: "order some juice", prototype: "order some juice" }],
+      attributions: ["quiz_1", "quiz_6", "worksheet"].map(id => ({ atomId: "raz_fixture:" + id,
+        conceptIds: ["en:lexeme:orange:fruit"], strategyIds: ["make_inferences"] })),
     };
   }) });
   assert.equal(calls, 2);
+  assert.deepEqual(quality.toReport().unmappedTaxonomyQueue.map(row => row.displayText), ["Trace character voice", "Long i"]);
+  assert.equal(result.textChunks?.[0].atomId, "raz_fixture:reader_text");
+  assert.equal(result.appearances[0].evidenceOrigin, "official_syllabus");
+  assert.equal(result.concepts.find(c => c.prototype === "the")?.lexicalFeature, "function_word");
   const rule = extractWorkProfile(input);
   assert.deepEqual(result.atoms.map(({ strategyIds: _, ...atom }) => atom), rule.atoms.map(({ strategyIds: _, ...atom }) => atom));
   assert.deepEqual(result.atoms[1].strategyIds, ["make_inferences"]);
@@ -282,7 +345,7 @@ function textbookBundle() {
     books: [], videos: [{ assetId: "aj", ajIndex: 1, title: "Teaching", lessonRole: "teaching" }],
     documents: [{ assetId: "guide", title: "Guide", kind: "guide", sourceAnchor: anchor("guide"),
       vocabulary: [{ term: "pen", meaning: "笔" }, { term: "pencil", meaning: "铅笔" }] }],
-    knowledge: [], traps: [], conflicts: { [itemRef]: "Keep the original answer under review." },
+    conflicts: { [itemRef]: "Keep the original answer under review." },
     items: [{ itemRef, sourceAnchor: { ...anchor("guide"), originalItemNo: "1", quote: "Pick up the pen." },
       originalInteractionType: "single_choice", category: "adaptation", displayPrompt: "Pick up the pen.",
       options: ["A. Pen", "B. Pencil"], answerKey: "A", hasVisualRequired: true },
@@ -293,20 +356,29 @@ function textbookBundle() {
 
 test("textbook inference keeps controlled drafts and locks item links and traps to real itemRefs", async t => {
   const input = textbookBundle();
+  let batchAttempts = 0;
   const mediaRoot = fixtureDir(t);
   writeFileSync(join(mediaRoot, "guide.pdf"), "synthetic");
   const result = await extractWorkProfileAsync(input, { semanticMode: "llm", mediaRoot,
-    requestJson: requester(({ userPrompt, images }) => {
-      assert.deepEqual(images, ["injected.jpg"]);
-      assert.match(userPrompt, /"itemRef":"w:guide:1:1"/);
-      const trap = { itemRefs: ["w:guide:1:1"], concepts: ["en:lexeme:pen", "en:lexeme:pencil"],
-        description: "The pictured pen is easy to confuse with the pencil.", exampleWrong: "pencil",
-        exampleRight: "pen", remediationGuidance: "Check the writing tip." };
-      return { ...story,
-        conceptAnnotations: [{ conceptRef: "en:lexeme:pen", ...annotation, sense: "ink_instrument" }],
-        traps: [trap, { ...trap, itemRefs: [...trap.itemRefs, "not-in-source"] }],
-        itemConceptLinks: [{ itemRef: "w:guide:1:1", concepts: ["en:lexeme:pen", "en:lexeme:pencil", "unknown"] }],
+    requestJson: requester(({ userPrompt, images, schemaName, systemPrompt }) => {
+      if (schemaName === "pu1_t1_requirements") assert.doesNotMatch(systemPrompt, /prototype/);
+      if (schemaName === "pu1_t2_normalize") assert.match(systemPrompt, /prototype/);
+      if (schemaName === "pu1_t1_requirements") return {
+        discourseProfile: { kind: "textbook_unit", topic: "Tools", objectives: [] }, storyline: null,
+        targets: [{ assetId: "guide", displayText: "pen", examples: [] }],
       };
+      if (schemaName === "pu1_t2_normalize") return { ...scene, concepts: [{
+        ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool",
+      }] };
+      const visual = schemaName === "pu1_t3_items_batch_1";
+      assert.deepEqual(images, visual ? ["injected.jpg"] : []);
+      const itemRef = visual ? "w:guide:1:1" : "t:test:2";
+      assert.ok(userPrompt.includes(itemRef));
+      const conceptIds = ["en:lexeme:pen:writing_tool"];
+      if (visual && ++batchAttempts === 2) assert.match(userPrompt, /Trap must reference at least one supplied conceptId/);
+      return { links: [{ itemRef, conceptIds, skillDimensionIds: ["written_spelling"], evidence: "Pick up the pen." }],
+        traps: visual ? [{ itemRefs: [itemRef], conceptIds: batchAttempts === 1 ? [] : conceptIds, description: "Check the tip.", exampleWrong: "pencil",
+          exampleRight: "pen", remediationGuidance: "Check the writing tip." }] : [] };
     }),
     renderImages: sources => {
       assert.equal(sources.length, 1);
@@ -315,25 +387,30 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
     },
   });
   const rule = extractWorkProfile(input);
-  assert.deepEqual(result.atoms.slice(0, -1), rule.atoms.slice(0, -1));
+  assert.equal(result.work.discourseProfile?.kind, "textbook_unit");
+  assert.equal(result.appearances[0].evidenceOrigin, "institution_guide");
   const open = result.atoms.at(-1)!;
-  assert.equal(open.atomType, "paper_or_oral_item");
+  assert.equal(open.atomType, "controlled_adaptation");
   assert.equal(open.preparedAdaptationDraft?.interactionFormId, "fill_in_blank");
   assert.deepEqual(open.preparedAdaptationDraft?.options, [{ optionId: "response-1", text: "14 / fourteen" }]);
-  assert.equal(rule.atoms.at(-1)?.preparedAdaptationDraft, undefined);
+  assert.deepEqual(rule.atoms.at(-1)?.preparedAdaptationDraft, open.preparedAdaptationDraft);
   const item = result.atoms.at(-2)!;
   assert.ok(item.preparedAdaptationDraft && item.conflictFlag);
-  assert.ok(result.appearances.some(use => use.atomId === item.atomId && use.conceptId === "en:lexeme:pen"));
+  assert.ok(result.appearances.some(use => use.atomId === item.atomId && use.conceptId === "en:lexeme:pen:writing_tool"));
+  assert.equal(batchAttempts, 2);
   assert.equal(result.traps.length, 1);
   assert.deepEqual(result.traps[0].evidenceAnchors, [item.sourceAnchor]);
 });
 
-const emptyGraphReply = {
-  storyContinuations: [], requiresEdges: [], confusableEdges: [], combinesWithEdges: [], polysemyLinks: [],
-};
-const knowledge = (subtype: string, prototype: string, sense?: string, bucket?: string) => ({
+test("chunk review accepts content words and pragmatic chunks but flags light verbs", () => {
+  const term = (prototype: string, subtype = "lexeme", taxonomyRuleId: string | null = null) => ({ prototype, subtype, taxonomyRuleId });
+  checkTerms("authentic_video", [term("kite"), term("fly a kite", "chunk"), term("please help", "chunk", "requests")]);
+  assert.throws(() => checkTerms("authentic_video", [term("look"), term("look for", "chunk")]), /fragment: look/);
+});
+
+const knowledge = (subtype: string, prototype: string, sense?: string, ruleId?: string) => ({
   conceptId: ["en", subtype, prototype, ...(sense ? [sense] : [])].join(":"),
-  language: "en", subtype, prototype, sense, grammarPragmaticsBucketId: bucket,
+  language: "en", subtype, prototype, sense, taxonomyRuleId: ruleId,
 });
 function graphInput(genre: CleanSourceBundle["genre"], concepts: WorkProfile["concepts"], title = genre as string) {
   const series = { seriesId: `series:${title}`, genre, subjectId: "english", title };
@@ -345,100 +422,138 @@ function graphInput(genre: CleanSourceBundle["genre"], concepts: WorkProfile["co
 }
 const pair = (fromId: string, toId: string) => ({ fromId, toId });
 
-test("series LLM refinement omits fixed rule tables, closes references, and drops cyclic requires", async t => {
-  const grammar = [knowledge("grammar", "be_verb"), knowledge("grammar", "be_description"), knowledge("grammar", "verb_ing_form")];
-  const lexical = [knowledge("lexeme", "pencil"), knowledge("lexeme", "pen"),
-    knowledge("lexeme", "chicken", "food"), knowledge("lexeme", "chicken", "animal")];
-  const [a, b, c] = grammar.map(concept => concept.conceptId);
-  const [pencil, pen, food, animal] = lexical.map(concept => concept.conceptId);
-  const concepts = [...grammar, ...lexical];
-  const { series, profiles } = graphInput("structured_textbook", concepts);
-  const [first, second] = profiles.map(profile => profile.work.workId);
-  let calls = 0;
-  const options = { semanticMode: "llm" as const, cacheDir: fixtureDir(t),
-    requestJson: requester(({ userPrompt }) => {
-      assert.match(userPrompt, /Jo helps a friend/);
-      calls++;
-      return { ...emptyGraphReply, storyContinuations: [
-        { ...pair(first, second), note: "Jo returns." }, { ...pair(first, "foreign"), note: "Ignore." },
-        { ...pair(second, first), note: "Backwards." },
-      ], requiresEdges: [pair(a, c), pair(c, b), pair(b, a), pair(a, "external")],
-      confusableEdges: [pair(pencil, animal), pair(pen, "external")], combinesWithEdges: [pair(b, pencil)],
-      polysemyLinks: [pair(food, animal), pair(pencil, pen)] };
-    }),
-    refineSeriesGraph: async (graph: Awaited<ReturnType<typeof buildSeriesGraphAsync>>) => {
-      assert.ok(graph.edges.some(edge => edge.type === "precedes"));
-      return graph;
-    },
-  };
-  const result = await buildSeriesGraphAsync(series, profiles, DEFAULT_ENGLISH_TAXONOMIES, options);
-  assert.deepEqual(result.edges.filter(e => e.type === "requires").map(e => [e.fromId, e.toId]), [[a, c], [c, b]]);
-  assert.equal(result.edges.filter(e => e.type === "continues_story").length, 1);
-  assert.equal(result.edges.filter(e => e.type === "confusable_with").length, 1);
-  assert.equal(result.edges.filter(e => e.type === "polysemy_link").length, 1);
-  assert.equal(result.edges.filter(e => e.type === "combines_with").length, 1);
-  assert.doesNotMatch(JSON.stringify(result.edges), /external|foreign/);
-  await buildSeriesGraphAsync(series, profiles, DEFAULT_ENGLISH_TAXONOMIES, { ...options, generatedAt: "2026-12-01T00:00:00.000Z" });
-  assert.equal(calls, 1);
-  const reader = graphInput("graded_reader", concepts);
-  const graded = await buildSeriesGraphAsync(reader.series, reader.profiles, undefined, options);
-  assert.ok(!graded.edges.some(edge => edge.type === "requires"));
-  await assert.rejects(buildSeriesGraphAsync(series, profiles, undefined, {
-    ...options, refineSeriesGraph: graph => ({ ...graph, edges: [...graph.edges, { type: "requires", ...pair(b, a) }] }),
-  }), /requires cycle/);
+const alias = (from: GraphConcept, to: GraphConcept) =>
+  ({ aliasKey: from.conceptId, canonicalKey: to.conceptId, reason: "Same expression" });
+
+test("L2 merges local aliases before bounded sense and phrasal scans", async () => {
+  const grab = knowledge("lexeme", "grab"), grabbed = knowledge("lexeme", "grabbed");
+  const saw = knowledge("sight_word", "saw"), was = knowledge("sight_word", "was");
+  const food = knowledge("lexeme", "chicken", "food"), animal = knowledge("lexeme", "chicken", "animal");
+  const put = knowledge("chunk", "put_on");
+  const { series, profiles } = graphInput("authentic_video", [grab, grabbed, saw, was, food, animal, put,
+    knowledge("grammar", "boots"), knowledge("phonics", "on")]);
+  const profile = profiles[0];
+  const { workId, seriesId } = profile.work;
+  profile.resourceAssets = [resource("book")];
+  profile.atoms = ["intro", "focus", "body"].map((atomId, order) => ({ atomId, order, workId, origin: "native",
+    atomType: "reading", sourceAnchor: anchor("book"), trustStatus: "human_verified" }));
+  profile.textChunks = profile.atoms.map(({ atomId }) => ({ atomId, workId, seriesId, chunkId: atomId, locator: atomId,
+    text: atomId === "focus" ? "Grabbed it." : "Put your boots on. Eat chicken. See!", isIntro: atomId === "intro" }));
+  profile.appearances = [grab, grabbed].map(({ conceptId }) => ({ atomId: "focus", conceptId, pedagogicalRole: "systematic_teach",
+    clarity: 1, sourceAnchor: { ...anchor("book"), quote: "Grabbed it." } }));
+  profile.traps = [{ trapId: "one", description: "Example", evidenceAnchors: [anchor("book")], conceptIds: [grab.conceptId, grabbed.conceptId] }];
+  const graph = await buildSeriesGraphAsync(series, profiles, undefined, { semanticMode: "llm",
+    requestJson: requester(({ schemaName, userPrompt }) => {
+      if (schemaName === "b0_merge") {
+        assert.match(userPrompt, /Grabbed it/);
+        return { aliases: [alias(grabbed, grab), alias(grab, grabbed), alias(saw, was), alias(food, animal)] };
+      }
+      if (schemaName === "b1_disambiguate_0") {
+        const hits = JSON.parse(userPrompt);
+        assert.equal(hits.length, 3);
+        return { confirmedHitIds: hits.filter((h: GraphConcept) => h.sense !== "animal").map((h: { hitId: string }) => h.hitId) };
+      }
+      assert.ok(["b2_confusable", "b3_story"].includes(schemaName));
+      return { edges: [] };
+    }) });
+  assert.deepEqual(graph.conceptAliases, [{ ...alias(grabbed, grab), sourceSeriesId: seriesId }]);
+  assert.ok(!graph.concepts.some(c => c.conceptId === grabbed.conceptId));
+  assert.deepEqual(graph.traps[0].conceptIds, [grab.conceptId]);
+  assert.deepEqual(graph.appearances.map(a => [a.atomId, a.conceptId, a.surfaceForm]),
+    [["focus", grab.conceptId, undefined], ["body", put.conceptId, "Put your boots on"], ["body", food.conceptId, "chicken"]]);
+  assert.equal(graph.edges.filter(e => e.type === "polysemy_link").length, 1);
+  assert.ok(!graph.edges.some(e => e.type === "continues_story"));
 });
 
-test("shelf LLM arbitrates bucketed chunks, grammar, and pragmatics while preserving senses and downgrading cycles", async t => {
-  const bucket = "action_verb_collocations";
-  const tv = knowledge("chunk", "watch_tv", "default", bucket);
-  const television = knowledge("chunk", "watch_television", "default", bucket);
-  const bike = knowledge("chunk", "ride_a_bike", "default", bucket);
-  const bicycle = knowledge("chunk", "ride_a_bicycle", "default", bucket);
-  const watchNoun = knowledge("chunk", "watch_television", "program", bucket);
-  const otherBucket = knowledge("chunk", "look_at_the_tv", "default", "daily_routine_chunks");
-  const permission = knowledge("pragmatics", "may_i", "default", "can_permission");
-  const permissionVariant = knowledge("pragmatics", "can_i", "default", "can_permission");
-  const ability = knowledge("pragmatics", "can_you", "default", "can_ability");
-  const pattern = knowledge("grammar", "present_continuous", "default", "present_continuous");
-  const patternVariant = knowledge("grammar", "progressive", "default", "present_continuous");
-  const unrelated = knowledge("lexeme", "pencil");
-  const first = graphInput("structured_textbook", [tv, bike, permission, pattern, unrelated], "first");
-  const second = graphInput("structured_textbook",
-    [television, bicycle, watchNoun, otherBucket, ability, permissionVariant, patternVariant, unrelated], "second");
-  const [a, b] = await Promise.all([
-    buildSeriesGraphAsync(first.series, first.profiles, undefined, { semanticMode: "rule", refineSeriesGraph: graph => {
-      graph.edges.push({ type: "requires", ...pair(tv.conceptId, unrelated.conceptId) });
-      return graph;
-    } }),
-    buildSeriesGraphAsync(second.series, second.profiles, undefined, { semanticMode: "rule", refineSeriesGraph: graph => {
-      graph.edges.push({ type: "requires", ...pair(unrelated.conceptId, television.conceptId) });
-      return graph;
-    } }),
-  ]);
-  const original = structuredClone([a, b]);
+test("L2 tasks cache separately, enforce genre, candidate membership and both DAGs", async t => {
+  const grammar = ["present_continuous_statement", "present_continuous_wh"].map(id =>
+    ({ ...knowledge("grammar", id, undefined, id), taxonomyGroupId: "tense_aspect" }));
+  const phonics = knowledge("phonics", "i_e", undefined, "i_e");
+  const [a, b] = grammar.map(c => c.conceptId);
+  const c = phonics.conceptId;
+  const words = ["bike", "give", "ship", "sheep", "saw", "was"].map(w => knowledge("lexeme", w));
+  const [bike, , , , saw, was] = words.map(w => w.conceptId);
+  const concepts = [...grammar, phonics, ...words, knowledge("chunk", "ride_bike", undefined, "action_verb_collocations"),
+    knowledge("chunk", "play_ball", undefined, "action_verb_collocations")];
+  const calls: string[] = [];
+  const options = { semanticMode: "llm" as const, cacheDir: fixtureDir(t), requestJson: requester(({ schemaName, userPrompt }) => {
+    calls.push(schemaName);
+    const input = JSON.parse(userPrompt);
+    switch (schemaName) {
+      case "b0_merge": return { aliases: [alias(grammar[0], grammar[1])] };
+      case "b2_requires":
+        assert.equal(input.length, 3);
+        return { edges: [pair(a, c), pair(c, b), pair(b, a), pair(a, bike)] };
+      case "b2_extends": return { edges: [pair(a, b), pair(b, a), pair(a, a)] };
+      case "b2_combines":
+        assert.match(userPrompt, /give/);
+        return { edges: [pair(c, bike), pair(c, saw)] };
+      case "b2_confusable":
+        for (const channel of ["visual", "phonetic", "structural", "trap_or_semantic"]) assert.ok(userPrompt.includes(channel));
+        return { edges: [pair(was, saw), pair(a, bike)] };
+      case "b3_story": {
+        const [{ fromId, toId }] = input.pairs;
+        assert.match(userPrompt, /Jo helps a friend/);
+        return { edges: [pair(fromId, toId), pair(toId, fromId), pair(fromId, "foreign")].map(p => ({ ...p, note: "Jo returns." })) };
+      }
+      default: throw Error(schemaName);
+    }
+  }) };
+  for (const genre of ["structured_textbook", "graded_reader", "authentic_video", "chapter_book"] as const) {
+    const { series, profiles } = graphInput(genre, concepts);
+    calls.length = 0;
+    const graph = await buildSeriesGraphAsync(series, profiles, undefined, options);
+    const academic = genre === "structured_textbook" || genre === "graded_reader";
+    assert.deepEqual(calls, ["b0_merge", ...(genre === "structured_textbook" ? ["b2_requires"] : []),
+      ...(academic ? ["b2_extends", "b2_combines"] : []), "b2_confusable", "b3_story"]);
+    const pairs = (type: string) => graph.edges.filter(e => e.type === type).map(e => [e.fromId, e.toId]);
+    assert.deepEqual(pairs("requires"), genre === "structured_textbook" ? [[a, c], [c, b]] : []);
+    assert.deepEqual(pairs("extends"), academic ? [[a, b]] : []);
+    assert.deepEqual(pairs("combines_with"), academic ? [[c, bike]] : []);
+    assert.deepEqual(pairs("confusable_with"), [[saw, was]]);
+    assert.deepEqual(pairs("continues_story"), [profiles.map(p => p.work.workId)]);
+    calls.length = 0;
+    await buildSeriesGraphAsync(series, profiles, undefined, options);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("shelf arbitrates only cross-series chunks, merges controlled rules and projects both DAGs", async t => {
+  const rules = [["phonics", "i_e"], ["grammar", "present_continuous"], ["pragmatics", "requests"]];
+  const bases = rules.map(([type, id]) => knowledge(type, id, undefined, id));
+  const variants = rules.map(([type, id]) => knowledge(type, "alternate_" + id, undefined, id));
+  const chunk = knowledge("chunk", "pick_up_bag"), other = knowledge("chunk", "pick_the_bag_up");
+  const food = knowledge("lexeme", "chicken", "food"), animal = knowledge("lexeme", "chicken", "animal");
+  const graphs = await Promise.all([[...bases, chunk, food], [...variants, other, animal]].map(async (concepts, i) => {
+    const { series, profiles } = graphInput("structured_textbook", concepts, String(i));
+    const graph = await buildSeriesGraphAsync(series, profiles);
+    for (const type of ["requires", "extends"] as const) graph.edges.push({ type,
+      ...pair(concepts[i].conceptId, concepts[1-i].conceptId) });
+    return graph;
+  }));
+  const original = structuredClone(graphs);
   let calls = 0;
-  const alias = (from: typeof tv, to: typeof tv) => ({ aliasKey: from.conceptId, canonicalKey: to.conceptId, reason: "Same expression" });
   const options = { semanticMode: "llm" as const, cacheDir: fixtureDir(t), requestJson: requester(({ userPrompt }) => {
     calls++;
-    const clusters = JSON.parse(userPrompt) as { subtype: string }[];
-    assert.deepEqual(new Set(clusters.map(group => group.subtype)), new Set(["grammar", "pragmatics", "chunk"]));
-    return { aliases: [alias(television, tv), alias(watchNoun, tv), alias(otherBucket, tv),
-      alias(ability, permission), alias(permissionVariant, permission), alias(patternVariant, pattern)] };
+    assert.match(userPrompt, /pick_the_bag_up/);
+    assert.doesNotMatch(userPrompt, /phonics|grammar|pragmatics|chicken/);
+    return { aliases: [alias(other, chunk), alias(chunk, other), alias(food, animal)] };
   }) };
-  const result = await buildShelfBridgeWithMode([b, a], options);
-  assert.deepEqual(result.conceptAliases.map(row => row.aliasKey).sort(),
-    [television.conceptId, permissionVariant.conceptId, patternVariant.conceptId].sort());
-  assert.ok(result.canonicalConcepts.some(c => c.conceptId === bicycle.conceptId));
-  assert.equal(result.cycleReviewQueue.length, 1);
-  assert.equal(result.cycleReviewQueue[0].conflictType, "cross_series_cycle");
-  assert.deepEqual([a, b], original);
-  assert.deepEqual(await buildShelfBridgeWithMode([a, b], options), result);
+  const result = await buildShelfBridgeWithMode(graphs, options);
+  assert.deepEqual(result.conceptAliases.map(row => row.aliasKey).sort(), [...variants, other].map(c => c.conceptId).sort());
+  assert.deepEqual(result.unifiedConceptEdges.find(e => e.type === "polysemy_link")!.sourceSeriesIds, ["series:0", "series:1"]);
+  assert.equal(result.cycleReviewQueue.length, 2);
+  assert.ok(result.cycleReviewQueue.every(e => e.conflictType === "cross_series_cycle"));
+  const packed = assembleKnowledgeGraphPackage({ taxonomies: DEFAULT_ENGLISH_TAXONOMIES, seriesGraphs: graphs, shelfBridge: result });
+  for (const type of ["requires", "extends"]) assert.equal(packed.edges.filter(e => e.type === type).length, 1);
+  assert.deepEqual(graphs, original);
+  assert.deepEqual(await buildShelfBridgeWithMode([...graphs].reverse(), options), result);
   assert.equal(calls, 1);
 });
 
-test("renderers cache up to six PDF pages and produce two compact storyboard JPEGs", async t => {
-  const python = spawnSync("python3", ["-c", "import PIL, pypdfium2, imageio_ffmpeg"]);
-  if (python.status !== 0) return t.skip("Render fixtures require Pillow, pypdfium2, and imageio_ffmpeg.");
+test("renderers cover all PDF pages and produce two compact storyboard JPEGs", async t => {
+  const python = spawnSync("python3", ["-c", "import PIL, pypdfium2, shutil; assert shutil.which('ffmpeg')"]);
+  if (python.status !== 0) return t.skip("Render fixtures require Pillow, pypdfium2, and ffmpeg.");
   const root = fixtureDir(t);
   const outDir = join(root, "visuals");
   const pdfPath = join(root, "book.pdf");
@@ -446,18 +561,27 @@ test("renderers cache up to six PDF pages and produce two compact storyboard JPE
   execFileSync("python3", ["-c", String.raw`
 import sys, subprocess
 from PIL import Image
-import imageio_ffmpeg
+from PIL import ImageDraw
 pages = [Image.new("RGB", (600, 400), (n * 20, 0, 0)) for n in range(10)]
+ImageDraw.Draw(pages[0]).rectangle((0,0,599,120), fill="red")
 pages[0].save(sys.argv[1], save_all=True, append_images=pages[1:])
-subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi", "-i",
+subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                 "testsrc2=size=160x120:rate=5", "-t", "20", "-c:v", "mpeg4", sys.argv[2]], check=True)
 `, pdfPath, videoPath]);
   const options = { pdfPath, pages: Array.from({ length: 10 }, (_, i) => i + 1), outDir, maxWidth: 320 };
   const pages = await renderPdfPages(options);
-  assert.deepEqual(pages.map(file => Number(file.match(/_p(\d+)\.jpg$/)?.[1])), [1, 3, 5, 6, 8, 10]);
+  assert.deepEqual(pages.map(file => Number(file.match(/_p(\d+)\.jpg$/)?.[1])), options.pages);
+  const sheets = await renderPdfContactSheets({ ...options, rotations: { 1: 180 } });
+  assert.equal(sheets.length, 2);
+  execFileSync("python3", ["-c", `from PIL import Image
+import sys
+a,b = map(Image.open,sys.argv[1:])
+assert a.width == b.width == 640 and a.height*2 == b.height*3
+assert a.getpixel((8,8))[0] < 30 and a.getpixel((8,200))[0] > 200`, ...sheets]);
   const storyboard = { videoPath, durationMs: 20_000, cues, outDir };
   const boards = await renderVideoStoryboard(storyboard);
   assert.equal(boards.length, 2);
+  execFileSync("python3", ["-c", "from PIL import Image; import sys; assert Image.open(sys.argv[1]).size == (1920,592)", boards[0]]);
   assert.match(boards[1], /_board2\.jpg$/);
   for (const path of [...pages, ...boards]) assert.deepEqual([...readFileSync(path).subarray(0, 2)], [0xff, 0xd8]);
   const mtime = [...boards, ...pages].map(file => statSync(file).mtimeMs);

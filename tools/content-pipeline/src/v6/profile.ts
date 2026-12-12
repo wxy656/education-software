@@ -2,7 +2,7 @@ import type { GraphConcept, LearningAtom, PedagogicalRole, PreparedAdaptationDra
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
 import { interactionForm } from "./canonical-key.js";
-import type { SourceOption } from "./source-data.js";
+import type { ChapterSource, ReaderSource, TextbookSource, SourceOption } from "./source-data.js";
 
 export const wordsIn = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu) ?? [];
 export const unique = <T>(values: Iterable<T>) => [...new Set(values)];
@@ -20,18 +20,21 @@ export function normalizeOptions(options: SourceOption[] = []): PreparedAdaptati
   });
 }
 
+type Appearance = WorkProfile["appearances"][number];
+type Instance = Pick<Appearance, "surfaceForm" | "collocationTarget" | "contextBrief" | "evidenceOrigin" | "targetSkills">;
+
 export function profileBuilder(bundle: CleanSourceBundle): {
   profile: WorkProfile;
   asset: (id: string) => CleanSourceBundle["resourceAssets"][number];
   atom: (suffix: string, type: string, form: string | undefined, anchor: SourceAnchor,
     fields?: Partial<Omit<LearningAtom, "atomId" | "workId" | "order" | "sourceAnchor" | "atomType" | "interactionFormId">>) => LearningAtom;
   learn: (concept: GraphConcept, atom: LearningAtom, sourceAnchor: SourceAnchor,
-    pedagogicalRole: PedagogicalRole, clarity?: number) => string;
+    pedagogicalRole: PedagogicalRole, clarity?: number, instance?: Instance) => string;
 } {
   const workId = bundle.work.workId;
   const profile: WorkProfile = {
     work: { ...bundle.work, themeIds: [], skillDimensionIds: [], strategyIds: [] },
-    resourceAssets: bundle.resourceAssets, atoms: [], concepts: [], appearances: [], traps: [],
+    resourceAssets: bundle.resourceAssets, textChunks: [], atoms: [], concepts: [], appearances: [], traps: [],
   };
   const concepts = new Map<string, GraphConcept>();
   const seen = new Set<string>();
@@ -51,9 +54,23 @@ export function profileBuilder(bundle: CleanSourceBundle): {
         ...fields,
       };
       profile.atoms.push(atom);
+      const chunk = (locator: string, text: string, pdfPage = sourceAnchor.pdfPage) => profile.textChunks!.push({
+        chunkId: `${atom.atomId}:${locator.replace(" ", ":")}`, atomId: atom.atomId, workId,
+        seriesId: bundle.work.seriesId, locator, pdfPage, text,
+      });
+      if (atomType === "chapter_reading" || atomType === "reader_text" || atomType === "home_booklet") {
+        const pages = atomType === "reader_text" ? (bundle.metadata as unknown as ReaderSource).uniqueStoryPages
+          : atomType === "home_booklet" ? (bundle.metadata as unknown as TextbookSource).homePages
+          : (bundle.metadata as unknown as ChapterSource).pageText.filter(page =>
+            page.pdfPage >= sourceAnchor.pdfPage! && page.pdfPage <= sourceAnchor.endPdfPage!);
+        for (const { pdfPage, text } of pages ?? []) if (text) chunk(`page ${pdfPage}`, text, pdfPage);
+      } else if (atom.origin === "native" || atom.preparedAdaptationDraft) {
+        if (atom.prompt) chunk("prompt", atom.prompt);
+        if (atom.passage) chunk("passage", atom.passage);
+      }
       return atom;
     },
-    learn(concept, atom, sourceAnchor, pedagogicalRole, clarity = 0.9) {
+    learn(concept, atom, sourceAnchor, pedagogicalRole, clarity = 0.9, instance = {}) {
       const id = concept.conceptId;
       const existing = concepts.get(id);
       if (!existing) {
@@ -63,11 +80,13 @@ export function profileBuilder(bundle: CleanSourceBundle): {
         existing.meaningBrief ??= concept.meaningBrief;
         if (concept.examples?.length) existing.examples = unique([...(existing.examples ?? []), ...concept.examples]);
       }
-      const key = JSON.stringify([id, atom.atomId, sourceAnchor, pedagogicalRole, concept.displayText]);
+      const key = JSON.stringify([id, atom.atomId, sourceAnchor, pedagogicalRole, instance.surfaceForm ?? concept.displayText]);
       if (!seen.has(key)) {
         seen.add(key);
         profile.appearances.push({ conceptId: id, atomId: atom.atomId, sourceAnchor, pedagogicalRole, clarity,
-          surfaceForm: concept.displayText });
+          surfaceForm: concept.displayText, evidenceOrigin: pedagogicalRole === "systematic_teach"
+            ? bundle.genre === "graded_reader" ? "official_syllabus" : "institution_guide" : "source_text",
+          ...instance });
       }
       return id;
     },

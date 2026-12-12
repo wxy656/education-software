@@ -55,7 +55,7 @@ export function itemPassage(item: TextbookItem): string | undefined {
   const passage = item.passageOrStimulus;
   const text = typeof passage === "object" && passage
     ? Object.values(passage).filter(value => typeof value === "string" && value.trim()).join("\n\n") : passage;
-  return [text, item.stimulusText, item.listeningTranscript].find(value => value?.trim());
+  return [...new Set([text, item.stimulusText, item.listeningTranscript].filter(value => value?.trim()))].join("\n") || undefined;
 }
 
 function adaptationForm(item: TextbookItem, form: string): string {

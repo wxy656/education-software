@@ -6,7 +6,7 @@ import {
   validateContract, type BankData, type DimensionalMasteryState, type MisconceptionRecord,
   type TeachingObservation, type WeeklyPlan,
 } from "@education-software/contracts";
-import { applyObjectivePracticeAttempt, applyTeachingObservation } from "@education-software/learner-engine";
+import { applyObjectivePracticeAttempt, applyTeachingObservation, consolidateSnapshotByAliases } from "@education-software/learner-engine";
 import {
   computeForgettingRisk, rankForgettingQueue, CROSS_DAY_SPACING_MS, MS_PER_DAY, type ObjectivePracticeAttempt,
 } from "@education-software/learner-engine/mastery";
@@ -41,7 +41,10 @@ const second: ObjectivePracticeAttempt = {
   submittedAt: "2026-12-08T09:00:00.000Z",
 };
 const unitTestAttempt: ObjectivePracticeAttempt = { ...attempt, assessmentWeight: "unit_test" };
-const mastered = applyObjectivePracticeAttempt(undefined, unitTestAttempt).state;
+const mastered = applyObjectivePracticeAttempt(first, second).state;
+const wrong = { ...second, attemptId: "wrong", isCorrect: false };
+const slip = applyObjectivePracticeAttempt(mastered, wrong);
+const unstable = applyObjectivePracticeAttempt(slip.state, { ...wrong, attemptId: "wrong-again" }).state;
 
 test("distinct same-day objective successes remain learning and grow stability gradually", () => {
   const result = applyObjectivePracticeAttempt(first, { ...second, submittedAt: "2026-12-07T10:00:00.000Z" });
@@ -72,45 +75,42 @@ test("a different question at 24 hours promotes mastery and schedules the next r
   assert.equal(validateContract("dimensionalMasteryState", result.state).ok, true);
 });
 
-test("a correct unit test promotes directly, and correct reviews preserve mastery", () => {
-  assert.equal(mastered.status, "mastered");
-  assert.equal(mastered.repetition.stabilityDays, 4);
-  assert.equal(applyObjectivePracticeAttempt(undefined, unitTestAttempt).promotedToMastered, true);
-  const review = applyObjectivePracticeAttempt(mastered, {
-    ...unitTestAttempt, attemptId: second.attemptId, submittedAt: "2026-12-11T09:00:00.000Z",
-  });
+test("unit tests need prior independent evidence and carry higher weight", () => {
+  const initial = applyObjectivePracticeAttempt(undefined, unitTestAttempt);
+  assert.equal(initial.state.status, "learning");
+  assert.equal(initial.state.confidence, 0.75);
+  assert.equal(initial.state.repetition.stabilityDays, 2);
+  assert.equal(initial.promotedToMastered, false);
+  const review = applyObjectivePracticeAttempt(initial.state, { ...second, assessmentWeight: "unit_test", submittedAt: attempt.submittedAt });
   assert.equal(review.state.status, "mastered");
-  assert.equal(review.promotedToMastered, false);
-  assert.equal(review.state.repetition.stabilityDays, 10);
+  assert.equal(review.state.repetition.stabilityDays, 5);
 });
 
-test("an incorrect practice attempt records a lapse and a source-anchored misconception", () => {
-  const { trapId } = fixture.misconceptions[0];
-  const result = applyObjectivePracticeAttempt(mastered, {
-    ...second, isCorrect: false, trapId, sourceAnchor: puddle.sourceAnchor,
+test("all mastered skills buffer one slip, recover independently, or lapse on a second error", () => {
+  assert.equal(slip.softSlipBuffered, true);
+  assert.equal(slip.demotedToUnstable, false);
+  assert.equal(slip.misconception, undefined);
+  assert.equal(slip.state.status, "review_due");
+  assert.equal(slip.state.confidence, 0.7);
+  assert.equal(slip.state.repetition.stabilityDays, 1.54);
+  assert.equal(slip.state.repetition.lapseCount, 0);
+  assert.equal(slip.state.repetition.nextReviewAt, wrong.submittedAt);
+  const review = { ...second, attemptId: "review" };
+  assert.equal(applyObjectivePracticeAttempt(slip.state, { ...review, independence: "hinted" }).state.status, "review_due");
+  const recovered = applyObjectivePracticeAttempt(slip.state, review);
+  assert.equal(recovered.state.status, "mastered");
+  assert.equal(recovered.state.repetition.stabilityDays, 2);
+  const result = applyObjectivePracticeAttempt(slip.state, {
+    ...wrong, attemptId: "wrong-again", sourceAnchor: puddle.sourceAnchor,
   });
   assert.equal(result.demotedToUnstable, true);
-  assert.equal(result.state.status, "unstable");
-  assert.equal(result.state.confidence, 0.35);
-  assert.deepEqual(result.state.repetition, {
-    lapseCount: 1, reviewCount: 2, stabilityDays: 1.4,
-    lastReviewAt: second.submittedAt, nextReviewAt: "2026-12-09T09:00:00.000Z",
-  });
-  assert.deepEqual(result.state.distinctSuccessQuestionIds, mastered.distinctSuccessQuestionIds);
-  assert.deepEqual(result.misconception, {
-    misconceptionId: `mis_${attempt.unitKey}_${trapId}`,
-    learnerId: attempt.learnerId,
-    unitKey: attempt.unitKey,
-    trapId,
-    patternSummary: `Incorrect practice response on ${second.questionId}`,
-    occurrenceCount: 1,
-    sourceAnchors: [puddle.sourceAnchor],
-    lastOccurredAt: second.submittedAt,
-  });
+  assert.equal(result.state.repetition.lapseCount, 1);
+  assert.equal(result.state.firstIndependentSuccessAt, undefined);
+  assert.equal(result.misconception?.status, "active");
+  assert.deepEqual(result.misconception?.sourceAnchors, [puddle.sourceAnchor]);
 });
 
-test("after a lapse, daily practice needs two spaced successes and a passing unit test restores mastery directly", () => {
-  const { state: unstable } = applyObjectivePracticeAttempt(mastered, { ...second, isCorrect: false });
+test("after a lapse both practice and unit tests require fresh evidence", () => {
   assert.equal(unstable.status, "unstable");
   const recovery: ObjectivePracticeAttempt = {
     ...second, attemptId: "recovery-1", assessmentWeight: "daily_practice",
@@ -130,8 +130,8 @@ test("after a lapse, daily practice needs two spaced successes and a passing uni
   const unitTest = applyObjectivePracticeAttempt(unstable, {
     ...recovery, assessmentWeight: "unit_test", submittedAt: unstable.updatedAt,
   });
-  assert.equal(unitTest.state.status, "mastered");
-  assert.equal(unitTest.promotedToMastered, true);
+  assert.equal(unitTest.state.status, "learning");
+  assert.equal(unitTest.promotedToMastered, false);
 });
 
 test("a duplicate attempt returns the same state even if the replay changes the answer", () => {
@@ -148,7 +148,7 @@ test("positive companion voice observations cannot establish mastery", () => {
   assert.equal(start.state.repetition.nextReviewAt, "2026-12-08T08:06:00.000Z");
   let state = start.state;
   for (let index = 0; index < 6; index++) {
-    const result = applyTeachingObservation(state, { ...voice, observationId: `voice-${index}` });
+    const result = applyTeachingObservation(state, { ...voice, independence: "independent", anchor: { assetId: "a", unitOrBookId: String(index) }, observationId: `voice-${index}` });
     assert.equal(result.promotedToMastered, false);
     state = result.state;
   }
@@ -180,20 +180,20 @@ test("a confirmed paper-homework gap demotes mastery and schedules near-term rev
   const paper: TeachingObservation = {
     ...fixture.observations[0], channel: "paper_homework", polarity: "confirmed_gap",
   };
-  const result = applyTeachingObservation(mastered, paper, { misconceptionId: "paper-gap" });
+  const buffered = applyTeachingObservation(mastered, paper);
+  assert.equal(buffered.softSlipBuffered, true);
+  assert.equal(buffered.misconception, undefined);
+  const result = applyTeachingObservation(buffered.state, { ...paper, observationId: "again" }, { misconceptionId: "paper-gap" });
   assert.equal(result.demotedToUnstable, true);
   assert.equal(result.state.status, "unstable");
-  assert.equal(result.state.confidence, 0.3);
-  assert.deepEqual(result.state.repetition, {
-    ...mastered.repetition, lapseCount: 1, stabilityDays: 1.6, nextReviewAt: "2026-12-08T08:06:00.000Z",
-  });
+  assert.equal(result.state.repetition.nextReviewAt, "2026-12-08T08:06:00.000Z");
   assert.equal(result.misconception?.misconceptionId, "paper-gap");
   assert.equal(result.misconception?.patternSummary, paper.note);
   assert.equal(validateContract("misconceptionRecord", result.misconception).ok, true);
 });
 
 test("FSRS retrievability is 0.9 at one stability interval", () => {
-  const asOf = new Date(Date.parse(attempt.submittedAt) + mastered.repetition.stabilityDays * MS_PER_DAY).toISOString();
+  const asOf = new Date(Date.parse(mastered.updatedAt) + mastered.repetition.stabilityDays * MS_PER_DAY).toISOString();
   const score = computeForgettingRisk(mastered, asOf);
   assert.ok(Math.abs(score.retrievability - 0.9) < 1e-12);
   assert.equal(score.forgettingRisk, 0.1);
@@ -203,8 +203,8 @@ test("FSRS retrievability is 0.9 at one stability interval", () => {
 
 test("the forgetting queue ranks unstable, overdue review, and fresh mastery in order", () => {
   const [fresh, overdue] = fixture.dimensionalMastery;
-  const unstable = applyObjectivePracticeAttempt(mastered, {
-    ...second, isCorrect: false, submittedAt: "2026-12-07T09:01:00.000Z",
+  const unstable = applyObjectivePracticeAttempt(first, {
+    ...wrong, submittedAt: "2026-12-07T09:01:00.000Z",
   }).state;
   const queue = rankForgettingQueue([fresh, unstable, overdue], second.submittedAt);
   assert.deepEqual(queue.map(({ state }) => state), [unstable, overdue, fresh]);
@@ -216,6 +216,136 @@ test("the forgetting queue ranks unstable, overdue review, and fresh mastery in 
   assert.deepEqual(tied.map(({ state }) => [state.unitKey, state.skillDimension]), [
     ["a", "a"], ["a", "z"], ["b", fresh.skillDimension],
   ]);
+});
+
+test("invalid forms and assisted answers only record participation", () => {
+  for (const fields of [
+    { skillDimension: "written_spelling", interactionFormId: "single_choice" },
+    { skillDimension: "oral_expression", interactionFormId: "true_false" },
+    { skillDimension: "decoding_reading", verificationAspect: "meaning", interactionFormId: "story_read_aloud" },
+    { independence: "hinted" }, { independence: "guided" },
+  ] as const) {
+    const result = applyObjectivePracticeAttempt(undefined, { ...unitTestAttempt, ...fields });
+    assert.equal(result.state.status, "learning");
+    assert.deepEqual(result.state.evidenceIds, [attempt.attemptId]);
+    assert.deepEqual(result.state.distinctSuccessQuestionIds, []);
+    assert.equal(result.state.firstIndependentSuccessAt, undefined);
+    assert.equal(result.state.aspectStates, undefined);
+  }
+  const poetry = { ...attempt, skillDimension: "poetry", interactionFormId: "single_choice" };
+  assert.equal(applyObjectivePracticeAttempt(undefined, poetry).state.firstIndependentSuccessAt, attempt.submittedAt);
+  assert.equal(applyObjectivePracticeAttempt(undefined, poetry, { poetry: ["recite"] }).state.firstIndependentSuccessAt, undefined);
+});
+
+test("same-day practice and hints preserve the first independent timestamp", () => {
+  const extra = { ...attempt, attemptId: "extra", submittedAt: "2026-12-07T20:00:00Z" };
+  const sameDay = applyObjectivePracticeAttempt(first, extra).state;
+  const hinted = applyObjectivePracticeAttempt(sameDay, { ...extra, attemptId: "hint", independence: "hinted" }).state;
+  assert.equal(hinted.firstIndependentSuccessAt, attempt.submittedAt);
+  assert.equal(applyObjectivePracticeAttempt(hinted, second).state.status, "mastered");
+});
+
+test("decoding and meaning require separate verification across works", () => {
+  const reading = { ...attempt, skillDimension: "decoding_reading", verificationAspect: "decoding", interactionFormId: "story_read_aloud" };
+  const anchor = (unitOrBookId: string) => ({ assetId: "a", unitOrBookId });
+  const one = applyObjectivePracticeAttempt(undefined, { ...reading, sourceAnchor: anchor("one") }).state;
+  const sameDay = applyObjectivePracticeAttempt(one, {
+    ...reading, attemptId: "another", sourceAnchor: anchor("two"),
+  }).state;
+  assert.equal(sameDay.status, "learning");
+  assert.equal(applyObjectivePracticeAttempt(sameDay, {
+    ...reading, attemptId: "third", sourceAnchor: anchor("three"),
+  }).state.status, "mastered");
+  const two = applyObjectivePracticeAttempt(one, {
+    ...reading, attemptId: "two", sourceAnchor: anchor("two"), submittedAt: second.submittedAt,
+  }).state;
+  assert.equal(two.status, "mastered");
+  const meaning = applyObjectivePracticeAttempt(two, {
+    ...reading, attemptId: "three", verificationAspect: "meaning", interactionFormId: "single_choice", sourceAnchor: anchor("three"),
+  }).state;
+  assert.equal(meaning.aspectStates?.decoding.passedCount, 2);
+  assert.equal(meaning.aspectStates?.decoding.status, "mastered");
+  assert.equal(meaning.aspectStates?.meaning.status, "learning");
+  assert.deepEqual(meaning.aspectStates?.meaning.distinctWorkIds, ["three"]);
+  const paper: TeachingObservation = {
+    ...fixture.observations[0], channel: "paper_homework", polarity: "positive_signal", independence: "independent",
+    skillDimension: "decoding_reading", verificationAspect: "decoding", interactionFormId: "story_read_aloud",
+    createdAt: second.submittedAt, anchor: anchor("two"),
+  };
+  assert.equal(applyTeachingObservation(one, paper).state.status, "mastered");
+  assert.equal(applyTeachingObservation(one, paper, undefined, { decoding_reading: ["single_choice"] }).state.status, "learning");
+  let observed: DimensionalMasteryState | undefined;
+  for (const id of ["one", "two", "three"]) {
+    observed = applyTeachingObservation(observed, {
+      ...paper, observationId: id, anchor: anchor(id),
+    }).state;
+    assert.equal(observed.status, id === "three" ? "mastered" : "learning");
+    assert.deepEqual(observed.distinctSuccessQuestionIds, []);
+  }
+});
+
+test("a lapse clears cross-work evidence before same-day retries", () => {
+  const reading = { ...attempt, skillDimension: "decoding_reading", verificationAspect: "decoding" };
+  let state: DimensionalMasteryState | undefined;
+  for (const id of ["one", "two", "three"]) {
+    state = applyObjectivePracticeAttempt(state, {
+      ...reading, attemptId: id, sourceAnchor: { assetId: "a", unitOrBookId: id },
+    }).state;
+  }
+  assert.equal(state?.status, "mastered");
+  const miss = { ...reading, attemptId: "miss", isCorrect: false };
+  const due = applyObjectivePracticeAttempt(state, miss).state;
+  const lapse = applyObjectivePracticeAttempt(due, { ...miss, attemptId: "again" }).state;
+  assert.equal(lapse.status, "unstable");
+  assert.deepEqual(lapse.distinctSuccessWorkIds, []);
+  assert.deepEqual(lapse.aspectStates?.decoding.distinctWorkIds, []);
+  assert.equal(lapse.aspectStates?.decoding.firstSuccessAt, undefined);
+  const retry = { ...reading, sourceAnchor: { assetId: "a", unitOrBookId: "one" } };
+  const fresh = applyObjectivePracticeAttempt(lapse, retry).state;
+  const repeat = applyObjectivePracticeAttempt(fresh, {
+    ...retry, attemptId: "repeat", submittedAt: "2026-12-07T09:01:00.000Z",
+  });
+  assert.equal(repeat.state.status, "learning");
+});
+
+test("meaning practice cannot recover a decoding slip", () => {
+  const reading = { skillDimension: "decoding_reading", verificationAspect: "decoding" };
+  const start = applyObjectivePracticeAttempt(undefined, { ...attempt, ...reading }).state;
+  const ready = applyObjectivePracticeAttempt(start, { ...second, ...reading }).state;
+  const due = applyObjectivePracticeAttempt(ready, { ...wrong, ...reading }).state;
+  assert.equal(due.aspectStates?.decoding.status, "review_due");
+  const result = applyObjectivePracticeAttempt(due, {
+    ...second, ...reading, attemptId: "meaning", verificationAspect: "meaning",
+  });
+  assert.equal(result.state.status, "review_due");
+  assert.equal(result.promotedToMastered, false);
+  assert.equal(result.state.aspectStates?.meaning.status, "learning");
+  assert.equal(result.state.aspectStates?.decoding.status, "review_due");
+});
+
+test("historical aliases merge by dimension without losing evidence or causes", () => {
+  const { unitKey, ...old } = first;
+  const { unitKey: _, ...latest } = mastered;
+  const { unitKey: __, ...gap } = fixture.misconceptions[0];
+  const aspect = { status: "learning" as const, passedCount: 1, distinctQuestionIds: [attempt.questionId], distinctWorkIds: ["a"] };
+  const snapshot = consolidateSnapshotByAliases({
+    learnerId: attempt.learnerId, atomProgress: [], exposedWorks: [], seriesCursors: [], customConcepts: [],
+    mastery: [
+      { ...old, conceptId: unitKey, distinctSuccessWorkIds: ["a"], aspectStates: { meaning: aspect } },
+      { ...latest, conceptId: "canonical", distinctSuccessWorkIds: ["b"], aspectStates: {
+        meaning: { ...aspect, passedCount: 2, status: "mastered", distinctWorkIds: ["a", "b"] },
+      } },
+      { ...old, conceptId: unitKey, skillDimension: "other" },
+    ],
+    misconceptions: [{ ...gap, conceptId: unitKey }],
+  }, new Map([[unitKey, "canonical"]]));
+  assert.equal(snapshot.mastery.length, 2);
+  assert.equal(snapshot.mastery[0].status, "mastered");
+  assert.deepEqual(snapshot.mastery[0].evidenceIds, latest.evidenceIds);
+  assert.deepEqual(snapshot.mastery[0].distinctSuccessWorkIds, ["a", "b"]);
+  assert.equal(snapshot.mastery[0].aspectStates?.meaning.passedCount, 2);
+  assert.deepEqual(snapshot.mastery[0].aspectStates?.meaning.distinctWorkIds, ["a", "b"]);
+  assert.equal(snapshot.misconceptions[0].conceptId, "canonical");
 });
 
 const routeInput: DailyPracticeRouteInput = {

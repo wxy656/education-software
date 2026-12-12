@@ -42,7 +42,7 @@ export type TranslatePolicyRequestParams = TranslationContext & (
 
 const weeklyWords = /这周|本周|下周|临时|this week|next week|temporar|weekly override/i;
 const standingWords = /以后|长期|每周|from now on|long[- ]term|every week|permanent/i;
-const weeklyFields = ["focusConceptIds", "focusThemeIds", "excludedWorkIds", "notes"] as const;
+const weeklyFields = ["stageFocus", "focusConceptIds", "focusThemeIds", "excludedWorkIds", "notes"] as const;
 const entityFields = {
   focusConceptIds: "concept",
   focusThemeIds: "theme",
@@ -62,6 +62,8 @@ function readPatch(value: unknown, ambiguities: string[]): PolicyPatch {
       patch[key] = field;
     } else if (key === "carryOverUnfinished" && typeof field === "boolean") {
       patch[key] = field;
+    } else if (key === "stageFocus" && (field === "regular" || field === "unit_assessment_sprint" || field === "remediation_focus")) {
+      patch.stageFocus = field;
     } else if (key === "notes" && typeof field === "string" && field.trim()) {
       patch.notes = field;
     } else if ((key === "focusConceptIds" || key === "focusThemeIds" || key === "excludedWorkIds") &&
@@ -114,6 +116,9 @@ function directPatch(request: string, entities: Entity[]): PolicyPatch {
     return match ? [[id, Number(match[1])]] : [];
   });
   if (skills.length) patch.skillWeights = Object.fromEntries(skills);
+  if (/准备\s*(?:U\d+\s*)?单测|单元测试|单元验收/i.test(request)) patch.stageFocus = "unit_assessment_sprint";
+  else if (/薄弱专项|专项补弱|专项补救/.test(request)) patch.stageFocus = "remediation_focus";
+  else if (/常规推进/.test(request)) patch.stageFocus = "regular";
   const notes = request.match(/(?:备注|notes?)\s*[:：]\s*(.+)$/i)?.[1]?.trim();
   if (notes) patch.notes = notes;
 
@@ -219,10 +224,11 @@ export async function translatePolicyRequest(params: TranslatePolicyRequestParam
     policyId: weeklyOverride?.policyId ?? `${standingPolicy.policyId}:week:${weekLabel}`,
     curriculumId: standingPolicy.curriculumId, weekLabel, kind, ...structuredClone(weeklyOverride),
   };
-  const { focusConceptIds, focusThemeIds, excludedWorkIds, notes, ...settings } = patch;
+  const { stageFocus, focusConceptIds, focusThemeIds, excludedWorkIds, notes, ...settings } = patch;
   if (kind === "standing") {
     for (const field of weeklyFields) if (patch[field] !== undefined) ambiguities.push(`${field} requires a weekly override`);
   } else if (proposedPolicy.kind === "weekly_override") {
+    if (stageFocus) proposedPolicy.stageFocus = stageFocus;
     if (focusConceptIds) proposedPolicy.focusConceptIds = focusConceptIds;
     if (focusThemeIds) proposedPolicy.focusThemeIds = focusThemeIds;
     if (excludedWorkIds) proposedPolicy.excludedWorkIds = excludedWorkIds;
@@ -310,7 +316,7 @@ export function createOpenAiPolicyLlm({ baseUrl, apiKey, model, fetchImpl = fetc
           role: "system",
           content: "Translate the parent's request into JSON with kind (standing or weekly_override), patch, summary, and ambiguities. " +
             "Return only changes in patch. Allowed fields: weekdayMinutes, weekendMinutes, skillWeights, seriesTargets, " +
-            "carryOverUnfinished, focusConceptIds, focusThemeIds, excludedWorkIds, notes. The last four are weekly-only. " +
+            "carryOverUnfinished, focusConceptIds, focusThemeIds, excludedWorkIds, notes, stageFocus (regular, unit_assessment_sprint or remediation_focus). The last five are weekly-only. " +
             "Use grounded entity IDs. Report unresolved requests in ambiguities.",
         }, { role: "user", content: JSON.stringify(context) }],
       }),

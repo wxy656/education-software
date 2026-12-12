@@ -102,6 +102,9 @@ async function syncAttempts(
     const accepted = await state.recordEvidence(learnerId, {
       kind: 'practice_attempt', attemptId, bankId, questionId, submittedAt, isCorrect, conceptIds, skillDimension,
       trapIds: trapIds && unique(trapIds), atomId: attempt.atomId ?? question?.atomId,
+      interactionFormId: attempt.interactionFormId ?? question?.interactionFormId,
+      independence: attempt.independence ?? question?.independence,
+      verificationAspect: attempt.verificationAspect ?? question?.verificationAspect,
       assessmentWeight: attempt.assessmentWeight ?? question?.assessmentWeight ?? (meta?.isUnitTest ? 'unit_test' : undefined),
       patternSummary: attempt.patternSummary ?? question?.patternSummary,
       sourceAnchor: attempt.sourceAnchor ?? question?.sourceAnchor,
@@ -195,7 +198,8 @@ export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBa
         const body = await jsonBody(req);
         requireContract('practiceAttemptsSyncRequest', body);
         const syncRequest = body as PracticeAttemptsSyncRequest;
-        const banks = syncRequest.attempts.every(attempt => attempt.conceptIds?.length && attempt.skillDimension)
+        const banks = syncRequest.attempts.every(attempt => attempt.conceptIds?.length && attempt.skillDimension
+          && attempt.interactionFormId && attempt.independence && attempt.verificationAspect)
           ? [] : await loadBanks(practiceBanksDir);
         send(res, 200, await syncAttempts(learnerState, graph, syncRequest, banks));
         break;
@@ -224,6 +228,7 @@ export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBa
         }
         const observation = await saveObservation(learnerState, {
           learnerId, unitKey: canonical, skillDimension: skillDimension ?? unit?.expectedSkills[0] ?? 'listening_comprehension',
+          interactionFormId: payload.interactionFormId, independence: payload.independence, verificationAspect: payload.verificationAspect,
           channel, polarity, note, anchor, sessionId, trapId: trapId as string | undefined, atomId: atomId as string | undefined,
         });
         send(res, 201, { observation });

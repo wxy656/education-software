@@ -6,7 +6,7 @@ import { optionalJson, readJson } from "./io.js";
 import { lockAnchor, type RawAnchor, type SourceRef, type TextbookItem, type TextbookSource } from "./source-data.js";
 
 type Video = TextbookSource["videos"][number] & { unitId?: string; duplicateOfAssetId?: string };
-type Document = {
+type Document = Pick<TextbookSource["documents"][number], "learningObjectives" | "homeworkTasks" | "commonTrapsAndNotes"> & {
   unitId: string; assetId: string; linkedAssetIds?: string[]; answerAssetId?: string;
   sourceAnchor: RawAnchor; originalFileTitle?: string; lessonCode?: string; documentId?: string; documentTitle?: string;
   coreVocabulary?: TextbookSource["documents"][number]["vocabulary"];
@@ -57,7 +57,7 @@ function itemKeys(ref: string, assetId: string): string[] {
 }
 
 export function loadTextbookBundles(
-  preparedDir: string, getAssets: (ids: Iterable<string>) => ResourceAsset[], selected: (id: string) => boolean,
+  preparedDir: string, getAssets: (ids: Iterable<string>) => ResourceAsset[], selected: (id: string) => boolean, useCurated: boolean,
 ): CleanSourceBundle[] {
   type Phase = {
     ajVideos?: Array<SourceRef & { ajIndex: number }>;
@@ -70,8 +70,8 @@ export function loadTextbookBundles(
     shortVideosByUnit?: Record<string, Record<string, SourceRef[]>>;
   };
   type Pedagogy = {
-    units: Array<{ unitId: string; unitTitle: string; tier1KnowledgeUnits: TextbookSource["knowledge"];
-      knownTraps: TextbookSource["traps"]; curatedQuestionPool: Record<string, TextbookItem[]> }>;
+    units: Array<{ unitId: string; unitTitle: string; tier1KnowledgeUnits: NonNullable<TextbookSource["legacyKnowledge"]>;
+      knownTraps: TextbookSource["legacyTraps"]; curatedQuestionPool: Record<string, TextbookItem[]> }>;
     sourceConflicts?: Conflict[];
     ajAndTextbookBridge?: Record<string, Phase[]>;
   };
@@ -115,7 +115,8 @@ export function loadTextbookBundles(
       }
     }
     const phases = data.ajAndTextbookBridge?.[workId] ?? [];
-    const books = catalog.corePdfs.filter(book => ["student_book", "activity_book", "teacher_book"].includes(book.role))
+    const books = catalog.corePdfs.filter(book => ["student_book", "activity_book", "teacher_book"].includes(book.role)
+      || book.role === "home_booklet" && order >= 1 && order <= 9)
       .flatMap(book => {
         const pageRanges = phases.flatMap(phase => {
           const pages = book.role === "student_book" ? phase.studentBookPages : book.role === "activity_book"
@@ -139,6 +140,8 @@ export function loadTextbookBundles(
       documents.push({
         assetId: source.assetId, title: source.originalFileTitle ?? source.documentTitle ?? source.lessonCode ?? source.assetId,
         kind, sourceAnchor: anchor, vocabulary: source.coreVocabulary, grammar: source.keySentencesAndGrammar,
+        learningObjectives: source.learningObjectives, homeworkTasks: source.homeworkTasks,
+        commonTrapsAndNotes: source.commonTrapsAndNotes,
         phonics: source.phonicsPoints, context: [...(source.crossCurricularPoints ?? []), ...(source.literaturePoints ?? [])],
       });
     };
@@ -190,6 +193,7 @@ export function loadTextbookBundles(
     for (const [sourceKey, category] of [
       ["readyForTvPractice", "objective"], ["recommendedControlledAdaptations", "adaptation"], ["paperAndOralChecklist", "paper"],
     ] as const) {
+      if (!useCurated && category !== "adaptation") continue;
       for (const item of unit.curatedQuestionPool[sourceKey] ?? []) {
         const keys = itemKeys(item.itemRef, item.sourceAnchor.assetId);
         const sourceKey = keys.find(key => knownItems.has(key));
@@ -210,7 +214,8 @@ export function loadTextbookBundles(
         items.push({
           ...source, itemRef, itemNo, itemId, sectionNo, promptText: promptText ?? source?.promptText, displayPrompt,
           originalInteractionType, sourceAnchor: locked, trustStatus, options: options?.length ? options : source?.options,
-          answerKey: answerKey ?? source?.answerKey, linkedUnitKeys, linkedTrapIds, category,
+          answerKey: answerKey ?? source?.answerKey, linkedUnitKeys: useCurated ? linkedUnitKeys : undefined,
+          linkedTrapIds: useCurated ? linkedTrapIds : undefined, category,
           assessment: itemRef.startsWith("t:"), sectionInstruction: sectionInstruction ?? source?.sectionInstruction,
           originalSectionInstruction, passageOrStimulus: passageOrStimulus ?? source?.passageOrStimulus,
           stimulusText, listeningTranscript: listeningTranscript ?? source?.listeningTranscript, wordBank: wordBank ?? source?.wordBank,
@@ -231,13 +236,13 @@ export function loadTextbookBundles(
       const short = item.itemRef.replace(/:asset_[^:]+:/, ":");
       if (conflictNotes[short]) conflictNotes[item.itemRef] = conflictNotes[short];
     }
-    for (const knowledge of unit.tier1KnowledgeUnits) for (const anchor of knowledge.sourceAnchors) ids.add(anchor.assetId);
+    if (useCurated) for (const knowledge of unit.tier1KnowledgeUnits) for (const anchor of knowledge.sourceAnchors) ids.add(anchor.assetId);
     const sourceAnchors: SourceAnchor[] = [
       ...books.map(book => book.sourceAnchor), ...documents.map(doc => doc.sourceAnchor),
       ...videos.map(video => lockAnchor(video, workId, { printedPage: video.pageMarker?.toString() })),
     ];
-    const metadata: TextbookSource = { videos, books, documents, items, knowledge: unit.tier1KnowledgeUnits,
-      traps: unit.knownTraps, conflicts: conflictNotes };
+    const metadata: TextbookSource = { videos, books, documents, items,
+      ...(useCurated && { legacyKnowledge: unit.tier1KnowledgeUnits, legacyTraps: unit.knownTraps }), conflicts: conflictNotes };
     return {
       work: { workId, seriesId: "series:pu1", title: unit.unitTitle, order,
         errata: conflicts.map(conflict => ({

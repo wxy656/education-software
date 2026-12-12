@@ -1,3 +1,6 @@
+import { extractPdfTexts, uniqueStoryPages } from "./pdf-text-extract.js";
+import { wordsIn } from "./profile.js";
+import type { TextbookSource } from "./source-data.js";
 import { join } from "node:path";
 import type { GraphSeries } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle } from "@education-software/contracts/pipeline-protocols";
@@ -32,6 +35,13 @@ type GetAssets = (ids: Iterable<string>) => ResourceAsset[];
 
 const orderOf = (id: string) => Number(id.match(/\d+$/)?.[0]);
 
+const intro = " im peppa pig this is my little brother george this is mummy pig and this is daddy pig peppa pig ";
+
+function isIntroCue(text: string) {
+  const line = wordsIn(text).join(" ").toLowerCase().replace(/[’']/g, "");
+  return intro.includes(" " + line + " ") || /^(im peppa pig|this is my little brother)\b/.test(line);
+}
+
 function peppaBundles(
   season: number, read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean, useCurated: boolean,
 ): CleanSourceBundle[] {
@@ -60,9 +70,17 @@ function peppaBundles(
     const goldenAudioClips = selection?.goldenAudioClips.filter(clip => clip.episodeId === workId)
       .map(({ startMs, endMs, verbatimQuote, listeningComprehensionFocusZh }) =>
         ({ startMs, endMs, verbatimQuote, listeningComprehensionFocusZh }));
+    const cleanedCues = transcript.cleanedCues.map(({ index, startMs, endMs, text }) => ({
+      index, startMs, endMs, text,
+      isIntro: startMs < 15000 && isIntroCue(text),
+    }));
+    const body = cleanedCues.filter(cue => !cue.isIntro);
+    const elapsed = body.length && body.at(-1)!.endMs - body[0].startMs;
     const metadata: EpisodeSource = {
-      video, transcript: subtitle, cleanedCues: transcript.cleanedCues.map(({ index, startMs, endMs, text }) =>
-        ({ index, startMs, endMs, text })), wordCount: transcript.wordCount, fullText: transcript.fullText,
+      video, transcript: subtitle, cleanedCues,
+      wordsPerMinute: elapsed ? Math.round(wordsIn(body.map(cue => cue.text).join(" ")).length * 60000 / elapsed) : undefined,
+      pausesMs: body.slice(1).map((cue, i) => Math.max(0, cue.startMs - body[i].endMs)),
+      wordCount: transcript.wordCount, fullText: transcript.fullText,
       synopsis: transcript.synopsis, extractedTier2Chunks, goldenAudioClips, audioSyncStatus: season === 2 ? "aligned" : "unverified",
     };
     const misfiledResolutions = episode.originalSrtEpisodeNum !== undefined && episode.originalSrtEpisodeNum !== order
@@ -97,7 +115,7 @@ function readerBundles(read: Read, maybe: MaybeRead, getAssets: GetAssets, selec
       const quiz = quizzes.get(bookId);
       const worksheet = worksheets.get(bookId);
       const metadata: ReaderSource = {
-        book: slots.bookPdf, audio: slots.audioMp3, lessonPlan, quiz, worksheet,
+        uniqueStoryPages: [], book: slots.bookPdf, audio: slots.audioMp3, lessonPlan, quiz, worksheet,
         quizFlags: Object.fromEntries((audits.get(bookId)?.objectiveItems ?? []).map(item => [item.itemNo, item.flags])),
       };
       const sourceAnchors = [slots.bookPdf, slots.audioMp3, lessonPlan.sourceAnchor, quiz?.sourceAnchor, worksheet?.sourceAnchor]
@@ -196,7 +214,7 @@ export function cleanSourceBundles({
   const bundles = ENGLISH_SERIES.flatMap((series, index) => {
     if (!requestedSeries.has(series.seriesId) || (workSet && ![...workSet].some(id => id.startsWith(prefixes[index])))) return [];
     switch (series.genre) {
-      case "structured_textbook": return loadTextbookBundles(preparedDir, getAssets, selected);
+      case "structured_textbook": return loadTextbookBundles(preparedDir, getAssets, selected, semanticMode === "rule");
       case "authentic_video": return peppaBundles(index, read, maybe, getAssets, selected, semanticMode === "rule");
       case "graded_reader": return readerBundles(read, maybe, getAssets, selected);
       case "chapter_book": return chapterBundles(read, maybe, getAssets, selected, semanticMode === "rule");
@@ -205,6 +223,21 @@ export function cleanSourceBundles({
   if (!bundles.length) throw new Error("No source works matched the requested slice");
   if (workSet) for (const id of workSet) {
     if (!bundles.some(bundle => bundle.work.workId === id)) throw new Error(`Work unavailable in the requested slice: ${id}`);
+  }
+  const pdfs = new Map<CleanSourceBundle, string>();
+  for (const bundle of bundles) {
+    const ref = bundle.genre === "graded_reader" ? (bundle.metadata as unknown as ReaderSource).book
+      : bundle.genre === "structured_textbook" ? (bundle.metadata as unknown as TextbookSource).books
+        .find(book => book.role === "home_booklet")?.sourceAnchor : undefined;
+    if (ref?.localRelPath) pdfs.set(bundle, join(mediaRoot, ref.localRelPath));
+  }
+  const pages = extractPdfTexts([...pdfs.values()], outDir, readonlyRoots);
+  for (const [bundle, path] of pdfs) {
+    if (bundle.genre === "graded_reader") bundle.metadata!.uniqueStoryPages = uniqueStoryPages(pages(path));
+    else {
+      const n = bundle.work.order;
+      bundle.metadata!.homePages = pages(path).filter(page => [2 * n, 2 * n + 1, 19 + n].includes(page.pdfPage));
+    }
   }
   const media = new Map<string, ResourceAsset>();
   for (const bundle of bundles) {

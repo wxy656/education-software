@@ -31,6 +31,7 @@ export function synthesizeEffectivePolicy(
     skillWeights: { ...standingPolicy.skillWeights, ...weekly?.skillWeights },
     seriesTargets: { ...standingPolicy.seriesTargets, ...weekly?.seriesTargets },
     carryOverUnfinished: weekly?.carryOverUnfinished ?? standingPolicy.carryOverUnfinished,
+    ...(weekly?.stageFocus && { stageFocus: weekly.stageFocus }),
     ...(weekly?.focusConceptIds && { focusConceptIds: [...weekly.focusConceptIds] }),
     ...(weekly?.focusThemeIds && { focusThemeIds: [...weekly.focusThemeIds] }),
     ...(weekly?.excludedWorkIds && { excludedWorkIds: [...weekly.excludedWorkIds] }),

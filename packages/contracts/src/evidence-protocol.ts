@@ -1,12 +1,16 @@
 import { Type, type Static } from "@sinclair/typebox";
 
 import {
+  VerificationFields,
   DimensionalMasteryStateSchema,
+  type MisconceptionRecord,
   MisconceptionRecordSchema,
   ObservationChannelSchema,
   ObservationPolaritySchema,
 } from "./learner-ssot.js";
-import type { StandingPolicy, WeeklyDeliveryBundle, WeeklyOverride } from "./planning-protocol.js";
+import type {
+  ParentDiagnosisCard, StageInterventionRecord, StandingPolicy, WeeklyDeliveryBundle, WeeklyOverride,
+} from "./planning-protocol.js";
 import { AssessmentWeightSchema } from "./practice.js";
 import { SourceAnchorSchema } from "./resource-index.js";
 
@@ -86,11 +90,13 @@ export const EvidenceReportSchema = Type.Union([
     skillDimension: Text,
     isCorrect: Type.Boolean(),
     submittedAt: IsoDateTime,
+    ...VerificationFields,
     assessmentWeight: Type.Optional(AssessmentWeightSchema),
     sourceAnchor: Type.Optional(Anchor),
   }, Closed),
   Type.Object({
     kind: Type.Literal("observation"),
+    ...VerificationFields,
     conceptId: Text,
     channel: ObservationChannelSchema,
     polarity: ObservationPolaritySchema,
@@ -138,6 +144,16 @@ export type LearnerSnapshot = Static<typeof LearnerSnapshotSchema>;
 
 type PlanningPolicy = StandingPolicy | WeeklyOverride;
 
+export interface MisconceptionRemediationPatch {
+  errorNature?: MisconceptionRecord["errorNature"];
+  weakSkillAspect?: string;
+  knowledgeCause?: string;
+  remediationRound?: 0 | 1 | 2;
+  triedApproach?: string;
+  status?: MisconceptionRecord["status"];
+  resolvedAt?: string;
+}
+
 export interface EvidenceProtocolClient {
   // Retrying a practice attempt with the same attemptId must not reapply its evidence.
   recordEvidence(learnerId: string, report: EvidenceReport): Promise<void>;
@@ -155,4 +171,18 @@ export interface EvidenceProtocolClient {
   getWeeklyDelivery(learnerId: string, planId: string): Promise<WeeklyDeliveryBundle | null>;
   getActiveWeeklyDelivery(learnerId: string): Promise<WeeklyDeliveryBundle | null>;
   listWeeklyDeliveries(learnerId: string): Promise<WeeklyDeliveryBundle[]>;
+  saveStageIntervention?(record: StageInterventionRecord): Promise<void>;
+  listStageInterventions?(learnerId: string, filters?: {
+    planId?: string; status?: StageInterventionRecord["status"];
+  }): Promise<StageInterventionRecord[]>;
+  saveParentDiagnosisCard?(card: ParentDiagnosisCard): Promise<void>;
+  listParentDiagnosisCards?(learnerId: string, filters?: {
+    status?: ParentDiagnosisCard["status"];
+  }): Promise<ParentDiagnosisCard[]>;
+  acknowledgeParentDiagnosisCard?(
+    learnerId: string, cardId: string, status: "acknowledged" | "resolved", acknowledgedAt?: string,
+  ): Promise<ParentDiagnosisCard | null>;
+  updateMisconceptionRemediation?(
+    learnerId: string, misconceptionId: string, patch: MisconceptionRemediationPatch,
+  ): Promise<void>;
 }

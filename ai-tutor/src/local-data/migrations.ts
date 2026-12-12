@@ -465,6 +465,60 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_planning_policies_curriculum ON planning_policies(learner_id, curriculum_id, kind, week_label);
     `,
   },
+  {
+    version: 7,
+    name: "learner_evidence_v7",
+    sql: `
+      ALTER TABLE misconception_memory ADD COLUMN status TEXT GENERATED ALWAYS AS (
+        coalesce(json_extract(data, '$.status'),
+          CASE WHEN json_extract(data, '$.resolvedAt') IS NOT NULL THEN 'resolved' ELSE 'active' END)
+      ) VIRTUAL;
+      CREATE INDEX idx_misconception_memory_status
+        ON misconception_memory(learner_id, status, julianday(last_occurred_at));
+
+      CREATE TABLE evidence_idempotency_log (
+        learner_id TEXT NOT NULL,
+        attempt_id TEXT NOT NULL,
+        applied_at TEXT NOT NULL,
+        PRIMARY KEY (learner_id, attempt_id)
+      ) STRICT;
+      INSERT INTO evidence_idempotency_log (learner_id, attempt_id, applied_at)
+        SELECT learner_id, evidence.value, max(json_extract(m.data, '$.updatedAt'))
+        FROM dimensional_mastery AS m, json_each(m.data, '$.evidenceIds') AS evidence
+        GROUP BY learner_id, evidence.value;
+    `,
+  },
+  {
+    version: 8,
+    name: "stage_interventions_v8",
+    sql: `
+      CREATE TABLE stage_interventions (
+        intervention_id TEXT PRIMARY KEY,
+        learner_id TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        concept_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'applied', 'dismissed')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_stage_interventions_learner_plan
+        ON stage_interventions(learner_id, plan_id, status, created_at DESC);
+
+      CREATE TABLE parent_diagnosis_cards (
+        card_id TEXT PRIMARY KEY,
+        learner_id TEXT NOT NULL,
+        concept_id TEXT NOT NULL,
+        misconception_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'acknowledged', 'resolved')),
+        created_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX idx_parent_diagnosis_cards_learner_status
+        ON parent_diagnosis_cards(learner_id, status, created_at DESC);
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

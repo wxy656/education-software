@@ -17,7 +17,6 @@ import type {
 
 import {
   applyMigrations,
-  KnowledgeStore,
   LearnerStateStore,
   LOCAL_DATA_MIGRATIONS,
   LocalDataStore,
@@ -47,7 +46,9 @@ async function databaseFile(context: TestContext): Promise<string> {
   return path.join(directory, "learner.sqlite");
 }
 
-function practice(overrides: Partial<Extract<EvidenceReport, { kind: "practice_attempt" }>> = {}): EvidenceReport {
+type PracticeReport = Extract<EvidenceReport, { kind: "practice_attempt" }>;
+
+function practice(overrides: Partial<PracticeReport> = {}): PracticeReport {
   return {
     kind: "practice_attempt", attemptId: "attempt-1", bankId: "bank-1", questionId: "question-1",
     conceptIds: [conceptId, otherConceptId], skillDimension: "listening", isCorrect: true, submittedAt: start,
@@ -64,7 +65,7 @@ function delivery(planId: string, weekLabel: string, status: WeeklyDeliveryBundl
   };
 }
 
-test("v6 upgrades a populated v5 database with foreign keys on and preserves learner history", async (context) => {
+test("v5 → v6 → v7 → v8 upgrades a populated database with foreign keys on and preserves learner history", async (context) => {
   const file = await databaseFile(context);
   const v5 = new DatabaseSync(file, { enableForeignKeyConstraints: true });
   const legacyKey = "legacy.echo";
@@ -101,11 +102,16 @@ test("v6 upgrades a populated v5 database with foreign keys on and preserves lea
     `);
     assert.equal(v5.prepare("SELECT count(*) AS count FROM knowledge_units_fts WHERE knowledge_units_fts MATCH 'Echo'")
       .get()?.count, 1);
-    const legacy = new KnowledgeStore(v5);
-    legacy.saveWeeklyPlan(legacyPlan);
+    const legacy = new LearnerStateStore(v5);
+    legacy.saveLegacyWeeklyPlan(legacyPlan);
     legacy.upsertDimensionalMastery(mastery);
-    legacy.recordMisconception(misconception);
+    v5.prepare("INSERT INTO misconception_memory (misconception_id, data) VALUES (?, ?)")
+      .run(misconception.misconceptionId, JSON.stringify(misconception));
     legacy.appendObservation(observation);
+    const v6 = applyMigrations(v5, LOCAL_DATA_MIGRATIONS.slice(0, 6));
+    assert.equal(v6[5].checksum, "f3d580b4b9fe9cf80cc2273c37e63bb8d88734bbdc227bfc00892c9926c3869b");
+    const v7 = applyMigrations(v5, LOCAL_DATA_MIGRATIONS.slice(0, 7));
+    assert.equal(v7[6].checksum, "a50f50613e577b445df967d6b50ebab6fffc1277a9a7e94754ee074cd5faa51e");
   } finally {
     v5.close();
   }
@@ -114,7 +120,11 @@ test("v6 upgrades a populated v5 database with foreign keys on and preserves lea
   context.after(() => store.close());
   const upgraded = store.appliedMigrations;
   assert.deepEqual(upgraded.slice(0, 5), historical);
+  assert.equal(upgraded[7]?.name, "stage_interventions_v8");
+  assert.equal(upgraded[7]?.version, 8);
+  assert.equal(upgraded[6]?.version, 7);
   assert.equal(upgraded[5]?.version, 6);
+  await store.learnerState.recordEvidence(learnerId, practice({ attemptId: "legacy-attempt" }));
   assert.equal(upgraded[5]?.name, "decouple_knowledge_graph_v6");
 
   const { unitKey, ...masteryFields } = mastery;
@@ -123,7 +133,7 @@ test("v6 upgrades a populated v5 database with foreign keys on and preserves lea
   assert.deepEqual(snapshot.mastery, [{ ...masteryFields, conceptId: unitKey }]);
   assert.deepEqual(snapshot.misconceptions, [{ ...misconceptionFields, conceptId: unitKey }]);
   assert.deepEqual(store.learnerState.listObservations(learnerId), [observation]);
-  assert.deepEqual(store.knowledge.getWeeklyPlan(legacyPlan.planId), legacyPlan);
+  assert.deepEqual(store.learnerState.getLegacyWeeklyPlan(legacyPlan.planId), legacyPlan);
   assert.deepEqual(await store.learnerState.listWeeklyDeliveries(learnerId), []);
   assert.deepEqual(await store.learnerState.listWeeklyDeliveries(""), []);
   assert.equal(await store.learnerState.getActiveWeeklyDelivery(""), null);
@@ -131,12 +141,16 @@ test("v6 upgrades a populated v5 database with foreign keys on and preserves lea
   const database = new DatabaseSync(file, { enableForeignKeyConstraints: true });
   try {
     assert.deepEqual(applyMigrations(database), upgraded);
+    assert.equal(database.prepare("SELECT status FROM misconception_memory").get()?.status, "active");
+    assert.equal(database.prepare("SELECT attempt_id FROM evidence_idempotency_log").get()?.attempt_id, "legacy-attempt");
     assert.equal(database.prepare("PRAGMA foreign_keys").get()?.foreign_keys, 1);
     assert.deepEqual(database.prepare(`
       SELECT name FROM sqlite_schema
       WHERE name IN ('material_cards', 'resource_assets', 'knowledge_units') OR name GLOB 'knowledge_units_*'
     `).all(), []);
-    for (const table of ["dimensional_mastery", "misconception_memory", "teaching_observations"]) {
+    for (const table of [
+      "dimensional_mastery", "misconception_memory", "teaching_observations", "stage_interventions", "parent_diagnosis_cards",
+    ]) {
       assert.deepEqual(database.prepare(`PRAGMA foreign_key_list(${table})`).all(), []);
     }
     assert.equal(database.prepare("SELECT package_json FROM course_packages WHERE course_id = 'course-1'")
@@ -183,8 +197,8 @@ test("v6 upgrades a populated v5 database with foreign keys on and preserves lea
   }
   const bundle = delivery(legacyPlan.planId, legacyPlan.weekLabel, "active");
   await store.learnerState.saveWeeklyDelivery(learnerId, bundle);
-  store.knowledge.saveWeeklyPlan({ ...legacyPlan, status: "completed" });
-  assert.deepEqual(store.knowledge.listWeeklyPlans(), [{ ...legacyPlan, status: "completed" }]);
+  store.learnerState.saveLegacyWeeklyPlan({ ...legacyPlan, status: "completed" });
+  assert.deepEqual(store.learnerState.listLegacyWeeklyPlans(), [{ ...legacyPlan, status: "completed" }]);
   assert.deepEqual(await store.learnerState.getWeeklyDelivery(learnerId, legacyPlan.planId), bundle);
   validateLocalDataDatabase(file);
 });
@@ -213,6 +227,10 @@ test("Protocol B records evidence, tracks progression, and persists scoped polic
     trapIds: ["trap-1", "trap-2"], sourceAnchor: anchor,
   });
   await client.recordEvidence(learnerId, wrong);
+  const buffered = await client.queryLearnerSnapshot({ learnerId });
+  assert.equal(buffered.mastery[0].status, "review_due");
+  assert.deepEqual(buffered.misconceptions, []);
+  await client.recordEvidence(learnerId, { ...wrong, attemptId: "attempt-4" });
   const unstable = await client.queryLearnerSnapshot({ learnerId, conceptIds: [conceptId] });
   assert.equal(unstable.mastery[0]?.status, "unstable");
   assert.deepEqual(unstable.misconceptions.map(({ trapId, occurrenceCount }) => [trapId, occurrenceCount]), [
@@ -248,11 +266,12 @@ test("Protocol B records evidence, tracks progression, and persists scoped polic
     note: "Learner confused the sounds again", skillDimension: "listening", createdAt: dayFour,
   });
   const gap = await client.queryLearnerSnapshot({ learnerId, skillDimensions: ["listening"] });
-  assert.deepEqual(gap.mastery.map(({ status }) => status), ["unstable", "unstable"]);
+  assert.deepEqual(gap.mastery.map(({ status }) => status), ["unstable", "review_due"]);
   const repeated = gap.misconceptions.find(({ misconceptionId }) => misconceptionId === firstMisconception.misconceptionId);
   assert.equal(repeated?.occurrenceCount, 2);
   assert.deepEqual(repeated?.sourceAnchors, [anchor, secondAnchor]);
   assert.equal(repeated?.lastOccurredAt, dayFour);
+  assert.equal(repeated?.status, "active");
   assert.equal(repeated?.resolvedAt, undefined);
   assert.equal(repeated?.effectiveRemediationNote, "Compare the recordings");
   const [note] = store.listObservations(learnerId, { conceptId, channel: "paper_homework", sessionId: "session-1" });
@@ -343,7 +362,7 @@ test("Protocol B records evidence, tracks progression, and persists scoped polic
   assert.deepEqual(filtered.customConcepts, [mapped]);
   const due = store.listDueReviewStates(learnerId, dayFour);
   assert.deepEqual(due.map(({ unitKey, skillDimension }) => [unitKey, skillDimension]), [
-    [conceptId, "listening"], [otherConceptId, "listening"], [conceptId, "speaking"],
+    [conceptId, "listening"], [conceptId, "speaking"], [otherConceptId, "listening"],
   ]);
   assert.deepEqual((await client.queryLearnerSnapshot({ learnerId, reviewDueBy: dayFour })).mastery.map(
     ({ conceptId, skillDimension }) => [conceptId, skillDimension],
@@ -385,4 +404,101 @@ test("Protocol B commits an approved policy and weekly delivery together", async
   await client.savePlanningPublication(learnerId, policy, bundle);
   assert.deepEqual(await client.getPolicy(learnerId, policy.policyId), policy);
   assert.deepEqual(await client.getActiveWeeklyDelivery(learnerId), bundle);
+});
+
+test("v8 persists stage interventions and parent decisions by learner", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  applyMigrations(db);
+  const store = new LearnerStateStore(db);
+  const record = {
+    learnerId, conceptId, interventionId: "i1", planId: "p1", action: "activate_reserve" as const,
+    activatedItemIds: ["item"], status: "active" as const, createdAt: start, updatedAt: start,
+  };
+  await store.saveStageIntervention(record);
+  const later = { ...record, interventionId: "i2", planId: "p2", createdAt: nextDay, updatedAt: nextDay };
+  await store.saveStageIntervention(later);
+  assert.deepEqual(await store.listStageInterventions(learnerId), [later, record]);
+  assert.deepEqual(await store.listStageInterventions(learnerId, { planId: "p1" }), [record]);
+  const applied = { ...record, status: "applied" as const, updatedAt: nextDay };
+  await store.saveStageIntervention(applied);
+  assert.deepEqual(await store.listStageInterventions(learnerId, { status: "applied" }), [applied]);
+  assert.deepEqual(await store.listStageInterventions(learnerId, { planId: "p1", status: "active" }), []);
+  assert.deepEqual(await store.listStageInterventions(otherLearnerId), []);
+
+  const card = {
+    learnerId, conceptId, cardId: "c1", misconceptionId: "gap", weakSkillAspect: "meaning",
+    summary: "Check meaning", triedRounds: [{ round: 1, approach: "contrast", outcome: "miss" }],
+    suggestedParentActions: ["Read together"], status: "pending" as const, createdAt: start,
+  };
+  await store.saveParentDiagnosisCard(card);
+  assert.deepEqual(await store.listParentDiagnosisCards(learnerId), [card]);
+  const revised = { ...card, summary: "Check in context" };
+  await store.saveParentDiagnosisCard(revised);
+  assert.equal(await store.acknowledgeParentDiagnosisCard(otherLearnerId, "c1", "resolved"), null);
+  assert.deepEqual(await store.acknowledgeParentDiagnosisCard(learnerId, "c1", "acknowledged", nextDay),
+    { ...revised, status: "acknowledged", acknowledgedAt: nextDay });
+  assert.deepEqual(await store.listParentDiagnosisCards(learnerId, { status: "pending" }), []);
+  const resolved = await store.acknowledgeParentDiagnosisCard(learnerId, "c1", "resolved", dayThree);
+  assert.deepEqual(resolved, { ...revised, status: "resolved", acknowledgedAt: dayThree });
+  assert.deepEqual(await store.listParentDiagnosisCards(learnerId, { status: "resolved" }), [resolved]);
+});
+
+test("remediation patches preserve occurrences, deduplicate approaches and synchronize resolution", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  applyMigrations(db);
+  const store = new LearnerStateStore(db);
+  const gap = store.recordMisconception({
+    learnerId, unitKey: conceptId, misconceptionId: "gap", patternSummary: "sound",
+    sourceAnchors: [], lastOccurredAt: start, triedApproaches: ["contrast"],
+  });
+  const diagnosis = {
+    errorNature: "forgetting" as const, weakSkillAspect: "meaning", knowledgeCause: "confusion", remediationRound: 2 as const,
+  };
+  await store.updateMisconceptionRemediation(learnerId, "gap", { ...diagnosis, triedApproach: "recall" });
+  await store.updateMisconceptionRemediation(learnerId, "gap", {
+    triedApproach: "recall", status: "resolved", resolvedAt: nextDay,
+  });
+  await store.updateMisconceptionRemediation(otherLearnerId, "gap", { status: "active" });
+  const expected = { ...gap, ...diagnosis, triedApproaches: ["contrast", "recall"] };
+  assert.deepEqual(store.listMisconceptions(learnerId), [{ ...expected, status: "resolved", resolvedAt: nextDay }]);
+  await store.updateMisconceptionRemediation(learnerId, "gap", { status: "active", resolvedAt: dayThree });
+  assert.deepEqual(store.listMisconceptions(learnerId, { unresolvedOnly: true }), [{ ...expected, status: "active" }]);
+  await store.updateMisconceptionRemediation(learnerId, "gap", { status: "resolved" });
+  assert.ok(store.listMisconceptions(learnerId)[0].resolvedAt);
+});
+
+test("hinted retries are learner-scoped and misconception resolution survives late evidence", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  applyMigrations(db);
+  const store = new LearnerStateStore(db);
+  await store.recordEvidence(learnerId, practice({ independence: "hinted" }));
+  await store.recordEvidence(learnerId, practice({ conceptIds: ["changed"] }));
+  assert.equal(db.prepare("SELECT count(*) n FROM evidence_idempotency_log").get()?.n, 1);
+  assert.deepEqual(store.listDimensionalMastery(learnerId).map(s => s.distinctSuccessQuestionIds), [[], []]);
+  const gap = {
+    learnerId, unitKey: conceptId, misconceptionId: "gap", patternSummary: "sound",
+    sourceAnchors: [{ assetId: "a", startMs: 1 }], lastOccurredAt: start,
+  };
+  store.recordMisconception({ ...gap, triedApproaches: ["a"], remediationRound: 1,
+    errorNature: "forgetting", weakSkillAspect: "meaning", knowledgeCause: "confusion" });
+  store.resolveMisconception("gap", nextDay);
+  assert.equal(db.prepare("SELECT status FROM misconception_memory").get()?.status, "resolved");
+  const late = store.recordMisconception({ ...gap, status: "active", errorNature: undefined, remediationRound: undefined });
+  assert.equal(late.errorNature, "forgetting");
+  assert.equal(late.remediationRound, 1);
+  assert.equal(late.status, "resolved");
+  assert.equal(late.resolvedAt, nextDay);
+  assert.deepEqual(store.listMisconceptions(learnerId, { unresolvedOnly: true }), []);
+  const reopened = store.recordMisconception({
+    ...gap, sourceAnchors: [{ startMs: 1, assetId: "a" }, { assetId: "b" }],
+    lastOccurredAt: dayThree, triedApproaches: ["a", "b"],
+  });
+  assert.deepEqual(reopened, {
+    ...gap, lastOccurredAt: dayThree, sourceAnchors: [...gap.sourceAnchors, { assetId: "b" }],
+    triedApproaches: ["a", "b"], occurrenceCount: 3, remediationRound: 1, status: "active",
+    errorNature: "forgetting", weakSkillAspect: "meaning", knowledgeCause: "confusion",
+  });
 });

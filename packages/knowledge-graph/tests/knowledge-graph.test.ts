@@ -35,7 +35,8 @@ const ride: GraphConcept = {
   sense: "cycling",
   displayText: "Ride a bike",
   meaningBrief: "Travel by bicycle",
-  grammarPragmaticsBucketId: "action_verb_collocations",
+  taxonomyGroupId: "verbs",
+  taxonomyRuleId: "action_verb_collocations",
 };
 const aliasRide: GraphConcept = { ...ride, conceptId: "en:chunk:ride-a-bicycle", prototype: "ride a bicycle" };
 const sayingRide = "en:chunk:cycling-expression";
@@ -248,8 +249,12 @@ function testDirectory(t: TestContext): string {
 test("single-series SDK provides ordered navigation and native graph facts", async t => {
   const client = memoryClient(t, singlePackage());
   assert.deepEqual(await client.getTaxonomies(), taxonomies);
-  assert.deepEqual(Object.values(taxonomies).map(table => table.length), [30, 4, 16, 14, 20]);
-  assert.ok(Object.isFrozen(taxonomies) && Object.values(taxonomies)
+  const { versions, ...tables } = taxonomies;
+  assert.deepEqual(versions, Object.fromEntries(Object.keys(tables).map(kind => [kind, "1.0.0"])));
+  assert.equal(Object.keys(tables).length, 8);
+  assert.ok(tables.phonicsRules.length >= 108);
+  assert.ok(tables.grammarRules.length >= 30);
+  assert.ok(Object.isFrozen(taxonomies) && Object.values(tables)
     .every(table => Object.isFrozen(table) && table.every(Object.isFrozen)));
   assert.deepEqual(await client.listSeries(), [trail.series]);
   assert.deepEqual((await client.getProgression({ seriesId: "trail" })).map(item => item.workId),
@@ -390,6 +395,87 @@ test("the shelf bridge projects aliases, merges traps and edges, and preserves d
   assert.deepEqual(byAlias.themeMatches, []);
   assert.deepEqual(await client.findAtoms({ conceptIds: [aliasRide.conceptId], seriesIds: ["reader"], minClarity: 0.8 }),
     [{ atom: readerAudio, appearances: [{ ...aliasAudio, conceptId: ride.conceptId }] }]);
+});
+
+test("materializes distinct work counts and projects series aliases through the shelf", async t => {
+  const graph = { ...reader, conceptAliases: [{ aliasKey: "old", canonicalKey: aliasRide.conceptId }] };
+  const pkg = assembleKnowledgeGraphPackage({ taxonomies, seriesGraphs: [trail, graph], shelfBridge: bridge });
+  const client = memoryClient(t, pkg);
+  assert.deepEqual(await client.getConceptStats(), pkg.conceptStats);
+  assert.deepEqual(await client.getConceptStats(["old", sayingRide]), [{
+    conceptId: ride.conceptId, corpusWorkDf: 4, focusWorkDf: 2, seriesCount: 2,
+    perSeriesWorkCount: { reader: 2, trail: 2 }, contextCount: 5, corpusIdf: 1.5878, focusIdf: 2.0986,
+  }]);
+  assert.deepEqual(await client.getConceptStats([]), []);
+  assert.deepEqual((await client.getCrossSeriesMatches({ workId: lesson.workId, themeTier: "primary" })).themeMatches, []);
+  assert.deepEqual(await client.findAtoms({ themeIds: [sports], themeTier: "primary", seriesIds: ["trail"] }), []);
+});
+
+test("single series supports lemma links, primary themes and same-appearance filters", async t => {
+  const sight = { ...balance, subtype: "sight_word", conceptId: "sight:balance", lemma: " Balance " };
+  const audio = { ...lesson, listeningSkillId: "weak_forms" };
+  const pkg = singlePackage({
+    ...trail, concepts: [...trail.concepts, sight], atoms: [audio, quiz, lateRead],
+    works: trail.works.map(w => w.workId === lesson.workId ? { ...w, primaryThemeId: sports } : w),
+    conceptAliases: [{ aliasKey: "legacy", canonicalKey: balance.conceptId }],
+  });
+  const client = memoryClient(t, pkg);
+  const links = [{ lemma: "balance", sightWordConceptId: sight.conceptId, lexemeConceptId: balance.conceptId }];
+  assert.deepEqual(await client.getCrossSubtypeLemmaLinks({ conceptIds: ["legacy"] }), links);
+  assert.deepEqual(await client.getCrossSubtypeLemmaLinks({ conceptIds: [sight.conceptId], lemmas: ["BALANCE"] }), links);
+  assert.deepEqual(await client.getCrossSubtypeLemmaLinks({ lemmas: ["other"] }), []);
+  assert.equal((await client.getConceptStats([ride.conceptId]))[0].focusWorkDf, 1);
+  const query = { themeIds: [sports], themeTier: "primary" as const, listeningSkillIds: ["weak_forms"],
+    taxonomyGroupIds: ["verbs"], taxonomyRuleIds: ["action_verb_collocations"] };
+  assert.deepEqual(await client.findAtoms(query), [{ atom: audio, appearances: [rideLesson] }]);
+  assert.deepEqual(await client.findAtoms({ ...query, conceptIds: [balance.conceptId] }), []);
+});
+
+test("direct SQLite writes compute omitted concept stats and lemma links", async t => {
+  const sight = { ...balance, subtype: "sight_word", conceptId: "sight:balance" };
+  const { conceptStats, crossSubtypeLemmaLinks, ...pkg } = singlePackage({
+    ...trail, concepts: [...trail.concepts, sight],
+  });
+  const client = memoryClient(t, pkg);
+  assert.deepEqual(await client.getConceptStats(), conceptStats);
+  assert.deepEqual(await client.getCrossSubtypeLemmaLinks({}), crossSubtypeLemmaLinks);
+});
+
+test("FTS matches all tokens and tracks chunk edits, deletion and portable locators", async t => {
+  const chunk = { atomId: lesson.atomId, workId: lesson.workId, seriesId: "trail", chunkId: "cue",
+    text: "Ride a bike", startMs: 0, endMs: 1200, locator: "cue:1", isIntro: false };
+  const pkg = singlePackage({ ...trail, textChunks: [chunk, { ...chunk, chunkId: "intro", isIntro: true }] });
+  const file = join(testDirectory(t), "fts.sqlite");
+  writeKnowledgeGraphSqlite(file, pkg);
+  assert.deepEqual(exportKnowledgeGraphPackage(file).textChunks, pkg.textChunks);
+  const db = writeKnowledgeGraphSqlite(":memory:", pkg);
+  const client = new SqliteKnowledgeGraphClient(db);
+  t.after(() => client.close());
+  assert.deepEqual(await client.searchAtomText({ text: "!?." }), []);
+  assert.deepEqual(await client.searchAtomText({ text: "   " }), []);
+  const hits = await client.searchAtomText({ text: "ride bike", workIds: [lesson.workId], seriesIds: ["trail"] });
+  assert.equal(hits.length, 1);
+  const { rank, ...result } = hits[0];
+  assert.equal(typeof rank, "number");
+  assert.deepEqual(result, chunk);
+  assert.equal((await client.searchAtomText({ text: "ride", excludeIntro: false })).length, 2);
+  assert.equal((await client.searchAtomText({ text: "ride", excludeIntro: false, limit: 1 })).length, 1);
+  assert.deepEqual(await client.searchAtomText({ text: "ride", seriesIds: ["reader"] }), []);
+  assert.deepEqual(await client.searchAtomText({ text: 'ride" OR "bike' }), []);
+  db.exec("UPDATE atom_text_chunks SET text = 'Pedal' WHERE chunk_id = 'cue'");
+  assert.deepEqual(await client.searchAtomText({ text: "ride" }), []);
+  assert.equal((await client.searchAtomText({ text: "pedal" })).length, 1);
+  db.exec("DELETE FROM atom_text_chunks");
+  assert.deepEqual(await client.searchAtomText({ text: "pedal" }), []);
+});
+
+test("extends cycles are checked independently before and after alias projection", () => {
+  const forward = { ...prerequisite, type: "extends" as const };
+  assert.throws(() => singlePackage({ ...trail, edges: [forward, { ...reversePrerequisite,
+    type: "extends", toId: ride.conceptId }] }), /extends cycle/);
+  assert.throws(() => singlePackage({ ...trail, edges: [forward],
+    conceptAliases: [{ aliasKey: balance.conceptId, canonicalKey: ride.conceptId }] }), /extends cycle/);
+  assert.doesNotThrow(() => singlePackage({ ...trail, edges: [forward, { ...reversePrerequisite, toId: ride.conceptId }] }));
 });
 
 test("requires cycles are reported in both the series and the assembled topology", () => {

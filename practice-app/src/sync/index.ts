@@ -109,13 +109,16 @@ export async function syncAttemptsToServer(
   const learnerId = config.learnerId?.trim() || (await fetchTodayPractice(config, fetchImpl)).learnerId;
   const payload = attempts.flatMap(({
     attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect,
-    conceptIds, atomId, trapIds, skillDimension, assessmentWeight, sourceAnchor,
+    conceptIds, atomId, trapIds, skillDimension, interactionFormId, independence, verificationAspect, assessmentWeight, sourceAnchor,
   }) => attemptId ? [{
     attemptId, bankId, questionId, revision, submittedAt, selectedOptionIds, isCorrect,
     ...(conceptIds?.length && { conceptIds }),
     ...(atomId && { atomId }),
     ...(trapIds?.length && { trapIds }),
     ...(skillDimension && { skillDimension }),
+    ...(interactionFormId && { interactionFormId }),
+    ...(independence && { independence }),
+    ...(verificationAspect && { verificationAspect }),
     ...(assessmentWeight && { assessmentWeight }),
     ...(sourceAnchor && { sourceAnchor }),
   }] : []);

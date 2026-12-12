@@ -1,5 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 
+import { VerificationFields, type Independence } from './learner-ssot.js';
 import { SourceAnchorSchema, type SourceAnchor } from './resource-index.js';
 
 export type AudioKind = 'question' | 'explanation';
@@ -53,6 +54,9 @@ export interface Question {
   skillDimension?: string;
   skillTags?: string[];
   sourceAnchor?: SourceAnchor;
+  interactionFormId?: string;
+  independence?: Independence;
+  verificationAspect?: string;
   assessmentWeight?: AssessmentWeight;
 }
 
@@ -126,6 +130,7 @@ const QuestionSchema = Type.Object({
   skillDimension: Type.Optional(Text),
   skillTags: Type.Optional(Type.Array(Text)),
   sourceAnchor: Type.Optional(SourceAnchorSchema),
+  ...VerificationFields,
   assessmentWeight: Type.Optional(AssessmentWeightSchema),
 });
 
@@ -184,6 +189,9 @@ export interface Attempt extends QuestionState {
   atomId?: string;
   trapIds?: string[];
   skillDimension?: string;
+  interactionFormId?: string;
+  independence?: Independence;
+  verificationAspect?: string;
   assessmentWeight?: AssessmentWeight;
   sourceAnchor?: SourceAnchor;
 }

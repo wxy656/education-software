@@ -109,7 +109,7 @@ async function companionFixture(context: TestContext) {
   writeUnitGraph(graphFile, [...knowledgeUnits, otherUnit], resourceAssets);
   const graph = SqliteKnowledgeGraphClient.open(graphFile);
   context.after(() => { history.close(); store.close(); graph.close(); });
-  store.knowledge.saveWeeklyPlan(weeklyPlan);
+  store.learnerState.saveLegacyWeeklyPlan(weeklyPlan);
   const profileRegistry = await loadProfileRegistry({ profilesDir, defaultTutorProfileFile: defaultFile });
   const service = createCompanionService({
     courseCatalog: new CourseCatalog(), tutorProfile: profileRegistry.defaultTutorProfile, profileRegistry,
@@ -117,13 +117,13 @@ async function companionFixture(context: TestContext) {
     speech: { remoteTTS: false, remoteStreamingASR: false, remoteBufferedASR: false, browserFallback: true },
     realtime: companionRealtimeReadiness({}), history,
   });
-  return { service, knowledge: store.knowledge, state: store.learnerState, graph };
+  return { service, state: store.learnerState, graph };
 }
 
 test('companion alignment puts bilingual policy, weekly focus and traps in the cache prefix', async context => {
-  const { service, knowledge } = await companionFixture(context);
-  for (const state of dimensionalMastery) knowledge.upsertDimensionalMastery(state);
-  knowledge.upsertDimensionalMastery({ ...dimensionalMastery[1], unitKey: otherUnit.unitKey });
+  const { service, state: learnerState } = await companionFixture(context);
+  for (const state of dimensionalMastery) learnerState.upsertDimensionalMastery(state);
+  learnerState.upsertDimensionalMastery({ ...dimensionalMastery[1], unitKey: otherUnit.unitKey });
   const request = { ...alignRequest, tutorProfileId: english, curriculumId };
   const aligned = await service.align({ ...request, parentNote: 'Give extra time' });
   assert.ok('staticPrefix' in aligned);
@@ -199,8 +199,8 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
   store.getOrCreateLocalLearner();
   writeUnitGraph(path.join(directory, 'knowledge-graph.sqlite'), knowledgeUnits.map(unit =>
     unit.unitKey === putOn ? { ...unit, unitId: 'peppa_s01e15' } : unit), resourceAssets);
-  store.knowledge.saveWeeklyPlan(weeklyPlan);
-  store.knowledge.upsertDimensionalMastery(dimensionalMastery[1]);
+  store.learnerState.saveLegacyWeeklyPlan(weeklyPlan);
+  store.learnerState.upsertDimensionalMastery(dimensionalMastery[1]);
   store.close();
 
   const transcriptionForms: FormData[] = [];
@@ -357,6 +357,10 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
     acceptedAttemptIds: [], duplicateAttemptIds: [wrong.attemptId, bare.attemptId],
   });
   assert.equal((await ledgerFor(permission)).dimensionalMastery[0].repetition.lapseCount, 1);
+  await json(sync, 200, { learnerId, attempts: [{
+    ...wrong, attemptId: 'hint', isCorrect: true, independence: 'hinted', interactionFormId: 'single_choice', verificationAspect: 'meaning',
+  }] });
+  assert.deepEqual((await ledgerFor(permission)).dimensionalMastery[0].distinctSuccessQuestionIds, []);
   const correct = { ...wrong, attemptId: 'right-1', isCorrect: true, submittedAt: '2026-12-08T09:00:00Z' };
   await json(sync, 200, { learnerId, attempts: [correct] });
   assert.equal((await ledgerFor(permission)).dimensionalMastery[0].status, 'learning');

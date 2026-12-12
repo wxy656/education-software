@@ -1,5 +1,6 @@
+import { QualityReportCollector } from "./step1-validator.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,7 +23,7 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
-  step0: ["prepared-dir", "media-root", "out-dir", ...selectionArgs],
+  step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", ...semanticArgs],
   "prep-media": ["in-dir", "media-root", "out-dir", "media-mode", "errata"],
   step2: ["in-dir", "out-dir", ...semanticArgs],
@@ -34,7 +35,7 @@ const commands = {
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
-  step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options]
+  step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [semantic options]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--media-mode real|synthetic] [--errata <path>]
   step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [semantic options]
@@ -50,11 +51,24 @@ const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <c
 const files = {
   bundles: "clean-source-bundles.json",
   profiles: "work-profiles.json",
-  graphs: "series-graphs.json",
+  graphs: "series-graphs",
   bridge: "shelf-bridge.json",
   pack: "knowledge-graph.sqlite",
   semantic: "semantic-meta.json",
 } as const;
+
+function loadSeriesGraphs(dir: string): SeriesGraph[] {
+  const directory = join(dir, files.graphs);
+  const order: string[] = ENGLISH_SERIES.map(series => series.seriesId);
+  const rank = (id: string) => order.includes(id) ? order.indexOf(id) : order.length;
+  return readdirSync(directory).filter(file => file.endsWith(".json")).map(file => {
+    const path = join(directory, file);
+    const graph = readJson<SeriesGraph>(path);
+    checkContract("seriesGraph", graph, path);
+    return graph;
+  }).sort((a, b) => rank(a.series.seriesId) - rank(b.series.seriesId)
+    || a.series.seriesId.localeCompare(b.series.seriesId, "en"));
+}
 
 type SemanticMeta = { semanticMode: SemanticMode; llmModel?: string };
 
@@ -132,7 +146,9 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   const readonlyRoots = [value("prepared-dir"), mediaRoot].filter(path => path !== undefined);
   const outDir = outputPath(requireArg("out-dir"), readonlyRoots);
   const semanticMeta: SemanticMeta = { semanticMode: semantic.semanticMode, llmModel: llmConfig?.model };
+  const quality = new QualityReportCollector();
   const semanticOptions = {
+    quality,
     semanticMode: semantic.semanticMode, llmConfig, mediaRoot, readonlyRoots,
     cacheDir: llmConfig ? outputPath(value("llm-cache-dir") ?? join(outDir, "llm-cache"), readonlyRoots) : undefined,
   };
@@ -145,7 +161,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   if (mediaMode !== "real" && mediaMode !== "synthetic") throw new Error("--media-mode must be real or synthetic");
   const write = (dir: string, file: string, data: unknown) => writeJson(join(dir, file), data, readonlyRoots);
   const stageMeta = (directory: string) => optionalJson<SemanticMeta>(join(directory, files.semantic));
-  const load = <T>(dir: string, file: string, contract: "cleanSourceBundle" | "workProfile" | "seriesGraph"): T[] => {
+  const load = <T>(dir: string, file: string, contract: "cleanSourceBundle" | "workProfile"): T[] => {
     const path = join(dir, file);
     const rows = readJson<T[]>(path);
     if (!Array.isArray(rows) || !rows.length) throw new Error(`Expected a non-empty array: ${path}`);
@@ -153,8 +169,10 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return rows;
   };
   const step0 = (directory: string) => {
+    const mode = command === "step0" ? value("semantic-mode") ?? "rule" : semantic.semanticMode;
+    if (mode !== "rule" && mode !== "llm") throw new Error("--semantic-mode must be rule or llm");
     const bundles = cleanSourceBundles({
-      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds, workIds, semanticMode: semantic.semanticMode,
+      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds, workIds, semanticMode: mode,
     });
     write(directory, files.bundles, bundles);
     return bundles;
@@ -163,6 +181,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const profiles: WorkProfile[] = [];
     for (const bundle of bundles) profiles.push(await extractWorkProfileAsync(bundle, semanticOptions));
     write(directory, files.profiles, profiles);
+    write(directory, "quality-report.json", quality.toReport());
     write(directory, files.semantic, semanticMeta);
     return profiles;
   };
@@ -178,15 +197,14 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const found = new Set(profiles.map(profile => profile.work.seriesId));
     const descriptions = ENGLISH_SERIES.filter(series => found.has(series.seriesId));
     if (descriptions.length !== found.size) throw new Error("Step 2 found an unrecognized English series");
-    const graphs: SeriesGraph[] = [];
     for (const series of descriptions) {
-      graphs.push(await buildSeriesGraphAsync(series, profiles.filter(profile => profile.work.seriesId === series.seriesId),
-        DEFAULT_ENGLISH_TAXONOMIES, semanticOptions));
+      const graph = await buildSeriesGraphAsync(series, profiles.filter(profile => profile.work.seriesId === series.seriesId),
+        DEFAULT_ENGLISH_TAXONOMIES, semanticOptions);
+      carryMedia(graph.atoms, input, directory, readonlyRoots);
+      const safeId = encodeURIComponent(series.seriesId.replace(/^series:/, ""));
+      write(directory, join(files.graphs, safeId + ".json"), graph);
     }
-    carryMedia(graphs.flatMap(graph => graph.atoms), input, directory, readonlyRoots);
-    write(directory, files.graphs, graphs);
     write(directory, files.semantic, combineSemantic(semanticMeta, stageMeta(input)));
-    return graphs;
   };
   const step3 = async (graphs: SeriesGraph[], directory: string) => {
     const bridge = await buildShelfBridgeWithMode(graphs, semanticOptions);
@@ -224,10 +242,10 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       await step2(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
       break;
     }
-    case "step3": await step3(load<SeriesGraph>(requireArg("in-dir"), files.graphs, "seriesGraph"), outDir); break;
+    case "step3": await step3(loadSeriesGraphs(requireArg("in-dir")), outDir); break;
     case "pack": {
       const input = requireArg("step2-dir");
-      const graphs = load<SeriesGraph>(input, files.graphs, "seriesGraph");
+      const graphs = loadSeriesGraphs(input);
       if (seriesIds && seriesIds.length !== 1) throw new Error("pack --series takes one series ID");
       const selected = seriesIds ? graphs.filter(graph => graph.series.seriesId === seriesIds[0]) : graphs;
       if (!selected.length) throw new Error(`Series not found in Step 2: ${seriesIds?.[0]}`);
@@ -266,9 +284,11 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       const mediaDir = join(outDir, "prep-media");
       const prepared = await prep(profiles, profileDir, mediaDir);
       const graphDir = join(outDir, "step2");
-      const graphs = await step2(prepared, mediaDir, graphDir);
+      await step2(prepared, mediaDir, graphDir);
+      const graphs = loadSeriesGraphs(graphDir);
       const bridge = await step3(graphs, join(outDir, "step3"));
       pack(graphs, graphDir, outDir, bridge);
+      write(outDir, "quality-report.json", quality.toReport(bridge.cycleReviewQueue));
       break;
     }
   }

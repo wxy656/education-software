@@ -43,6 +43,8 @@ const series = { seriesId, subjectId: "english", title: "Everyday English", genr
 const sourceWork = { workId, seriesId, title: "Going outside", order: 7 };
 const work = {
   ...sourceWork, themeIds: [themeId], skillDimensionIds: [skillDimension], strategyIds: ["use_context"],
+  primaryThemeId: themeId, secondaryThemeIds: [], storyArcNote: "First outing",
+  discourseProfile: { kind: "textbook_unit", objectives: ["Dress for the weather"] },
   difficultyBand: "beginner", mediaStatus: "ready", conflictFlag: false,
 };
 const atom = {
@@ -50,10 +52,12 @@ const atom = {
   skillDimensionIds: work.skillDimensionIds, strategyIds: work.strategyIds, prompt: draft.prompt,
   passage, options: draft.options, correctOptionIds: draft.correctOptionIds, answerKey: "Puts on her coat",
   sourceAnchor, trustStatus, conflictFlag: true, conflictNote: "The printed answer key reverses the action.",
-  preparedMediaSlices: [mediaSlice], preparedAdaptationDraft: draft,
+  listeningSkillId: "weak_forms", listeningFocusNote: "Listen for her", audioFeatureStatus: "audio_verified",
+  sceneSummary: "Getting ready", preparedMediaSlices: [mediaSlice], preparedAdaptationDraft: draft,
 };
 const concept = {
   conceptId, language: "en", subtype: "chunk", prototype: "put on", displayText: "Put on",
+  taxonomyRuleId: "action_verb_collocations", taxonomyGroupId: "verbs", lemma: "put", lexicalFeature: "content_word",
   meaningBrief: "Start wearing something", examples: ["Put on your coat."],
 };
 const alias = { aliasKey: "put-on", canonicalKey: conceptId, sourceSeriesId: seriesId, reason: "Variant spelling" };
@@ -62,18 +66,26 @@ const trap = {
   exampleWrong: "Take off your coat.", exampleRight: "Put on your coat.",
   remediationGuidance: "Contrast the two actions using a coat.",
 };
-const appearance = { conceptId, atomId, pedagogicalRole: "deliberate_practice", clarity: 0.9, sourceAnchor };
+const appearance = { conceptId, atomId, pedagogicalRole: "deliberate_practice", clarity: 0.9, sourceAnchor,
+  contextBrief: "Going out", collocationTarget: "coat", evidenceOrigin: "source_text", targetSkills: [skillDimension] };
+const chunk = { chunkId: "sentence", atomId, workId, seriesId, locator: "cue:1", startMs: 0, endMs: 4000, text: passage };
+const stats = { conceptId, corpusWorkDf: 1, focusWorkDf: 1, seriesCount: 1, perSeriesWorkCount: { [seriesId]: 1 },
+  contextCount: 1, corpusIdf: 1, focusIdf: 1 };
+const link = { lemma: "put", sightWordConceptId: "sight:put", lexemeConceptId: "lexeme:put" };
 const workContent = {
+  textChunks: [chunk],
   resourceAssets: [asset], atoms: [atom], concepts: [concept], appearances: [appearance], traps: [trap],
 };
 const seriesGraph = {
-  ...workContent, schemaVersion: CONTRACT_SCHEMA_VERSION, generatedAt: now, series, works: [work], edges: [],
+  ...workContent, conceptAliases: [alias], schemaVersion: CONTRACT_SCHEMA_VERSION, generatedAt: now, series, works: [work], edges: [],
   taxonomies: {
     themes: [{ id: themeId, label: "Clothing" }],
     skillDimensions: [{ id: skillDimension, label: "Listening" }],
     strategies: [{ id: "use_context", label: "Use context" }],
     interactionForms: [{ id: draft.interactionFormId, label: "Audio choice" }],
-    grammarPragmaticsBuckets: [],
+    phonicsRules: [], pragmaticsFunctions: [], listeningSkills: [], versions: { grammarRules: "1.0.0" },
+    grammarRules: [{ id: "have_got_question", label: "Have you got?", parentId: "have_got_possession",
+      groupId: "verbs", description: "Questions about possession" }],
   },
 };
 const progress = {
@@ -104,6 +116,19 @@ const assessmentItem = {
   options: draft.options, correctOptionIds: draft.correctOptionIds, preparedMediaSlices: [mediaSlice],
 };
 
+const unlock = {
+  unlockAfterAtomIds: ["previous"],
+  unlockAfterEvidence: { conceptId, skillDimension, minElapsedHours: 24, requiredAspect: "meaning" },
+};
+const unitCoverage = {
+  workId, unitTitle: "Clothing", stageProgressLabel: "U7 2/3",
+  cells: ["taught", "scheduled_for_check", "verified"].map((status, index) => ({
+    conceptId, displayText: "put on", skillDimension: ["listening_comprehension", "oral_expression", "decoding_reading"][index],
+    aspect: "meaning", status,
+  })),
+  summary: { total: 3, taught: 1, scheduledForCheck: 1, verified: 1 },
+};
+
 const validContracts: [ContractName, unknown][] = [
   ["cleanSourceBundle", {
     work: sourceWork, genre: series.genre, resourceAssets: [asset], sourceAnchors: [sourceAnchor],
@@ -116,7 +141,18 @@ const validContracts: [ContractName, unknown][] = [
     seriesIds: [seriesId, "series-2"], canonicalConcepts: [concept], conceptAliases: [alias],
     crossSeriesThemeIndex: { [themeId]: [workId, "reader-1"] }, unifiedConceptEdges: [], cycleReviewQueue: [],
   }],
-  ["knowledgeGraphPackage", { ...seriesGraph, series: [series], conceptAliases: [alias] }],
+  ["atomTextChunk", chunk],
+  ["atomTextHit", { ...chunk, rank: -1 }],
+  ["conceptStats", stats],
+  ["crossSubtypeLemmaLink", link],
+  ["crossSubtypeLemmaLinksQuery", { lemmas: ["put"] }],
+  ["searchAtomTextQuery", { text: "coat", seriesIds: [seriesId], excludeIntro: false, limit: 1 }],
+  ["pipelineQualityReport", { generatedAt: now, unmappedTaxonomyQueue: [], stage2Retries: [], reviewQueue: [], cycleDowngrades: [] }],
+  ["graphEdge", { type: "extends", fromId: "a", toId: "b" }],
+  ["crossSeriesMatchesQuery", { workId, themeTier: "primary" }],
+  ["crossSeriesMatchesQuery", { conceptIds: [conceptId], themeTier: "all" }],
+  ["findAtomsQuery", { listeningSkillIds: ["weak_forms"], taxonomyRuleIds: ["sh"], taxonomyGroupIds: ["digraph"], themeTier: "primary" }],
+  ["knowledgeGraphPackage", { ...seriesGraph, series: [series], conceptStats: [stats], crossSubtypeLemmaLinks: [link] }],
   ["graphWorkDetail", {
     work, atoms: [atom], appearances: [appearance], storyContinuations: [], themePredecessors: [], themeSuccessors: [],
   }],
@@ -147,19 +183,34 @@ const validContracts: [ContractName, unknown][] = [
   }],
   ["curriculumProfile", curriculumProfile],
   ["standingPolicy", standingPolicy],
-  ["weeklyOverride", weeklyOverride],
-  ["effectivePlanningPolicy", { curriculumProfile, weekLabel, ...planningSettings }],
+  ["weeklyOverride", { ...weeklyOverride, stageFocus: "unit_assessment_sprint" }],
+  ["effectivePlanningPolicy", { curriculumProfile, weekLabel, ...planningSettings, stageFocus: "regular" }],
   ["policyTranslationProposal", {
     mode: "llm", proposedPolicy: weeklyOverride, diff: [{ path: "focusConceptIds", before: [], after: [conceptId] }],
     summary: "Focus on the clothing theme.", groundedEntities: [{ kind: "concept", id: conceptId, label: "Put on" }],
     ambiguities: ["The preferred review day was unspecified."],
   }],
   ["policyTranslationProposal", { mode: "direct", proposedPolicy: standingPolicy, diff: [] }],
+  ["unitCoverageLedger", unitCoverage],
+  ["stageInterventionRecord", {
+    interventionId: "i1", learnerId, planId: "plan-1", conceptId, action: "activate_reserve",
+    misconceptionId: "gap", targetAtomId: atomId, targetWorkId: workId, activatedItemIds: [assessmentItem.itemId],
+    nextLessonNote: "Check meaning.", newApproach: "Contrast", rationale: "Repeated error",
+    diagnosis: { errorNature: "forgetting", weakSkillAspect: "meaning", knowledgeCause: "confusion" },
+    status: "active", createdAt: now, updatedAt: now,
+  }],
+  ["parentDiagnosisCard", {
+    cardId: "c1", learnerId, conceptId, misconceptionId: "gap", weakSkillAspect: "meaning", summary: "Review verbs",
+    triedRounds: [{ round: 1, approach: "contrast", outcome: "miss" }, { round: 2, approach: "recall", outcome: "miss" }],
+    suggestedParentActions: ["Act out the verbs"], status: "acknowledged", createdAt: now, acknowledgedAt: now,
+  }],
   ["weeklyDeliveryBundle", {
+    unitCoverage, stageFocus: "remediation_focus",
     plan: {
       planId: "plan-1", curriculumId, weekLabel, status: "approved", generatedAt: now,
       slots: [{
-        slotId, dayIndex: 2, workId, atomId, seriesId, activityKind: "practice", focusConceptIds: [conceptId],
+        slotId, sequenceOrder: 1, taskTier: "primary", ...unlock,
+        workId, atomId, seriesId, activityKind: "practice", focusConceptIds: [conceptId],
         isCarryover: true, estimatedMinutes: 5, rationale: "Review this week's clothing vocabulary.",
       }],
     },
@@ -167,11 +218,22 @@ const validContracts: [ContractName, unknown][] = [
       slotId, workId, atomId, title: work.title, conceptIds: [conceptId], trapIds: [trapId],
       objectives: ["Distinguish putting on from taking off."], sourceAnchors: [sourceAnchor],
       storyContinuity: { prevWorkId: "work-6", prevTitle: "At home", recapCue: "Recall where Mia left her coat." },
-      crossSeriesHooks: [{ conceptId, seriesId: "series-2", workId: "reader-1", title: "Rainy day" }],
+      crossSeriesHooks: [{
+        conceptId, seriesId: "series-2", workId: "reader-1", title: "Rainy day",
+        teacherCue: "Recall the coat", relationType: "theme", conditionAtomIds: [atomId],
+      }],
+      topologyNotes: [{ edgeType: "requires", fromConceptId: conceptId, toConceptId: "put", note: "Recall put." }],
+      lookaheadFocus: [{ conceptId, upcomingWorkId: "reader-2", upcomingTitle: "Snow", note: "Check recall." }],
+      dynamicInterventionNotes: ["Ask about the coat."],
       hasTimedAsr: false, guideMode: "page_or_chapter_manual",
     }],
-    assessmentSet: { assessmentSetId: "assessment-1", items: [assessmentItem] },
-    offlineTaskCards: [],
+    assessmentSet: { assessmentSetId: "assessment-1", items: [
+      { ...assessmentItem, ...unlock, taskTier: "reserve", verificationAspect: "meaning" },
+    ] },
+    offlineTaskCards: [{
+      taskId: "oral", kind: "oral", conceptIds: [conceptId], instructions: "Describe the coat.", sourceAnchors: [sourceAnchor],
+      ...unlock, taskTier: "conditional", skillDimension, interactionFormId: draft.interactionFormId,
+    }],
   }],
   ["planValidationResult", {
     valid: false,
@@ -193,6 +255,18 @@ test("v6 contracts accept pipeline, graph, evidence, and planning payloads", () 
   }
 });
 
+test("legacy day grouping remains optional and stage gates reject invalid values", () => {
+  const slot = { slotId, workId, atomId, estimatedMinutes: 5, rationale: "Review" };
+  assert.ok(validateContract("planSlot", { ...slot, dayIndex: 2 }).ok);
+  for (const invalid of [
+    { dayIndex: 8 }, { sequenceOrder: 0 }, { taskTier: "extra" },
+    { unlockAfterEvidence: { ...unlock.unlockAfterEvidence, minElapsedHours: -1 } },
+  ]) assert.equal(validateContract("planSlot", { ...slot, ...invalid }).ok, false);
+  assert.equal(validateContract("unitCoverageLedger", {
+    ...unitCoverage, cells: [{ ...unitCoverage.cells[0], status: "completed" }],
+  }).ok, false);
+});
+
 test("prepared media paths reject host paths and traversal", () => {
   for (const path of ["/data/foo.mp3", "C:\\foo.mp3", "../escape.webp"]) {
     for (const field of ["audioRelPath", "keyframeRelPath"]) {
@@ -204,6 +278,13 @@ test("prepared media paths reject host paths and traversal", () => {
       assert.equal(validateContract("preparedAdaptationDraft", { ...draft, options }).ok, false, `options.${field}: ${path}`);
     }
   }
+});
+
+test("graph payloads reject mixed discourse types, extra fields and invalid facets", () => {
+  assert.equal(validateContract("graphWork", { ...work, discourseProfile: { kind: "story", objectives: [] } }).ok, false);
+  assert.equal(validateContract("atomTextChunk", { ...chunk, rank: 1 }).ok, false);
+  assert.equal(validateContract("findAtomsQuery", { themeTier: "secondary" }).ok, false);
+  assert.equal(validateContract("searchAtomTextQuery", { text: "coat", limit: 0 }).ok, false);
 });
 
 test("learner custom concept IDs require the custom prefix", () => {

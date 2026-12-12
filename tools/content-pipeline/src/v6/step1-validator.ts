@@ -1,0 +1,125 @@
+import type { ContentGenre, GraphTaxonomies } from "@education-software/contracts/graph-protocol";
+import type { PipelineQualityReport, WorkProfile } from "@education-software/contracts/pipeline-protocols";
+import { inferLexicalFeature, normalizePrototype, taxonomyIds } from "./canonical-key.js";
+import { quoteKey } from "./profile.js";
+import { InvalidSemanticJson } from "./semantic-cache.js";
+import type { Cue } from "./source-data.js";
+
+export type Table = Exclude<keyof GraphTaxonomies, "versions">;
+
+export class QualityReportCollector {
+  readonly unmappedTaxonomyQueue: PipelineQualityReport["unmappedTaxonomyQueue"] = [];
+  readonly stage2Retries: PipelineQualityReport["stage2Retries"] = [];
+  readonly reviewQueue: PipelineQualityReport["reviewQueue"] = [];
+
+  collect(profile: WorkProfile) {
+    const { workId } = profile.work;
+    for (const { atomId, audioFeatureStatus } of profile.atoms) {
+      if (audioFeatureStatus === "text_inferred") this.reviewQueue.push({ workId, atomId, audioFeatureStatus });
+    }
+    for (const { subtype, displayText, taxonomyRuleId } of profile.concepts) {
+      if (!taxonomyRuleId && ["grammar", "pragmatics", "phonics"].includes(subtype)) {
+        this.unmappedTaxonomyQueue.push({ workId, subtype, displayText });
+      }
+    }
+  }
+
+  toReport(cycleDowngrades: PipelineQualityReport["cycleDowngrades"] = []): PipelineQualityReport {
+    return { generatedAt: new Date().toISOString(), unmappedTaxonomyQueue: this.unmappedTaxonomyQueue,
+      stage2Retries: this.stage2Retries, reviewQueue: this.reviewQueue, cycleDowngrades };
+  }
+}
+
+class Review extends InvalidSemanticJson {}
+
+export async function validatedTask<T>(workId: string, taskId: string, quality: QualityReportCollector,
+  request: (feedback: string) => Promise<T>, validate: (result: T) => void): Promise<T> {
+  let feedback = "";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await request(feedback);
+      validate(result);
+      return result;
+    } catch (error) {
+      if (!(error instanceof InvalidSemanticJson) || attempt === 2) throw error;
+      const review = error instanceof Review;
+      if (review) quality.stage2Retries.push({ workId, taskId, attempt: attempt + 1, reason: error.message });
+      feedback = "\n" + (review ? "Review teaching constraints: " : "Correct invalid evidence: ") + error.message;
+    }
+  }
+}
+
+export function requireValid(value: unknown, message: string): asserts value {
+  if (!value) throw new InvalidSemanticJson(message);
+}
+
+export function checkIds(table: Table, ids: string[]) {
+  for (const id of ids) requireValid(taxonomyIds(table, [id]).length, "Invalid " + table + " ID: " + id);
+}
+
+export function checkThemes(genre: ContentGenre, { primaryThemeId, secondaryThemeIds }: {
+  primaryThemeId: string; secondaryThemeIds: string[];
+}) {
+  const ids = [primaryThemeId, ...secondaryThemeIds];
+  checkIds("themes", ids);
+  if (ids.length > (genre === "structured_textbook" ? 3 : 2) || new Set(ids).size !== ids.length) {
+    throw new Review("Choose one primary theme and at most " + (genre === "structured_textbook" ? 2 : 1) + " distinct secondary themes");
+  }
+}
+
+const lightVerbs = new Set(("look put get go come take make have give play turn pick find keep let run set sit stand stay "
+  + "try use work wake hold bring call fall move open close").split(" "));
+
+type Term = { subtype: string; prototype: string; taxonomyRuleId: string | null };
+export function checkTerms(genre: ContentGenre, terms: Term[], official = false) {
+  const live = new Set<string>();
+  const chunks = terms.filter(t => t.subtype === "chunk").map(t => normalizePrototype(t.prototype));
+  for (const { subtype, prototype, taxonomyRuleId } of terms) {
+    const key = normalizePrototype(prototype);
+    requireValid(key, "Empty prototype: " + prototype);
+    if (taxonomyRuleId !== null) {
+      const tables: Table[] = subtype === "phonics" ? ["phonicsRules"] : subtype === "pragmatics" ? ["pragmaticsFunctions"]
+        : subtype === "grammar" ? ["grammarRules"] : ["grammarRules", subtype === "chunk" ? "pragmaticsFunctions" : "phonicsRules"];
+      requireValid(tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length), "Invalid " + subtype + " rule ID: " + taxonomyRuleId);
+    }
+    if (official) continue;
+    if (genre === "chapter_book" && [key, taxonomyRuleId].includes("past_simple_narrative")) {
+      throw new Review("Remove generic past_simple_narrative");
+    }
+    if (["grammar", "pragmatics"].includes(subtype)) live.add(key);
+    if (/^(oh|ah|uh|um|hmm|ha|haha|wow|hey|ok|okay|yeah|yes|no|well|oink|snort|peppa|george|mummy|daddy|the|a|an|it|is|are|i|you)$/.test(key)) {
+      throw new Review("Remove conversational noise: " + prototype);
+    }
+    if ((subtype === "chunk" || inferLexicalFeature(key, "lexeme") !== "content_word" || lightVerbs.has(key))
+      && chunks.some(chunk => chunk !== key && ("_" + chunk + "_").includes("_" + key + "_"))) {
+      throw new Review("Review possible chunk fragment: " + prototype);
+    }
+  }
+  if (live.size > 2) throw new Review("Keep at most two demonstrated grammar/pragmatics targets");
+}
+
+export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdfPage: number; quote: string; surfaceForm: string }) {
+  const page = pages.find(p => p.pdfPage === row.pdfPage);
+  requireValid(page, "Invalid PDF page " + row.pdfPage);
+  requireValid(quoteKey(page.text).includes(quoteKey(row.quote)) && quoteKey(row.quote).includes(quoteKey(row.surfaceForm)),
+    "No matching quote or surface form on PDF page " + row.pdfPage + ": " + row.quote);
+}
+
+export function checkClips(cues: Cue[], duration: number, clips: {
+  startCueIndex: number; endCueIndex: number; listeningSkillId: string;
+}[]) {
+  checkIds("listeningSkills", clips.map(c => c.listeningSkillId));
+  const spans = clips.map(({ startCueIndex, endCueIndex }) => {
+    const startIdx = cues.findIndex(c => c.index === startCueIndex);
+    const endIdx = cues.findIndex(c => c.index === endCueIndex);
+    const start = cues[startIdx];
+    const end = cues[endIdx];
+    requireValid(startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx && start.startMs <= end.startMs, "Invalid cueIndex range " + startCueIndex + "-" + endCueIndex);
+    const length = end.endMs - start.startMs;
+    requireValid(start.startMs >= 0 && end.endMs <= duration && length >= 3000 && length <= 8000,
+      "Clip must be 3000–8000ms within episode at cue " + startCueIndex);
+    return { start: start.startMs, end: end.endMs };
+  }).sort((a, b) => a.start - b.start);
+  for (let i = 1; i < spans.length; i++) requireValid(spans[i].start >= spans[i-1].end, "Clip overlap at " + spans[i].start);
+  if (clips.length < 3 || clips.length > 5) throw new Review("Select 3–5 complete clips");
+}

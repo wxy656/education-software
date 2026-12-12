@@ -1,5 +1,5 @@
-import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { ConceptAlias, GraphTaxonomies } from "@education-software/contracts/graph-protocol";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
+import type { AtomTextHit, ConceptAlias, ConceptStats, CrossSubtypeLemmaLink, GraphTaxonomies } from "@education-software/contracts/graph-protocol";
 
 export const KNOWLEDGE_GRAPH_SCHEMA = `
 CREATE TABLE graph_meta (
@@ -11,6 +11,9 @@ CREATE TABLE taxonomies (
   kind TEXT NOT NULL,
   id TEXT NOT NULL,
   label TEXT NOT NULL,
+  group_id TEXT,
+  parent_id TEXT,
+  description TEXT,
   PRIMARY KEY (kind, id)
 ) STRICT;
 
@@ -47,8 +50,10 @@ CREATE INDEX idx_works_series_order ON works(series_id, work_order);
 CREATE TABLE work_themes (
   work_id TEXT NOT NULL REFERENCES works(work_id),
   theme_id TEXT NOT NULL,
+  is_primary INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (work_id, theme_id)
 ) STRICT;
+CREATE INDEX idx_work_themes_primary ON work_themes(theme_id, is_primary, work_id);
 CREATE INDEX idx_work_themes_theme ON work_themes(theme_id, work_id);
 
 CREATE TABLE learning_atoms (
@@ -74,12 +79,61 @@ CREATE TABLE concepts (
   subtype TEXT NOT NULL,
   prototype TEXT NOT NULL,
   sense TEXT,
-  grammar_bucket_id TEXT,
+  taxonomy_rule_id TEXT,
+  taxonomy_group_id TEXT,
+  lemma TEXT,
+  lexical_feature TEXT,
   display_text TEXT,
   meaning_brief TEXT,
   data TEXT NOT NULL
 ) STRICT;
-CREATE INDEX idx_concepts_subtype_bucket ON concepts(subtype, grammar_bucket_id);
+CREATE INDEX idx_concepts_subtype_rule ON concepts(subtype, taxonomy_rule_id);
+CREATE INDEX idx_concepts_group ON concepts(taxonomy_group_id);
+CREATE INDEX idx_concepts_lemma ON concepts(lemma);
+
+CREATE TABLE concept_stats (
+  concept_id TEXT PRIMARY KEY REFERENCES concepts(concept_id) ON DELETE CASCADE,
+  corpus_work_df INTEGER NOT NULL,
+  focus_work_df INTEGER NOT NULL,
+  series_count INTEGER NOT NULL,
+  per_series_work_count_json TEXT NOT NULL,
+  context_count INTEGER NOT NULL,
+  corpus_idf REAL NOT NULL,
+  focus_idf REAL NOT NULL
+) STRICT;
+
+CREATE TABLE cross_subtype_lemma_links (
+  lemma TEXT NOT NULL,
+  sight_word_concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+  lexeme_concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+  PRIMARY KEY (lemma, sight_word_concept_id, lexeme_concept_id)
+) STRICT;
+
+CREATE TABLE atom_text_chunks (
+  chunk_id TEXT PRIMARY KEY,
+  atom_id TEXT NOT NULL REFERENCES learning_atoms(atom_id),
+  work_id TEXT NOT NULL REFERENCES works(work_id),
+  series_id TEXT NOT NULL REFERENCES series(series_id),
+  locator TEXT NOT NULL,
+  start_ms INTEGER,
+  end_ms INTEGER,
+  pdf_page INTEGER,
+  text TEXT NOT NULL,
+  intro_flag INTEGER,
+  is_intro INTEGER GENERATED ALWAYS AS (coalesce(intro_flag, 0)) STORED
+) STRICT;
+
+CREATE VIRTUAL TABLE atom_text_fts USING fts5(text, content='atom_text_chunks', content_rowid='rowid');
+CREATE TRIGGER atom_text_insert AFTER INSERT ON atom_text_chunks BEGIN
+  INSERT INTO atom_text_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER atom_text_delete AFTER DELETE ON atom_text_chunks BEGIN
+  INSERT INTO atom_text_fts(atom_text_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+CREATE TRIGGER atom_text_update AFTER UPDATE ON atom_text_chunks BEGIN
+  INSERT INTO atom_text_fts(atom_text_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+  INSERT INTO atom_text_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
 
 CREATE TABLE concept_aliases (
   alias_key TEXT PRIMARY KEY,
@@ -97,6 +151,7 @@ CREATE TABLE concept_atoms (
   series_id TEXT NOT NULL,
   pedagogical_role TEXT NOT NULL,
   clarity REAL NOT NULL,
+  evidence_origin TEXT,
   data TEXT NOT NULL
 ) STRICT;
 CREATE INDEX idx_concept_atoms_concept_series_work ON concept_atoms(concept_id, series_id, work_id);
@@ -117,7 +172,7 @@ CREATE INDEX idx_trap_concepts_concept ON trap_concepts(concept_id);
 CREATE TABLE graph_edges (
   edge_id INTEGER PRIMARY KEY AUTOINCREMENT,
   edge_type TEXT NOT NULL CHECK (edge_type IN (
-    'precedes', 'continues_story', 'requires', 'combines_with',
+    'precedes', 'continues_story', 'requires', 'extends', 'combines_with',
     'confusable_with', 'polysemy_link', 'related_to'
   )),
   from_id TEXT NOT NULL,
@@ -157,15 +212,58 @@ export function readTaxonomies(db: DatabaseSync): GraphTaxonomies {
     skillDimensions: [],
     strategies: [],
     interactionForms: [],
-    grammarPragmaticsBuckets: [],
+    phonicsRules: [],
+    grammarRules: [],
+    pragmaticsFunctions: [],
+    listeningSkills: [],
+    versions: JSON.parse(db.prepare("SELECT value FROM graph_meta WHERE key = 'taxonomyVersions'").get()!.value as string),
   };
-  for (const row of db.prepare("SELECT kind, id, label FROM taxonomies ORDER BY rowid").all()) {
-    taxonomies[row.kind as keyof GraphTaxonomies].push({
+  for (const row of db.prepare("SELECT * FROM taxonomies ORDER BY rowid").all()) {
+    taxonomies[row.kind as Exclude<keyof GraphTaxonomies, "versions">].push({
       id: row.id as string,
       label: row.label as string,
+      ...(row.group_id !== null && { groupId: row.group_id as string }),
+      ...(row.parent_id !== null && { parentId: row.parent_id as string }),
+      ...(row.description !== null && { description: row.description as string }),
     });
   }
   return taxonomies;
+}
+
+export const statsColumns = `
+  concept_id AS conceptId, corpus_work_df AS corpusWorkDf, focus_work_df AS focusWorkDf,
+  series_count AS seriesCount, per_series_work_count_json AS perSeriesWorkCount,
+  context_count AS contextCount, corpus_idf AS corpusIdf, focus_idf AS focusIdf`;
+export const linkColumns = `
+  lemma, sight_word_concept_id AS sightWordConceptId, lexeme_concept_id AS lexemeConceptId`;
+
+export function readLinks(statement: StatementSync, ...parameters: string[]): CrossSubtypeLemmaLink[] {
+  return statement.all(...parameters).map(row => ({
+    lemma: row.lemma as string, sightWordConceptId: row.sightWordConceptId as string,
+    lexemeConceptId: row.lexemeConceptId as string,
+  }));
+}
+
+export function normalizeLemma(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/['’]/g, "").replace(/[\s-]+/g, "_");
+}
+
+export function readStats(statement: StatementSync, ...parameters: string[]): ConceptStats[] {
+  return statement.all(...parameters).map(row => ({
+    ...row, perSeriesWorkCount: JSON.parse(row.perSeriesWorkCount as string),
+  } as ConceptStats));
+}
+
+export function readChunks(statement: StatementSync, ...parameters: SQLInputValue[]): AtomTextHit[] {
+  return statement.all(...parameters).map(row => ({
+    chunkId: row.chunk_id as string, atomId: row.atom_id as string, workId: row.work_id as string,
+    seriesId: row.series_id as string, locator: row.locator as string, text: row.text as string,
+    ...(row.start_ms !== null && { startMs: row.start_ms as number }),
+    ...(row.end_ms !== null && { endMs: row.end_ms as number }),
+    ...(row.pdf_page !== null && { pdfPage: row.pdf_page as number }),
+    ...(row.intro_flag !== null && { isIntro: Boolean(row.intro_flag) }),
+    ...(row.rank !== undefined && { rank: row.rank as number }),
+  }));
 }
 
 export function readAliases(

@@ -16,14 +16,21 @@ const Clarity = Type.Number({ minimum: 0, maximum: 1 });
 const Closed = { additionalProperties: false } as const;
 const Anchor = Type.Object(SourceAnchorSchema.properties, Closed);
 const Asset = Type.Object(ResourceAssetSchema.properties, Closed);
-const TaxonomyEntry = Type.Object({ id: Text, label: Text }, Closed);
+const TaxonomyEntry = Type.Object({
+  id: Text, label: Text, groupId: Type.Optional(Text), parentId: Type.Optional(Text), description: Type.Optional(Text),
+}, Closed);
+export type TaxonomyEntry = Static<typeof TaxonomyEntry>;
 
 export const GraphTaxonomiesSchema = Type.Object({
   themes: Type.Array(TaxonomyEntry),
   skillDimensions: Type.Array(TaxonomyEntry),
   strategies: Type.Array(TaxonomyEntry),
   interactionForms: Type.Array(TaxonomyEntry),
-  grammarPragmaticsBuckets: Type.Array(TaxonomyEntry),
+  phonicsRules: Type.Array(TaxonomyEntry),
+  grammarRules: Type.Array(TaxonomyEntry),
+  pragmaticsFunctions: Type.Array(TaxonomyEntry),
+  listeningSkills: Type.Array(TaxonomyEntry),
+  versions: Type.Record(Text, Text),
 }, Closed);
 export type GraphTaxonomies = Static<typeof GraphTaxonomiesSchema>;
 
@@ -118,6 +125,26 @@ export const GraphWorkSchema = Type.Object({
   storyUniverse: Type.Optional(Text),
   characters: Type.Optional(Ids),
   synopsis: Type.Optional(Text),
+  primaryThemeId: Type.Optional(Text),
+  secondaryThemeIds: Type.Optional(Ids),
+  storyArcNote: Type.Optional(Text),
+  discourseProfile: Type.Optional(Type.Union([
+    Type.Object({
+      kind: Type.Literal("story"), setting: Type.Optional(Text), characters: Type.Optional(Ids),
+      problem: Type.Optional(Text), events: Type.Optional(Type.Array(Text)), resolution: Type.Optional(Text),
+    }, Closed),
+    Type.Object({
+      kind: Type.Literal("nonfiction"), topic: Type.Optional(Text), mainIdea: Type.Optional(Text),
+      supportingDetails: Type.Optional(Type.Array(Text)), structure: Type.Optional(Text),
+    }, Closed),
+    Type.Object({
+      kind: Type.Literal("video_episode"), scenes: Type.Optional(Type.Array(Text)),
+      coreEvent: Type.Optional(Text), punchline: Type.Optional(Text),
+    }, Closed),
+    Type.Object({
+      kind: Type.Literal("textbook_unit"), topic: Type.Optional(Text), objectives: Type.Optional(Type.Array(Text)),
+    }, Closed),
+  ])),
   themeIds: Ids,
   skillDimensionIds: Ids,
   strategyIds: Ids,
@@ -133,6 +160,10 @@ export const LearningAtomSchema = Type.Object({
   workId: Text,
   order: Count,
   atomType: Text,
+  listeningSkillId: Type.Optional(Text),
+  listeningFocusNote: Type.Optional(Text),
+  sceneSummary: Type.Optional(Text),
+  audioFeatureStatus: Type.Optional(Type.Union([Type.Literal("text_inferred"), Type.Literal("audio_verified")])),
   title: Type.Optional(Text),
   origin: AtomOriginSchema,
   interactionFormId: Type.Optional(Text),
@@ -164,7 +195,13 @@ export const GraphConceptSchema = Type.Object({
   displayText: Type.Optional(Text),
   meaningBrief: Type.Optional(Text),
   examples: Type.Optional(Type.Array(Text)),
-  grammarPragmaticsBucketId: Type.Optional(Text),
+  taxonomyRuleId: Type.Optional(Text),
+  taxonomyGroupId: Type.Optional(Text),
+  lemma: Type.Optional(Text),
+  lexicalFeature: Type.Optional(Type.Union([
+    Type.Literal("function_word"), Type.Literal("spatial_preposition"), Type.Literal("logical_connector"),
+    Type.Literal("modal_frequency"), Type.Literal("content_word"),
+  ])),
 }, Closed);
 export type GraphConcept = Static<typeof GraphConceptSchema>;
 
@@ -182,6 +219,13 @@ export const ConceptAtomAppearanceSchema = Type.Object({
   pedagogicalRole: PedagogicalRoleSchema,
   clarity: Clarity,
   surfaceForm: Type.Optional(Text),
+  collocationTarget: Type.Optional(Text),
+  contextBrief: Type.Optional(Text),
+  evidenceOrigin: Type.Optional(Type.Union([
+    Type.Literal("official_syllabus"), Type.Literal("institution_guide"), Type.Literal("source_text"),
+    Type.Literal("llm_inferred"), Type.Literal("legacy_curated"),
+  ])),
+  targetSkills: Type.Optional(Ids),
   sourceAnchor: Anchor,
 }, Closed);
 export type ConceptAtomAppearance = Static<typeof ConceptAtomAppearanceSchema>;
@@ -201,6 +245,7 @@ export const GraphEdgeTypeSchema = Type.Union([
   Type.Literal("precedes"),
   Type.Literal("continues_story"),
   Type.Literal("requires"),
+  Type.Literal("extends"),
   Type.Literal("combines_with"),
   Type.Literal("confusable_with"),
   Type.Literal("polysemy_link"),
@@ -218,10 +263,49 @@ export const GraphEdgeSchema = Type.Object({
 }, Closed);
 export type GraphEdge = Static<typeof GraphEdgeSchema>;
 
+export const AtomTextChunkSchema = Type.Object({
+  chunkId: Text, atomId: Text, workId: Text, seriesId: Text, locator: Text,
+  startMs: Type.Optional(Count), endMs: Type.Optional(Count), pdfPage: Type.Optional(Count),
+  text: Text, isIntro: Type.Optional(Type.Boolean()),
+}, Closed);
+export type AtomTextChunk = Static<typeof AtomTextChunkSchema>;
+
+export const ConceptStatsSchema = Type.Object({
+  conceptId: Text, corpusWorkDf: Count, focusWorkDf: Count, seriesCount: Count,
+  perSeriesWorkCount: Type.Record(Text, Count), contextCount: Count,
+  corpusIdf: Type.Number(), focusIdf: Type.Number(),
+}, Closed);
+export type ConceptStats = Static<typeof ConceptStatsSchema>;
+
+export const CrossSubtypeLemmaLinkSchema = Type.Object({
+  lemma: Text, sightWordConceptId: Text, lexemeConceptId: Text,
+}, Closed);
+export type CrossSubtypeLemmaLink = Static<typeof CrossSubtypeLemmaLinkSchema>;
+
+export const AtomTextHitSchema = Type.Object({
+  ...AtomTextChunkSchema.properties,
+  rank: Type.Optional(Type.Number()),
+}, Closed);
+export type AtomTextHit = Static<typeof AtomTextHitSchema>;
+
+export const SearchAtomTextQuerySchema = Type.Object({
+  text: Text, workIds: Type.Optional(Ids), seriesIds: Type.Optional(Ids),
+  excludeIntro: Type.Optional(Type.Boolean()), limit: Type.Optional(Limit),
+}, Closed);
+export type SearchAtomTextQuery = Static<typeof SearchAtomTextQuerySchema>;
+
+export const CrossSubtypeLemmaLinksQuerySchema = Type.Object({
+  conceptIds: Type.Optional(Ids), lemmas: Type.Optional(Ids),
+}, Closed);
+export type CrossSubtypeLemmaLinksQuery = Static<typeof CrossSubtypeLemmaLinksQuerySchema>;
+
 export const KnowledgeGraphPackageSchema = Type.Object({
   schemaVersion: Type.Literal(CONTRACT_SCHEMA_VERSION),
   generatedAt: Type.String({ format: "date-time" }),
   taxonomies: GraphTaxonomiesSchema,
+  textChunks: Type.Optional(Type.Array(AtomTextChunkSchema)),
+  conceptStats: Type.Optional(Type.Array(ConceptStatsSchema)),
+  crossSubtypeLemmaLinks: Type.Optional(Type.Array(CrossSubtypeLemmaLinkSchema)),
   resourceAssets: Type.Array(Asset),
   series: Type.Array(GraphSeriesSchema),
   works: Type.Array(GraphWorkSchema),
@@ -260,10 +344,12 @@ export const GraphConceptNeighborhoodSchema = Type.Object({
 }, Closed);
 export type GraphConceptNeighborhood = Static<typeof GraphConceptNeighborhoodSchema>;
 
+const ThemeTier = Type.Optional(Type.Union([Type.Literal("primary"), Type.Literal("all")]));
 export const CrossSeriesMatchesQuerySchema = Type.Union([
-  Type.Object({ workId: Text }, Closed),
+  Type.Object({ workId: Text, themeTier: ThemeTier }, Closed),
   Type.Object({
     conceptIds: Type.Array(Text, { minItems: 1, uniqueItems: true }),
+    themeTier: ThemeTier,
     excludeSeriesId: Type.Optional(Text),
   }, Closed),
 ]);
@@ -281,6 +367,10 @@ export type CrossSeriesMatches = Static<typeof CrossSeriesMatchesSchema>;
 export const FindAtomsQuerySchema = Type.Object({
   conceptIds: Type.Optional(Ids),
   themeIds: Type.Optional(Ids),
+  themeTier: ThemeTier,
+  listeningSkillIds: Type.Optional(Ids),
+  taxonomyRuleIds: Type.Optional(Ids),
+  taxonomyGroupIds: Type.Optional(Ids),
   strategyIds: Type.Optional(Ids),
   pedagogicalRoles: Type.Optional(Type.Array(PedagogicalRoleSchema, { uniqueItems: true })),
   origins: Type.Optional(Type.Array(AtomOriginSchema, { uniqueItems: true })),
@@ -309,6 +399,9 @@ export const SearchConceptsQuerySchema = Type.Object({
 export type SearchConceptsQuery = Static<typeof SearchConceptsQuerySchema>;
 
 export interface GraphProtocolClient {
+  getConceptStats(conceptIds?: string[]): Promise<ConceptStats[]>;
+  getCrossSubtypeLemmaLinks(query: CrossSubtypeLemmaLinksQuery): Promise<CrossSubtypeLemmaLink[]>;
+  searchAtomText(query: SearchAtomTextQuery): Promise<AtomTextHit[]>;
   getTaxonomies(): Promise<GraphTaxonomies>;
   listSeries(): Promise<GraphSeries[]>;
   getProgression(query: GraphProgressionQuery): Promise<GraphWork[]>;

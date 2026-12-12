@@ -163,6 +163,7 @@ test('LAN sync forwards stable graph IDs idempotently and Shanghai poetry 1,499 
     atomId: 'peppa_s02e01:golden_1',
     trapIds: ['trap.u7.1'],
     skillDimension: 'listening_comprehension',
+    interactionFormId: 'audio_picture_match', independence: 'hinted' as const, verificationAspect: 'meaning',
     assessmentWeight: 'daily_practice' as const,
   };
   await syncAttemptsToServer(

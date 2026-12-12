@@ -3,8 +3,11 @@ import {
   type PlanValidationIssue, type PlanValidationResult, type WeeklyDeliveryBundle,
 } from "@education-software/contracts";
 import {
-  activityFor, availableMinutes, isComplete, isLongitudinalAtom, isReady, needsReading, playbackBounds, prerequisitesFor,
+  activityFor, isVideo, isReady, needsReading, playbackBounds, prerequisitesFor,
 } from "./plan-solver.js";
+
+import { isVerificationFormAllowed } from "@education-software/learner-engine";
+import { buildAntiSpoilerContext, isGoldenClip } from "./recall-and-briefs.js";
 
 export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy, graph, snapshot }: {
   delivery: WeeklyDeliveryBundle;
@@ -23,12 +26,17 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
   const diagnosis: string[] = [];
   const block = (code: string, message: string, slotId?: string) =>
     issues.push({ severity: "blocking_error", code, message, ...(slotId && { slotId }) });
-  if (plan.curriculumId !== policy.curriculumProfile.curriculumId || plan.weekLabel !== policy.weekLabel) {
+  if (plan.curriculumId !== policy.curriculumProfile.curriculumId || plan.weekLabel !== policy.weekLabel ||
+    (delivery.stageFocus ?? "regular") !== (policy.stageFocus ?? "regular")) {
     block("POLICY_MISMATCH", "The delivery curriculum and week must match the effective policy.");
   }
 
   const custom = new Set(snapshot.customConcepts.map(concept => concept.conceptId));
   const conceptIds = new Set([
+    ...delivery.unitCoverage?.cells.map(c => c.conceptId) ?? [],
+    ...[...plan.slots, ...assessmentSet.items, ...offlineTaskCards].flatMap(e => e.unlockAfterEvidence?.conceptId ?? []),
+    ...lessonBriefs.flatMap(b => [...b.topologyNotes?.flatMap(n => [n.fromConceptId, n.toConceptId]) ?? [],
+      ...b.lookaheadFocus?.map(n => n.conceptId) ?? []]),
     ...policy.focusConceptIds ?? [],
     ...plan.slots.flatMap(slot => slot.focusConceptIds ?? []),
     ...lessonBriefs.flatMap(brief => [...brief.conceptIds, ...brief.crossSeriesHooks?.map(hook => hook.conceptId) ?? []]),
@@ -36,6 +44,8 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     ...offlineTaskCards.flatMap(task => task.conceptIds),
   ]);
   const workIds = new Set([
+    delivery.unitCoverage?.workId,
+    ...lessonBriefs.flatMap(b => b.lookaheadFocus?.map(n => n.upcomingWorkId) ?? []),
     ...plan.slots.map(slot => slot.workId),
     ...lessonBriefs.flatMap(brief => [brief.workId, brief.storyContinuity?.prevWorkId,
       ...brief.crossSeriesHooks?.map(hook => hook.workId) ?? []]),
@@ -50,7 +60,7 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
   for (const [id, canonical] of concepts) if (!canonical) block("UNKNOWN_ID", `Unknown concept ID: ${id}`);
   for (const [id, detail] of works) if (!detail) block("UNKNOWN_ID", `Unknown work ID: ${id}`);
 
-  const seriesIds = new Set((await graph.listSeries()).map(series => series.seriesId));
+  const genres = new Map((await graph.listSeries()).map(series => [series.seriesId, series.genre]));
   const atoms = new Map([...works.values()].flatMap(detail => detail?.atoms.map(atom => [atom.atomId, atom] as const) ?? []));
   const slots = new Map(plan.slots.map(slot => [slot.slotId, slot]));
   if (slots.size !== plan.slots.length) block("DUPLICATE_SLOT_ID", "Each plan slot must have a unique ID.");
@@ -60,6 +70,10 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     for (const { atom } of await graph.findAtoms({ includeConflicts: true, includeUnreadyMedia: true })) {
       atoms.set(atom.atomId, atom);
     }
+  }
+  for (const item of assessmentSet.items) {
+    const workId = atoms.get(item.atomId)?.workId;
+    if (workId && !works.has(workId)) works.set(workId, await graph.getWorkDetail(workId));
   }
   const lookupAtom = (atomId: string, workId?: string, seriesId?: string) => {
     const atom = atoms.get(atomId);
@@ -71,7 +85,7 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     return atom;
   };
   const checkSeries = (seriesId?: string, detail?: GraphWorkDetail | null) => {
-    if (seriesId && (!seriesIds.has(seriesId) || (detail && detail.work.seriesId !== seriesId))) {
+    if (seriesId && (!genres.has(seriesId) || (detail && detail.work.seriesId !== seriesId))) {
       block("UNKNOWN_ID", `Unknown or mismatched series ID: ${seriesId}`);
     }
   };
@@ -94,81 +108,80 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     for (const id of trapIds) block("UNKNOWN_ID", `Unknown trap ID: ${id}`);
   }
 
-  const exposed = new Set(snapshot.exposedWorks.map(record => record.workId));
-  const progress = new Map(snapshot.atomProgress.map(record => [record.atomId, record]));
-  const doneBeforeWeek = new Set(snapshot.atomProgress.filter(record => isComplete(record.status)).map(record => record.atomId));
-  const completed = new Set(doneBeforeWeek);
-  const offsets = new Map<string, number>();
-  const reachedWorks = new Set<string>();
+  const { exposedWorks, completedAtoms, isAtomSafelyExposed } = buildAntiSpoilerContext(snapshot);
+  const progress = new Map(snapshot.atomProgress.map(p => [p.atomId, p]));
   const progression = new Map<string, number>();
+  const withinWork = new Map<string, number>();
   const longitudinal = new Map<string, Set<string>>();
-  const minutes = Array<number>(7).fill(0);
-
-  for (const slot of plan.slots.toSorted((a, b) => a.dayIndex - b.dayIndex)) {
-    const { atomId, workId, slotId, seriesId, activityKind, estimatedMinutes, dayIndex, playback } = slot;
-    const atom = lookupAtom(atomId, workId, seriesId);
-    const detail = works.get(workId);
-    const savedProgress = progress.get(atomId);
-    const resume = savedProgress?.status === "in_progress" && slot.isCarryover ? savedProgress.positionMs ?? 0 : 0;
-    const knownMs = playback ? playback.endMs - playback.startMs : Math.max(0, (atom?.durationMs ?? 0) - resume);
-    minutes[dayIndex - 1] += Math.max(estimatedMinutes, knownMs / 60_000);
-    if (doneBeforeWeek.has(atomId)) {
-      block("EXTERNAL_COMPLETED_RESCHEDULED", `Completed atom ${atomId} was scheduled again.`, slotId);
-    }
-    if (activityKind === "review_clip" && !exposed.has(workId) && !reachedWorks.has(workId)) {
-      block("LATERAL_UNEXPOSED_CLIP", `Review clip ${atomId} requires prior exposure to ${workId}.`, slotId);
-    }
-    if (!atom || !detail) continue;
-    if (!isReady(atom)) {
-      block("CONFLICT_OR_UNREADY_ITEM", `Slot ${slotId} references conflicted or unready atom ${atomId}.`, slotId);
-    }
-    const actualKind = activityFor(atom, detail);
-    if (actualKind === "review_clip" && activityKind !== "review_clip" && !exposed.has(workId) && !reachedWorks.has(workId)) {
-      block("LATERAL_UNEXPOSED_CLIP", `Review clip ${atomId} requires prior exposure to ${workId}.`, slotId);
-    }
-    if (actualKind !== "review_clip") {
-      const series = detail.work.seriesId;
-      if ((progression.get(series) ?? -1) > detail.work.order) {
-        block("PROGRESSION_ORDER_VIOLATION", `Work ${workId} goes backwards in series ${series}.`, slotId);
+  const ordered = plan.slots.toSorted((a, b) => (a.sequenceOrder ?? 0) - (b.sequenceOrder ?? 0));
+  const byAtom = new Map(ordered.map(slot => [slot.atomId, slot]));
+  const order = new Map(ordered.map((s, index) => [s.atomId, s.sequenceOrder ?? index + 1]));
+  const reserve = new Set([...plan.slots, ...assessmentSet.items].filter(e => e.taskTier === "reserve").map(e => e.atomId));
+  const dependencies = new Map<string, Set<string>>();
+  const seen = new Set<string>();
+  let lastTier = 0;
+  let lastPrimary = 0;
+  const tierOrder = { primary: 0, conditional: 1, reserve: 2 };
+  function checkDependencies(id: string | undefined, ids: string[], tier = "primary", slotId?: string) {
+    const position = id ? order.get(id) : undefined;
+    for (const required of ids) {
+      if (id) {
+        if (!dependencies.has(id)) dependencies.set(id, new Set());
+        dependencies.get(id)!.add(required);
       }
-      progression.set(series, Math.max(detail.work.order, progression.get(series) ?? -1));
-      let workSet = longitudinal.get(series);
-      if (!workSet) longitudinal.set(series, workSet = new Set());
-      workSet.add(workId);
-      reachedWorks.add(workId);
-    }
-    const kinds = new Set([actualKind, activityKind ?? actualKind]);
-    for (const kind of kinds) {
-      const required = prerequisitesFor(atom, detail, kind);
-      const pending = required.filter(prerequisite => !completed.has(prerequisite.atomId));
-      if (pending.length || (needsReading(atom, kind) && !required.length)) {
-        block("UNLOCK_ORDER_VIOLATION",
-          `Schedule ${pending.map(a => a.atomId).join(", ") || "the corresponding reading"} before ${atomId}.`, slotId);
-        break;
+      if (tier === "primary" && reserve.has(required)) block("RESERVE_TIER_MIXED", "主任务不能依赖备用资源。", slotId);
+      if (completedAtoms.has(required)) continue;
+      const before = byAtom.get(required);
+      if (!atoms.has(required)) block("UNKNOWN_ID", "Unknown prerequisite " + required, slotId);
+      if (!before || tier === "primary" && before.taskTier && before.taskTier !== "primary" ||
+        position !== undefined && order.get(required)! >= position) {
+        block("UNLOCK_ORDER_VIOLATION", "请先安排对应的教学或阅读任务。", slotId);
       }
-    }
-    if (playback) {
-      const bounds = playbackBounds(atom);
-      const expectedStart = offsets.get(atomId) ?? bounds.startMs + resume;
-      if (playback.startMs !== expectedStart || playback.endMs > bounds.endMs || playback.endMs <= playback.startMs ||
-        Math.abs((playback.endMs - playback.startMs) / 60_000 - estimatedMinutes) > 1e-8) {
-        block("INVALID_PLAYBACK_RANGE", `Playback for ${atomId} must be contiguous, within the original video, and fit its slot.`, slotId);
-      } else {
-        offsets.set(atomId, playback.endMs);
-        if (playback.endMs === bounds.endMs) completed.add(atomId);
-      }
-    } else {
-      completed.add(atomId);
     }
   }
-
-  for (const [i, used] of minutes.entries()) {
-    const day = i + 1;
-    const limit = availableMinutes(policy, day);
-    if (used - limit <= 1e-8) continue;
-    const excess = (used - limit).toFixed(2);
-    block("DURATION_BUDGET_EXCEEDED", `Day ${day} has ${used.toFixed(2)} minutes scheduled against a ${limit}-minute limit.`);
-    diagnosis.push(`Day ${day}: move or remove ${excess} minutes, or increase the ${day <= 5 ? "weekday" : "weekend"} budget.`);
+  for (const slot of ordered) {
+    const { atomId, slotId, seriesId, workId, playback, taskTier = "primary" } = slot;
+    if (seen.has(atomId)) block("SPLIT_CONTENT_VIOLATION", "完整内容不能重复分段安排。", slotId);
+    seen.add(atomId);
+    if (completedAtoms.has(atomId)) block("EXTERNAL_COMPLETED_RESCHEDULED", "已完成的任务被重复安排。", slotId);
+    if (tierOrder[taskTier] < lastTier || taskTier === "primary" && reserve.has(atomId)) {
+      block("RESERVE_TIER_MIXED", "请按主任务、条件任务和备用资源的顺序分层。", slotId);
+    }
+    lastTier = tierOrder[taskTier];
+    if (taskTier === "primary") lastPrimary = order.get(atomId)!;
+    if (taskTier === "reserve" && order.get(atomId)! <= lastPrimary) block("RESERVE_TIER_MIXED", "备用资源须排在主任务之后。", slotId);
+    const atom = lookupAtom(atomId, workId, seriesId);
+    const detail = works.get(workId);
+    if (!atom || !detail) continue;
+    const kind = activityFor(atom, detail);
+    const clip = kind === "review_clip" || slot.activityKind === "review_clip";
+    if (!isReady(atom) || clip && !isGoldenClip(atom)) {
+      block("CONFLICT_OR_UNREADY_ITEM", "内容有冲突或媒体未就绪。", slotId);
+    }
+    if (clip && !exposedWorks.has(workId)) block("LATERAL_UNEXPOSED_CLIP", "听辨切片来自未看过的作品。", slotId);
+    if (playback) {
+      const saved = progress.get(atomId);
+      const bounds = playbackBounds(atom);
+      if (!isVideo(atom) || saved?.status !== "in_progress" || playback.startMs !== saved.positionMs ||
+        playback.startMs < bounds.startMs || playback.startMs >= playback.endMs || playback.endMs !== bounds.endMs) {
+        block("SPLIT_CONTENT_VIOLATION", "只能从已保存的进度续播到结尾。", slotId);
+      }
+    }
+    if (!clip && taskTier === "primary") {
+      const series = detail.work.seriesId;
+      const head = kind === "read" || kind === "teach";
+      if ((progression.get(series) ?? -1) > detail.work.order || head && (withinWork.get(workId) ?? -1) > atom.order) {
+        block("PROGRESSION_ORDER_VIOLATION", "请保持教材与章节顺序。", slotId);
+      }
+      progression.set(series, detail.work.order);
+      if (head) withinWork.set(workId, atom.order);
+      if (!longitudinal.has(series)) longitudinal.set(series, new Set());
+      if (genres.get(series) !== "chapter_book") longitudinal.get(series)!.add(workId);
+      else if (atom.atomType === "chapter_reading") longitudinal.get(series)!.add(atomId);
+    }
+    const required = prerequisitesFor(atom, detail);
+    if (needsReading(atom, kind) && !required.length) block("UNLOCK_ORDER_VIOLATION", "找不到配套阅读内容。", slotId);
+    checkDependencies(atomId, [...new Set([...required.map(a => a.atomId), ...slot.unlockAfterAtomIds ?? []])], taskTier, slotId);
   }
 
   for (const brief of lessonBriefs) {
@@ -177,18 +190,47 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     if (!slot || slot.atomId !== brief.atomId || slot.workId !== brief.workId) {
       block("UNKNOWN_ID", `Lesson brief does not match slot ${brief.slotId}.`, brief.slotId);
     }
-    for (const hook of brief.crossSeriesHooks ?? []) checkSeries(hook.seriesId, works.get(hook.workId));
+    for (const hook of brief.crossSeriesHooks ?? []) {
+      const target = works.get(hook.workId);
+      checkSeries(hook.seriesId, target);
+      if (!target) continue;
+      if (hook.atomId) lookupAtom(hook.atomId, hook.workId);
+      const conditions = hook.conditionAtomIds ?? [];
+      const references = hook.atomId ? [hook.atomId] :
+        target.appearances.filter(a => a.conceptId === hook.conceptId).map(a => a.atomId);
+      for (const id of conditions) lookupAtom(id, hook.workId);
+      const safe = conditions.length ? conditions.every(id => byAtom.get(id)?.workId === hook.workId && id !== brief.atomId &&
+        (byAtom.get(id)?.taskTier ?? "primary") === "primary") &&
+        (!hook.atomId || conditions.includes(hook.atomId)) :
+        hook.relationType !== "sameStageSynergy" && exposedWorks.has(hook.workId) &&
+          (references.length ? references : target.atoms.map(a => a.atomId)).every(id =>
+            isAtomSafelyExposed(hook.workId, id, target.atoms));
+      if (!safe) block("SPOILER_HOOK_VIOLATION", "关联提示涉及尚未完成的内容。", brief.slotId);
+    }
   }
   for (const card of offlineTaskCards) {
+    checkDependencies(card.slotId ? slots.get(card.slotId)?.atomId : undefined, card.unlockAfterAtomIds ?? [], card.taskTier, card.slotId);
     if (card.slotId && !slots.has(card.slotId)) block("UNKNOWN_ID", `Offline task references unknown slot ${card.slotId}.`);
   }
   const objectiveCoverage = new Map<string, Set<string>>();
   for (const item of assessmentSet.items) {
+    checkDependencies(item.atomId, item.unlockAfterAtomIds ?? [], item.taskTier);
+    if (!isVerificationFormAllowed(item.skillDimension, item.interactionFormId, item.verificationAspect)) {
+      block("INAUTHENTIC_VERIFICATION_FORM", "题型无法验证指定能力。");
+    }
     const atom = lookupAtom(item.atomId, item.workId, item.seriesId);
     if (!atom) continue;
-    if (!isReady(atom) || item.conflictFlag) {
+    const detail = works.get(atom.workId);
+    if (detail) {
+      const required = prerequisitesFor(atom, detail);
+      checkDependencies(item.atomId, required.map(a => a.atomId), item.taskTier);
+      if (needsReading(atom, activityFor(atom, detail)) && !required.length) block("UNLOCK_ORDER_VIOLATION", "缺少配套阅读内容。");
+    }
+    const clip = detail && activityFor(atom, detail) === "review_clip";
+    if (clip && !exposedWorks.has(atom.workId)) block("LATERAL_UNEXPOSED_CLIP", "听辨切片来自未看过的作品。");
+    if (!isReady(atom) || item.conflictFlag || clip && !isGoldenClip(atom)) {
       block("CONFLICT_OR_UNREADY_ITEM", `Assessment item ${item.itemId} references conflicted or unready atom ${atom.atomId}.`);
-    } else if ((item.correctOptionIds?.length || item.expectedResponse) && (item.scheduledAfterDay ?? 1) <= 7) {
+    } else if ((item.correctOptionIds?.length || item.expectedResponse) && item.taskTier !== "reserve") {
       for (const id of item.conceptIds) {
         const canonicalId = concepts.get(id);
         if (!canonicalId) continue;
@@ -198,6 +240,17 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
       }
     }
   }
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(id: string): void {
+    if (visiting.has(id)) { block("UNLOCK_CYCLE", "解锁条件存在循环依赖。"); return; }
+    if (visited.has(id)) return;
+    visiting.add(id);
+    for (const prerequisite of dependencies.get(id) ?? []) visit(prerequisite);
+    visiting.delete(id);
+    visited.add(id);
+  }
+  for (const id of dependencies.keys()) visit(id);
   const focus = new Set((policy.focusConceptIds ?? []).map(id => concepts.get(id)).filter((id): id is string => Boolean(id)));
   for (const id of focus) {
     const count = objectiveCoverage.get(id)?.size ?? 0;
@@ -208,14 +261,13 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
   }
   for (const [seriesId, target] of Object.entries(policy.seriesTargets).sort()) {
     if (target <= 0) continue;
-    const fullyScheduled = [...longitudinal.get(seriesId) ?? []].filter(id =>
-      works.get(id)?.atoms.every(atom => !isLongitudinalAtom(atom) || completed.has(atom.atomId))).length;
+    const fullyScheduled = longitudinal.get(seriesId)?.size ?? 0;
     if (fullyScheduled >= target) continue;
     issues.push({
       severity: "coverage_warning", code: "UNSCHEDULED_TARGET",
-      message: `${seriesId}: fitted ${fullyScheduled} of ${target} targeted work(s) within the weekly schedule.`,
+      message: `${seriesId}: fitted ${fullyScheduled} of ${target} targeted work(s) in this stage.`,
     });
-    diagnosis.push(`${seriesId}: lower the target to ${fullyScheduled}, increase weekday or weekend minutes, or carry unfinished work into next week.`);
+    diagnosis.push(`${seriesId}: lower the target to ${fullyScheduled}, or carry unfinished work into the next stage.`);
   }
   return {
     valid: issues.every(issue => issue.severity !== "blocking_error"),

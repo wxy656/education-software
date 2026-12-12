@@ -12,7 +12,7 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  validateContract, type BankData, type CadenceConfig, type CanonicalKnowledgeUnit, type MaterialCard,
+  validateContract, type BankData, type CadenceConfig, type CanonicalKnowledgeUnit,
   type LearnerLedgerResponse, type PracticeAttemptsSyncRequest, type PracticeAttemptsSyncResponse,
   type PracticeTodayResponse, type QuickLogObservationResponse, type ResourceAsset, type WeeklyPlan,
 } from '@education-software/contracts';
@@ -114,15 +114,12 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
     await execFileAsync(process.execPath, [fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
       '-p', fileURLToPath(pipelineRoot)], { timeout: 60_000 });
   }
-  const {
-    buildKnowledgeGraph, scheduleWeeklyPlan, generatePlannedExercises, materializeBankMedia,
-    packPracticeBankZip, verifyPracticeBankZip, readLearnerSignalsFromSqlite,
-  } = await import(pipelineEntry.href);
+  const { packPracticeBankZip, verifyPracticeBankZip, syntheticMedia } = await import(pipelineEntry.href);
   const fixture: {
     learnerId: string; bankData: BankData; weeklyPlan: WeeklyPlan; cadenceConfig: CadenceConfig;
-    knowledgeUnits: CanonicalKnowledgeUnit[]; materialCards: MaterialCard[]; resourceAssets: ResourceAsset[];
+    knowledgeUnits: CanonicalKnowledgeUnit[]; resourceAssets: ResourceAsset[];
   } = JSON.parse(await readFile(new URL('../fixtures/w1-english-unit7/unit7-e2e-fixture.json', import.meta.url), 'utf8'));
-  const { learnerId, cadenceConfig: cadence, weeklyPlan, resourceAssets } = fixture;
+  const { learnerId, cadenceConfig: cadence, weeklyPlan: plan, resourceAssets, knowledgeUnits, bankData: bank } = fixture;
   const { curriculumId } = cadence;
   const permission = 'en.grammar.can_permission';
   const phonics = 'en.phonics.sh';
@@ -130,34 +127,19 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
   const paperUnit = 'en.grammar.present_continuous';
   const paperTrap = 'trap_present_continuous_missing_be';
   const { directory, database, banksDir, start } = await tutorFixture(context);
-  const spellingOptions = fixture.bankData.questions.find(question => question.canonicalUnitKeys?.includes(phonics))!.options;
-  const { knowledgeUnits, materialCards } = buildKnowledgeGraph({
-    backboneUnits: fixture.knowledgeUnits.map(unit => unit.unitKey === phonics
-      ? { ...unit, canonicalExamples: spellingOptions.map(({ text }) => text) }
-      : unit),
-    materialCards: fixture.materialCards,
-  });
-  const schedule = { cadence, knowledgeUnits, materialCards };
-  const { plan }: { plan: WeeklyPlan } = scheduleWeeklyPlan({
-    ...schedule, planId: weeklyPlan.planId, weekLabel: weeklyPlan.weekLabel,
-    currentBackboneUnitKeys: weeklyPlan.activeKnowledgeWindow.tier1FocusKeys, asOfIso: '2026-12-07T00:00:00Z',
-  });
-  const question = fixture.bankData.questions.find(question => question.canonicalUnitKeys?.includes(permission))!;
-  const screenItem = {
-    id: question.id, promptText: question.stem, options: question.options, correctOptionIds: question.correctOptionIds,
-    canonicalUnitKeys: [permission], skillTags: question.skillTags, sourceAnchor: question.sourceAnchor,
-  };
+  const screenItem = bank.questions.find(item => item.canonicalUnitKeys?.includes(permission))!;
   const transferItem = {
-    ...screenItem, id: 'permission-transfer', promptText: 'How do you ask permission to borrow a pencil?',
-    options: [{ id: 'a', text: 'I can borrow a pencil.' }, { id: 'b', text: 'Can I borrow a pencil?' }],
+    ...screenItem, id: 'permission-transfer', displayNumber: '5', stem: 'How do you ask permission to borrow a pencil?',
+    options: [{ id: 'a', label: 'A', text: 'I can borrow a pencil.' }, { id: 'b', label: 'B', text: 'Can I borrow a pencil?' }],
   };
-  const { bankData: bank, mediaTasks }: { bankData: BankData; mediaTasks: unknown[] } = generatePlannedExercises({
-    bankId: fixture.bankData.bankId, version: fixture.bankData.version, title: fixture.bankData.title,
-    meta: fixture.bankData.meta, plan, knowledgeUnits, screenItems: [screenItem, transferItem],
-  });
-  const optionAudio = question.options.flatMap(({ audio, text }) => audio ? [{ kind: 'tts', outputRelPath: audio, text }] : []);
-  const mediaFiles = await materializeBankMedia({ mediaTasks: [...mediaTasks, ...optionAudio], mediaMode: 'synthetic' });
-  assert.ok(mediaFiles.size > 0, 'the generated bank includes synthetic playback media');
+  bank.questions.push(transferItem);
+  const mediaFiles = new Map<string, Uint8Array>();
+  for (const item of bank.questions) {
+    for (const file of [item.stemImage, item.audio?.question, item.audio?.explanation,
+      ...item.options.flatMap(option => [option.audio, option.image])]) {
+      if (file) mediaFiles.set(file, syntheticMedia.get(path.extname(file)));
+    }
+  }
   const { zipBytes } = packPracticeBankZip({ bankData: bank, mediaFiles });
   const zipFile = `${bank.bankId}-${bank.version}.zip`;
   await mkdir(banksDir);
@@ -168,9 +150,9 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
   writeUnitGraph(path.join(directory, 'knowledge-graph.sqlite'), knowledgeUnits, resourceAssets);
   const store = LocalDataStore.open(database);
   store.getOrCreateLocalLearner(learnerId);
-  store.knowledge.saveWeeklyPlan({ ...plan, status: 'active' });
+  store.learnerState.saveLegacyWeeklyPlan(plan);
   store.close();
-  const origin = await start({ LOCAL_LEARNER_ID: learnerId });
+  const origin = await start({ LOCAL_LEARNER_ID: learnerId, KNOWLEDGE_GRAPH_DB_PATH: path.join(directory, 'knowledge-graph.sqlite') });
   assert.match(origin, /^http:\/\/127\.0\.0\.1:/);
   const request = (route: string, body?: unknown) => fetch(origin + route, {
     signal: AbortSignal.timeout(5000),
@@ -183,6 +165,15 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
     return data;
   }
   const ledger = (unitKey: string) => api<LearnerLedgerResponse>(`/api/learner/ledger?unitKey=${unitKey}`);
+
+  await context.test('Protocol A exposes graph statistics, lemma links and text search', async () => {
+    assert.deepEqual(await api('/api/graph/concepts/stats?conceptIds=missing'), []);
+    assert.deepEqual(await api('/api/graph/lemma-links?lemmas=shop'), []);
+    assert.deepEqual(await api('/api/graph/text/search', { text: 'shop' }), []);
+    await api('/api/graph/text/search', { text: '' }, 400);
+    await api('/api/graph/matches?workId=missing&themeTier=primary');
+    await api('/api/graph/matches?workId=missing&themeTier=invalid', undefined, 400);
+  });
 
   await context.test('E2E.1 publishes the Week 1 plan and a verifiable ZIP', async () => {
     type Today = PracticeTodayResponse & { banks: (PracticeTodayResponse['banks'][number] & { zipPath?: string })[] };
@@ -264,7 +255,7 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
     }
   });
 
-  await context.test('E2E.4 carries quick-log evidence and the paper trap into Week 2 review', async () => {
+  await context.test('E2E.4 persists quick-log evidence and the paper trap for review', async () => {
     const log = (body: unknown) => api<QuickLogObservationResponse>('/api/observations/quick-log', body, 201);
     const spoken = await log({
       unitKey: putOn, channel: 'companion_voice', polarity: 'positive_signal',
@@ -274,26 +265,13 @@ test('Phase 3 learner evidence loop using the synthetic Unit 7 fixture', async c
       unitKey: paperUnit, channel: 'paper_homework', polarity: 'confirmed_gap',
       skillDimension: 'written_accuracy', note: 'Left out the auxiliary in the workbook.', trapId: paperTrap,
     });
-    assert.deepEqual((await ledger(putOn)).observations, [spoken.observation]);
-    assert.deepEqual((await ledger(paperUnit)).observations, [paper.observation]);
-    const signals: Pick<LearnerLedgerResponse, 'learnerId' | 'misconceptions'> & {
-      masteryStates: LearnerLedgerResponse['dimensionalMastery'];
-    } = readLearnerSignalsFromSqlite(database);
-    assert.equal(signals.learnerId, learnerId);
-    assert.ok(signals.masteryStates.some(state => state.unitKey === putOn && state.evidenceIds.includes(spoken.observation.observationId)));
-    assert.ok(signals.masteryStates.some(state => state.unitKey === paperUnit && state.status === 'unstable'
+    const oral = await ledger(putOn);
+    const written = await ledger(paperUnit);
+    assert.deepEqual(oral.observations, [spoken.observation]);
+    assert.deepEqual(written.observations, [paper.observation]);
+    assert.ok(oral.dimensionalMastery.some(state => state.evidenceIds.includes(spoken.observation.observationId)));
+    assert.ok(written.dimensionalMastery.some(state => state.status === 'unstable'
       && state.evidenceIds.includes(paper.observation.observationId)));
-    assert.ok(signals.misconceptions.some(record => record.unitKey === paperUnit && record.trapId === paperTrap));
-
-    const week2 = {
-      ...schedule, planId: 'phase3-week-2', weekLabel: '2026-W51',
-      currentBackboneUnitKeys: ['en.chunk.jump_in'], asOfIso: '2026-12-14T00:00:00Z',
-    };
-    const baseline: WeeklyPlan = scheduleWeeklyPlan(week2).plan;
-    const replanned: WeeklyPlan = scheduleWeeklyPlan({ ...week2, ...signals }).plan;
-    assert.ok(!baseline.activeKnowledgeWindow.rollingReviewKeys.includes(paperUnit));
-    assert.ok(!baseline.activeKnowledgeWindow.referenceTrapIds.includes(paperTrap));
-    assert.ok(replanned.activeKnowledgeWindow.rollingReviewKeys.includes(paperUnit));
-    assert.ok(replanned.activeKnowledgeWindow.referenceTrapIds.includes(paperTrap));
+    assert.ok(written.misconceptions.some(record => record.trapId === paperTrap));
   });
 });
