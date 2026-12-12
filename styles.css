@@ -204,20 +204,20 @@ img { display: block; user-select: none; }
   --wall-height: max(100dvh, 75vw);
   --wall-bottom-clip: min(calc((var(--wall-height) - 100dvh) * .15), calc(var(--wall-height) * 28 / 1752));
   --wall-bottom: calc(100dvh + var(--wall-bottom-clip));
-  --wall-top-of-step: calc(var(--wall-bottom) - var(--wall-height) * 443 / 1752);
-  --step-height: calc(var(--wall-height) * 256 / 1752);
-  --step-y: calc(var(--wall-bottom) - var(--wall-height) * 267 / 1752);
+  --wall-top-of-step: calc(var(--wall-bottom) - var(--wall-height) * 575 / 1752);
+  --step-height: calc(var(--wall-height) * 312 / 1752);
+  --step-y: calc(var(--wall-bottom) - var(--wall-height) * 379 / 1752);
   --safe-width: calc(100vw - var(--safe-left) - var(--safe-right));
   --safe-center: calc(var(--safe-left) + var(--safe-width) / 2);
   --art-width: min(calc(var(--safe-width) * 1.32), 144dvh, calc(var(--wall-top-of-step) * 1.99));
   --art-top: max(calc(var(--safe-top) + 10px), calc((var(--wall-top-of-step) - var(--art-width) * .445) / 2));
-  --control-size: min(var(--step-height), calc(var(--safe-width) * .152));
-  --promo-size: calc(var(--control-size) * .93);
-  --reset-size: calc(var(--control-size) * .80);
+  --control-size: min(var(--step-height), calc(var(--safe-width) * .165));
+  --promo-size: calc(var(--control-size) * .85);
+  --reset-size: calc(var(--control-size) * .71);
   --reset-gap: clamp(16px, 5vw, 68px);
   /* Count the visible tray and the part of the star housing past its coupling. */
   --step-hardware-width: calc(var(--promo-size) * .835 + var(--reset-size) * .98 + var(--reset-gap));
-  --tray-width: min(calc(var(--step-height) * 5.55),
+  --tray-width: min(calc(var(--step-height) * 4.52),
     calc((var(--safe-width) - clamp(24px, 12vw, 140px) - var(--step-hardware-width)) / .85));
   --step-span: calc(var(--tray-width) * .85 + var(--step-hardware-width));
   --step-left: calc(var(--safe-center) - var(--step-span) / 2);
@@ -288,9 +288,9 @@ img { display: block; user-select: none; }
 #poolReflect {
   position: absolute;
   left: var(--step-left);
-  top: calc(var(--wall-bottom) - var(--wall-height) * 97 / 1752);
+  top: calc(var(--wall-bottom) - var(--wall-height) * (1752 - 1655) / 1752);
   width: var(--step-span);
-  height: calc(var(--wall-height) * 63 / 1752);
+  height: calc(var(--wall-height) * (1718 - 1655) / 1752);
   overflow: hidden;
   pointer-events: none;
   mix-blend-mode: screen;
