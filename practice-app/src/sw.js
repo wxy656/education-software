@@ -1,5 +1,6 @@
 const scope = self.registration.scope;
 const shellName = `shuati-shell-${self.SHELL_VERSION}`;
+const gamePath = new URL('trust-little-game', scope).pathname;
 
 function url(path) {
   return new URL(path, scope).href;
@@ -44,6 +45,8 @@ async function audioRange(response, header) {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || !request.url.startsWith(scope)) return;
+  const { pathname } = new URL(request.url);
+  if (pathname === gamePath || pathname.startsWith(`${gamePath}/`)) return;
   event.respondWith((async () => {
     const local = request.url.slice(scope.length).match(/^_local-banks\/([^/]+)\//);
     if (local) {

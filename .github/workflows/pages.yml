@@ -1,4 +1,4 @@
-name: Publish Practice App GitHub Pages
+name: Publish Education Software GitHub Pages
 
 on:
   push:
@@ -35,6 +35,21 @@ jobs:
       - run: node practice-app/scripts/stage-online-banks.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          ref: dev/trust-little-game
+          path: trust-little-game-source
+          persist-credentials: false
+      - name: Stage Trust Little Game
+        working-directory: trust-little-game-source
+        shell: bash
+        run: |
+          npm test
+          destination=../practice-app/dist/trust-little-game
+          mkdir -p "$destination"
+          git archive HEAD index.html manifest.webmanifest styles.css sw.js src assets | tar -x -C "$destination"
+          revision=$(git rev-parse HEAD)
+          sed -i "s/const CACHE_VERSION = 'development';/const CACHE_VERSION = '$revision';/" "$destination/sw.js"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
