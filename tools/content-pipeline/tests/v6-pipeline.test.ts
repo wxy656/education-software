@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -347,6 +348,58 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   symlinkSync(prepared, stage("input-link"));
   await assert.rejects(runGraphCli(["step0", "--prepared-dir", prepared, "--media-root", media,
     "--out-dir", join(stage("input-link"), "child")]), /read-only input directory/);
+});
+
+test("run-all selects work IDs and records LLM provenance that standalone pack can reuse", async t => {
+  const root = mkdtempSync(join(tmpdir(), "v6-llm-cli-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prepared, media } = fixtures(root);
+  writeFileSync(join(prepared, "06-selection-and-extraction/peppa-s1-selection.json"), "Invalid curated data");
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/v1/models") {
+      res.end(JSON.stringify({ data: [{ id: "configured-model" }] }));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { response_format } = JSON.parse(Buffer.concat(chunks).toString());
+    const name = response_format.json_schema.name;
+    requests.push(name);
+    const response = name === "episode_profile" ? {
+      storyUniverse: "Peppa Pig", characters: ["Peppa"], synopsis: "Peppa learns to play together.", themeIds: ["sports_hobbies"],
+      goldenClips: [0, 1, 2].map(i => ({ startCueIndex: i, endCueIndex: i, focusTitle: `Focus ${i}`, sceneSummary: `Scene ${i}` })),
+      concepts: [{ subtype: "chunk", displayText: "watch TV", prototype: "watch TV", sense: "default", meaningBrief: "看电视",
+        grammarPragmaticsBucketId: "action_verb_collocations", cueIndex: 0, pedagogicalRole: "clear_authentic_context", clarity: 1 }],
+    } : { storyContinuations: [], requiresEdges: [], confusableEdges: [], combinesWithEdges: [], polysemyLinks: [] };
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(response) } }] }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const config = join(root, "pipeline.json");
+  json(config, { semanticMode: "llm", llm: { baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "configured-model", apiKey: "fixture" } });
+  const out = join(root, "graph");
+  await runGraphCli(["check-llm", "--config", config]);
+  await runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media, "--out-dir", out,
+    "--config", config, "--work-ids", "peppa_s01e01", "--series", "peppa_s1", "--media-mode", "synthetic", "--llm-model", "override-model"]);
+  assert.deepEqual(requests, ["episode_profile", "series_relationships"]);
+  const metadata = JSON.parse(readFileSync(join(out, "build-meta.json"), "utf8"));
+  assert.ok(Number.isFinite(Date.parse(metadata.builtAt)));
+  assert.deepEqual(metadata, { builtAt: metadata.builtAt, semanticMode: "llm", llmModel: "override-model",
+    seriesIds: ["series:peppa_s1"], workCount: 1, atomCount: 4, conceptCount: 1 });
+  const sqlite = exportKnowledgeGraphPackage(join(out, "knowledge-graph.sqlite"));
+  assert.equal(sqlite.works[0].workId, "peppa_s01e01");
+  const repack = join(root, "repack");
+  await runGraphCli(["pack", "--step2-dir", join(out, "step2"), "--step3-file", join(out, "step3", "shelf-bridge.json"), "--out-dir", repack]);
+  const repacked = JSON.parse(readFileSync(join(repack, "build-meta.json"), "utf8"));
+  assert.deepEqual({ ...repacked, builtAt: metadata.builtAt }, metadata);
+  await runGraphCli(["step0", "--prepared-dir", prepared, "--media-root", media,
+    "--out-dir", join(root, "work-id"), "--work-ids", "raz_f21"]);
+  const clean = JSON.parse(readFileSync(join(root, "work-id", "clean-source-bundles.json"), "utf8"));
+  assert.deepEqual(clean.map((bundle: { work: { workId: string } }) => bundle.work.workId), ["raz_f21"]);
 });
 
 function graph(id: string, concepts: GraphConcept[], edges: GraphEdge[] = []) {

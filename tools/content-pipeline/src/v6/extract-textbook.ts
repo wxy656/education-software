@@ -21,7 +21,7 @@ const vocabularyTypes = new Set(["vocab", "word", "lexical_set"]);
 const sentencePattern = /\bha(?:ve|s)\s+[^?—]+?\bgot\b[^?—]*\?|(?:^|\s)verb[- ]ing\b/i;
 const sentenceCategory = /(?:sentence|question|request|offer|suggestion|response|^has got$|there is\/are)/i;
 
-function vocabularyConcepts(text: string, meaning?: string, evidence?: string, examples?: string[], category?: string) {
+function vocabularyConcepts(text: string, meaning?: string, evidence?: string, examples?: string[], category?: string, makeConcept = concept) {
   if (/story (?:title|character)|poem title/i.test(category ?? "")) return [];
   const bucket = grammarBucket(text, category);
   if (sentencePattern.test(text) || wordsIn(text).length > 2 && (/[.!?]$/.test(text) || sentenceCategory.test(category ?? ""))) {
@@ -29,7 +29,7 @@ function vocabularyConcepts(text: string, meaning?: string, evidence?: string, e
     const pragmatic = grammarSubtype(prototype) === "pragmatics";
     if (!bucket && !pragmatic) return [];
     const key = /^ha(?:ve|s)_.*_got/.test(prototype) ? "have_got_question" : prototype;
-    return [concept(pragmatic ? "pragmatics" : "grammar", text, { prototype: key, meaningBrief: meaning, bucket, examples })];
+    return [makeConcept(pragmatic ? "pragmatics" : "grammar", text, { prototype: key, meaningBrief: meaning, bucket, examples })];
   }
   const parts = vocabularyParts(text);
   const meanings = meaning && vocabularyParts(meaning);
@@ -40,12 +40,12 @@ function vocabularyConcepts(text: string, meaning?: string, evidence?: string, e
     const subtype = placePhrases.test(display) || wordsIn(display).length > 1
       && (/phrase|collocation|action|habit|sports\/hobbies|expression/i.test(category ?? "") || wordsIn(display).length > 2)
       ? "chunk" : "lexeme";
-    return [concept(subtype, display, { prototype: match?.[2], meaningBrief: meanings && meanings.length === parts.length ? meanings[index] : meaning, evidence,
+    return [makeConcept(subtype, display, { prototype: match?.[2], meaningBrief: meanings && meanings.length === parts.length ? meanings[index] : meaning, evidence,
       examples, bucket: placeBucket(display) })];
   });
 }
 
-function knowledgeFrom(row: TextbookSource["knowledge"][number]) {
+function knowledgeFrom(row: TextbookSource["knowledge"][number], makeConcept: typeof concept) {
   const rawKey = row.unitKey.split(".").at(-1)!;
   const evidence = [row.canonicalExamples?.join(" "), row.unitKey.replaceAll(/[._]/g, " ")].filter(Boolean).join(" ");
   const options = { meaningBrief: row.meaningZh, examples: row.canonicalExamples, evidence };
@@ -53,27 +53,29 @@ function knowledgeFrom(row: TextbookSource["knowledge"][number]) {
     const prototype = ({ have_statement: "have_got_affirmative", have_question: "have_got_question",
       has_got_description: "have_got_affirmative", has_got_question: "have_got_question",
       number_agreement: "plurals_determiners" } as Record<string, string>)[rawKey] ?? rawKey;
-    return [concept(row.unitType === "pragmatics" ? row.unitType : grammarSubtype(prototype), row.displayText,
+    return [makeConcept(row.unitType === "pragmatics" ? row.unitType : grammarSubtype(prototype), row.displayText,
       { ...options, prototype })];
   }
   if (vocabularyTypes.has(row.unitType) || rawKey === "camera_photos" || placeBucket(row.displayText)) {
     const text = row.unitType === "lexical_set" ? row.displayText.replaceAll(",", "/") : row.displayText;
-    return vocabularyConcepts(text, row.meaningZh, evidence, row.canonicalExamples);
+    return vocabularyConcepts(text, row.meaningZh, evidence, row.canonicalExamples, undefined, makeConcept);
   }
   const subtype = row.unitType === "cross_curricular" ? "chunk" : row.unitType;
   const prototype = subtype === "phonics" && (/^i_e\b|^i_e_/.test(rawKey) || /^i_e\s*→/.test(row.displayText))
     ? "i_e" : rawKey;
   const phonicsExamples = subtype === "phonics" ? (row.displayText.match(/\(([^()]+)\)$/)?.[1].split(/,\s*/) ?? []) : [];
-  const concepts = [concept(subtype, row.displayText, { ...options, prototype,
+  const concepts = [makeConcept(subtype, row.displayText, { ...options, prototype,
     examples: unique([...(row.canonicalExamples ?? []), ...phonicsExamples]) })];
   if (subtype === "phonics" && /\ba_e\b/.test(row.displayText) && prototype !== "a_e") {
     const examples = row.canonicalExamples?.flatMap(wordsIn).filter(word => /a[^aeiou_]+e$/i.test(word));
-    concepts.push(concept("phonics", "a_e", { examples }));
+    concepts.push(makeConcept("phonics", "a_e", { examples }));
   }
   return concepts;
 }
 
-function textbookItem(builder: ProfileBuilder, item: TextbookItem, vocabulary: string[], conflictNote?: string): LearningAtom {
+function textbookItem(
+  builder: ProfileBuilder, item: TextbookItem, vocabulary: string[], keepOpenDraft: boolean, conflictNote?: string,
+): LearningAtom {
   const workId = builder.profile.work.workId;
   const sourceAnchor = lockAnchor(item.sourceAnchor, workId);
   const form = intrinsicForm(item);
@@ -85,7 +87,7 @@ function textbookItem(builder: ProfileBuilder, item: TextbookItem, vocabulary: s
     const draft = adaptationDraft(item, sourceAnchor, vocabulary);
     if (draft.options.length < 2) {
       return builder.atom(item.itemRef, "paper_or_oral_item", draft.interactionFormId, sourceAnchor,
-        { ...base, passage: draft.passage });
+        { ...base, passage: draft.passage, ...(keepOpenDraft && { preparedAdaptationDraft: draft, mediaStatus: "unverified" }) });
     }
     return builder.atom(item.itemRef, "controlled_adaptation", draft.interactionFormId, sourceAnchor, {
       ...base, origin: "ai_derived", preparedAdaptationDraft: draft, mediaStatus: "unverified",
@@ -98,7 +100,7 @@ function textbookItem(builder: ProfileBuilder, item: TextbookItem, vocabulary: s
   return builder.atom(item.itemRef, direct ? "objective_item" : "paper_or_oral_item", form, sourceAnchor, { ...base, ...objective });
 }
 
-export function extractTextbook(builder: ProfileBuilder, source: TextbookSource): void {
+export function extractTextbook(builder: ProfileBuilder, source: TextbookSource, makeConcept = concept): void {
   const { profile, atom, asset, learn } = builder;
   const { work } = profile;
   const anchorFor = (anchor: RawAnchor, override?: Partial<SourceAnchor>) => lockAnchor(anchor, work.workId, override);
@@ -135,7 +137,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
   ]);
   const addItems = (assessment: boolean) => {
     for (const item of source.items.filter(item => Boolean(item.assessment) === assessment)) {
-      const itemAtom = textbookItem(builder, item, vocabulary, source.conflicts[item.itemRef]);
+      const itemAtom = textbookItem(builder, item, vocabulary, makeConcept !== concept, source.conflicts[item.itemRef]);
       byItem.set(item.itemRef, itemAtom);
       if (item.itemId) byItem.set(item.itemId, itemAtom);
       if (assessment) byItem.set(item.itemRef.replace(/:[^:]+:([^:]+)$/, ":$1"), itemAtom);
@@ -149,7 +151,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
   addItems(true);
 
   for (const row of source.knowledge) {
-    const concepts = knowledgeFrom(row);
+    const concepts = knowledgeFrom(row, makeConcept);
     conceptsByKey.set(row.unitKey, unique(concepts.map(knowledge => knowledge.conceptId)));
     for (const raw of row.sourceAnchors) {
       const anchor = anchorFor(raw);
@@ -168,7 +170,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
   const addBeEvidence = (example: string, sourceAtom: LearningAtom, anchor: SourceAnchor) => {
     if (/(?:\b(?:am|is|are)\s+|['’](?:m|s|re)\s+)(?:\w+\s+)?\w+ing\b/i.test(example) ||
       /\b(?:i am|he is|she is|we are|they are)\b/i.test(example)) {
-      learn(concept("grammar", "be verb", { prototype: "be_verb", bucket: "be_verb_identity", examples: [example] }),
+      learn(makeConcept("grammar", "be verb", { prototype: "be_verb", bucket: "be_verb_identity", examples: [example] }),
         sourceAtom, anchor, role);
     }
   };
@@ -179,7 +181,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
       const display = (term ?? displayText)?.trim();
       if (!display) continue;
       const concepts = vocabularyConcepts(display, meaning, [category, work.title, ...(syllabusThemes[work.order] ?? [])]
-        .join(" ").replaceAll("_", " "), undefined, category);
+        .join(" ").replaceAll("_", " "), undefined, category, makeConcept);
       for (const knowledge of concepts) learn(knowledge, sourceAtom, doc.sourceAnchor, role);
     }
     for (const { pattern, examples, note } of doc.grammar ?? []) {
@@ -188,7 +190,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
       const prototype = bucket === "can_permission" || bucket === "can_ability" ? bucket
         : /requests?.*can i have/i.test(pattern) ? "can_i_have"
         : /^let['’]s/i.test(pattern) ? "lets_suggestion" : pattern;
-      learn(concept(grammarSubtype(prototype), pattern,
+      learn(makeConcept(grammarSubtype(prototype), pattern,
         { prototype, bucket, examples, meaningBrief: note }), sourceAtom, doc.sourceAnchor, role);
       for (const example of examples ?? []) {
         addBeEvidence(example, sourceAtom, doc.sourceAnchor);
@@ -199,16 +201,16 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
             [/(?:am|is|are|['’]m|['’]s|['’]re)\s+\w+ing\b/i, "present_continuous_statement"],
           ] as const;
           const match = rules.find(([regex]) => regex.test(example));
-          if (match) learn(concept("grammar", match[1].replaceAll("_", " "), { prototype: match[1], bucket,
+          if (match) learn(makeConcept("grammar", match[1].replaceAll("_", " "), { prototype: match[1], bucket,
             examples: [example] }), sourceAtom, doc.sourceAnchor, role);
         }
       }
     }
     for (const { spelling, sound, examples } of doc.phonics ?? []) {
       const form = spelling || sound;
-      if (form && normalizePrototype(form)) learn(concept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, doc.sourceAnchor, role);
+      if (form && normalizePrototype(form)) learn(makeConcept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, doc.sourceAnchor, role);
       for (const word of examples ?? []) {
-        if (normalizePrototype(word)) learn(concept("lexeme", word), sourceAtom, doc.sourceAnchor, "deliberate_practice");
+        if (normalizePrototype(word)) learn(makeConcept("lexeme", word), sourceAtom, doc.sourceAnchor, "deliberate_practice");
       }
     }
 
@@ -229,12 +231,12 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
         || /^(?:[a-f]|yes|no|true|false)$/i.test(term)) continue;
       const subtype = placePhrases.test(term) || wordsIn(term).length > 1 && /^(play|ride|watch|go|look|listen|take)\b/i.test(term)
         ? "chunk" : "lexeme";
-      learn(concept(subtype, term, { evidence: [sourceAtom.sourceAnchor.quote, work.title, ...(syllabusThemes[work.order] ?? [])].join(" ").replaceAll("_", " "),
+      learn(makeConcept(subtype, term, { evidence: [sourceAtom.sourceAnchor.quote, work.title, ...(syllabusThemes[work.order] ?? [])].join(" ").replaceAll("_", " "),
         bucket: placeBucket(term) }), sourceAtom, sourceAtom.sourceAnchor, itemRole, 0.85);
     }
   }
 
-  for (const trap of source.traps) {
+  for (const trap of makeConcept === concept ? source.traps : []) {
     const conceptIds = unique(trap.linkedUnitKeys.flatMap(key => conceptsByKey.get(key) ?? []));
     const evidenceRefs = [
       ...(trap.evidenceItemIds ?? []), ...(trap.evidenceItemRefs ?? []), ...(trap.itemRefs ?? []),
@@ -248,7 +250,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
     if (!conceptIds.length && anchors.length) {
       const sourceAtom = profile.atoms.find(atom => atom.sourceAnchor === anchors[0])!;
       const label = trap.exampleRight.trim();
-      if (normalizePrototype(label)) conceptIds.push(learn(concept("chunk", label), sourceAtom, anchors[0], "deliberate_practice", 0.75));
+      if (normalizePrototype(label)) conceptIds.push(learn(makeConcept("chunk", label), sourceAtom, anchors[0], "deliberate_practice", 0.75));
     }
     const evidenceAnchors = anchors.length ? anchors : conceptIds.flatMap(id => anchorForConcept.get(id) ?? []);
     if (!conceptIds.length || !evidenceAnchors.length) throw new Error(`Trap lacks locked evidence: ${trap.trapId}`);
@@ -259,11 +261,13 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource)
     });
   }
 
-  const context = source.documents.flatMap(doc => doc.context ?? []).join(" ");
-  work.storyUniverse = work.workId === "pu1_prea1" ? undefined : "Friendly Farm";
-  work.characters = detectNames(source.knowledge.flatMap(row => row.canonicalExamples ?? []).join(" "), farmNames);
-  work.synopsis = source.documents.flatMap(doc => doc.context ?? []).find(Boolean);
-  work.themeIds = taxonomyIds("themes", [...(syllabusThemes[work.order] ?? []), ...themesFor(work.title, context)]);
+  if (makeConcept === concept) {
+    const context = source.documents.flatMap(doc => doc.context ?? []).join(" ");
+    work.storyUniverse = work.workId === "pu1_prea1" ? undefined : "Friendly Farm";
+    work.characters = detectNames(source.knowledge.flatMap(row => row.canonicalExamples ?? []).join(" "), farmNames);
+    work.synopsis = source.documents.flatMap(doc => doc.context ?? []).find(Boolean);
+    work.themeIds = taxonomyIds("themes", [...(syllabusThemes[work.order] ?? []), ...themesFor(work.title, context)]);
+  }
   work.skillDimensionIds = taxonomyIds("skillDimensions", ["listening_comprehension", "decoding_reading", "oral_expression", "written_spelling"]);
   work.conflictFlag = profile.atoms.some(atom => atom.conflictFlag) || undefined;
   work.mediaStatus = source.videos.length ? source.videos.every(video => Boolean(asset(video.assetId).durationMs)) ? "ready" : "missing" : undefined;

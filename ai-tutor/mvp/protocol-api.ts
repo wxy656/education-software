@@ -11,6 +11,7 @@ import {
 } from '@education-software/curriculum-planner';
 import type { LocalDataStore } from '../src/local-data/index.js';
 import { applyCrossOriginHeaders, isText, requestError, requireContract } from './knowledge-api.js';
+import { openAiUnavailable, testOpenAiConnection } from './pipeline-api.js';
 
 const reads = new Set([
   '/api/graph/taxonomies', '/api/graph/series', '/api/graph/concepts/search', '/api/graph/matches',
@@ -27,14 +28,30 @@ function pathId(value: string) {
   catch { throw requestError('Invalid URL path'); }
 }
 
-export function createProtocolApi({ getGraph, getStore, getLlm, jsonBody, send }: {
+function strictOpenAiCall<Input, Output>(call: (input: Input) => Promise<Output>) {
+  return async (input: Input) => {
+    try { return await call(input); }
+    catch { throw openAiUnavailable('OpenAI 模型调用失败，请检查接口地址、模型名称和 API Key'); }
+  };
+}
+
+export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm: requireLlm, jsonBody, send }: {
   getGraph: () => GraphProtocolClient | undefined;
   getStore: () => LocalDataStore;
-  getLlm: () => Parameters<typeof createOpenAiPolicyLlm>[0] | undefined;
+  getSemanticMode: () => 'llm' | 'rule';
+  getLlm: () => { baseUrl: string; model: string; apiKey: string; timeoutMs: number };
   jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   send: (res: ServerResponse, status: number, body: unknown) => void;
 }) {
   const solver = new DefaultPlanSolver();
+  const providerOptions = (llm: ReturnType<typeof requireLlm>) => ({
+    ...llm,
+    fetchImpl: ((url, init) => {
+      const timeout = AbortSignal.timeout(llm.timeoutMs);
+      const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      return fetch(url, { ...init, signal });
+    }) satisfies typeof fetch,
+  });
   function requireGraph() {
     const graph = getGraph();
     if (!graph) throw requestError('Knowledge graph is not mounted', 503);
@@ -160,32 +177,40 @@ export function createProtocolApi({ getGraph, getStore, getLlm, jsonBody, send }
         const standingPolicy = body.standingPolicy as StandingPolicy;
         const weeklyOverride = body.weeklyOverride as WeeklyOverride | undefined;
         const weekLabel = body.weekLabel ?? weeklyOverride?.weekLabel ?? 'current';
+        const { mode } = body;
         if (!isText(weekLabel)) throw requestError('Invalid weekLabel');
+        if (mode !== undefined && mode !== 'llm' && mode !== 'direct' && mode !== 'rule') {
+          throw requestError('Invalid planner mode');
+        }
         if (pathname === '/api/planner/translate') {
-          const { mode, request, kind, patch } = body;
-          if ((mode !== undefined && mode !== 'llm' && mode !== 'direct')
-              || (request !== undefined && typeof request !== 'string')
+          const { request, kind, patch } = body;
+          if ((request !== undefined && typeof request !== 'string')
               || (kind !== undefined && kind !== 'standing' && kind !== 'weekly_override')
               || (patch !== undefined && !asRecord(patch))) throw requestError('Invalid policy translation request');
-          const graph = getGraph();
-          const llm = mode === 'llm' ? getLlm() : undefined;
           const context = { learnerId, standingPolicy, weeklyOverride, weekLabel, kind, evidence } as const;
-          if (llm) {
+          const requested = mode === 'direct' || mode === 'rule' ? 'rule' : mode ?? getSemanticMode();
+          if (requested === 'llm') {
+            const llm = requireLlm();
             if (!isText(request)) throw requestError('Enter a policy request');
-            if (!graph) throw requestError('Knowledge graph is not mounted', 503);
             return respond(await translatePolicyRequest({
-              ...context, mode: 'llm', request, graph, llm: createOpenAiPolicyLlm(llm),
+              ...context, mode: 'llm', request, graph: requireGraph(),
+              llm: strictOpenAiCall(createOpenAiPolicyLlm(providerOptions(llm))),
             }));
           }
           try {
             return respond(await translatePolicyRequest({
-              ...context, mode: 'direct', request, graph, patch,
+              ...context, mode: 'direct', request, graph: getGraph(), patch,
             } as TranslatePolicyRequestParams));
           } catch (error) {
             if (error instanceof SyntaxError) throw requestError('Invalid JSON policy patch');
             throw error;
           }
         }
+        const { useLlmRerank } = body;
+        if (useLlmRerank !== undefined && typeof useLlmRerank !== 'boolean') throw requestError('Invalid useLlmRerank');
+        const useLlm = useLlmRerank === true || mode === 'llm'
+          || (mode === undefined && useLlmRerank !== false && getSemanticMode() === 'llm');
+        const llm = useLlm ? requireLlm() : undefined;
         const graph = requireGraph();
         requireContract('curriculumProfile', body.curriculumProfile);
         const curriculumProfile = body.curriculumProfile as CurriculumProfile;
@@ -194,8 +219,10 @@ export function createProtocolApi({ getGraph, getStore, getLlm, jsonBody, send }
         if ((planId !== undefined && !isText(planId)) || [generatedAt, reviewDueBy].some(date =>
           date !== undefined && (!isText(date) || !Number.isFinite(Date.parse(date))))) throw requestError('Invalid solve options');
         const effectivePolicy = synthesizeEffectivePolicy(curriculumProfile, standingPolicy, weeklyOverride, weekLabel);
-        const llm = body.useLlmRerank === true || body.mode === 'llm' ? getLlm() : undefined;
-        const planSolver = llm ? new DefaultPlanSolver({ rerankCandidates: createOpenAiPlanReranker(llm) }) : solver;
+        if (llm) await testOpenAiConnection(llm);
+        const planSolver = llm ? new DefaultPlanSolver({
+          rerankCandidates: strictOpenAiCall(createOpenAiPlanReranker(providerOptions(llm))),
+        }) : solver;
         const [delivery, snapshot] = await Promise.all([
           planSolver.solve({
             learnerId, effectivePolicy, graph, evidence,

@@ -42,6 +42,7 @@
       <a href="/parent?tab=progress" data-tab="progress">掌握进度</a>
       <a href="/parent?tab=plan" data-tab="plan">本周课表与题包审校</a>
       <a href="/parent?tab=log" data-tab="log">10 秒随手打卡</a>
+      <a href="/parent?tab=import" data-tab="import">书架导入与图谱构建</a>
     </nav>
     <p id="parentStatus" class="ws-status" role="status">正在加载学习资料…</p>
     <section id="progress" class="ws-stack" aria-label="掌握进度" hidden>
@@ -114,6 +115,75 @@
         <h2 id="recentTitle">最近记录</h2>
         <ol id="recentLog" class="ws-list ws-lines"></ol>
       </aside>
+    </section>
+    <section id="import" class="ws-stack ws-stack-lg" aria-label="书架导入与图谱构建" hidden>
+      <form id="pipelineConfigForm" class="ws-card ws-stack" aria-labelledby="pipelineConfigTitle">
+        <h2 id="pipelineConfigTitle">全局语义处理模式与模型配置</h2>
+        <label class="ws-field">语义处理模式
+          <select id="semanticMode" class="ws-input" aria-describedby="semanticModeHint">
+            <option value="rule">纯程序规则（无模型离线）</option>
+            <option value="llm">LLM 语义处理（多模态 OpenAI 接口）</option>
+          </select>
+        </label>
+        <p id="semanticModeHint" class="ws-small ws-muted">此设置用于建图和排课。选择 LLM 模式时，模型未配置或不可用会直接报错，不会自动切换到规则模式。</p>
+        <div class="ws-grid">
+          <label class="ws-field">API Base URL
+            <input id="llmBaseUrl" class="ws-input" type="url" placeholder="https://api.openai.com/v1">
+          </label>
+          <label class="ws-field">模型名称
+            <input id="llmModel" class="ws-input" placeholder="gpt-4o">
+          </label>
+          <label class="ws-field">API Key（留空则沿用已保存值或环境变量）
+            <input id="llmApiKey" class="ws-input" type="password" autocomplete="new-password" aria-describedby="llmApiKeyStatus">
+          </label>
+          <label class="ws-field">API Key 环境变量名
+            <input id="llmApiKeyEnv" class="ws-input" placeholder="OPENAI_API_KEY">
+          </label>
+          <label class="ws-field">超时毫秒
+            <input id="llmTimeoutMs" class="ws-input" type="number" min="1" max="2147483647" placeholder="120000">
+          </label>
+        </div>
+        <p id="llmApiKeyStatus" class="ws-meta"></p>
+        <div class="ws-actions">
+          <button id="savePipelineConfig" class="ws-btn ws-primary" type="submit" disabled>保存设置</button>
+          <button id="testPipelineConfig" class="ws-btn" type="button" disabled>测试模型连接</button>
+        </div>
+        <p id="pipelineConfigStatus" class="ws-status ws-small" role="status">正在读取语义配置…</p>
+      </form>
+      <section class="ws-card ws-stack" aria-labelledby="pipelineImportTitle">
+        <h2 id="pipelineImportTitle">系列课程解析与导入</h2>
+        <div class="ws-stack ws-stack-sm">
+          <h3>当前书架</h3>
+          <div id="mountedSeriesList" class="ws-stack ws-stack-sm">
+            <p class="ws-small ws-muted">正在读取已挂载的系列…</p>
+          </div>
+        </div>
+        <p class="ws-small ws-muted">构建成功后，所选范围内的内容将替换当前书架。留空则导入全部可用系列。</p>
+        <div class="ws-grid">
+          <label class="ws-field">选择范围
+            <select id="importSlice" class="ws-input">
+              <option value="small">小切片验证</option>
+              <option value="full">一期全量</option>
+            </select>
+          </label>
+          <label class="ws-field">媒体模式
+            <select id="importMediaMode" class="ws-input">
+              <option value="real">真实媒体</option>
+              <option value="synthetic">快速合成</option>
+            </select>
+          </label>
+        </div>
+        <fieldset class="ws-import-series">
+          <legend>指定系列（选填）</legend>
+          <div id="importSeriesCheckboxes" class="ws-row"></div>
+        </fieldset>
+        <div class="ws-actions">
+          <button id="startPipelineImport" class="ws-btn ws-primary" type="button" disabled>开始解析并导入</button>
+        </div>
+        <p id="importJobStatus" class="ws-status ws-small" role="status"></p>
+        <p id="importJobError" class="ws-callout ws-small" role="alert" hidden></p>
+        <pre id="importJobLog" class="ws-import-log ws-small" aria-label="图谱构建日志" tabindex="0" hidden></pre>
+      </section>
     </section>
   </main>
 </body>

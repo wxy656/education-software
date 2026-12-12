@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, on, once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { GraphWork, KnowledgeGraphPackage, LearningAtom, StandingPolicy } from '@education-software/contracts';
 import { DEFAULT_PU1_CURRICULUM_PROFILE } from '@education-software/curriculum-planner';
@@ -171,6 +172,7 @@ test('parent planning studio keeps engineering IDs out of form markup', async ()
   const html = await readFile(new URL('../../mvp/public/parent.html', import.meta.url), 'utf8');
   assert.match(html, /<section id="plan"[^>]*>\s*<section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">/);
   assert.doesNotMatch(html, /name="(?:unitKey|curriculumId|trapId)"/);
+  assert.match(html, /<a href="\/parent\?tab=import" data-tab="import">书架导入与图谱构建<\/a>/);
 });
 
 test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separate databases', { timeout: 60_000 }, async t => {
@@ -178,6 +180,8 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
   const database = path.join(directory, 'learner.sqlite');
   const graphPath = path.join(directory, 'knowledge-graph.sqlite');
   const banks = path.join(directory, 'banks');
+  const configPath = path.join(directory, 'settings', 'pipeline-config.json');
+  const preparedDir = path.join(directory, 'prepared');
   const child = spawn(process.execPath, ['dist/mvp/server.js'], {
     cwd: tutorRoot,
     env: {
@@ -185,6 +189,8 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       COURSE_INDEX_FILE: path.join(directory, 'index.json'), COURSE_LIBRARY_ROOT: directory,
       COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'), COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'),
       LEARNER_DB_PATH: database, KNOWLEDGE_GRAPH_DB_PATH: graphPath, LOCAL_LEARNER_ID: learnerId,
+      PIPELINE_CONFIG_PATH: configPath, PIPELINE_SEMANTIC_MODE: '', PREPARED_ENGLISH_DIR: preparedDir,
+      TUTOR_PIPELINE_TEST_KEY: 'fixture-env-key',
       PRACTICE_BANKS_DIR: banks,
     },
   });
@@ -201,11 +207,11 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
   }
   assert.ok(origin, stderr);
   child.stdout.resume();
-  async function request(route: string, body?: unknown, status = 200) {
+  async function request(route: string, body?: unknown, status = 200, method = body === undefined ? 'GET' : 'POST') {
     const response = await fetch(origin + '/api/' + route, {
-      signal: AbortSignal.timeout(5000),
+      method, signal: AbortSignal.timeout(5000),
       ...(body === undefined ? {} : {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       }),
     });
     const data = await response.json();
@@ -289,16 +295,21 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       curriculumId: standingPolicy.curriculumId, mainSeriesId: seriesId,
       tierByPedagogicalRole: { systematic_teach: 'tier1_productive' },
     };
-    const approvedProposal = await request('planner/translate', {
-      learnerId, standingPolicy, weekLabel, mode: 'llm', request: 'This week: weekdays 8 minutes.',
+    const translation = {
+      learnerId, standingPolicy, weekLabel, request: 'This week: weekdays 8 minutes.',
       patch: { weekdayMinutes: 8, focusConceptIds: [alias] },
-    });
+    };
+    assert.match((await request('planner/translate', { ...translation, mode: 'llm' }, 400)).error, /semanticMode.*rule/);
+    const approvedProposal = await request('planner/translate', { ...translation, mode: 'direct' });
     assert.equal(approvedProposal.mode, 'direct');
     assert.deepEqual(approvedProposal.proposedPolicy.focusConceptIds, [conceptId]);
-    const solved = await request('planner/solve', {
+    const solve = {
       learnerId, standingPolicy, curriculumProfile, weekLabel, weeklyOverride: approvedProposal.proposedPolicy,
       generatedAt: timestamp, planId: 'week-aj',
-    });
+    };
+    await request('planner/solve', { ...solve, mode: 'llm' }, 400);
+    await request('planner/solve', { ...solve, useLlmRerank: true }, 400);
+    const solved = await request('planner/solve', solve);
     assert.equal(solved.effectivePolicy.weekdayMinutes, 8);
     assert.equal(solved.validation.valid, true, JSON.stringify(solved.validation));
     plannedSlot = solved.delivery.plan.slots.find((slot: { atomId: string }) => slot.atomId === 'current:video');
@@ -412,4 +423,151 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
   });
 
   assert.deepEqual(await readFile(graphPath), originalGraph);
+
+  await t.test('pipeline config persists OpenAI settings and only exposes key availability', async () => {
+    const initial = await request('pipeline/config');
+    assert.equal(initial.semanticMode, 'rule');
+    assert.equal(initial.configPath, configPath);
+    assert.equal(initial.preparedDir, preparedDir);
+    assert.equal(initial.graphDbPath, graphPath);
+    assert.equal(initial.buildMeta, null);
+    const config = {
+      semanticMode: 'llm',
+      llm: { baseUrl: 'http://127.0.0.1:1/v1', model: 'fixture-model', apiKey: 'fixture-inline-key',
+        apiKeyEnv: 'TUTOR_PIPELINE_TEST_KEY', timeoutMs: 3000 },
+    };
+    await request('pipeline/config', { semanticMode: 'auto' }, 400, 'PUT');
+    const saved = await request('pipeline/config', config, 200, 'PUT');
+    assert.equal(saved.semanticMode, 'llm');
+    assert.deepEqual(saved.llm, {
+      baseUrl: config.llm.baseUrl, model: config.llm.model, apiKeyEnv: config.llm.apiKeyEnv, timeoutMs: 3000,
+      hasApiKey: true, hasInlineApiKey: true, hasEnvApiKey: true,
+    });
+    assert.deepEqual((await request('pipeline/config')).llm, saved.llm);
+    assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), config);
+    assert.equal((await stat(configPath)).mode & 0o777, 0o600);
+    await request('pipeline/config', { semanticMode: 'rule', llm: { model: 'other-model' } }, 200, 'PUT');
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).llm.apiKey, config.llm.apiKey);
+    const cleared = await request('pipeline/config', { semanticMode: 'rule', llm: { clearApiKey: true } }, 200, 'PUT');
+    assert.equal(cleared.llm.hasInlineApiKey, false);
+    assert.equal(cleared.llm.hasApiKey, true);
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).llm.apiKey, undefined);
+  });
+
+  await t.test('OpenAI connection checks and planner calls fail with actionable HTTP errors', async () => {
+    const model = 'fixture-model';
+    const upstreamRequests: Array<[string | undefined, string | undefined, string | undefined]> = [];
+    let completion: object | undefined;
+    const upstream = createServer((req, res) => {
+      upstreamRequests.push([req.method, req.url, req.headers.authorization]);
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/models') {
+        res.end(JSON.stringify({ data: [{ id: model }] }));
+      } else if (completion) {
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(completion) } }] }));
+      } else {
+        res.writeHead(429);
+        res.end(JSON.stringify({ error: 'provider response' }));
+      }
+    });
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    t.after(() => upstream.close());
+    const baseUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1`;
+    const llm = { baseUrl, model, apiKeyEnv: 'TUTOR_PIPELINE_TEST_KEY' };
+    assert.deepEqual(await request('pipeline/config/test', { llm }), { ok: true, models: [model] });
+    assert.equal((await request('pipeline/config')).llm.model, 'other-model');
+    await request('pipeline/config', { semanticMode: 'llm', llm }, 200, 'PUT');
+    assert.deepEqual(await request('pipeline/config/test', {}), { ok: true, models: [model] });
+    const standingPolicy = (await request('planner/policies')).policies.find((entry: StandingPolicy) => entry.kind === 'standing');
+    const translation = { standingPolicy, weekLabel, request: 'This week: weekdays 8 minutes.' };
+    assert.match((await request('planner/translate', translation, 503)).error, /OpenAI.*semanticMode.*rule/);
+    assert.deepEqual(upstreamRequests, [
+      ['GET', '/v1/models', 'Bearer fixture-env-key'], ['GET', '/v1/models', 'Bearer fixture-env-key'],
+      ['POST', '/v1/chat/completions', 'Bearer fixture-env-key'],
+    ]);
+    completion = { summary: 'Missing patch' };
+    await request('planner/translate', translation, 503);
+    completion = { patch: { weekdayMinutes: 8 } };
+    const translated = await request('planner/translate', translation);
+    assert.equal(translated.mode, 'llm');
+    assert.equal(translated.proposedPolicy.weekdayMinutes, 8);
+    const solve = {
+      standingPolicy, weekLabel, curriculumProfile: {
+        curriculumId: standingPolicy.curriculumId, mainSeriesId: seriesId,
+        tierByPedagogicalRole: { systematic_teach: 'tier1_productive' },
+      },
+    };
+    await request('pipeline/config', { semanticMode: 'llm', llm: { baseUrl: 'http://127.0.0.1:1/v1' } }, 200, 'PUT');
+    assert.match((await request('pipeline/config/test', {}, 503)).error, /OpenAI.*semanticMode.*rule/);
+    await request('planner/solve', solve, 503);
+    assert.match((await request('pipeline/import', {}, 503)).error, /OpenAI.*semanticMode.*rule/);
+    await request('pipeline/config', { semanticMode: 'llm', llm: { apiKeyEnv: 'TUTOR_PIPELINE_MISSING_KEY' } }, 200, 'PUT');
+    assert.match((await request('pipeline/config/test', {}, 400)).error, /baseUrl.*model.*apiKey.*rule/);
+    await request('planner/translate', translation, 400);
+    await request('planner/solve', solve, 400);
+    await request('planner/solve', { ...solve, useLlmRerank: false });
+    await request('planner/solve', { ...solve, mode: 'rule' });
+    assert.match((await request('pipeline/import', {}, 400)).error, /baseUrl.*model.*apiKey.*rule/);
+    assert.deepEqual(await request('pipeline/jobs'), { jobs: [] });
+  });
+
+  await t.test('rule import builds and hot-reloads a synthetic series', async () => {
+    const mediaRoot = path.join(directory, 'source-media');
+    const importSeriesId = 'series:peppa_s1';
+    const workId = 'peppa_s01e01';
+    const video = {
+      assetId: 'fixture-video', localRelPath: 'episode.mp4', collection: 'fixture',
+      mediaKind: 'video', trustStatus: 'human_verified', durationMs: 60_000,
+    };
+    const sourceFiles = {
+      '01-inventory/resource-assets.json': { assets: [video] },
+      '03-peppa/peppa-s1-manifest.json': { episodes: [{
+        episodeId: workId, episodeNum: 1, videoAssetId: video.assetId, videoLocalRelPath: video.localRelPath,
+      }] },
+      [`03-peppa/s1-transcripts/${workId}.json`]: {
+        title: 'A Day Outside', cleanedCues: [
+          'Can we go to the park this morning?', 'First you should put on your rain boots.',
+          'The garden gate is open today.', 'My red umbrella is by the door.',
+          'There are three ducks in the pond.', 'Let us look for an empty bench.',
+          'We found a small leaf under the tree.', 'We can come back here after lunch.',
+        ].map((text, i) => ({ index: i + 1, startMs: 1000 + i * 6000, endMs: 5000 + i * 6000, text })),
+      },
+    };
+    for (const [relativePath, data] of Object.entries(sourceFiles)) {
+      const file = path.join(preparedDir, relativePath);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(data));
+    }
+    await mkdir(mediaRoot);
+    await rm(configPath);
+    const before = await request('pipeline/series');
+    assert.deepEqual(before.mountedSeries.map(({ workCount }: { workCount: number }) => workCount), [2, 1]);
+    assert.deepEqual(before.importableSeries.map((row: { seriesId: string }) => row.seriesId), [importSeriesId]);
+    const selection = { preparedDir, mediaRoot, mediaMode: 'synthetic', seriesIds: [importSeriesId], workIds: [workId] };
+    const { job } = await request('pipeline/import', selection, 202);
+    assert.equal(job.status, 'running');
+    assert.equal(job.semanticMode, 'rule');
+    await request('pipeline/import', selection, 409);
+    let result = job;
+    for (let attempt = 0; result.status === 'running' && attempt < 160; attempt++) {
+      await delay(100);
+      ({ job: result } = await request(`pipeline/jobs/${job.jobId}`));
+    }
+    assert.equal(result.status, 'completed', [result.error, result.logs].filter(Boolean).join('\n'));
+    assert.equal(result.exitCode, 0);
+    assert.ok(result.finishedAt && result.logs);
+    assert.equal(result.summary.semanticMode, 'rule');
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).semanticMode, 'rule');
+    assert.deepEqual(result.summary.seriesIds, [importSeriesId]);
+    assert.deepEqual(await request('pipeline/jobs'), { jobs: [result] });
+    await request('pipeline/jobs/unknown', undefined, 404);
+    const after = await request('pipeline/series');
+    assert.deepEqual(after.buildMeta, result.summary);
+    assert.deepEqual(after.mountedSeries, [{
+      seriesId: importSeriesId, title: 'Peppa Pig · Season 1', subjectId: 'english', genre: 'authentic_video', workCount: 1,
+    }]);
+    assert.equal((await request('graph/works/' + workId)).work.title, 'A Day Outside');
+    await request('graph/works/current', undefined, 404);
+  });
 });

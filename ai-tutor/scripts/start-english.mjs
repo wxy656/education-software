@@ -10,8 +10,11 @@ const runtime = existsSync(path.join(v6Runtime, 'knowledge-graph.sqlite'))
   ? v6Runtime : path.join(repoRoot, 'runtime-data/m2-unit7-unit8');
 const graphDbPath = path.join(runtime, 'knowledge-graph.sqlite');
 const localMedia = '/data/英语资料';
+const preparedDir = path.resolve(repoRoot, '../_local-data/english-prepared');
 const env = {
   LEARNER_DB_PATH: path.join(runtime, 'learner.sqlite'),
+  PIPELINE_CONFIG_PATH: path.join(runtime, 'pipeline-config.json'),
+  ...(existsSync(preparedDir) && { PREPARED_ENGLISH_DIR: preparedDir }),
   ...(existsSync(graphDbPath) && { KNOWLEDGE_GRAPH_DB_PATH: graphDbPath }),
   PRACTICE_BANKS_DIR: path.join(runtime, 'practice-banks'),
   PAPER_TASKS_FILE: path.join(runtime, 'paper-tasks.json'),

@@ -40,6 +40,7 @@ import {
 import { createLearningView, getLearningPlan, unique, windowKeys } from './learning-view.js';
 import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
 import { createProtocolApi } from './protocol-api.js';
+import { createPipelineApi } from './pipeline-api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, '..');
@@ -172,6 +173,11 @@ function getGraph() {
   return knowledgeGraph;
 }
 
+function reloadGraph() {
+  knowledgeGraph?.close();
+  knowledgeGraph = undefined;
+}
+
 let companionService: Promise<ReturnType<typeof import('./companion-service.js').createCompanionService>> | undefined;
 let companionHistory: ReturnType<typeof openCompanionHistory> | undefined;
 const getCompanionHistory = () => companionHistory ??= openCompanionHistory(learnerDatabaseFile);
@@ -235,9 +241,11 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
 
 const getStore = () => getAppServices().store;
 const knowledgeApi = createKnowledgeApi({ getStore, getGraph, practiceBanksDir, jsonBody, send });
+const pipelineApi = createPipelineApi({
+  root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
+});
 const protocolApi = createProtocolApi({
-  getStore, getGraph, jsonBody, send,
-  getLlm: () => process.env.OPENAI_API_KEY ? { apiKey: process.env.OPENAI_API_KEY, baseUrl, model } : undefined,
+  getStore, getGraph, jsonBody, send, getSemanticMode: pipelineApi.getSemanticMode, getLlm: pipelineApi.getLlm,
 });
 type WorkspaceHandler = ReturnType<typeof import('./workspace-api.js').createWorkspaceApi>;
 let workspaceApi: Promise<WorkspaceHandler> | undefined;
@@ -417,6 +425,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       return await servePractice(req, res, rawPath);
     }
     if (await knowledgeApi(req, res, requestUrl)) return;
+    if (await pipelineApi.handle(req, res, requestUrl)) return;
     if (await protocolApi(req, res, requestUrl)) return;
     const defaultCourseId = getDefaultCourseId();
     const requestedCourseId = requestUrl.searchParams.get('courseId') || defaultCourseId;
@@ -748,8 +757,8 @@ export async function startServer({ processCourses = processCloudCourses } = {})
   server.on('close', () => {
     appServices?.store.close();
     companionHistory?.close();
-    knowledgeGraph?.close();
-    appServices = companionService = companionHistory = knowledgeGraph = undefined;
+    reloadGraph();
+    appServices = companionService = companionHistory = undefined;
   });
   return server.listen(port, host, () => {
     const address = server.address();

@@ -137,7 +137,7 @@ export function adaptAssessmentSetToTvBank({
         ...(image && { image }), ...(audio && { audio }) };
     });
     const allOptionsHaveImages = options.every(option => option.image);
-    if (hasSceneOptions && (!questionAudioPath || !allOptionsHaveImages)) {
+    if (hasSceneOptions && (!questionAudioPath || rawOptions.some((option, index) => option.imageRelPath && !options[index].image))) {
       skippedItemIds.push(item.itemId);
       continue;
     }

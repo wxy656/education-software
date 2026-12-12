@@ -9,7 +9,7 @@ import {
 } from './workspace-ui.js';
 import { renderRecent, setupLogs } from './parent-log.js';
 
-const tabs = ['progress', 'plan', 'log'];
+const tabs = ['progress', 'plan', 'log', 'import'];
 const scopes = [
   ['focus', '核心必会'], ['needs_review', '需要巩固'], ['expansion', '动画与读本拓展'], ['all', '全部'],
 ];
@@ -26,6 +26,7 @@ let ledgerRequest;
 let ledgerLoaded = false;
 let searchTimer;
 let logsReady = false;
+let importTab;
 let bankShown;
 
 function selectedTab() {
@@ -42,6 +43,15 @@ function activate(tab) {
   }
   if (tab === 'progress' && !ledgerLoaded) void loadLedger();
   if (tab === 'log') showLogs();
+  if (tab === 'import' && !importTab) {
+    importTab = import('./parent-import.js').then(({ setupImports }) => setupImports(async () => {
+      if (ledgerLoaded) void loadLedger();
+      await loadOverview();
+    })).catch(error => {
+      importTab = undefined;
+      $('pipelineConfigStatus').textContent = error.message;
+    });
+  }
   if (tab === 'plan') {
     if (overview) renderPlan();
     if (!plannerPolicies && !plannerBusy) void runPlanner('', loadPlannerPolicies);
@@ -221,9 +231,9 @@ async function runPlanner(message, action) {
   plannerStatus.textContent = message;
   try {
     await action();
-  } catch {
+  } catch (error) {
     if (!plannerPolicies) $('plannerPolicy').textContent = '暂时无法读取家庭作息，预览时会重新加载。';
-    plannerStatus.textContent = '操作未完成，请再试一次。';
+    plannerStatus.textContent = error.message;
   } finally {
     plannerBusy = false;
     updatePlannerControls();
@@ -340,7 +350,7 @@ $('plannerPreview').addEventListener('click', () => {
     const weeklyOverride = policies.find(policy => policy.kind === 'weekly_override'
       && policy.curriculumId === standingPolicy.curriculumId && policy.weekLabel === weekLabel);
     const approvedProposal = await post('/api/planner/translate', {
-      learnerId, standingPolicy, weeklyOverride, weekLabel, request, mode: 'llm', kind: plannerScope.value || undefined,
+      learnerId, standingPolicy, weeklyOverride, weekLabel, request, kind: plannerScope.value || undefined,
     });
     proposal = { learnerId, curriculumProfile, standingPolicy, weeklyOverride, weekLabel, approvedProposal };
     renderPolicyDiff();
@@ -353,7 +363,7 @@ $('plannerSolve').addEventListener('click', () => {
     const { approvedProposal, ...context } = proposal;
     const { proposedPolicy } = approvedProposal;
     draft = await post('/api/planner/solve', {
-      ...context, useLlmRerank: approvedProposal.mode === 'llm',
+      ...context,
       [proposedPolicy.kind === 'standing' ? 'standingPolicy' : 'weeklyOverride']: proposedPolicy,
     });
     renderPlannerDraft(draft.delivery, draft.validation);

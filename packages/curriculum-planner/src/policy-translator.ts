@@ -319,6 +319,8 @@ export function createOpenAiPolicyLlm({ baseUrl, apiKey, model, fetchImpl = fetc
     const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
     const content = data.choices?.[0]?.message?.content;
     if (!content) throw new Error("Policy LLM returned no proposal");
-    return JSON.parse(content) as PolicyTranslatorLlmOutput;
+    const proposal = JSON.parse(content) as PolicyTranslatorLlmOutput;
+    asRecord(proposal?.patch);
+    return proposal;
   };
 }

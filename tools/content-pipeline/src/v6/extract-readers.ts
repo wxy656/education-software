@@ -5,7 +5,7 @@ import { lockAnchor, type ChapterSource, type ReaderSource } from "./source-data
 const readerCharacters = ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle", "Hopper", "Cub", "Maria", "Carlos"];
 const flyCharacters = ["Buzz", "Fly Guy", "Fly Girl", "Liz", "Mom", "Dad", "Grandma", "Grandpa"];
 
-export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, source: ReaderSource): void {
+export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, source: ReaderSource, makeConcept = concept): void {
   const { work } = profile;
   const plan = source.lessonPlan;
   const text = plan.aboutTheBook;
@@ -14,13 +14,15 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   work.wordCount = plan.wordCount ?? undefined;
   work.durationMs = audio.durationMs;
   work.mediaStatus = audio.durationMs ? "ready" : "missing";
-  work.characters = detectNames(`${work.title} ${text ?? ""}`, readerCharacters);
-  if (work.characters.some(name => ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle"].includes(name))) {
-    work.storyUniverse = "RAZ Monsters";
-  }
   work.strategyIds = strategiesFor(plan.readingStrategy, plan.comprehensionSkill, ...(plan.objectives ?? []));
-  const themes = themesFor(work.title, text, ...(plan.vocabulary.storyWords ?? []), ...(plan.vocabulary.contentWords ?? []));
-  work.themeIds = themes.length ? themes : [work.strategyIds.includes("problem_and_solution") ? "problem_solving" : "daily_routines"];
+  if (makeConcept === concept) {
+    work.characters = detectNames(`${work.title} ${text ?? ""}`, readerCharacters);
+    if (work.characters.some(name => ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle"].includes(name))) {
+      work.storyUniverse = "RAZ Monsters";
+    }
+    const themes = themesFor(work.title, text, ...(plan.vocabulary.storyWords ?? []), ...(plan.vocabulary.contentWords ?? []));
+    work.themeIds = themes.length ? themes : [work.strategyIds.includes("problem_and_solution") ? "problem_solving" : "daily_routines"];
+  }
   work.skillDimensionIds = taxonomyIds("skillDimensions", ["decoding_reading", "listening_comprehension", "oral_expression"]);
   const reading = atom("reader_text", "reader_text", "story_read_aloud", lockAnchor(source.book, work.workId, { pdfPage: 1 }), {
     title: work.title, wordCount: work.wordCount, durationMs: audio.durationMs, mediaStatus: work.mediaStatus, strategyIds: work.strategyIds,
@@ -36,7 +38,7 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
     const form = rest.length ? rest.join(":").trim() : raw;
     const subtype = /grammar|mechanics/.test(heading.toLowerCase()) ? "grammar" : "phonics";
     if (!normalizePrototype(form)) continue;
-    learn(concept(subtype, form, { bucket: subtype === "grammar" ? grammarBucket(form) : undefined }),
+    learn(makeConcept(subtype, form, { bucket: subtype === "grammar" ? grammarBucket(form) : undefined }),
       reading, planAnchor("Build Skills", raw, heading), "systematic_teach");
   }
   const vocab = plan.vocabulary;
@@ -48,7 +50,7 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
     for (const raw of list) {
       const word = raw.trim();
       if (!normalizePrototype(word)) continue;
-      learn(concept(subtype, word, { prototype: baseLexeme(normalizePrototype(word)),
+      learn(makeConcept(subtype, word, { prototype: baseLexeme(normalizePrototype(word)),
         evidence: `${partsOfSpeech.get(raw) ?? ""} ${text ?? ""}` }), reading, planAnchor("Vocabulary", word), "systematic_teach");
     }
   }
@@ -65,6 +67,7 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
       originalItemNo: String(item.itemNo), quote: item.sourceAnchor.quote ?? item.stem,
     }), { prompt: item.stem, options, correctOptionIds: [item.correctOptionId],
       strategyIds: strategiesFor(item.skillTag), ...(conflicts.length && { conflictFlag: true, conflictNote: conflicts.join(", ") }) });
+    if (makeConcept !== concept) continue;
     const evidence = [item.stem, options.find(option => option.optionId === item.correctOptionId)?.text ?? ""]
       .map(text => ` ${lemmas(text)} `);
     const matches = quizConcepts.filter(knowledge => {

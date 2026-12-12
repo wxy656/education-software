@@ -2,6 +2,7 @@ import type { ConceptAlias, GraphConcept } from "@education-software/contracts/g
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import { checkContract } from "../contract.js";
 import { baseLexeme, POLYSEMY, taxonomyIds } from "./canonical-key.js";
+import { reachable } from "./graph-reachability.js";
 
 const chunkAliases: Record<string, string> = {
   watch_television: "watch_tv",
@@ -21,11 +22,12 @@ const grammarAliases: Record<string, string> = {
   have_got_plural: "have_got_affirmative",
 };
 
-type BucketConcepts = ReadonlyMap<string, readonly GraphConcept[]>;
+export type BucketConcepts = ReadonlyMap<string, readonly GraphConcept[]>;
 type BucketAliasResolver<T> = (buckets: BucketConcepts) => T;
 type ShelfBridgeOptions<T = readonly ConceptAlias[]> = {
   customAliases?: readonly ConceptAlias[];
   resolveBucketAliases?: BucketAliasResolver<T>;
+  modelBucketAliases?: boolean;
 };
 
 type UnifiedEdge = ShelfBridge["unifiedConceptEdges"][number];
@@ -40,21 +42,6 @@ function canAlias(a: GraphConcept, b: GraphConcept): boolean {
   return true;
 }
 
-function reachable(adjacency: ReadonlyMap<string, Set<string>>, from: string, target: string): boolean {
-  const queue = [from];
-  const seen = new Set(queue);
-  for (let i = 0; i < queue.length; i++) {
-    if (queue[i] === target) return true;
-    for (const next of adjacency.get(queue[i]) ?? []) {
-      if (!seen.has(next)) {
-        seen.add(next);
-        queue.push(next);
-      }
-    }
-  }
-  return false;
-}
-
 export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[], options?: ShelfBridgeOptions): ShelfBridge;
 export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[],
   options: ShelfBridgeOptions<Promise<readonly ConceptAlias[]>>): Promise<ShelfBridge>;
@@ -62,7 +49,7 @@ export function buildShelfBridge(seriesGraphs: readonly SeriesGraph[],
   options: ShelfBridgeOptions<readonly ConceptAlias[] | Promise<readonly ConceptAlias[]>>): ShelfBridge | Promise<ShelfBridge>;
 export function buildShelfBridge(
   seriesGraphs: readonly SeriesGraph[],
-  { customAliases = [], resolveBucketAliases }: ShelfBridgeOptions<readonly ConceptAlias[] | Promise<readonly ConceptAlias[]>> = {},
+  { customAliases = [], resolveBucketAliases, modelBucketAliases = false }: ShelfBridgeOptions<readonly ConceptAlias[] | Promise<readonly ConceptAlias[]>> = {},
 ): ShelfBridge | Promise<ShelfBridge> {
   const graphs = [...seriesGraphs].sort((a, b) => a.series.seriesId.localeCompare(b.series.seriesId, "en"));
   const concepts = new Map<string, GraphConcept>();
@@ -103,8 +90,9 @@ export function buildShelfBridge(
   for (const concept of [...concepts.values()].sort((a, b) => a.conceptId.localeCompare(b.conceptId, "en"))) {
     const base = baseLexeme(concept.prototype);
     const lexical = concept.subtype === "lexeme" || concept.subtype === "sight_word";
-    const prototype = concept.subtype === "chunk" ? chunkAliases[concept.prototype]
-      : lexical ? lexemeAliases[base] ?? base
+    const prototype = lexical ? lexemeAliases[base] ?? base
+      : modelBucketAliases ? undefined
+      : concept.subtype === "chunk" ? chunkAliases[concept.prototype]
       : concept.subtype === "grammar" ? grammarAliases[concept.prototype] : undefined;
     if (!prototype || prototype === concept.prototype) continue;
     const prototypes = [prototype, ...(lexical && prototype !== base ? [base] : []),
@@ -114,13 +102,18 @@ export function buildShelfBridge(
     if (target) addAlias({ aliasKey: concept.conceptId, canonicalKey: target.conceptId,
       reason: lexical && target.prototype === base ? "Inflection of the same word" : "Equivalent expression" });
   }
+  const controlledBuckets = new Set(graphs.flatMap(graph => graph.taxonomies.grammarPragmaticsBuckets.map(({ id }) => id)));
+  const isBucketCandidate = (concept: GraphConcept) => Boolean(concept.grammarPragmaticsBucketId)
+    && (!modelBucketAliases || controlledBuckets.has(concept.grammarPragmaticsBucketId!))
+    && (["grammar", "pragmatics"].includes(concept.subtype) ||
+      (modelBucketAliases && concept.subtype === "chunk" && /[_\s]/.test(concept.prototype)));
   const finish = (suggestions: readonly ConceptAlias[]): ShelfBridge => {
     const orderedAliases = (aliases: readonly ConceptAlias[]) => [...aliases].sort((a, b) =>
       a.aliasKey.localeCompare(b.aliasKey, "en") || a.canonicalKey.localeCompare(b.canonicalKey, "en"));
     const resolvedAliases = orderedAliases(suggestions).filter(({ aliasKey, canonicalKey }) => {
       const from = concepts.get(aliasKey);
       const to = concepts.get(canonicalKey);
-      return from && to && ["grammar", "pragmatics"].includes(from.subtype) && canAlias(from, to);
+      return from && to && isBucketCandidate(from) && isBucketCandidate(to) && canAlias(from, to);
     });
     for (const alias of resolvedAliases) if (!direct.has(alias.aliasKey)) addAlias(alias);
     for (const alias of orderedAliases(customAliases)) addAlias(alias);
@@ -172,8 +165,8 @@ export function buildShelfBridge(
   if (!resolveBucketAliases) return finish([]);
   const buckets = new Map<string, GraphConcept[]>();
   for (const concept of concepts.values()) {
-    const bucket = concept.grammarPragmaticsBucketId;
-    if (!bucket || !["grammar", "pragmatics"].includes(concept.subtype)) continue;
+    if (!isBucketCandidate(concept)) continue;
+    const bucket = concept.grammarPragmaticsBucketId!;
     const group = buckets.get(bucket) ?? [];
     group.push(concept);
     buckets.set(bucket, group);

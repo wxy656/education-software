@@ -1,0 +1,315 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { asRecord, type GraphProtocolClient } from '@education-software/contracts';
+import { isText, requestError } from './knowledge-api.js';
+
+type SemanticMode = 'llm' | 'rule';
+type LlmSettings = { baseUrl: string; model: string; apiKey?: string; apiKeyEnv?: string; timeoutMs?: number };
+type PipelineConfig = { semanticMode: SemanticMode; llm?: LlmSettings };
+type ImportJob = {
+  jobId: string;
+  status: 'running' | 'completed' | 'failed';
+  semanticMode: SemanticMode;
+  model?: string;
+  startedAt: string;
+  finishedAt?: string;
+  exitCode?: number;
+  logs: string;
+  error?: string;
+  summary?: unknown;
+};
+
+const defaultKeyEnv = 'OPENAI_API_KEY';
+const defaultTimeoutMs = 120_000;
+const maxLogLength = 16_000;
+const llmAdvice = '请配置可用的 OpenAI 模型，或将 semanticMode 切换为 "rule"。';
+const stringValue = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+const isMode = (value: unknown): value is SemanticMode => value === 'llm' || value === 'rule';
+const effectiveKey = (llm?: LlmSettings) => llm?.apiKey || stringValue(process.env[llm?.apiKeyEnv || defaultKeyEnv]);
+
+function isApiRoot(value: string) {
+  if (!/^https?:\/\//i.test(value) || !URL.canParse(value)) return false;
+  const { hostname, username, password, search, hash } = new URL(value);
+  return Boolean(hostname && !username && !password && !search && !hash);
+}
+
+function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig {
+  const input = asRecord(value);
+  const semanticMode = input?.semanticMode ?? previous?.semanticMode;
+  if (!input || !isMode(semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
+  if (input.llm === undefined) return { semanticMode, ...(previous?.llm && { llm: previous.llm }) };
+
+  const patch = asRecord(input.llm);
+  const textFields = ['baseUrl', 'model', 'apiKey', 'apiKeyEnv'] as const;
+  if (!patch || textFields.some(field => patch[field] !== undefined && typeof patch[field] !== 'string')
+      || (patch.clearApiKey !== undefined && typeof patch.clearApiKey !== 'boolean')) {
+    throw requestError('请检查 OpenAI 配置字段的格式。');
+  }
+  const llm = { baseUrl: '', model: '', ...previous?.llm };
+  for (const field of textFields) {
+    if (patch[field] !== undefined) llm[field] = stringValue(patch[field]);
+  }
+  if (llm.baseUrl && !isApiRoot(llm.baseUrl)) throw requestError('baseUrl 必须是有效的 HTTP 或 HTTPS API 地址。');
+  if (patch.timeoutMs !== undefined) {
+    if (typeof patch.timeoutMs !== 'number' || !Number.isInteger(patch.timeoutMs)
+        || patch.timeoutMs < 1 || patch.timeoutMs > 2_147_483_647) {
+      throw requestError('timeoutMs 必须是 1 到 2147483647 之间的整数。');
+    }
+    llm.timeoutMs = patch.timeoutMs;
+  }
+  if (patch.clearApiKey || !llm.apiKey) delete llm.apiKey;
+  return { semanticMode, llm };
+}
+
+function readOptionalJson(file: string): unknown {
+  try { return JSON.parse(readFileSync(file, 'utf8')); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function readConfig(configPath: string): PipelineConfig {
+  try {
+    const saved = readOptionalJson(configPath);
+    return saved === undefined ? {
+      semanticMode: 'rule',
+      llm: {
+        baseUrl: stringValue(process.env.OPENAI_BASE_URL) || 'https://api.openai.com/v1',
+        model: stringValue(process.env.OPENAI_MODEL) || 'gpt-4o-mini',
+        apiKeyEnv: defaultKeyEnv, timeoutMs: defaultTimeoutMs,
+      },
+    } : parseConfig(saved);
+  } catch {
+    throw requestError(`无法读取语义配置 ${configPath}。请检查文件格式和权限。`);
+  }
+}
+
+export function getSemanticState(configPath: string): PipelineConfig {
+  const saved = readConfig(configPath);
+  const override = process.env.PIPELINE_SEMANTIC_MODE;
+  return isMode(override) ? { ...saved, semanticMode: override } : saved;
+}
+
+function resolveStrictOpenAiConfig(llm?: LlmSettings) {
+  const apiKey = effectiveKey(llm);
+  if (!llm || !isApiRoot(llm.baseUrl) || !llm.model || !apiKey) {
+    throw requestError(`LLM 模式需要有效的 baseUrl、model 和 apiKey（也可通过 apiKeyEnv 设置）。${llmAdvice}`);
+  }
+  return { baseUrl: llm.baseUrl.replace(/\/+$/, ''), model: llm.model, apiKey, timeoutMs: llm.timeoutMs ?? defaultTimeoutMs };
+}
+
+export function openAiUnavailable(detail: string) {
+  return requestError(`${detail}。${llmAdvice}`, 503);
+}
+
+export async function testOpenAiConnection(settings?: LlmSettings) {
+  const { baseUrl, apiKey } = resolveStrictOpenAiConfig(settings);
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw openAiUnavailable('无法连接 OpenAI 接口 /models');
+  }
+  if (!response.ok) throw openAiUnavailable(`OpenAI 接口 /models 返回 HTTP ${response.status}`);
+  const data = asRecord(await response.json().catch(() => null))?.data;
+  if (!Array.isArray(data) || !data.every(entry => isText(asRecord(entry)?.id))) {
+    throw openAiUnavailable('OpenAI 接口 /models 返回的模型列表无效');
+  }
+  return { ok: true, models: data.map(({ id }) => id as string) };
+}
+
+const preparedSources = [
+  ['pu1', 'Power Up 1', 'structured_textbook', '02-powerup/pu1-catalog.json', '06-selection-and-extraction/pu1-full-pedagogy.json'],
+  ['peppa_s1', 'Peppa Pig · Season 1', 'authentic_video', '03-peppa/peppa-s1-manifest.json'],
+  ['peppa_s2', 'Peppa Pig · Season 2', 'authentic_video', '03-peppa/peppa-s2-manifest.json'],
+  ['raz_f', 'Reading A–Z · Level F', 'graded_reader', '04-raz-f/raz-f-manifest.json',
+    '04-raz-f/lesson-plans.json', '04-raz-f/quizzes.json', '04-raz-f/worksheets-index.json'],
+  ['flyguy', 'Fly Guy', 'chapter_book', '05-flyguy/flyguy-manifest.json'],
+];
+
+function importableSeries(directory?: string) {
+  if (!directory || !existsSync(path.join(directory, '01-inventory/resource-assets.json'))) return [];
+  return preparedSources.filter(([, , , ...files]) => files.every(file => existsSync(path.join(directory, file))))
+    .map(([id, title, genre]) => ({ seriesId: `series:${id}`, title, genre, subjectId: 'english' }));
+}
+
+function importIds(value: unknown, field: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every(id => isText(id) && !id.includes(','))) {
+    throw requestError(`${field} 必须是有效的标识列表。`);
+  }
+  return [...new Set(value.map(id => id.trim()))];
+}
+
+export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated, jsonBody, send }: {
+  root: string;
+  learnerDataDir: string;
+  graphDbPath: string;
+  mediaRoot: string;
+  getGraph: () => GraphProtocolClient | undefined;
+  onGraphUpdated: () => void;
+  jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
+  send: (res: ServerResponse, status: number, body: unknown) => void;
+}) {
+  const configPath = path.resolve(process.env.PIPELINE_CONFIG_PATH || path.join(learnerDataDir, 'pipeline-config.json'));
+  const defaultPreparedDir = path.resolve(root, '../../_local-data/english-prepared');
+  const preparedDir = () => process.env.PREPARED_ENGLISH_DIR
+    ? path.resolve(process.env.PREPARED_ENGLISH_DIR) : existsSync(defaultPreparedDir) ? defaultPreparedDir : undefined;
+  const graphDirectory = path.dirname(graphDbPath);
+  const graphFilename = 'knowledge-graph.sqlite';
+  const graphOutDir = path.basename(graphDbPath) === graphFilename ? graphDirectory : `${graphDbPath}.build`;
+  const metaFile = 'build-meta.json';
+  const buildMeta = () => readOptionalJson(path.join(graphDirectory, metaFile)) ?? null;
+  const repoRoot = path.resolve(root, '..');
+  const pipelineDir = path.join(repoRoot, 'tools', 'content-pipeline');
+  const jobs: ImportJob[] = [];
+  let startingImport = false;
+  const importBusy = () => startingImport || jobs[0]?.status === 'running';
+  const semanticState = () => getSemanticState(configPath);
+
+  function writeConfig(config: PipelineConfig) {
+    const directory = path.dirname(configPath);
+    mkdirSync(directory, { recursive: true });
+    const staging = mkdtempSync(path.join(directory, '.pipeline-config-'));
+    try {
+      const tempFile = path.join(staging, 'config.json');
+      writeFileSync(tempFile, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+      renameSync(tempFile, configPath);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  function publicConfigView() {
+    const { semanticMode, llm } = semanticState();
+    const { baseUrl = '', model = '', apiKeyEnv = defaultKeyEnv, timeoutMs = defaultTimeoutMs } = llm ?? {};
+    return {
+      configPath, semanticMode, llm: {
+        baseUrl, model, apiKeyEnv: apiKeyEnv || defaultKeyEnv, timeoutMs, hasApiKey: Boolean(effectiveKey(llm)),
+        hasInlineApiKey: Boolean(llm?.apiKey), hasEnvApiKey: Boolean(stringValue(process.env[apiKeyEnv || defaultKeyEnv])),
+      },
+    };
+  }
+
+  async function startImport(body: Record<string, unknown>) {
+    if (importBusy()) throw requestError('已有图谱导入任务正在运行。', 409);
+    startingImport = true;
+    try {
+      const { semanticMode, llm: settings } = semanticState();
+      const llm = semanticMode === 'llm' ? resolveStrictOpenAiConfig(settings) : undefined;
+      if (llm) await testOpenAiConnection(llm);
+
+      const { slice = 'small', mediaMode = 'real', preparedDir: preparedOverride, mediaRoot: mediaOverride } = body;
+      if ((slice !== 'small' && slice !== 'full') || (mediaMode !== 'real' && mediaMode !== 'synthetic')
+          || (preparedOverride !== undefined && !isText(preparedOverride))
+          || (mediaOverride !== undefined && !isText(mediaOverride))) {
+        throw requestError('请检查导入范围、媒体模式和资料路径。');
+      }
+      const sourceDir = isText(preparedOverride) ? path.resolve(preparedOverride) : preparedDir();
+      if (!sourceDir || !statSync(sourceDir, { throwIfNoEntry: false })?.isDirectory()) {
+        throw requestError('找不到预处理资料目录。请设置 PREPARED_ENGLISH_DIR 或提供 preparedDir。');
+      }
+      const selected = importIds(body.seriesIds, 'seriesIds');
+      const workIds = importIds(body.workIds, 'workIds');
+      const seriesIds = selected.length ? selected : importableSeries(sourceDir).map(series => series.seriesId);
+      if (!existsSync(configPath)) writeConfig({ semanticMode, llm: settings });
+
+      const compiled = path.join(pipelineDir, 'dist', 'v6', 'graph-cli.js');
+      const command = existsSync(compiled) ? [compiled] : [
+        '--import', fileURLToPath(import.meta.resolve('tsx')), path.join(pipelineDir, 'src', 'v6', 'graph-cli.ts'),
+      ];
+      const child = spawn(process.execPath, [
+        ...command, 'run-all', '--config', configPath, '--semantic-mode', semanticMode,
+        '--prepared-dir', sourceDir, '--media-root', isText(mediaOverride) ? path.resolve(mediaOverride) : mediaRoot,
+        '--out-dir', graphOutDir, '--slice', slice, '--media-mode', mediaMode,
+        ...(seriesIds.length ? ['--series', seriesIds.join(',')] : []),
+        ...(workIds.length ? ['--work-ids', workIds.join(',')] : []),
+      ], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+      const job: ImportJob = {
+        jobId: randomUUID(), status: 'running', semanticMode, model: llm?.model, startedAt: new Date().toISOString(), logs: '',
+      };
+      jobs.unshift(job);
+      if (jobs.length > 10) jobs.pop();
+      const append = (chunk: string) => {
+        const logs = job.logs + chunk;
+        job.logs = (llm ? logs.replaceAll(llm.apiKey, '[已隐藏]') : logs).slice(-maxLogLength);
+      };
+      child.stdout.setEncoding('utf8').on('data', append);
+      child.stderr.setEncoding('utf8').on('data', append);
+      child.once('error', error => { append(error.message); job.error = '无法启动图谱构建进程。'; });
+      child.once('close', (code, signal) => {
+        job.finishedAt = new Date().toISOString();
+        job.exitCode = code ?? undefined;
+        try {
+          if (code !== 0) throw new Error(job.error ?? `图谱构建失败（${signal ?? `退出码 ${code}`}）。请查看任务日志。`);
+          if (graphOutDir !== graphDirectory) {
+            renameSync(path.join(graphOutDir, metaFile), path.join(graphDirectory, metaFile));
+            renameSync(path.join(graphOutDir, graphFilename), graphDbPath);
+          }
+          onGraphUpdated();
+          job.summary = buildMeta();
+          job.status = 'completed';
+        } catch (error) {
+          job.status = 'failed';
+          job.error = (error as Error).message;
+        }
+      });
+      return job;
+    } finally {
+      startingImport = false;
+    }
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const route = url.pathname;
+    if (!route.startsWith('/api/pipeline/')) return false;
+    if (req.headers.origin && req.headers.origin !== url.origin) throw requestError('Origin is not allowed', 403);
+    const respond = (body: unknown, status = 200) => {
+      send(res, status, body);
+      return true;
+    };
+    if (route === '/api/pipeline/config') {
+      if (req.method === 'GET') return respond({
+        ...publicConfigView(), preparedDir: preparedDir() ?? null, mediaRoot, graphDbPath, buildMeta: buildMeta(),
+      });
+      if (req.method === 'PUT') {
+        const body = await jsonBody(req);
+        if (importBusy()) throw requestError('请在图谱导入完成后保存语义配置。', 409);
+        if (!isMode(body.semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
+        writeConfig(parseConfig(body, readConfig(configPath)));
+        return respond(publicConfigView());
+      }
+    }
+    if (route === '/api/pipeline/config/test' && req.method === 'POST') {
+      const config = parseConfig(await jsonBody(req), semanticState());
+      return respond(await testOpenAiConnection(config.llm));
+    }
+    if (route === '/api/pipeline/series' && req.method === 'GET') {
+      const graph = getGraph();
+      const mountedSeries = graph ? await Promise.all((await graph.listSeries()).map(async series => ({
+        ...series, workCount: (await graph.getProgression({ seriesId: series.seriesId })).length,
+      }))) : [];
+      return respond({ mountedSeries, importableSeries: importableSeries(preparedDir()), buildMeta: buildMeta(), jobs });
+    }
+    if (route === '/api/pipeline/import' && req.method === 'POST') return respond({ job: await startImport(await jsonBody(req)) }, 202);
+    if (route === '/api/pipeline/jobs' && req.method === 'GET') return respond({ jobs });
+    if (route.startsWith('/api/pipeline/jobs/') && req.method === 'GET') {
+      const job = jobs.find(entry => entry.jobId === route.slice('/api/pipeline/jobs/'.length));
+      if (!job) throw requestError('找不到导入任务。', 404);
+      return respond({ job });
+    }
+    return false;
+  }
+
+  return {
+    handle, getSemanticMode: () => semanticState().semanticMode,
+    getLlm: () => resolveStrictOpenAiConfig(semanticState().llm),
+  };
+}

@@ -210,9 +210,10 @@ export function grammarSubtype(prototype: string): "pragmatics" | "grammar" {
     ? "pragmatics" : "grammar";
 }
 
-export function concept(
+function makeConcept(
   rawSubtype: string, displayText: string,
   options: { prototype?: string; evidence?: string; fallbackEvidence?: string; meaningBrief?: string; bucket?: string; examples?: string[] } = {},
+  inferSense = true,
 ): GraphConcept {
   let prototype = normalizePrototype(options.prototype ?? displayText);
   let subtype = rawSubtype === "lexeme"
@@ -222,7 +223,7 @@ export function concept(
   if (subtype === "lexeme" || subtype === "sight_word") prototype = baseLexeme(prototype);
   const grammarPragmaticsBucketId = options.bucket ?? (subtype === "chunk" && /^(?:watch_(?:tv|television)|ride_a_(?:bike|bicycle)|play_(?:football|soccer))$/.test(prototype)
     ? "action_verb_collocations" : ["grammar", "pragmatics"].includes(subtype) ? grammarBucket(prototype, displayText) : undefined);
-  const sense = subtype === "lexeme"
+  const sense = inferSense && subtype === "lexeme"
     ? coarseSense(prototype, options.meaningBrief, options.evidence, displayText, options.fallbackEvidence)
     : undefined;
   return {
@@ -230,3 +231,10 @@ export function concept(
     displayText, meaningBrief: options.meaningBrief, examples: options.examples, grammarPragmaticsBucketId,
   };
 }
+
+export const concept = (subtype: string, displayText: string, options?: Parameters<typeof makeConcept>[2]) =>
+  makeConcept(subtype, displayText, options);
+
+// Official source terms keep their deterministic form until the model supplies a sense.
+export const sourceConcept: typeof concept = (subtype, displayText, options) =>
+  makeConcept(subtype, displayText, options, false);

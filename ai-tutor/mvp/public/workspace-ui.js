@@ -79,7 +79,10 @@ export function noteField(placeholder = '写下刚才的表现') {
 
 export async function get(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error('请求未完成');
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || '请求未完成');
+  }
   return response.json();
 }
 

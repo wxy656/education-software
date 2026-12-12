@@ -1,0 +1,87 @@
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
+import { SemanticConfigError, type ResolvedOpenAiConfig } from "./semantic-config.js";
+
+export interface OpenAiJsonRequest {
+  config: ResolvedOpenAiConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  images?: readonly string[];
+  schemaName: string;
+  schema: object;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+export type OpenAiJsonRequester = (request: OpenAiJsonRequest) => Promise<unknown>;
+
+async function fetchJson(
+  config: ResolvedOpenAiConfig, endpoint: string, fetchImpl: typeof fetch, init: RequestInit,
+): Promise<unknown> {
+  const path = `${config.baseUrl.replace(/\/+$/, "")}${endpoint}`;
+  const context = `semanticMode "llm": OpenAI API ${init.method} ${endpoint}`;
+  const advice = "Check the base URL, credentials, and model, or explicitly switch semanticMode to \"rule\".";
+  try {
+    const response = await fetchImpl(path, {
+      ...init, headers: { Authorization: `Bearer ${config.apiKey}`, ...init.headers },
+    });
+    if (!response.ok) throw new SemanticConfigError(`${context} returned HTTP ${response.status}. ${advice}`, 503);
+    return await response.json();
+  } catch (cause) {
+    if (cause instanceof SemanticConfigError) throw cause;
+    const detail = init.signal?.aborted ? `was aborted (${init.signal.reason?.name ?? "AbortError"})`
+      : cause instanceof SyntaxError ? "returned invalid JSON" : "is unreachable";
+    throw new SemanticConfigError(`${context} ${detail}. ${advice}`, 503, { cause });
+  }
+}
+
+export async function checkOpenAiReady(
+  config: ResolvedOpenAiConfig, fetchImpl = fetch,
+): Promise<{ ok: true; models?: string[] }> {
+  const result = await fetchJson(config, "/models", fetchImpl, { method: "GET", signal: AbortSignal.timeout(15_000) }) as
+    { data?: Array<{ id?: string }> } | null;
+  if (!Array.isArray(result?.data) || result.data.some(model => typeof model?.id !== "string" || !model.id.trim())) {
+    throw new SemanticConfigError('semanticMode "llm": /models must return a data array of model IDs. Check the OpenAI API base URL or explicitly switch semanticMode to "rule".', 503);
+  }
+  return { ok: true, models: result.data.map(model => model.id!) };
+}
+
+const imageTypes: Record<string, string> = {
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif",
+};
+
+export async function requestOpenAiJson<T>({
+  config, systemPrompt, userPrompt, images = [], schemaName, schema, signal, fetchImpl = fetch,
+}: OpenAiJsonRequest): Promise<T> {
+  const content = images.length ? [
+    { type: "text", text: userPrompt },
+    ...await Promise.all(images.map(async path => {
+      const mime = imageTypes[extname(path).toLowerCase()];
+      if (!mime) throw new Error(`Unsupported OpenAI image type: ${path}`);
+      const bytes = await readFile(path);
+      if (!bytes.length) throw new Error(`Empty OpenAI image: ${path}`);
+      return { type: "image_url", image_url: { url: `data:${mime};base64,${bytes.toString("base64")}` } };
+    })),
+  ] : userPrompt;
+  const timeout = AbortSignal.timeout(config.timeoutMs);
+  const result = await fetchJson(config, "/chat/completions", fetchImpl, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    body: JSON.stringify({
+      model: config.model,
+      messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
+      response_format: { type: "json_schema", json_schema: { name: schemaName, strict: true, schema } },
+    }),
+  }) as { choices?: Array<{ message?: { content?: unknown; refusal?: string } }> } | null;
+  const message = result?.choices?.[0]?.message;
+  const response = message?.content;
+  const text = typeof response === "string" ? response : Array.isArray(response)
+    ? response.flatMap(part => part?.type === "text" && typeof part.text === "string" ? [part.text] : []).join("") : "";
+  if (message?.refusal || !text.trim()) {
+    throw new SemanticConfigError(`OpenAI did not return JSON content for ${schemaName}.`, 503);
+  }
+  try {
+    return JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1")) as T;
+  } catch (cause) {
+    throw new SemanticConfigError(`OpenAI returned invalid JSON content for ${schemaName}.`, 503, { cause });
+  }
+}

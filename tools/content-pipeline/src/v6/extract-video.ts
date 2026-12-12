@@ -87,41 +87,50 @@ function episodeSynopsis(source: EpisodeSource): string | undefined {
   return action?.text ?? body.find(cue => wordsIn(cue.text).length >= 6 && terminal.test(cue.text.trim()))?.text;
 }
 
-export function extractVideo(builder: ProfileBuilder, source: EpisodeSource): void {
-  const { profile, atom, asset, learn } = builder;
-  const { work } = profile;
-  const cues = source.cleanedCues;
-  const text = source.fullText ?? cues.map(cue => cue.text).join("\n");
+export function addEpisodeAtom(builder: ProfileBuilder, source: EpisodeSource): LearningAtom {
+  const { profile: { work }, atom, asset } = builder;
   const duration = asset(source.video.assetId).durationMs;
   if (!duration) throw new Error(`Missing video duration: ${work.workId}`);
   work.durationMs = duration;
-  work.wordCount = source.wordCount ?? wordsIn(text).length;
+  work.wordCount = source.wordCount ?? wordsIn(source.fullText ?? source.cleanedCues.map(cue => cue.text).join("\n")).length;
   work.mediaStatus = "ready";
+  work.skillDimensionIds = taxonomyIds("skillDimensions", ["listening_comprehension", "oral_expression"]);
+  return atom("episode_full", "episode_full", "video_lesson_watch", lockAnchor(source.video, work.workId,
+    { startMs: 0, endMs: duration }), { title: work.title, wordCount: work.wordCount, durationMs: duration, mediaStatus: "ready" });
+}
+
+export function addGoldenClip(
+  builder: ProfileBuilder, source: EpisodeSource, window: Window, locator: string, index: number,
+): LearningAtom {
+  const { work } = builder.profile;
+  const clipId = `${work.workId}_golden_${index + 1}`;
+  const folder = `prepared-media/peppa/${work.seriesId.replace(/^series:/, "")}/${clipId}`;
+  const sliceAnchor = lockAnchor(source.video, work.workId,
+    { startMs: window.startMs, endMs: window.endMs, originalItemNo: locator });
+  return builder.atom(clipId, "golden_audio_clip", "audio_scene_choice", { ...sliceAnchor, quote: window.quote }, {
+    title: window.focus || `Original audio ${index + 1}`, prompt: "Listen to the clip and choose the matching scene.",
+    skillDimensionIds: ["listening_comprehension"], origin: "ai_derived", durationMs: window.endMs - window.startMs,
+    wordCount: wordsIn(window.quote).length, mediaStatus: "unverified",
+    preparedMediaSlices: [{ sourceAnchor: sliceAnchor, startMs: window.startMs, endMs: window.endMs,
+      audioRelPath: `${folder}.mp3`, keyframeRelPath: `${folder}.webp`, audioSyncStatus: source.audioSyncStatus }],
+  });
+}
+
+export function extractVideo(builder: ProfileBuilder, source: EpisodeSource): void {
+  const { profile: { work }, learn } = builder;
+  const cues = source.cleanedCues;
+  const text = source.fullText ?? cues.map(cue => cue.text).join("\n");
+  const episode = addEpisodeAtom(builder, source);
+  const duration = episode.durationMs!;
   work.storyUniverse = "Peppa Pig";
   work.characters = detectNames(text, characters);
   work.synopsis = episodeSynopsis(source);
   work.themeIds = themesFor(work.title, work.synopsis, text);
-  work.skillDimensionIds = taxonomyIds("skillDimensions", ["listening_comprehension", "oral_expression"]);
-  const episode = atom("episode_full", "episode_full", "video_lesson_watch", lockAnchor(source.video, work.workId,
-    { startMs: 0, endMs: duration }), { title: work.title, wordCount: work.wordCount, durationMs: duration, mediaStatus: "ready" });
-  const anchors = (ref: EpisodeSource["video"], startMs: number, endMs: number, quote: string, locator: string) =>
-    lockAnchor(ref, work.workId, { startMs, endMs, quote, originalItemNo: locator });
   const clips: Array<{ window: Window; atom: LearningAtom }> = [];
   for (const [index, window] of goldenWindows(cues, duration, source.goldenAudioClips).entries()) {
-    const clipId = `${work.workId}_golden_${index + 1}`;
-    const folder = `prepared-media/peppa/${work.seriesId.replace(/^series:/, "")}/${clipId}`;
     const covered = cues.filter(cue => overlap(cue, window));
     const locator = covered.length ? `cue ${covered[0].index}–${covered.at(-1)!.index}` : "curated clip";
-    const sliceAnchor = lockAnchor(source.video, work.workId,
-      { startMs: window.startMs, endMs: window.endMs, originalItemNo: locator });
-    const sourceAnchor = { ...sliceAnchor, quote: window.quote };
-    clips.push({ window, atom: atom(clipId, "golden_audio_clip", "audio_scene_choice", sourceAnchor, {
-      title: window.focus || `Original audio ${index + 1}`, prompt: "Listen to the clip and choose the matching scene.",
-      skillDimensionIds: ["listening_comprehension"], origin: "ai_derived", durationMs: window.endMs - window.startMs,
-      wordCount: wordsIn(window.quote).length, mediaStatus: "unverified",
-      preparedMediaSlices: [{ sourceAnchor: sliceAnchor, startMs: window.startMs, endMs: window.endMs,
-        audioRelPath: `${folder}.mp3`, keyframeRelPath: `${folder}.webp`, audioSyncStatus: source.audioSyncStatus }],
-    }) });
+    clips.push({ window, atom: addGoldenClip(builder, source, window, locator, index) });
   }
   const sceneOptions = clips.map(({ atom }, index) => ({
     optionId: `scene-${index + 1}`,
@@ -137,7 +146,8 @@ export function extractVideo(builder: ProfileBuilder, source: EpisodeSource): vo
   const clipAt = (startMs: number, endMs: number) => clips.find(({ window }) =>
     (startMs + endMs) / 2 >= window.startMs && (startMs + endMs) / 2 < window.endMs)?.atom ?? episode;
   const episodeContext = `${work.title} ${source.synopsis ?? ""}`;
-  const cueAnchor = (cue: Cue) => anchors(source.transcript, cue.startMs, cue.endMs, cue.text, `cue ${cue.index}`);
+  const cueAnchor = (cue: Cue) => lockAnchor(source.transcript, work.workId,
+    { startMs: cue.startMs, endMs: cue.endMs, quote: cue.text, originalItemNo: `cue ${cue.index}` });
   const use = (subtype: string, display: string, cue: Cue, prototype?: string, bucket?: string) => {
     const context = clipAt(cue.startMs, cue.endMs);
     learn(concept(subtype, display, { prototype, bucket, evidence: cue.text, examples: [cue.text],

@@ -9,34 +9,43 @@ import type { CleanSourceBundle, SeriesGraph, ShelfBridge, WorkProfile } from "@
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, writeKnowledgeGraphSqlite } from "@education-software/knowledge-graph";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
-import { readJson, writeJson } from "./io.js";
+import { optionalJson, readJson, writeJson } from "./io.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
-import { extractWorkProfile } from "./step1-extract.js";
-import { buildSeriesGraph } from "./step2-series-graph.js";
-import { buildShelfBridge } from "./step3-shelf-bridge.js";
+import { extractWorkProfileAsync } from "./step1-extract.js";
+import { buildSeriesGraphAsync } from "./step2-series-graph.js";
+import { buildShelfBridgeWithMode } from "./step3-llm.js";
+import { resolvePipelineConfig, SemanticConfigError, type SemanticMode } from "./semantic-config.js";
+import { checkOpenAiReady } from "./openai-llm.js";
 import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 
+const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
+const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
-  step0: ["prepared-dir", "media-root", "out-dir", "slice", "series"],
-  step1: ["in-dir", "out-dir"],
+  step0: ["prepared-dir", "media-root", "out-dir", ...selectionArgs],
+  step1: ["in-dir", "out-dir", "media-root", ...semanticArgs],
   "prep-media": ["in-dir", "media-root", "out-dir", "media-mode", "errata"],
-  step2: ["in-dir", "out-dir"],
-  step3: ["in-dir", "out-dir"],
+  step2: ["in-dir", "out-dir", ...semanticArgs],
+  step3: ["in-dir", "out-dir", ...semanticArgs],
+  "check-llm": semanticArgs,
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
-  "run-all": ["prepared-dir", "media-root", "out-dir", "slice", "media-mode", "series", "errata"],
+  "run-all": ["prepared-dir", "media-root", "out-dir", "media-mode", "errata", ...selectionArgs, ...semanticArgs],
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
-  step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--slice small|full] [--series <ids>]
-  step1 --in-dir <step0Dir> --out-dir <dir>
+  step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options]
+  step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [semantic options]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--media-mode real|synthetic] [--errata <path>]
-  step2 --in-dir <step1OrPreppedDir> --out-dir <dir>
-  step3 --in-dir <step2Dir> --out-dir <dir>
+  step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [semantic options]
+  step3 --in-dir <step2Dir> --out-dir <dir> [semantic options]
+  check-llm [semantic options]
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
-  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--slice small|full] [--media-mode real|synthetic]
-          [--series <ids>] [--errata <path>]`;
+  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options]
+          [--media-mode real|synthetic] [--errata <path>] [semantic options]
+
+  Selection options: --slice small|full --series <ids> --work-ids <ids>
+  Semantic options: --config <path> --semantic-mode llm|rule --llm-base-url <url> --llm-model <model> --llm-cache-dir <dir>`;
 
 const files = {
   bundles: "clean-source-bundles.json",
@@ -44,7 +53,14 @@ const files = {
   graphs: "series-graphs.json",
   bridge: "shelf-bridge.json",
   pack: "knowledge-graph.sqlite",
+  semantic: "semantic-meta.json",
 } as const;
+
+type SemanticMeta = { semanticMode: SemanticMode; llmModel?: string };
+
+function combineSemantic(current: SemanticMeta, inherited?: SemanticMeta): SemanticMeta {
+  return current.semanticMode === "llm" || !inherited ? current : inherited;
+}
 
 // The CLI carries the media files alongside stage artifacts. Graph construction consumes only the protocol objects.
 function carryMedia(atoms: readonly LearningAtom[], inDir: string, outDir: string, readonlyRoots: string[]): void {
@@ -97,14 +113,38 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
-  const readonlyRoots = [value("prepared-dir"), value("media-root")].filter(path => path !== undefined);
+  const usesSemantics = ["step1", "step2", "step3", "run-all", "check-llm"].includes(command);
+  const semantic = usesSemantics ? resolvePipelineConfig({
+    configPath: value("config"), modeOverride: value("semantic-mode"),
+    llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model") },
+    defaultMode: command === "check-llm" ? "llm" : "rule",
+  }) : { semanticMode: "rule" as const };
+  const llmConfig = "llm" in semantic ? semantic.llm : undefined;
+  if (command === "check-llm" && !llmConfig) throw new SemanticConfigError('check-llm requires semanticMode "llm".');
+  if (llmConfig) {
+    const ready = await checkOpenAiReady(llmConfig);
+    if (command === "check-llm") {
+      console.log(JSON.stringify({ ...ready, model: llmConfig.model }));
+      return;
+    }
+  }
+  const mediaRoot = value("media-root");
+  const readonlyRoots = [value("prepared-dir"), mediaRoot].filter(path => path !== undefined);
   const outDir = outputPath(requireArg("out-dir"), readonlyRoots);
-  const seriesIds = value("series")?.split(",").map(id => seriesId(id.trim()));
+  const semanticMeta: SemanticMeta = { semanticMode: semantic.semanticMode, llmModel: llmConfig?.model };
+  const semanticOptions = {
+    semanticMode: semantic.semanticMode, llmConfig, mediaRoot, readonlyRoots,
+    cacheDir: llmConfig ? outputPath(value("llm-cache-dir") ?? join(outDir, "llm-cache"), readonlyRoots) : undefined,
+  };
+  const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  const seriesIds = list("series")?.map(seriesId);
+  const workIds = list("work-ids");
   const slice = value("slice") ?? "small";
   if (slice !== "small" && slice !== "full") throw new Error("--slice must be small or full");
   const mediaMode = value("media-mode") ?? "real";
   if (mediaMode !== "real" && mediaMode !== "synthetic") throw new Error("--media-mode must be real or synthetic");
   const write = (dir: string, file: string, data: unknown) => writeJson(join(dir, file), data, readonlyRoots);
+  const stageMeta = (directory: string) => optionalJson<SemanticMeta>(join(directory, files.semantic));
   const load = <T>(dir: string, file: string, contract: "cleanSourceBundle" | "workProfile" | "seriesGraph"): T[] => {
     const path = join(dir, file);
     const rows = readJson<T[]>(path);
@@ -114,58 +154,77 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   };
   const step0 = (directory: string) => {
     const bundles = cleanSourceBundles({
-      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds,
+      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds, workIds, semanticMode: semantic.semanticMode,
     });
     write(directory, files.bundles, bundles);
     return bundles;
   };
-  const step1 = (bundles: CleanSourceBundle[], directory: string) => {
-    const profiles = bundles.map(extractWorkProfile);
+  const step1 = async (bundles: CleanSourceBundle[], directory: string) => {
+    const profiles: WorkProfile[] = [];
+    for (const bundle of bundles) profiles.push(await extractWorkProfileAsync(bundle, semanticOptions));
     write(directory, files.profiles, profiles);
+    write(directory, files.semantic, semanticMeta);
     return profiles;
   };
-  const prep = async (profiles: WorkProfile[], directory: string) => {
+  const prep = async (profiles: WorkProfile[], input: string, directory: string) => {
     const prepared = await prepareOfflineMedia(profiles, {
       mediaRoot: requireArg("media-root"), outDir: directory, mediaMode, errataOverlayPath: value("errata"), readonlyRoots,
     });
     write(directory, files.profiles, prepared);
+    write(directory, files.semantic, stageMeta(input) ?? semanticMeta);
     return prepared;
   };
-  const step2 = (profiles: WorkProfile[], input: string, directory: string) => {
+  const step2 = async (profiles: WorkProfile[], input: string, directory: string) => {
     const found = new Set(profiles.map(profile => profile.work.seriesId));
     const descriptions = ENGLISH_SERIES.filter(series => found.has(series.seriesId));
     if (descriptions.length !== found.size) throw new Error("Step 2 found an unrecognized English series");
-    const graphs = descriptions.map(series => buildSeriesGraph(series, profiles.filter(profile => profile.work.seriesId === series.seriesId)));
+    const graphs: SeriesGraph[] = [];
+    for (const series of descriptions) {
+      graphs.push(await buildSeriesGraphAsync(series, profiles.filter(profile => profile.work.seriesId === series.seriesId),
+        DEFAULT_ENGLISH_TAXONOMIES, semanticOptions));
+    }
     carryMedia(graphs.flatMap(graph => graph.atoms), input, directory, readonlyRoots);
     write(directory, files.graphs, graphs);
+    write(directory, files.semantic, combineSemantic(semanticMeta, stageMeta(input)));
     return graphs;
   };
-  const step3 = (graphs: SeriesGraph[], directory: string) => {
-    const bridge = buildShelfBridge(graphs);
+  const step3 = async (graphs: SeriesGraph[], directory: string) => {
+    const bridge = await buildShelfBridgeWithMode(graphs, semanticOptions);
     write(directory, files.bridge, bridge);
+    write(directory, files.semantic, semanticMeta);
     return bridge;
   };
-  const pack = (graphs: SeriesGraph[], source: string, directory: string, bridge?: ShelfBridge) => {
+  const pack = (graphs: SeriesGraph[], source: string, directory: string, bridge?: ShelfBridge, bridgeMeta?: SemanticMeta) => {
     if (bridge && (bridge.seriesIds.length !== graphs.length || graphs.some(graph => !bridge.seriesIds.includes(graph.series.seriesId)))) {
       throw new Error("The shelf bridge must match the series being packed");
     }
     const pkg = assembleKnowledgeGraphPackage({ seriesGraphs: graphs, taxonomies: DEFAULT_ENGLISH_TAXONOMIES, shelfBridge: bridge });
     const path = outputPath(join(directory, files.pack), readonlyRoots);
+    const metaPath = outputPath(join(directory, "build-meta.json"), readonlyRoots);
+    const provenance = combineSemantic(bridgeMeta ?? semanticMeta, stageMeta(source));
     carryMedia(pkg.atoms, source, directory, readonlyRoots);
     writeKnowledgeGraphSqlite(path, pkg);
+    writeJson(metaPath, {
+      builtAt: pkg.generatedAt, ...provenance, seriesIds: pkg.series.map(series => series.seriesId),
+      workCount: pkg.works.length, atomCount: pkg.atoms.length, conceptCount: pkg.concepts.length,
+    }, readonlyRoots);
     console.log(`${path} · ${pkg.works.length} works · ${pkg.atoms.length} atoms · ${pkg.concepts.length} concepts`);
   };
 
   switch (command) {
     case "step0": step0(outDir); break;
-    case "step1": step1(load<CleanSourceBundle>(requireArg("in-dir"), files.bundles, "cleanSourceBundle"), outDir); break;
-    case "prep-media": await prep(load<WorkProfile>(requireArg("in-dir"), files.profiles, "workProfile"), outDir); break;
-    case "step2": {
+    case "step1": await step1(load<CleanSourceBundle>(requireArg("in-dir"), files.bundles, "cleanSourceBundle"), outDir); break;
+    case "prep-media": {
       const input = requireArg("in-dir");
-      step2(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
+      await prep(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
       break;
     }
-    case "step3": step3(load<SeriesGraph>(requireArg("in-dir"), files.graphs, "seriesGraph"), outDir); break;
+    case "step2": {
+      const input = requireArg("in-dir");
+      await step2(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
+      break;
+    }
+    case "step3": await step3(load<SeriesGraph>(requireArg("in-dir"), files.graphs, "seriesGraph"), outDir); break;
     case "pack": {
       const input = requireArg("step2-dir");
       const graphs = load<SeriesGraph>(input, files.graphs, "seriesGraph");
@@ -175,7 +234,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       const bridgePath = value("step3-file");
       const bridge = bridgePath ? readJson<ShelfBridge>(bridgePath) : undefined;
       if (bridge) checkContract("shelfBridge", bridge, bridgePath!);
-      pack(selected, input, outDir, bridge);
+      pack(selected, input, outDir, bridge, bridgePath ? stageMeta(dirname(bridgePath)) : undefined);
       break;
     }
     case "adapt-tv-bank": {
@@ -202,12 +261,13 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     }
     case "run-all": {
       const bundles = step0(join(outDir, "step0"));
-      const profiles = step1(bundles, join(outDir, "step1"));
+      const profileDir = join(outDir, "step1");
+      const profiles = await step1(bundles, profileDir);
       const mediaDir = join(outDir, "prep-media");
-      const prepared = await prep(profiles, mediaDir);
+      const prepared = await prep(profiles, profileDir, mediaDir);
       const graphDir = join(outDir, "step2");
-      const graphs = step2(prepared, mediaDir, graphDir);
-      const bridge = step3(graphs, join(outDir, "step3"));
+      const graphs = await step2(prepared, mediaDir, graphDir);
+      const bridge = await step3(graphs, join(outDir, "step3"));
       pack(graphs, graphDir, outDir, bridge);
       break;
     }

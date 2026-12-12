@@ -64,8 +64,11 @@ export function createOpenAiPlanReranker({ baseUrl, apiKey, model, fetchImpl = f
     const content = data.choices?.[0]?.message?.content;
     if (!content) throw new Error("Plan reranker returned no ranking");
     const { orderedAtomIds }: { orderedAtomIds?: string[] } = JSON.parse(content);
+    if (!Array.isArray(orderedAtomIds) || !orderedAtomIds.every(id => typeof id === "string")) {
+      throw new Error("Plan reranker returned an invalid ranking");
+    }
     const candidates = new Set(candidateAtomIds);
-    return Array.isArray(orderedAtomIds) ? unique(orderedAtomIds.filter(id => candidates.has(id))) : [];
+    return unique(orderedAtomIds.filter(id => candidates.has(id)));
   };
 }
 

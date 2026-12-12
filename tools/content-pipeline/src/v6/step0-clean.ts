@@ -5,6 +5,7 @@ import type { ResourceAsset, SourceAnchor } from "@education-software/contracts/
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { probeDurations } from "./duration-probe.js";
+import type { SemanticMode } from "./semantic-config.js";
 import { optionalJson, readJson } from "./io.js";
 import { loadTextbookBundles } from "./textbook-source.js";
 import { lockAnchor, type ChapterSource, type EpisodeSource, type LessonPlan, type ReaderQuiz,
@@ -32,7 +33,7 @@ type GetAssets = (ids: Iterable<string>) => ResourceAsset[];
 const orderOf = (id: string) => Number(id.match(/\d+$/)?.[0]);
 
 function peppaBundles(
-  season: number, read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean,
+  season: number, read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean, useCurated: boolean,
 ): CleanSourceBundle[] {
   const { episodes } = read<{ episodes: Array<{
     episodeId: string; episodeNumber?: number; episodeNum?: number; videoAssetId: string; srtAssetId?: string;
@@ -40,10 +41,10 @@ function peppaBundles(
   }> }>(`03-peppa/peppa-s${season}-manifest.json`);
   type CuratedChunk = NonNullable<EpisodeSource["extractedTier2Chunks"]>[number];
   type CuratedClip = NonNullable<EpisodeSource["goldenAudioClips"]>[number] & { episodeId: string };
-  const selection = maybe<{
+  const selection = useCurated ? maybe<{
     allEpisodeProfiles: Array<{ episodeId: string; extractedTier2Chunks?: CuratedChunk[] }>;
     goldenAudioClips: CuratedClip[];
-  }>(`06-selection-and-extraction/peppa-s${season}-selection.json`);
+  }>(`06-selection-and-extraction/peppa-s${season}-selection.json`) : undefined;
   const curatedByEpisode = new Map(selection?.allEpisodeProfiles.map(profile => [profile.episodeId, profile.extractedTier2Chunks]));
   return episodes.filter(episode => selected(episode.episodeId)).map(episode => {
     const workId = episode.episodeId;
@@ -115,15 +116,17 @@ function byBook<T extends { bookId: string }>(rows: T[]): Map<string, T> {
   return new Map(rows.map(row => [row.bookId, row]));
 }
 
-function chapterBundles(read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean): CleanSourceBundle[] {
+function chapterBundles(
+  read: Read, maybe: MaybeRead, getAssets: GetAssets, selected: (id: string) => boolean, useCurated: boolean,
+): CleanSourceBundle[] {
   type Book = { bookId: string; title: string; seriesRole?: string; pdfAssetId: string; pdfLocalRelPath: string;
     audioAssetId: string; audioLocalRelPath: string; totalStoryWordCount?: number };
   type Selection = { bookId: string; readingDifficultyBand?: string;
     chapterCheckpoints: ChapterSource["checkpoints"]; extractedTier2Chunks: ChapterSource["chunks"] };
   const { books } = read<{ books: Book[] }>("05-flyguy/flyguy-manifest.json");
-  const selection = byBook(maybe<{ allMainSeriesBooks: Selection[] }>(
+  const selection = byBook(useCurated ? maybe<{ allMainSeriesBooks: Selection[] }>(
     "06-selection-and-extraction/flyguy-selection.json",
-  )?.allMainSeriesBooks ?? []);
+  )?.allMainSeriesBooks ?? [] : []);
   return books.filter(({ bookId, seriesRole }) => /^flyguy_(?:0[1-9]|1[0-9]|20)$/.test(bookId)
     && seriesRole !== "outlier_series" && selected(bookId)).map(book => {
     const { bookId, title } = book;
@@ -156,10 +159,10 @@ type InventoryAsset = { [K in keyof ResourceAsset]?: ResourceAsset[K] | null } &
 >;
 
 export function cleanSourceBundles({
-  preparedDir, mediaRoot, outDir, slice = "small", seriesIds, workIds,
+  preparedDir, mediaRoot, outDir, slice = "small", seriesIds, workIds, semanticMode = "rule",
 }: {
   preparedDir: string; mediaRoot: string; outDir: string; slice?: BuildSlice;
-  seriesIds?: readonly string[]; workIds?: readonly string[];
+  seriesIds?: readonly string[]; workIds?: readonly string[]; semanticMode?: SemanticMode;
 }): CleanSourceBundle[] {
   const readonlyRoots = [preparedDir, mediaRoot];
   outputPath(outDir, readonlyRoots);
@@ -194,9 +197,9 @@ export function cleanSourceBundles({
     if (!requestedSeries.has(series.seriesId) || (workSet && ![...workSet].some(id => id.startsWith(prefixes[index])))) return [];
     switch (series.genre) {
       case "structured_textbook": return loadTextbookBundles(preparedDir, getAssets, selected);
-      case "authentic_video": return peppaBundles(index, read, maybe, getAssets, selected);
+      case "authentic_video": return peppaBundles(index, read, maybe, getAssets, selected, semanticMode === "rule");
       case "graded_reader": return readerBundles(read, maybe, getAssets, selected);
-      case "chapter_book": return chapterBundles(read, maybe, getAssets, selected);
+      case "chapter_book": return chapterBundles(read, maybe, getAssets, selected, semanticMode === "rule");
     }
   });
   if (!bundles.length) throw new Error("No source works matched the requested slice");

@@ -5,6 +5,7 @@ import { assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES } from "@education-so
 import { checkContract } from "../contract.js";
 import { baseLexeme, normalizePrototype } from "./canonical-key.js";
 import { unique, wordsIn } from "./profile.js";
+import { refineWithLlm, type AsyncSeriesGraphOptions } from "./step2-llm.js";
 
 export interface SeriesGraphOptions {
   refineSeriesGraph?: (graph: SeriesGraph) => SeriesGraph;
@@ -207,16 +208,16 @@ function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: read
   }
 }
 
-export function buildSeriesGraph(
-  series: GraphSeries, profiles: readonly WorkProfile[], taxonomies = DEFAULT_ENGLISH_TAXONOMIES,
-  options: SeriesGraphOptions = {},
+function buildSkeleton(
+  series: GraphSeries, profiles: readonly WorkProfile[], taxonomies: GraphTaxonomies,
+  useRules: boolean, generatedAt = new Date().toISOString(),
 ): SeriesGraph {
   if (!profiles.length || profiles.some(profile => profile.work.seriesId !== series.seriesId)) {
     throw new Error(`Step 2 requires work profiles from exactly ${series.seriesId}`);
   }
   const ordered = [...profiles].sort((a, b) => a.work.order - b.work.order || a.work.workId.localeCompare(b.work.workId, "en"));
   const graph: SeriesGraph = {
-    schemaVersion: CONTRACT_SCHEMA_VERSION, generatedAt: options.generatedAt ?? new Date().toISOString(), taxonomies, series,
+    schemaVersion: CONTRACT_SCHEMA_VERSION, generatedAt, taxonomies, series,
     works: ordered.map(profile => profile.work), atoms: [], concepts: [], appearances: [], traps: [], edges: [], resourceAssets: [],
   };
   const assets = new Map<string, WorkProfile["resourceAssets"][number]>();
@@ -225,7 +226,7 @@ export function buildSeriesGraph(
   const add = (edge: GraphEdge) => edges.set(conceptPairKey(edge), edge);
   const precedes = (ids: string[]) => ids.slice(1).forEach((id, index) => add({ type: "precedes", fromId: ids[index], toId: id }));
   precedes(graph.works.map(work => work.workId));
-  addStoryEdges(graph.works, add);
+  if (useRules) addStoryEdges(graph.works, add);
 
   for (const profile of ordered) {
     const atoms = [...profile.atoms].sort((a, b) => a.order - b.order || a.atomId.localeCompare(b.atomId, "en"));
@@ -245,11 +246,33 @@ export function buildSeriesGraph(
   }
   graph.resourceAssets = [...assets.values()];
   graph.concepts = [...concepts.values()];
-  knowledgeEdges(graph, add);
+  if (useRules) knowledgeEdges(graph, add);
   graph.edges = [...edges.values()];
-  const result = options.refineSeriesGraph ? options.refineSeriesGraph(structuredClone(graph)) : graph;
+  return graph;
+}
+
+function validateSeriesGraph(result: SeriesGraph, series: GraphSeries, profiles: readonly WorkProfile[]): SeriesGraph {
   checkContract("seriesGraph", result, series.seriesId);
   validateClosure(result, series, profiles);
   assertAcyclicRequires(result.edges);
   return result;
+}
+
+export function buildSeriesGraph(
+  series: GraphSeries, profiles: readonly WorkProfile[], taxonomies = DEFAULT_ENGLISH_TAXONOMIES,
+  options: SeriesGraphOptions = {},
+): SeriesGraph {
+  const graph = buildSkeleton(series, profiles, taxonomies, true, options.generatedAt);
+  const result = options.refineSeriesGraph ? options.refineSeriesGraph(structuredClone(graph)) : graph;
+  return validateSeriesGraph(result, series, profiles);
+}
+
+export async function buildSeriesGraphAsync(
+  series: GraphSeries, profiles: readonly WorkProfile[], taxonomies = DEFAULT_ENGLISH_TAXONOMIES,
+  options: AsyncSeriesGraphOptions = { semanticMode: "rule" },
+): Promise<SeriesGraph> {
+  const graph = buildSkeleton(series, profiles, taxonomies, options.semanticMode === "rule", options.generatedAt);
+  if (options.semanticMode === "llm") graph.edges.push(...await refineWithLlm(graph, options));
+  const result = options.refineSeriesGraph ? await options.refineSeriesGraph(structuredClone(graph)) : graph;
+  return validateSeriesGraph(result, series, profiles);
 }
