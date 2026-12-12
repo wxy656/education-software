@@ -75,7 +75,6 @@ const heartSlots = Array.from({ length: MAX_HEARTS }, (_, index) => {
   slot.style.setProperty('--i', index);
   slot.style.setProperty('--consume-delay', `${index * 35}ms`);
   slot.style.setProperty('--restore-delay', `${index * 34}ms`);
-  slot.style.setProperty('--intake-x', `${(98.4 - 12.06 - 10.08 * index) / 10.9 * 100}%`);
   image.src = './assets/heart_filled.png';
   image.alt = '';
   image.draggable = false;

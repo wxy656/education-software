@@ -200,6 +200,29 @@ img { display: block; user-select: none; }
 .modal-actions { gap: .5rem; }
 
 #stage {
+  /* The 2336 × 1752 cover image supplies the wall, step and water coordinates. */
+  --wall-height: max(100dvh, 75vw);
+  --wall-bottom-clip: min(calc((var(--wall-height) - 100dvh) * .15), calc(var(--wall-height) * 28 / 1752));
+  --wall-bottom: calc(100dvh + var(--wall-bottom-clip));
+  --wall-top-of-step: calc(var(--wall-bottom) - var(--wall-height) * 443 / 1752);
+  --step-height: calc(var(--wall-height) * 256 / 1752);
+  --step-y: calc(var(--wall-bottom) - var(--wall-height) * 267 / 1752);
+  --safe-width: calc(100vw - var(--safe-left) - var(--safe-right));
+  --safe-center: calc(var(--safe-left) + var(--safe-width) / 2);
+  --art-width: min(calc(var(--safe-width) * 1.32), 144dvh, calc(var(--wall-top-of-step) * 1.99));
+  --art-top: max(calc(var(--safe-top) + 10px), calc((var(--wall-top-of-step) - var(--art-width) * .445) / 2));
+  --control-size: min(var(--step-height), calc(var(--safe-width) * .152));
+  --promo-size: calc(var(--control-size) * .93);
+  --reset-size: calc(var(--control-size) * .80);
+  --reset-gap: clamp(16px, 5vw, 68px);
+  /* Count the visible tray and the part of the star housing past its coupling. */
+  --step-hardware-width: calc(var(--promo-size) * .835 + var(--reset-size) * .98 + var(--reset-gap));
+  --tray-width: min(calc(var(--step-height) * 5.55),
+    calc((var(--safe-width) - clamp(24px, 12vw, 140px) - var(--step-hardware-width)) / .85));
+  --step-span: calc(var(--tray-width) * .85 + var(--step-hardware-width));
+  --step-left: calc(var(--safe-center) - var(--step-span) / 2);
+  --promo-left-in-tray: calc(var(--tray-width) * .886 + var(--promo-size) * .36);
+  --promo-left-in-row: calc(var(--promo-left-in-tray) - var(--tray-width) * .036);
   position: relative;
   isolation: isolate;
   container-type: inline-size;
@@ -208,7 +231,7 @@ img { display: block; user-select: none; }
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  background: #373028 url("./assets/bg_sanctuary.jpg") center bottom / cover;
+  background: #373028 url("./assets/bg_sanctuary.jpg") center calc(100% + var(--wall-bottom-clip)) / cover;
 }
 #offlineStatus:not(:empty) {
   position: absolute;
@@ -229,24 +252,29 @@ img { display: block; user-select: none; }
   inset: 0;
 }
 #world {
-  display: grid;
-  place-items: center;
-  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   isolation: isolate;
   --hold: 0;
   --metal: grayscale(calc(var(--hold) * .85)) contrast(calc(1 + var(--hold) * .22));
-  transform-origin: 64% 76%;
+  transform-origin: calc(var(--step-left) + var(--promo-left-in-row)) var(--step-y);
 }
 #scene {
-  position: relative;
-  width: min(100%, calc((100dvh - var(--safe-top) - var(--safe-bottom)) * 4 / 3));
+  position: absolute;
+  top: var(--art-top);
+  left: calc(var(--safe-center) - var(--art-width) / 2);
+  width: var(--art-width);
   aspect-ratio: 4 / 3;
   container-type: inline-size;
 }
-.wall { background: url("./assets/bg_sanctuary.jpg") center bottom / cover; }
+.wall { background: url("./assets/bg_sanctuary.jpg") center calc(100% + var(--wall-bottom-clip)) / cover; }
 #wallEngraving, #wallLight, #poolReflect, #fxCanvas, img, .rail, .medal-bezel, .medal-gear { pointer-events: none; }
 #wallEngraving, #fxCanvas, .tray-art { width: 100%; height: 100%; }
-#wallEngraving { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#wallEngraving {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  mask-image: linear-gradient(#000 calc(var(--wall-top-of-step) - var(--art-top) - 32px),
+    transparent calc(var(--wall-top-of-step) - var(--art-top) - 10px));
+}
 .engraving-groove { stroke: #271d15; stroke-width: 1.55; opacity: .38; transform: translate(-.8px, -.8px); }
 .engraving-gold { stroke: #d8b678; stroke-width: 1.1; opacity: .36; transition: opacity .65s ease, filter .65s ease; }
 .engraving-fine { opacity: .66; }
@@ -259,8 +287,10 @@ img { display: block; user-select: none; }
 }
 #poolReflect {
   position: absolute;
-  inset: auto 0 0;
-  height: calc(max(100dvh, 75vw) * .082);
+  left: var(--step-left);
+  top: calc(var(--wall-bottom) - var(--wall-height) * 97 / 1752);
+  width: var(--step-span);
+  height: calc(var(--wall-height) * 63 / 1752);
   overflow: hidden;
   pointer-events: none;
   mix-blend-mode: screen;
@@ -275,8 +305,8 @@ img { display: block; user-select: none; }
     radial-gradient(ellipse 7% 18% at 43% 69%, #ba5d2a, transparent);
 }
 #poolReflect::after {
-  background: radial-gradient(ellipse 6% 31% at 63% 48%, #f3bc67, transparent),
-    radial-gradient(ellipse 9% 12% at 63% 75%, #b77733, transparent);
+  background: radial-gradient(ellipse 6% 31% at var(--promo-left-in-row) 48%, #f3bc67, transparent),
+    radial-gradient(ellipse 9% 12% at var(--promo-left-in-row) 75%, #b77733, transparent);
 }
 #world[data-hearts]:not([data-hearts="0"]) #poolReflect::before { opacity: .24; }
 #world:is([data-hearts="4"], [data-hearts="5"], [data-hearts="6"], [data-hearts="7"]) #poolReflect::before { opacity: .46; }
@@ -292,10 +322,35 @@ img { display: block; user-select: none; }
 #stage button[aria-disabled="true"] { cursor: default; }
 .is-locked #world { filter: brightness(.72); }
 
-.top-bar-wrap { position: absolute; z-index: 2; top: 70%; left: 12.2%; width: 51.5%; aspect-ratio: 4 / 1; }
+.top-bar-wrap, #btnReset, #cooldownBadge { --row-y: calc(var(--step-y) - var(--art-top)); }
+.top-bar-wrap, #btnReset {
+  --contact-shadow-unit: calc(var(--control-size) * .006);
+  --cast-shadow-unit: calc(var(--control-size) * .0028);
+}
+.top-bar-wrap {
+  position: absolute;
+  z-index: 2;
+  top: var(--row-y);
+  left: calc((var(--art-width) - var(--step-span)) / 2 - var(--tray-width) * .036);
+  width: var(--tray-width);
+  aspect-ratio: 4 / 1;
+  transform: translateY(-50%);
+}
 .heart-slot, #btnPromo, #btnReset { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); }
-.heart-slot { top: 50.8%; left: calc(12.06% + var(--i) * 10.08%); width: 10.9%; }
-.heart-filled-img { width: 100%; opacity: 0; }
+.heart-slot {
+  --slot-x: calc(var(--tray-width) * (.1206 + var(--i) * .1008));
+  top: 50.8%;
+  left: var(--slot-x);
+  width: 10%;
+  min-height: 44px;
+}
+.heart-filled-img {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 109%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
 .is-filled .heart-filled-img { opacity: 1; }
 .heart-slot::before {
   content: "";
@@ -309,12 +364,12 @@ img { display: block; user-select: none; }
 .flash-warn::before { animation: flash-warn .5s; }
 @keyframes flash-warn { 35% { opacity: 1; } }
 
-#btnPromo { left: 98.4%; top: 50%; width: 28.4%; }
+#btnPromo { left: var(--promo-left-in-tray); top: 50%; width: var(--promo-size); }
 .promo-art, .medal-gear, .medal-bezel, .reset-gauge, .reset-progress {
   position: absolute; inset: 0; width: 100%; height: 100%;
 }
 .promo-art, .medal-art { opacity: 0; transition: opacity .28s; }
-[data-state="dormant"] .promo-dormant, [data-state="charging"] .promo-charging,
+[data-state="dormant"] .promo-dormant, [data-state="charging"] .promo-charging, [data-state="ready"] .promo-dormant,
 [data-state="ready"] .promo-ready, .medal .art-dim, .medal.is-lit .art-lit { opacity: 1; }
 .medal.is-lit .art-dim { opacity: 0; }
 .medals-row { position: absolute; inset: 0; pointer-events: none; }
@@ -347,13 +402,15 @@ img { display: block; user-select: none; }
 }
 .rail-dim, .rail-hot { position: absolute; inset: 0; background: var(--conduit-art); }
 .tray-art, .promo-art, .medal-bezel, .reset-gauge, .rail-dim {
+  --contact-unit: var(--contact-shadow-unit, .1cqw);
+  --cast-unit: var(--cast-shadow-unit, .1cqw);
   --relief-shadow:
-    drop-shadow(calc(var(--contact-x, 2) * .1cqw) calc(var(--contact-y, 3) * .1cqw) .3cqw rgb(12 8 5 / 58%))
-    drop-shadow(calc(var(--cast-x, 8) * .1cqw) calc(var(--cast-y, 12) * .1cqw) 1cqw rgb(10 7 4 / 42%));
+    drop-shadow(calc(var(--contact-x, 2) * var(--contact-unit)) calc(var(--contact-y, 3) * var(--contact-unit)) calc(3 * var(--contact-unit)) rgb(12 8 5 / 58%))
+    drop-shadow(calc(var(--cast-x, 8) * var(--cast-unit)) calc(var(--cast-y, 12) * var(--cast-unit)) calc(10 * var(--cast-unit)) rgb(10 7 4 / 42%));
   filter: var(--relief-shadow);
 }
 .rail-dim { filter: grayscale(.64) brightness(.59) var(--relief-shadow); }
-.promo-ready { translate: -5% 0; scale: 1.06; }
+.promo-ready { scale: .91; }
 .rail-hot { clip-path: inset(0 100% 0 0); }
 .rail.is-lit .rail-hot { clip-path: inset(0); }
 .rail-melt .rail-hot { animation: conduit-melt .72s linear both; }
@@ -377,7 +434,9 @@ img { display: block; user-select: none; }
   100% { background-position: 0 0; opacity: 0; }
 }
 #stage #btnReset {
-  left: 82.8%; top: 79.4%; width: 9.6%;
+  left: calc((var(--art-width) + var(--step-span)) / 2 - var(--reset-size) * .49);
+  top: var(--row-y);
+  width: var(--reset-size);
   filter: brightness(.92) saturate(.88); transition: filter .2s ease;
 }
 #btnReset::after {
@@ -440,7 +499,10 @@ img { display: block; user-select: none; }
 #stage .corner-button:focus-visible { outline: none; box-shadow: none; }
 .corner-button:focus-visible::before { outline: 2px solid #ffe1a3; outline-offset: 2px; }
 #cooldownBadge {
-  position: absolute; z-index: 3; top: 65.8%; left: 37.5%; transform: translate(-50%, -50%);
+  position: absolute; z-index: 3;
+  top: calc(var(--wall-top-of-step) - var(--art-top) - 12px);
+  left: calc((var(--art-width) - var(--step-span)) / 2 + var(--tray-width) * .38);
+  transform: translate(-50%, -50%);
   align-items: center; gap: .35em; padding: .21em .7em; white-space: nowrap;
   border: 1px solid #92764f; background: #211c17; color: #edd4ae;
   font-size: clamp(.63rem, 1.6vw, .85rem); font-variant-numeric: tabular-nums;
@@ -517,7 +579,9 @@ img { display: block; user-select: none; }
     100% { scale: 1; opacity: 1; }
   }
   .is-consuming .heart-filled-img { animation: consume .36s ease-in var(--consume-delay) both; }
-  @keyframes consume { to { translate: var(--intake-x) 0; scale: .15; opacity: 0; } }
+  @keyframes consume {
+    to { translate: calc(var(--promo-left-in-tray) - var(--slot-x)) 0; scale: .15; opacity: 0; }
+  }
   .press-jolt { animation: press-jolt .14s; }
   @keyframes press-jolt { 20% { translate: 0 1.5px; } 58% { translate: 0 -.6px; } }
   [data-state="ready"] .promo-ready { animation: poised 5s ease-in-out infinite alternate; }
