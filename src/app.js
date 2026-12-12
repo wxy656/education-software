@@ -577,7 +577,9 @@ btnReset.addEventListener('keyup', (event) => {
   event.preventDefault();
   cancelResetHold();
 });
-btnReset.addEventListener('contextmenu', (event) => event.preventDefault());
+for (const eventName of ['contextmenu', 'selectstart']) {
+  stage.addEventListener(eventName, (event) => event.preventDefault());
+}
 btnReset.addEventListener('blur', cancelResetHold);
 window.addEventListener('blur', cancelResetHold);
 document.addEventListener('visibilitychange', () => {

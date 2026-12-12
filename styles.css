@@ -18,6 +18,8 @@ body {
   min-height: 100dvh;
   margin: 0;
   overflow: clip;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 button { font: inherit; cursor: pointer; }
@@ -74,6 +76,10 @@ img { display: block; user-select: none; }
 
 .modal-compact .modal-panel { width: min(100%, 23rem); }
 .modal-copy { margin: .8rem 0; }
+.modal-panel, .modal-panel input {
+  -webkit-user-select: text;
+  user-select: text;
+}
 
 .modal-header {
   display: flex;
@@ -197,6 +203,9 @@ img { display: block; user-select: none; }
   container-type: inline-size;
   overflow: hidden;
   height: 100dvh;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   background: #373028 url("./assets/bg_sanctuary.jpg") center bottom / cover;
 }
 #offlineStatus:not(:empty) {
@@ -276,8 +285,6 @@ img { display: block; user-select: none; }
   border: 0;
   border-radius: 50%;
   background: transparent;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
 }
 #stage button:focus-visible { outline: 2px solid #ffe1a3; outline-offset: 2px; box-shadow: 0 0 0 4px #20140c; }
 #stage button[aria-disabled="true"] { cursor: default; }
@@ -369,7 +376,6 @@ img { display: block; user-select: none; }
 }
 #stage #btnReset {
   left: 82.8%; top: 79.4%; width: 9.6%; touch-action: none;
-  user-select: none; -webkit-touch-callout: none;
   filter: brightness(.92) saturate(.88); transition: filter .2s ease;
 }
 #btnReset::after {
