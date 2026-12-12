@@ -580,6 +580,13 @@ btnReset.addEventListener('keyup', (event) => {
 for (const eventName of ['contextmenu', 'selectstart']) {
   stage.addEventListener(eventName, (event) => event.preventDefault());
 }
+stage.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'touch' && !event.isPrimary) cancelResetHold();
+});
+// Safari also delivers pinch gestures through these events.
+for (const eventName of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(eventName, (event) => event.preventDefault(), { passive: false });
+}
 btnReset.addEventListener('blur', cancelResetHold);
 window.addEventListener('blur', cancelResetHold);
 document.addEventListener('visibilitychange', () => {
