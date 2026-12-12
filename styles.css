@@ -198,6 +198,19 @@ img { display: block; user-select: none; }
   aspect-ratio: 4 / 3;
   background: #373028 url("./assets/bg_sanctuary.jpg") center / cover;
 }
+#offlineStatus:not(:empty) {
+  position: absolute;
+  z-index: 4;
+  inset: auto auto 3% 3%;
+  margin: 0;
+  padding: .3em .6em;
+  border: 1px solid #92764f;
+  color: #edd4ae;
+  background: #211c17;
+  font-size: .8rem;
+  pointer-events: none;
+}
+#offlineStatus:empty { position: absolute; }
 #world, .wall, #wallEngraving, #wallLight, #fxCanvas, .top-bar-tray, .tray-art, #heartsContainer {
   position: absolute;
   inset: 0;

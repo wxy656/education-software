@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#17130e">
   <title>圣殿仪轨 · Paladin Sanctuary</title>
   <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="512x512" href="./assets/heart_filled.png">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./src/app.js"></script>
 </head>
@@ -14,6 +15,7 @@
     <h1 id="stageTitle" class="sr-only">圣殿仪轨</h1>
     <p id="stageHelp" class="sr-only">点击任意空槽，按顺序点亮爱心。集齐七颗爱心后，点击星核晋升。</p>
     <p id="status" class="sr-only" role="status"></p>
+    <p id="offlineStatus" role="status"></p>
     <div id="world">
       <div class="wall" aria-hidden="true"></div>
       <svg id="wallEngraving" viewBox="0 0 1000 750" aria-hidden="true">

@@ -10,6 +10,6 @@
   "background_color": "#0e0c0a",
   "theme_color": "#17130e",
   "icons": [
-    { "src": "./assets/heart_filled.png", "sizes": "any", "type": "image/png" }
+    { "src": "./assets/heart_filled.png", "sizes": "512x512", "type": "image/png" }
   ]
 }

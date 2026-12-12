@@ -721,10 +721,39 @@ sfx.syncDrone(state.hearts);
 render();
 saveState(state);
 
-if ('serviceWorker' in navigator) {
-  const hadController = Boolean(navigator.serviceWorker.controller);
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hadController) location.reload();
+async function registerOffline() {
+  const { serviceWorker } = navigator;
+  const url = new URL('./sw.js', location.href);
+  const hasGameController = () => serviceWorker.controller?.scriptURL === url.href;
+  const hadGameController = hasGameController();
+  const offlineStatus = byId('offlineStatus');
+  const showFailure = () => {
+    if (!hasGameController()) offlineStatus.textContent = '离线准备失败，请联网重新打开';
+  };
+
+  if (!hadGameController) offlineStatus.textContent = '正在准备离线资源…';
+  serviceWorker.addEventListener('controllerchange', () => {
+    if (!hasGameController()) return;
+    if (hadGameController) {
+      location.reload();
+      return;
+    }
+    offlineStatus.textContent = '可离线使用';
+    setTimeout(() => { offlineStatus.textContent = ''; }, 6000);
   });
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+
+  try {
+    const registration = await serviceWorker.register(url, { updateViaCache: 'none' });
+    if (registration.active) return;
+    const worker = registration.installing ?? registration.waiting;
+    const checkInstall = () => {
+      if (!worker || worker.state === 'redundant') showFailure();
+    };
+    worker?.addEventListener('statechange', checkInstall);
+    checkInstall();
+  } catch {
+    showFailure();
+  }
 }
+
+if ('serviceWorker' in navigator) registerOffline();
