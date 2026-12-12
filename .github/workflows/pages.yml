@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # Publish the selected game revision with the practice app.
-          ref: 2176f20d83a9cda8e5779d787f2426716451371f
+          ref: e7ed8c6ac18a4f55bd7fd6b176a36aed77fd503a
           path: trust-little-game-source
           persist-credentials: false
       - name: Stage Trust Little Game
