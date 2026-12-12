@@ -583,6 +583,16 @@ for (const eventName of ['contextmenu', 'selectstart']) {
 stage.addEventListener('pointerdown', (event) => {
   if (event.pointerType === 'touch' && !event.isPrimary) cancelResetHold();
 });
+let initialTouch;
+stage.addEventListener('touchstart', ({ touches }) => {
+  if (touches.length === 1) initialTouch = touches[0];
+}, { passive: true });
+stage.addEventListener('touchmove', (event) => {
+  const touch = event.touches[0];
+  const dragged = initialTouch && touch
+    && Math.hypot(touch.clientX - initialTouch.clientX, touch.clientY - initialTouch.clientY) > 6;
+  if (event.touches.length > 1 || dragged) event.preventDefault();
+}, { passive: false });
 // Safari also delivers pinch gestures through these events.
 for (const eventName of ['gesturestart', 'gesturechange']) {
   document.addEventListener(eventName, (event) => event.preventDefault(), { passive: false });
