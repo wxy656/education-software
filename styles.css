@@ -387,10 +387,11 @@ img { display: block; user-select: none; }
 .medal-bezel { background: url("./assets/medal_frame_lit.png") center / contain; }
 .rail {
   --conduit-art: url("./assets/rail_conduit.png") center / 100% 135% no-repeat;
-  position: absolute; z-index: 0; top: 35.8%; width: 14.8%; height: 7.2%;
+  --rail-width: 14.8cqw;
+  position: absolute; z-index: 0; top: 35.8%; width: var(--rail-width); height: 7.2%;
   transform: translate(-50%, -50%);
 }
-#rail1 { left: 50%; top: 47.6%; width: 32%; }
+#rail1 { --rail-width: 32cqw; left: 50%; top: 47.6%; }
 /* Counter-rotate the shadow offsets so both diagonals cast toward the lower right. */
 #rail2 {
   left: 37.8%; transform: translate(-50%, -50%) rotate(-40.7deg);
@@ -411,42 +412,20 @@ img { display: block; user-select: none; }
 }
 .rail-dim { filter: grayscale(.64) brightness(.59) var(--relief-shadow); }
 .promo-ready { scale: 1.13; translate: 7% 0; }
-.rail-hot { clip-path: inset(0 100% 0 0); }
-.rail.is-lit .rail-hot { clip-path: inset(0); }
-.rail-melt .rail-hot { animation: conduit-melt .72s linear both; }
-.rail-melt .rail-hot::after {
+.rail-hot { visibility: hidden; }
+.rail.is-lit .rail-hot, .rail-charging .rail-hot { visibility: visible; }
+.rail-charging .rail-hot {
+  right: auto; width: var(--rail-progress); overflow: hidden;
+  background-position: left center;
+  background-size: var(--rail-width) 135%;
+}
+.rail-charging .rail-hot::after {
   content: "";
   position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent 28%, #ff9e4300 34%, #ffb647 43%, #fffae2 49%, transparent 50%);
-  background-size: 200% 100%;
-  mix-blend-mode: screen;
-  mask: var(--conduit-art);
-  animation: conduit-current .72s linear both;
-}
-@keyframes conduit-melt {
-  0% { clip-path: inset(0 100% 0 0); filter: brightness(.34); }
-  100% { clip-path: inset(0); }
-}
-@keyframes conduit-current {
-  0% { background-position: 100% 0; }
-  83% { opacity: 1; }
-  100% { background-position: 0 0; opacity: 0; }
-}
-#rail1.rail-melt .rail-hot { animation-name: horizontal-conduit-melt; animation-duration: 1.05s; }
-#rail1.rail-melt .rail-hot::after {
-  background-image: linear-gradient(90deg, transparent 44%, #ffc45c 47.5%, #fff9dc 49.5%, transparent 50%);
-  animation-name: horizontal-conduit-current;
-  animation-duration: 1.05s;
-}
-@keyframes horizontal-conduit-melt {
-  from { clip-path: inset(0 95% 0 0); }
-  to { clip-path: inset(0); }
-}
-@keyframes horizontal-conduit-current {
-  from { background-position: 95% 0; }
-  88% { opacity: 1; }
-  to { background-position: 0 0; opacity: 0; }
+  right: 0; top: 50%; width: min(18px, 100%); height: 17%;
+  transform: translateY(-50%);
+  background: radial-gradient(ellipse 90% 50% at 85% 50%, #fffbed 12%, #ffcb70a0 52%, transparent);
+  opacity: var(--rail-glow);
 }
 #stage #btnReset {
   left: calc((var(--art-width) + var(--step-span)) / 2 - var(--reset-size) * .49);
@@ -625,7 +604,7 @@ img { display: block; user-select: none; }
     18% { rotate: 2deg; }
     70% { rotate: -15deg; }
   }
-  .rail-drain .rail-hot { animation: conduit-drain .36s ease-in-out both; }
+  .rail-drain .rail-hot { visibility: visible; animation: conduit-drain .36s ease-in-out both; }
   @keyframes conduit-drain {
     from { clip-path: inset(0); filter: brightness(1.27); }
     to { clip-path: inset(0 100% 0 0); filter: brightness(.58); }
@@ -672,6 +651,5 @@ img { display: block; user-select: none; }
 .rail.is-dispelled .rail-hot { transition-duration: .06s; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  .rail-melt .rail-hot { clip-path: inset(0); }
-  .rail-melt .rail-hot::after { display: none; }
+  .rail-charging .rail-hot::after { display: none; }
 }

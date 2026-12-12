@@ -320,6 +320,33 @@ function medalRim(medal, toward) {
   return fx.getPoint(medal, .5 + dx * direction, .5 + dy * direction);
 }
 
+function chargeRails(activeRails) {
+  const horizontal = activeRails[0] === rails[0];
+  const duration = horizontal ? 1050 : 720;
+  // Start at the visible edge of the inlet medal.
+  const inlet = horizontal ? 10 : 20;
+  return new Promise(resolve => {
+    let previousFrame;
+    let elapsed = 0;
+    function frame(now) {
+      previousFrame ??= now;
+      elapsed += Math.min(80, Math.max(0, now - previousFrame));
+      previousFrame = now;
+      const progress = Math.min(elapsed / duration, 1);
+      const reveal = reducedMotion.matches ? Math.floor(progress * 3) / 3 : progress;
+      activeRails.forEach(rail => {
+        rail.style.setProperty('--rail-progress', `${inlet + (100 - inlet) * reveal}%`);
+        rail.style.setProperty('--rail-glow', Math.min(1, (1 - progress) * 8));
+        if (progress === 0) rail.classList.add('rail-charging');
+      });
+      if (progress < 1) requestAnimationFrame(frame);
+      // Give the full-width rail a frame before committing the medal.
+      else requestAnimationFrame(resolve);
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
 btnPromo.addEventListener('click', async () => {
   if (isBlocked()) return;
   cancelResetHold();
@@ -351,18 +378,13 @@ btnPromo.addEventListener('click', async () => {
     const inlets = sources.map(source => medalRim(source, target));
     inlets.forEach(inlet => fx.spawnTraySurge(star, inlet, 220));
     await wait(220);
-    activeRails.forEach(rail => rail.classList.add('rail-melt'));
     inlets.forEach(inlet => fx.spawnSparks(inlet, 4));
   } else {
     fx.spawnTraySurge(star, entries[0], 720);
   }
   const playedUpgradeSample = sfx.promoAscend();
-  const railAnimation = activeRails[0] === rails[0]
-    ? activeRails[0].querySelector('.rail-hot')?.getAnimations?.()
-      .find(animation => animation.animationName === 'horizontal-conduit-melt')
-    : null;
-  if (railAnimation) {
-    await railAnimation.finished.catch(() => {});
+  if (activeRails.length) {
+    await chargeRails(activeRails);
   } else {
     await wait(720);
   }
@@ -370,7 +392,11 @@ btnPromo.addEventListener('click', async () => {
   const message = unlocked ? `星核晋升成功：点亮【${names[index]}】勋章` : '满槽圣光圆满巡礼（全三阶勋章共鸣）';
   heartSlots.forEach(slot => slot.classList.remove('is-consuming', 'just-settled'));
   commit(promoteStage(state), message);
-  activeRails.forEach(rail => rail.classList.remove('rail-melt'));
+  activeRails.forEach(rail => {
+    rail.classList.remove('rail-charging');
+    rail.style.removeProperty('--rail-progress');
+    rail.style.removeProperty('--rail-glow');
+  });
   announce(message);
   if (!playedUpgradeSample) sfx.medalUnlock();
   illuminate(index, false, { silentAudio: playedUpgradeSample });
