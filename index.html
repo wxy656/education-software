@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#17130e">
   <title>圣殿仪轨 · Paladin Sanctuary</title>
   <link rel="manifest" href="./manifest.webmanifest">
@@ -18,108 +18,110 @@
     <p id="offlineStatus" role="status"></p>
     <div id="world">
       <div class="wall" aria-hidden="true"></div>
-      <svg id="wallEngraving" viewBox="0 0 1000 750" aria-hidden="true">
-        <defs>
-          <g id="engravingGeometry">
-            <path d="M500 275v10m0 60v129m0 23v113M462 315h-13m89 0h13"/>
-            <path d="m500 281 6 22 16-10-10 16 23 6-23 6 10 16-16-10-6 22-6-22-16 10 10-16-23-6 23-6-10-16 16 10z"/>
-            <path class="engraving-fine" d="M500 281v68m-35-34h70m-57-22 44 44m0-44-44 44M451 342a56 56 0 1 1 98 0m-91 30a64 64 0 0 0 84 0m-68 12a48 48 0 0 0 52 0m-26 55 5 8-5 8-5-8z"/>
-          </g>
-          <g id="engravingLeft">
-            <path d="M394 185C345 154 274 118 175 112c18 21 69 25 109 52 19 12 29 32 28 54M306 193C209 234 148 353 189 420q16 26 44 41"/>
-            <path class="engraving-fine" d="M216 124c53 9 106 30 151 57m-100-29c25 8 49 22 68 41m-39 25C222 258 174 350 202 407m25 33 18 12"/>
-          </g>
-          <g id="engravingRight">
-            <use href="#engravingLeft" transform="translate(1000 0) scale(-1 1)"/>
-          </g>
-          <g id="engravingCrown">
-            <path d="M369 182a132 132 0 1 1 262 0m-258 16-28 9m43-119-48-33m79 4-27-32m63 15-10-24m55 13V11m45 31 10-24m26 41 27-32m4 61 48-33m-33 143 28 9"/>
-            <path class="engraving-fine" d="m364 131-26-7m37-19-21-13m47-24-16-17m50 1-9-20m51 1-4-17m54 17 4-17m38 36 9-20m25 36 16-17m10 54 21-13m-10 39 26-7M376 234a143 143 0 0 1-17-40m265 40a143 143 0 0 0 17-40"/>
-          </g>
-        </defs>
-        <g class="engraving-base">
-          <use class="engraving-groove" href="#engravingGeometry"/>
-          <use class="engraving-gold" href="#engravingGeometry"/>
-        </g>
-        <g class="engraving-s1">
-          <use class="engraving-groove" href="#engravingLeft"/>
-          <use class="engraving-gold" href="#engravingLeft"/>
-        </g>
-        <g class="engraving-s2">
-          <use class="engraving-groove" href="#engravingRight"/>
-          <use class="engraving-gold" href="#engravingRight"/>
-        </g>
-        <g class="engraving-s3">
-          <use class="engraving-groove" href="#engravingCrown"/>
-          <use class="engraving-gold" href="#engravingCrown"/>
-        </g>
-      </svg>
-      <div id="wallLight" aria-hidden="true"></div>
-      <div id="poolReflect" aria-hidden="true"></div>
-
-      <div class="top-bar-wrap">
-        <div class="top-bar-tray">
-          <img class="tray-art" src="./assets/top_bar_empty.png" alt="" draggable="false">
-          <div id="heartsContainer" role="group" aria-label="生命爱心"></div>
-        </div>
-        <button id="btnPromo" type="button" data-state="dormant" aria-label="星核晋升">
-          <img class="promo-art promo-dormant" src="./assets/promo_0_dormant.png" alt="" draggable="false">
-          <img class="promo-art promo-charging" src="./assets/promo_1_charging.png" alt="" draggable="false">
-          <img class="promo-art promo-ready" src="./assets/promo_2_ready.png" alt="" draggable="false">
-        </button>
-      </div>
-
-      <div id="cooldownBadge" aria-live="off" hidden>
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M4 2h8M4 14h8M5 2v2l3 4-3 4v2m6-12v2L8 8l3 4v2"/>
-        </svg>
-        <span id="cooldownText"></span>
-      </div>
-
-      <div class="medals-row" role="group" aria-label="圣殿勋章">
-        <span id="rail1" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
-        <span id="rail2" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
-        <span id="rail3" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
-        <button id="medal1" class="medal" type="button" aria-label="古钥匙">
-          <span class="medal-gear" aria-hidden="true"></span>
-          <img class="medal-art art-dim" src="./assets/key_dim.png" alt="" draggable="false">
-          <img class="medal-art art-lit" src="./assets/key_lit.png" alt="" draggable="false">
-          <span class="medal-bezel" aria-hidden="true"></span>
-        </button>
-        <button id="medal2" class="medal" type="button" aria-label="船舵罗盘">
-          <span class="medal-gear" aria-hidden="true"></span>
-          <img class="medal-art art-dim" src="./assets/compass_dim.png" alt="" draggable="false">
-          <img class="medal-art art-lit" src="./assets/compass_lit.png" alt="" draggable="false">
-          <span class="medal-bezel" aria-hidden="true"></span>
-        </button>
-        <button id="medal3" class="medal" type="button" aria-label="圣翼通道">
-          <span class="medal-gear" aria-hidden="true"></span>
-          <img class="medal-art art-dim" src="./assets/wings_dim.png" alt="" draggable="false">
-          <img class="medal-art art-lit" src="./assets/wings_lit.png" alt="" draggable="false">
-          <span class="medal-bezel" aria-hidden="true"></span>
-        </button>
-      </div>
-
-      <button id="btnReset" type="button" aria-label="长按重置圣殿" aria-describedby="resetHelp">
-        <img class="reset-gauge" src="./assets/reset_gauge_ring.png" alt="" draggable="false">
-        <img class="reset-emblem" src="./assets/reset_warhammer.png" alt="" draggable="false">
-        <svg class="reset-progress" viewBox="0 0 200 200" aria-hidden="true">
+      <div id="scene">
+        <svg id="wallEngraving" viewBox="0 0 1000 750" aria-hidden="true">
           <defs>
-            <filter id="edgeSplit" color-interpolation-filters="sRGB">
-              <feOffset dx="1.1" result="redShift"/>
-              <feColorMatrix in="redShift" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
-              <feOffset in="SourceGraphic" dx="-.9"/>
-              <feColorMatrix values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
-              <feComposite in2="red" operator="arithmetic" k2="1" k3="1"/>
-            </filter>
-            <mask id="dialSweep">
-              <circle id="resetProgressArc" cx="100" cy="100" r="94" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
-            </mask>
+            <g id="engravingGeometry">
+              <path d="M500 275v10m0 60v129m0 23v113M462 315h-13m89 0h13"/>
+              <path d="m500 281 6 22 16-10-10 16 23 6-23 6 10 16-16-10-6 22-6-22-16 10 10-16-23-6 23-6-10-16 16 10z"/>
+              <path class="engraving-fine" d="M500 281v68m-35-34h70m-57-22 44 44m0-44-44 44M451 342a56 56 0 1 1 98 0m-91 30a64 64 0 0 0 84 0m-68 12a48 48 0 0 0 52 0m-26 55 5 8-5 8-5-8z"/>
+            </g>
+            <g id="engravingLeft">
+              <path d="M394 185C345 154 274 118 175 112c18 21 69 25 109 52 19 12 29 32 28 54M306 193C209 234 148 353 189 420q16 26 44 41"/>
+              <path class="engraving-fine" d="M216 124c53 9 106 30 151 57m-100-29c25 8 49 22 68 41m-39 25C222 258 174 350 202 407m25 33 18 12"/>
+            </g>
+            <g id="engravingRight">
+              <use href="#engravingLeft" transform="translate(1000 0) scale(-1 1)"/>
+            </g>
+            <g id="engravingCrown">
+              <path d="M369 182a132 132 0 1 1 262 0m-258 16-28 9m43-119-48-33m79 4-27-32m63 15-10-24m55 13V11m45 31 10-24m26 41 27-32m4 61 48-33m-33 143 28 9"/>
+              <path class="engraving-fine" d="m364 131-26-7m37-19-21-13m47-24-16-17m50 1-9-20m51 1-4-17m54 17 4-17m38 36 9-20m25 36 16-17m10 54 21-13m-10 39 26-7M376 234a143 143 0 0 1-17-40m265 40a143 143 0 0 0 17-40"/>
+            </g>
           </defs>
-          <circle class="dial-ticks" cx="100" cy="100" r="94" pathLength="100" stroke-dasharray="1.15 .85" mask="url(#dialSweep)"/>
+          <g class="engraving-base">
+            <use class="engraving-groove" href="#engravingGeometry"/>
+            <use class="engraving-gold" href="#engravingGeometry"/>
+          </g>
+          <g class="engraving-s1">
+            <use class="engraving-groove" href="#engravingLeft"/>
+            <use class="engraving-gold" href="#engravingLeft"/>
+          </g>
+          <g class="engraving-s2">
+            <use class="engraving-groove" href="#engravingRight"/>
+            <use class="engraving-gold" href="#engravingRight"/>
+          </g>
+          <g class="engraving-s3">
+            <use class="engraving-groove" href="#engravingCrown"/>
+            <use class="engraving-gold" href="#engravingCrown"/>
+          </g>
         </svg>
-      </button>
-      <p id="resetHelp" class="sr-only"></p>
+        <div id="wallLight" aria-hidden="true"></div>
+
+        <div class="top-bar-wrap">
+          <div class="top-bar-tray">
+            <img class="tray-art" src="./assets/top_bar_empty.png" alt="" draggable="false">
+            <div id="heartsContainer" role="group" aria-label="生命爱心"></div>
+          </div>
+          <button id="btnPromo" type="button" data-state="dormant" aria-label="星核晋升">
+            <img class="promo-art promo-dormant" src="./assets/promo_0_dormant.png" alt="" draggable="false">
+            <img class="promo-art promo-charging" src="./assets/promo_1_charging.png" alt="" draggable="false">
+            <img class="promo-art promo-ready" src="./assets/promo_2_ready.png" alt="" draggable="false">
+          </button>
+        </div>
+
+        <div id="cooldownBadge" aria-live="off" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 2h8M4 14h8M5 2v2l3 4-3 4v2m6-12v2L8 8l3 4v2"/>
+          </svg>
+          <span id="cooldownText"></span>
+        </div>
+
+        <div class="medals-row" role="group" aria-label="圣殿勋章">
+          <span id="rail1" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
+          <span id="rail2" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
+          <span id="rail3" class="rail" aria-hidden="true"><span class="rail-dim"></span><span class="rail-hot"></span></span>
+          <button id="medal1" class="medal" type="button" aria-label="古钥匙">
+            <span class="medal-gear" aria-hidden="true"></span>
+            <img class="medal-art art-dim" src="./assets/key_dim.png" alt="" draggable="false">
+            <img class="medal-art art-lit" src="./assets/key_lit.png" alt="" draggable="false">
+            <span class="medal-bezel" aria-hidden="true"></span>
+          </button>
+          <button id="medal2" class="medal" type="button" aria-label="船舵罗盘">
+            <span class="medal-gear" aria-hidden="true"></span>
+            <img class="medal-art art-dim" src="./assets/compass_dim.png" alt="" draggable="false">
+            <img class="medal-art art-lit" src="./assets/compass_lit.png" alt="" draggable="false">
+            <span class="medal-bezel" aria-hidden="true"></span>
+          </button>
+          <button id="medal3" class="medal" type="button" aria-label="圣翼通道">
+            <span class="medal-gear" aria-hidden="true"></span>
+            <img class="medal-art art-dim" src="./assets/wings_dim.png" alt="" draggable="false">
+            <img class="medal-art art-lit" src="./assets/wings_lit.png" alt="" draggable="false">
+            <span class="medal-bezel" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <button id="btnReset" type="button" aria-label="长按重置圣殿" aria-describedby="resetHelp">
+          <img class="reset-gauge" src="./assets/reset_gauge_ring.png" alt="" draggable="false">
+          <img class="reset-emblem" src="./assets/reset_warhammer.png" alt="" draggable="false">
+          <svg class="reset-progress" viewBox="0 0 200 200" aria-hidden="true">
+            <defs>
+              <filter id="edgeSplit" color-interpolation-filters="sRGB">
+                <feOffset dx="1.1" result="redShift"/>
+                <feColorMatrix in="redShift" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red"/>
+                <feOffset in="SourceGraphic" dx="-.9"/>
+                <feColorMatrix values="0 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
+                <feComposite in2="red" operator="arithmetic" k2="1" k3="1"/>
+              </filter>
+              <mask id="dialSweep">
+                <circle id="resetProgressArc" cx="100" cy="100" r="94" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+              </mask>
+            </defs>
+            <circle class="dial-ticks" cx="100" cy="100" r="94" pathLength="100" stroke-dasharray="1.15 .85" mask="url(#dialSweep)"/>
+          </svg>
+        </button>
+        <p id="resetHelp" class="sr-only"></p>
+      </div>
+      <div id="poolReflect" aria-hidden="true"></div>
       <canvas id="fxCanvas" aria-hidden="true"></canvas>
     </div>
 
@@ -132,6 +134,13 @@
         <span class="controls-dot" aria-hidden="true"></span>
       </button>
       <div id="controlsTray" class="controls-tray" hidden>
+        <button id="btnFullscreen" class="corner-button" type="button" title="全屏" aria-label="全屏"
+          aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="fullscreen-enter" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>
+            <path class="fullscreen-exit" d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/>
+          </svg>
+        </button>
         <button id="btnSound" class="corner-button" type="button" title="音效" aria-label="音效" aria-pressed="true">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 9h4l5-4v14l-5-4H3z"/>

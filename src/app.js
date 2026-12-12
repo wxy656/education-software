@@ -85,7 +85,7 @@ const heartSlots = Array.from({ length: MAX_HEARTS }, (_, index) => {
   heartsContainer.append(slot);
   return slot;
 });
-const fx = createFx(byId('fxCanvas'), world);
+const fx = createFx(byId('fxCanvas'), byId('scene'), byId('poolReflect'));
 
 function announce(message) {
   status.textContent = message;
@@ -595,6 +595,25 @@ btnControlsMenu.addEventListener('click', () => {
   setControlsOpen(controlsTray.hidden);
   sfx.cornerClick(330);
 });
+
+if (document.fullscreenEnabled && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches) {
+  const btnFullscreen = byId('btnFullscreen');
+  btnFullscreen.hidden = false;
+  btnFullscreen.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      announce('暂时无法切换全屏，可从主屏幕打开游戏。');
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const fullscreen = Boolean(document.fullscreenElement);
+    btnFullscreen.setAttribute('aria-pressed', String(fullscreen));
+    btnFullscreen.title = fullscreen ? '退出全屏' : '全屏';
+  });
+}
+
 document.addEventListener('click', event => {
   if (!controlsTray.hidden && !cornerControls.contains(event.target)) setControlsOpen(false);
 });

@@ -3,33 +3,45 @@ import { MEDAL_ECHO_DELAY } from './audio.js';
 // Effects share the artwork's 4:3 coordinate system, even while the camera moves.
 const W = 1000;
 const H = 750;
-const POOL = H * .94;
 const TAU = 2 * Math.PI;
 export const MEDAL_COLORS = ['#e6a34a', '#6fbef2', '#4ec8a4'];
 const random = (min, max) => min + Math.random() * (max - min);
 const burst = (count, make) => Array.from({ length: count }, (_, i) => make(i));
 
-export function createFx(canvas, world) {
+export function createFx(canvas, scene, pool) {
   const ctx = canvas.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let effects = [];
   let frame = 0;
+  let view;
+  let poolY;
 
   function resize() {
     const ratio = Math.min(devicePixelRatio, 2);
-    canvas.width = Math.round(world.clientWidth * ratio);
-    canvas.height = Math.round(world.clientHeight * ratio);
-    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    const scaleX = scene.clientWidth / W;
+    const scaleY = scene.clientHeight / H;
+    const left = scene.offsetLeft;
+    const top = scene.offsetTop;
+    canvas.width = Math.round(canvas.clientWidth * ratio);
+    canvas.height = Math.round(canvas.clientHeight * ratio);
+    ctx.setTransform(scaleX * ratio, 0, 0, scaleY * ratio, left * ratio, top * ratio);
+    view = {
+      x: -left / scaleX,
+      y: -top / scaleY,
+      width: canvas.width / (scaleX * ratio),
+      height: canvas.height / (scaleY * ratio)
+    };
+    poolY = (pool.offsetTop + pool.offsetHeight * .27 - top) / scaleY;
   }
   function getPoint(element, x = .5, y = .5) {
-    const bounds = world.getBoundingClientRect();
+    const bounds = scene.getBoundingClientRect();
     const rect = element.getBoundingClientRect();
     return { x: (rect.left + rect.width * x - bounds.left) * W / bounds.width,
       y: (rect.top + rect.height * y - bounds.top) * H / bounds.height };
   }
   function draw(now) {
     frame = 0;
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(view.x, view.y, view.width, view.height);
     effects = effects.filter(({ start, ms, paint }) => {
       const t = Math.max(0, (now - start) / ms);
       if (t >= 1) return false;
@@ -46,13 +58,15 @@ export function createFx(canvas, world) {
     if (!frame) frame = requestAnimationFrame(draw);
   }
   if (ctx) {
-    new ResizeObserver(resize).observe(world);
+    const observer = new ResizeObserver(resize);
+    observer.observe(scene);
+    observer.observe(canvas);
     motion.addEventListener('change', () => {
       if (!motion.matches) return;
       effects = [];
       cancelAnimationFrame(frame);
       frame = 0;
-      ctx.clearRect(0, 0, W, H);
+      ctx.clearRect(view.x, view.y, view.width, view.height);
     });
     resize();
   }
@@ -124,7 +138,7 @@ export function createFx(canvas, world) {
         ctx.stroke();
       }
     });
-    disturbCaustics(340, .38, { x, y: POOL + 14, angle: -.055, height: .12 });
+    disturbCaustics(340, .38, { x, y: poolY + 14, angle: -.055, height: .12 });
   }
   function spawnMedalSparkles({ x, y }, color, focused = false) {
     const ms = focused ? 900 : 1280;
@@ -246,11 +260,11 @@ export function createFx(canvas, world) {
       ctx.globalAlpha = (1 - t) ** 2;
       const wash = ctx.createRadialGradient(x, y, 2, x, y, 540);
       wash.addColorStop(0, '#fffccf'); wash.addColorStop(.2, '#ffd37699'); wash.addColorStop(1, 'transparent');
-      ctx.fillStyle = wash; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = wash; ctx.fillRect(view.x, view.y, view.width, view.height);
       const g = ctx.createLinearGradient(x - 10, 0, x + 10, 0);
       g.addColorStop(0, 'transparent'); g.addColorStop(.49, '#fffbd6'); g.addColorStop(.51, 'white'); g.addColorStop(1, 'transparent');
-      ctx.fillStyle = g; ctx.fillRect(x - 10, 0, 20, H);
-      ctx.fillStyle = '#fff'; ctx.fillRect(x - .85, 0, 1.7, H);
+      ctx.fillStyle = g; ctx.fillRect(x - 10, view.y, 20, view.height);
+      ctx.fillStyle = '#fff'; ctx.fillRect(x - .85, view.y, 1.7, view.height);
       const flight = Math.sin(Math.PI * t ** .67);
       ctx.globalAlpha = (1 - t) * Math.min(1, .48 + 8 * t);
       for (const p of stars) {
@@ -327,7 +341,7 @@ export function createFx(canvas, world) {
       ctx.globalAlpha = Math.sin(Math.PI * t);
       const ink = ctx.createRadialGradient(x, y, 1, x, y, 12 + t * 570);
       ink.addColorStop(0, '#082c2777'); ink.addColorStop(.72, '#14866977'); ink.addColorStop(1, 'transparent');
-      ctx.fillStyle = ink; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = ink; ctx.fillRect(view.x, view.y, view.width, view.height);
       for (const [i, p] of feathers.entries()) {
         const px = p.x + p.speed * t, py = p.y - 220 * t + 12 * Math.sin(t * 5 + i);
         ctx.fillStyle = i % 3 ? '#b2fce6' : '#ffe3a5';
@@ -335,7 +349,7 @@ export function createFx(canvas, world) {
         ctx.quadraticCurveTo(px - p.len * .45, py + 15, px - p.len, py + 22);
         ctx.quadraticCurveTo(px - p.len * .4, py + 7, px, py); ctx.fill();
       }
-      for (let i = 0; i < 9; i++) ellipse((t * 520 + i * 134) % W, POOL + i % 4 * 4, 15 + t * 100, 1 + t * 5, '#b6ead4b0');
+      for (let i = 0; i < 9; i++) ellipse((t * 520 + i * 134) % W, poolY + i % 4 * 4, 15 + t * 100, 1 + t * 5, '#b6ead4b0');
     }, true);
   }
   function spawnDrainFilament(from, to) {
@@ -354,10 +368,11 @@ export function createFx(canvas, world) {
   }
   function spawnGlassShardsWithSplash({ x, y }) {
     const gravity = 790;
+    const waterline = poolY;
     const shards = burst(36, i => {
       const vx = random(-255, 140), size = random(2, 6);
       const vy = random(-158, 90);
-      const hit = (-vy + Math.sqrt(vy * vy + 2 * gravity * (POOL - y))) / gravity;
+      const hit = (-vy + Math.sqrt(vy * vy + 2 * gravity * (waterline - y))) / gravity;
       return { vx, vy, hit, size, spin: random(-9, 9), color: ['#690e20', '#a02232', '#410c1a'][i % 3] };
     });
     effect(1600, t => {
@@ -375,11 +390,11 @@ export function createFx(canvas, world) {
         } else {
           const px = x + p.vx * p.hit;
           ctx.globalAlpha = 1 - since / .75;
-          ellipse(px, POOL, 1 + since * 43, .6 + since * 6, '#f3f3da');
+          ellipse(px, waterline, 1 + since * 43, .6 + since * 6, '#f3f3da');
           ctx.fillStyle = '#fffdf0';
           for (let i = -2; i <= 2; i++) {
             const dy = -(68 - Math.abs(i) * 8 + p.size * 4) * since + 230 * since * since;
-            if (dy < 0) ctx.fillRect(px + i * since * 34, POOL + dy, 1.6, 2.3);
+            if (dy < 0) ctx.fillRect(px + i * since * 34, waterline + dy, 1.6, 2.3);
           }
         }
         ctx.restore();
