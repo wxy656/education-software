@@ -357,7 +357,15 @@ btnPromo.addEventListener('click', async () => {
     fx.spawnTraySurge(star, entries[0], 720);
   }
   const playedUpgradeSample = sfx.promoAscend();
-  await wait(720);
+  const railAnimation = activeRails[0] === rails[0]
+    ? activeRails[0].querySelector('.rail-hot')?.getAnimations?.()
+      .find(animation => animation.animationName === 'horizontal-conduit-melt')
+    : null;
+  if (railAnimation) {
+    await railAnimation.finished.catch(() => {});
+  } else {
+    await wait(720);
+  }
   entries.forEach(entry => fx.spawnSparks(entry, activeRails.length ? 4 : 8));
   const message = unlocked ? `星核晋升成功：点亮【${names[index]}】勋章` : '满槽圣光圆满巡礼（全三阶勋章共鸣）';
   heartSlots.forEach(slot => slot.classList.remove('is-consuming', 'just-settled'));
