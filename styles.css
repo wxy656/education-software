@@ -212,8 +212,8 @@ img { display: block; user-select: none; }
   --art-width: min(calc(var(--safe-width) * 1.32), 144dvh, calc(var(--wall-top-of-step) * 1.99));
   --art-top: max(calc(var(--safe-top) + 10px), calc((var(--wall-top-of-step) - var(--art-width) * .445) / 2));
   --control-size: min(var(--step-height), calc(var(--safe-width) * .165));
-  --promo-size: calc(var(--control-size) * .85);
-  --reset-size: calc(var(--control-size) * .71);
+  --promo-size: calc(var(--control-size) * .98);
+  --reset-size: calc(var(--control-size) * .585);
   --reset-gap: clamp(16px, 5vw, 68px);
   /* Count the visible tray and the part of the star housing past its coupling. */
   --step-hardware-width: calc(var(--promo-size) * .835 + var(--reset-size) * .98 + var(--reset-gap));
@@ -369,7 +369,7 @@ img { display: block; user-select: none; }
   position: absolute; inset: 0; width: 100%; height: 100%;
 }
 .promo-art, .medal-art { opacity: 0; transition: opacity .28s; }
-[data-state="dormant"] .promo-dormant, [data-state="charging"] .promo-charging, [data-state="ready"] .promo-dormant,
+[data-state="dormant"] .promo-dormant, [data-state="charging"] .promo-charging,
 [data-state="ready"] .promo-ready, .medal .art-dim, .medal.is-lit .art-lit { opacity: 1; }
 .medal.is-lit .art-dim { opacity: 0; }
 .medals-row { position: absolute; inset: 0; pointer-events: none; }
@@ -410,7 +410,7 @@ img { display: block; user-select: none; }
   filter: var(--relief-shadow);
 }
 .rail-dim { filter: grayscale(.64) brightness(.59) var(--relief-shadow); }
-.promo-ready { scale: .91; }
+.promo-ready { scale: 1.13; translate: 7% 0; }
 .rail-hot { clip-path: inset(0 100% 0 0); }
 .rail.is-lit .rail-hot { clip-path: inset(0); }
 .rail-melt .rail-hot { animation: conduit-melt .72s linear both; }
