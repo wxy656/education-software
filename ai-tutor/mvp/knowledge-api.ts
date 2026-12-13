@@ -1,6 +1,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import type { DiagnosisTrigger, MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
 import {
   validateContract, type BankData, type ContractName, type GraphProtocolClient, type LearnerLedgerQuery,
   type LearnerCustomConcept, type PracticeAttemptsSyncRequest, type PracticeAttemptsSyncResponse, type PracticeTodayQuery,
@@ -79,12 +80,13 @@ export async function loadBanks(directory: string) {
 async function syncAttempts(
   state: LearnerStateStore, graph: GraphProtocolClient | undefined, { learnerId, attempts }: PracticeAttemptsSyncRequest,
   banks: Awaited<ReturnType<typeof loadBanks>>,
-): Promise<PracticeAttemptsSyncResponse> {
+): Promise<PracticeAttemptsSyncResponse & { signals: DiagnosisTrigger[] }> {
   const questionKey = (bankId: string, questionId: string) => JSON.stringify([bankId, questionId]);
   const questions = new Map(banks.flatMap(({ bank }) => (bank.questions as BankQuestion[]).map(question =>
     [questionKey(bank.bankId, question.id), { question, meta: bank.meta }] as const)));
   const view = createLearningView(graph);
   const acceptedAttemptIds = [];
+  const signals: DiagnosisTrigger[] = [];
   const duplicates = new Set<string>();
   for (const attempt of attempts) {
     const { attemptId, bankId, questionId, submittedAt, isCorrect } = attempt;
@@ -99,27 +101,32 @@ async function syncAttempts(
     const trapId = attempt.trapId ?? question?.trapId;
     const trapIds = attempt.trapIds ?? (attempt.trapId ? [attempt.trapId]
       : isTextList(question?.trapIds) ? question.trapIds : isText(trapId) ? [trapId] : undefined);
+    const atomId = attempt.atomId ?? question?.atomId;
+    const independence = attempt.independence ?? question?.independence;
     const accepted = await state.recordEvidence(learnerId, {
       kind: 'practice_attempt', attemptId, bankId, questionId, submittedAt, isCorrect, conceptIds, skillDimension,
-      trapIds: trapIds && unique(trapIds), atomId: attempt.atomId ?? question?.atomId,
+      trapIds: trapIds && unique(trapIds), atomId,
       interactionFormId: attempt.interactionFormId ?? question?.interactionFormId,
-      independence: attempt.independence ?? question?.independence,
+      independence,
       verificationAspect: attempt.verificationAspect ?? question?.verificationAspect,
       assessmentWeight: attempt.assessmentWeight ?? question?.assessmentWeight ?? (meta?.isUnitTest ? 'unit_test' : undefined),
       patternSummary: attempt.patternSummary ?? question?.patternSummary,
       sourceAnchor: attempt.sourceAnchor ?? question?.sourceAnchor,
     });
-    if (accepted) acceptedAttemptIds.push(attemptId);
-    else duplicates.add(attemptId);
+    if (accepted) {
+      acceptedAttemptIds.push(attemptId);
+      signals.push({ conceptIds, skillDimension, isCorrect, independence, questionId, atomId });
+    } else duplicates.add(attemptId);
   }
-  return { acceptedAttemptIds, duplicateAttemptIds: [...duplicates] };
+  return { signals, acceptedAttemptIds, duplicateAttemptIds: [...duplicates] };
 }
 
 const getRoutes = new Set(['/api/practice/today', '/api/learner/ledger', '/api/knowledge/units']);
 const postRoutes = new Set(['/api/practice/attempts/sync', '/api/observations/quick-log']);
 export const banksPath = '/api/practice/banks/';
 
-export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBanksDir, jsonBody, send }: {
+export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient, getGraph, practiceBanksDir, jsonBody, send }: {
+  diagnosisDispatcher?: Pick<MidStageDiagnosisDispatcher, 'enqueueIfNeeded'>;
   getStore: () => LocalDataStore;
   graphClient?: GraphProtocolClient;
   getGraph?: () => GraphProtocolClient | undefined;
@@ -201,7 +208,9 @@ export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBa
         const banks = syncRequest.attempts.every(attempt => attempt.conceptIds?.length && attempt.skillDimension
           && attempt.interactionFormId && attempt.independence && attempt.verificationAspect)
           ? [] : await loadBanks(practiceBanksDir);
-        send(res, 200, await syncAttempts(learnerState, graph, syncRequest, banks));
+        const { signals, ...response } = await syncAttempts(learnerState, graph, syncRequest, banks);
+        if (signals.length) diagnosisDispatcher?.enqueueIfNeeded(syncRequest.learnerId, signals);
+        send(res, 200, response);
         break;
       }
       case '/api/observations/quick-log': {
@@ -230,6 +239,10 @@ export function createKnowledgeApi({ getStore, graphClient, getGraph, practiceBa
           learnerId, unitKey: canonical, skillDimension: skillDimension ?? unit?.expectedSkills[0] ?? 'listening_comprehension',
           interactionFormId: payload.interactionFormId, independence: payload.independence, verificationAspect: payload.verificationAspect,
           channel, polarity, note, anchor, sessionId, trapId: trapId as string | undefined, atomId: atomId as string | undefined,
+        });
+        diagnosisDispatcher?.enqueueIfNeeded(learnerId, {
+          conceptId: observation.unitKey, skillDimension: observation.skillDimension, polarity: observation.polarity,
+          independence: observation.independence, atomId: observation.atomId, note: observation.note,
         });
         send(res, 201, { observation });
         break;

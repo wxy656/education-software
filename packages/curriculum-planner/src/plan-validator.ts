@@ -184,7 +184,11 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     checkDependencies(atomId, [...new Set([...required.map(a => a.atomId), ...slot.unlockAfterAtomIds ?? []])], taskTier, slotId);
   }
 
+  const itemIds = new Set(assessmentSet.items.map(i => i.itemId));
   for (const brief of lessonBriefs) {
+    for (const id of brief.postVideoCheckItemIds ?? []) {
+      if (!itemIds.has(id)) block("UNKNOWN_ID", `Unknown post-video check item ID: ${id}`, brief.slotId);
+    }
     lookupAtom(brief.atomId, brief.workId);
     const slot = slots.get(brief.slotId);
     if (!slot || slot.atomId !== brief.atomId || slot.workId !== brief.workId) {

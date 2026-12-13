@@ -431,7 +431,7 @@ test("step1 shares the concurrency limit across works and preserves work and bat
       targets: [{ assetId: "guide", displayText: "pen", examples: [] }],
     } : name === "pu1_t2_normalize" ? { ...scene, concepts: [{
       ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool",
-    }] } : {
+    }] } : name === "pu1_t2b_video_map" ? { bindings: [{ atomId: input.videos[0].atomId, conceptIds }] } : {
       links: [{ itemRef, conceptIds, skillDimensionIds: [], evidence: "pen" }],
       traps: [{ itemRefs: [itemRef], conceptIds, description: itemRef, exampleWrong: null, exampleRight: null, remediationGuidance: null }],
     };
@@ -470,12 +470,18 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
       if (schemaName === "pu1_t2_normalize") assert.match(systemPrompt, /prototype/);
       if (schemaName === "pu1_t1_requirements") return {
         discourseProfile: { kind: "textbook_unit", topic: "Tools", objectives: [] }, storyline: null,
-        targets: [{ assetId: "guide", displayText: "pen", examples: [] }],
+        targets: [{ assetId: "guide", displayText: "pen", examples: ["a pen", "a pen"] }],
       };
       if (schemaName === "pu1_t2_normalize") return { ...scene, concepts: [{
         ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool",
       }] };
+      if (schemaName === "pu1_t2b_video_map") {
+        const { videos, concepts } = JSON.parse(userPrompt).input;
+        assert.equal(videos[0].durationMs, 40_000);
+        return { bindings: [{ atomId: videos[0].atomId, conceptIds: [concepts[0].conceptId] }] };
+      }
       const visual = schemaName === "pu1_t3_items_batch_1";
+      assert.ok(userPrompt.includes('"examples":["a pen","a pen"]'));
       assert.deepEqual(images, visual ? ["injected.jpg"] : []);
       const itemRef = visual ? "w:guide:1:1" : "t:test:2";
       assert.ok(userPrompt.includes(itemRef));
@@ -495,6 +501,9 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
   const rule = extractWorkProfile(input);
   assert.equal(result.work.discourseProfile?.kind, "textbook_unit");
   assert.equal(result.appearances[0].evidenceOrigin, "institution_guide");
+  const video = result.atoms.find(a => a.atomType === "lecture_segment")!;
+  assert.ok(result.appearances.some(a => a.atomId === video.atomId && a.conceptId === "en:lexeme:pen:writing_tool" &&
+    a.pedagogicalRole === "systematic_teach" && a.evidenceOrigin === "llm_inferred" && a.clarity === 0.9));
   const open = result.atoms.at(-1)!;
   assert.equal(open.atomType, "controlled_adaptation");
   assert.equal(open.preparedAdaptationDraft?.interactionFormId, "fill_in_blank");

@@ -209,13 +209,13 @@ async function loadPlannerPolicies() {
   const { curriculumId, mainSeriesId } = data.defaultCurriculumProfile;
   const saved = data.policies.find(policy => policy.kind === 'standing' && policy.curriculumId === curriculumId);
   const standingPolicy = saved ?? {
-    kind: 'standing', policyId: 'family-standing', curriculumId, weekdayMinutes: 20, weekendMinutes: 35,
+    kind: 'standing', policyId: 'family-standing', curriculumId,
     skillWeights: {}, seriesTargets: { [mainSeriesId]: 1 }, carryOverUnfinished: true,
   };
   plannerPolicies = { ...data, standingPolicy };
   const targets = Object.entries(standingPolicy.seriesTargets).filter(([, count]) => count > 0)
     .map(([id, count]) => `${seriesName(id)}每周 ${count} 项`);
-  $('plannerPolicy').textContent = `${saved ? '当前长期作息' : '建议作息（尚未保存）'} · 工作日每天 ${standingPolicy.weekdayMinutes} 分钟，周末每天 ${standingPolicy.weekendMinutes} 分钟 · ${targets.join('、') || '暂无每周学习目标'}`;
+  $('plannerPolicy').textContent = `${saved ? '当前长期作息' : '建议作息（尚未保存）'} · ${targets.join('、') || '暂无每周学习目标'}`;
 }
 
 function updatePlannerControls() {
@@ -265,7 +265,7 @@ function requestedWeek(request) {
 
 const policyFields = {
   stageFocus: '阶段重心',
-  weekdayMinutes: '工作日每天', weekendMinutes: '周末每天', carryOverUnfinished: '补做未完成任务',
+  carryOverUnfinished: '补做未完成任务',
   focusConceptIds: '重点词句', focusThemeIds: '重点主题', excludedWorkIds: '本周跳过的内容', notes: '备注',
 };
 
@@ -285,7 +285,6 @@ function renderPolicyDiff() {
       if (field === 'stageFocus') return ({
         regular: '常规推进', unit_assessment_sprint: '单元验收冲刺', remediation_focus: '薄弱专项补救',
       })[value];
-      if (field === 'weekdayMinutes' || field === 'weekendMinutes') return `${value} 分钟`;
       if (field === 'seriesTargets') return value ? `每周 ${value} 项` : '暂停';
       if (typeof value === 'boolean') return value ? '补做' : '跳过';
       if (Array.isArray(value)) return value.map(key => entities.get(key) || '已选内容').join('、') || '无';
@@ -295,7 +294,7 @@ function renderPolicyDiff() {
   });
   const recognized = [...new Set([...entities.values()].filter(Boolean))];
   const notices = ambiguities.map(message => {
-    if (message.startsWith('No policy changes could be extracted')) return '暂未识别到可调整的设置，请写明具体时长或每周的学习数量。';
+    if (message.startsWith('No policy changes could be extracted')) return '暂未识别到可调整的设置，请写明阶段重心或各系列的学习数量。';
     if (message.startsWith('Both long-term and weekly')) return '描述同时提到长期和本周，请确认调整范围。';
     if (/requires a weekly override$/.test(message)) return '重点词句、主题、跳过内容和备注仅适用于单周调整。';
     if (/^(?:Unknown |Invalid value|Unrecognized )/.test(message)) return '有一项设置或学习内容无法识别，请核对描述。';

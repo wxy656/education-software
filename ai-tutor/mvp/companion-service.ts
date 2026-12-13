@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import type { MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
 import {
   buildCompanionSystemPrompt, compileCompanionAlignmentPack, formatAlignmentInstructions, getCompanionQuestionSegments,
   summarizeCompanionLearner, type AlignmentPromptOptions,
@@ -55,7 +56,7 @@ type CompanionObservation = Pick<TeachingObservation, 'unitKey' | 'skillDimensio
   & { trapId?: string };
 
 export function createCompanionService({
-  courseCatalog, tutorProfile, profileRegistry, graphClient, getGraph, learnerState, readLearner, readStoredCourses, speech,
+  diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, graphClient, getGraph, learnerState, readLearner, readStoredCourses, speech,
   realtime, history,
 }: {
   courseCatalog: CourseCatalog;
@@ -63,6 +64,7 @@ export function createCompanionService({
   profileRegistry?: ProfileRegistry;
   graphClient?: GraphProtocolClient;
   getGraph?: () => GraphProtocolClient | undefined;
+  diagnosisDispatcher?: Pick<MidStageDiagnosisDispatcher, 'enqueueIfNeeded'>;
   learnerState?: LearnerStateStore;
   readLearner: () => LearnerModel;
   readStoredCourses: () => CoursePackage[];
@@ -98,6 +100,8 @@ export function createCompanionService({
           atomId: isText(atomId) ? atomId : undefined,
         } as const)));
         const persisted = await Promise.all(reports.map(report => saveObservation(learnerState, report, true)));
+        if (persisted.length) diagnosisDispatcher?.enqueueIfNeeded(learnerId, persisted.map(
+          ({ unitKey, skillDimension, polarity, atomId, note }) => ({ conceptId: unitKey, skillDimension, polarity, atomId, note })));
         candidateEvidenceIds.push(...unique(persisted.map(row => row.observationId)));
         const now = new Date().toISOString();
         const seriesId = work?.seriesId;

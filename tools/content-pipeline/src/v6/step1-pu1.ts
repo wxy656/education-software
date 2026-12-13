@@ -63,6 +63,19 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
   }
   const byId = new Map(concepts.map(c => [c.conceptId, c]));
   const byAtom = new Map(atoms.map(a => [a.atomId, a]));
+  const videos = atoms.filter(a => a.atomType === "lecture_segment" || a.atomType === "workbook_walkthrough");
+  const videoMap = videos.length && concepts.length ? await task("pu1_t2b_video_map",
+    "依据 AJ 视频标题、页码和时长，将每段视频映射到本单元实际讲授的知识点。仅使用给定 ID，依据不足时留空。",
+    Type.Object({ bindings: Type.Array(Type.Object({ atomId: text, conceptIds: texts }, closed)) }, closed), [], {
+      videos: videos.map(({ atomId, atomType, title, sourceAnchor: { printedPage }, durationMs }) =>
+        ({ atomId, atomType, title, printedPage, durationMs })),
+      concepts: concepts.map(({ conceptId, subtype, displayText, meaningBrief }) => ({ conceptId, subtype, displayText, meaningBrief })),
+    }, row => {
+      for (const { atomId, conceptIds } of row.bindings) {
+        requireValid(videos.some(a => a.atomId === atomId), "Unknown video atomId " + atomId);
+        for (const id of conceptIds) requireValid(byId.has(id), "Unknown conceptId " + id);
+      }
+    }) : undefined;
   const groups = groupBy(source.items, item => item.itemRef.split(":").slice(0, 2).join(":"));
   const batches = [];
   for (const group of groups) for (let i = 0; i < group.length; i += 25) {
@@ -94,6 +107,11 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
           requireValid(byId.has(id), "Unknown conceptId " + id);
         }
       }, images)));
+  if (videoMap) for (const { atomId, conceptIds } of videoMap.bindings) {
+    const atom = byAtom.get(atomId)!;
+    for (const id of conceptIds) builder.learn(byId.get(id)!, atom, atom.sourceAnchor, "systematic_teach", 0.9,
+      { evidenceOrigin: "llm_inferred" });
+  }
   for (const [index, result] of results.entries()) {
     const { refs } = batches[index];
     const itemAtom = (ref: string) => byAtom.get(work.workId + ":" + ref)!;

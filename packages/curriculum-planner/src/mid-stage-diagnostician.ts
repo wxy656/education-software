@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   validateContract, type ErrorNature, type EvidenceProtocolClient, type GraphProtocolClient, type LearnerSnapshot,
-  type PlanSlot, type StageInterventionRecord, type WeeklyDeliveryBundle,
+  type NeutralAssessmentItem, type PlanSlot, type StageInterventionRecord, type WeeklyDeliveryBundle,
 } from "@education-software/contracts";
 import { isVerificationFormAllowed, MS_PER_DAY } from "@education-software/learner-engine";
 import { buildAntiSpoilerContext, isGoldenClip, planningJson, type OpenAiSettings } from "./recall-and-briefs.js";
@@ -69,6 +69,62 @@ export interface DiagnosisTrigger extends Signal {
   response?: string;
   note?: string;
   prompt?: string;
+  options?: NeutralAssessmentItem["options"];
+  correctOptionIds?: string[];
+}
+
+export interface MidStageDiagnosisDispatcher {
+  enqueueIfNeeded(learnerId: string, signal: DiagnosisTrigger | DiagnosisTrigger[]): void;
+  flush(): Promise<void>;
+}
+
+export function createMidStageDiagnosisDispatcher({ getGraph, getEvidence, getMode, getLlm, onError = console.error }: {
+  getGraph: () => GraphProtocolClient | undefined;
+  getEvidence: () => EvidenceProtocolClient;
+  getMode: () => "rule" | "llm";
+  getLlm?: () => DiagnosticianLlm;
+  onError?: (error: unknown) => void;
+}): MidStageDiagnosisDispatcher {
+  const pending = new Map<string, DiagnosisTrigger>();
+  const workers = new Map<string, Promise<void>>();
+  async function drain(key: string, learnerId: string) {
+    while (pending.has(key)) {
+      const triggerEvent = pending.get(key)!;
+      pending.delete(key);
+      try {
+        const graph = getGraph();
+        if (!graph) continue;
+        const evidence = getEvidence();
+        const delivery = await evidence.getActiveWeeklyDelivery(learnerId);
+        if (!delivery) continue;
+        const context = { learnerId, triggerEvent, graph, evidence, delivery, planId: delivery.plan.planId };
+        if (getMode() === "llm") {
+          if (!getLlm) throw new Error("Missing diagnosis LLM");
+          await runMidStageDiagnosis({ ...context, mode: "llm", llm: getLlm() });
+        } else await runMidStageDiagnosis({ ...context, mode: "rule" });
+      } catch (error) {
+        onError(error);
+      }
+    }
+    workers.delete(key);
+  }
+  return {
+    enqueueIfNeeded(learnerId, signal) {
+      for (const t of Array.isArray(signal) ? signal : [signal]) {
+        if (!shouldTriggerMidStageDiagnosis(t)) continue;
+        const conceptIds = t.conceptId ? [t.conceptId] : t.conceptIds ?? [];
+        const fields = Object.fromEntries(Object.entries(t).filter(([, value]) => value !== undefined));
+        for (const conceptId of conceptIds) {
+          const key = JSON.stringify([learnerId, conceptId]);
+          pending.set(key, { ...pending.get(key), ...fields, conceptId });
+          if (!workers.has(key)) workers.set(key, Promise.resolve().then(() => drain(key, learnerId)));
+        }
+      }
+    },
+    async flush() {
+      while (workers.size) await Promise.all(workers.values());
+    },
+  };
 }
 
 export type Prescription = Pick<StageInterventionRecord, "action" | "targetAtomId" | "targetWorkId" |
@@ -237,7 +293,8 @@ export async function runMidStageDiagnosis({
     }
   }
   const question = delivery.assessmentSet.items.find(i => i.itemId === triggerEvent.questionId || i.atomId === triggerEvent.atomId);
-  const context: DiagnosisContext = { triggerEvent: { prompt: question?.prompt, quote: question?.sourceAnchor.quote, ...triggerEvent },
+  const context: DiagnosisContext = { triggerEvent: { prompt: question?.prompt, quote: question?.sourceAnchor.quote,
+    options: question?.options, correctOptionIds: question?.correctOptionIds, ...triggerEvent },
     mastery, misconception, resources, lookahead, neighbors, traps: root?.traps.map(t => t.description) ?? [],
     bridges: await graph.getCrossSubtypeLemmaLinks({ conceptIds: [conceptId] }) };
   const result = mode === "llm" ? await withinPlanningBudget(signal => llm(structuredClone(context), signal)) :
@@ -265,10 +322,16 @@ export async function runMidStageDiagnosis({
   }
   const record: StageInterventionRecord = { ...result, action, newApproach, diagnosis: { ...diagnosis, weakSkillAspect: skill },
     interventionId: randomUUID(), learnerId,
-    planId, conceptId, misconceptionId: misconception?.misconceptionId, status: "active", createdAt: nowIso, updatedAt: nowIso };
+    planId, conceptId, misconceptionId: misconception?.misconceptionId,
+    status: action === "close_misconception" ? "applied" : "active", createdAt: nowIso, updatedAt: nowIso };
   if (!validateContract("stageInterventionRecord", record).ok) throw new Error("Invalid intervention");
   if (!evidence.saveStageIntervention || misconception && !evidence.updateMisconceptionRemediation ||
     action === "escalate_to_parent" && !evidence.saveParentDiagnosisCard) throw new Error("Intervention storage unavailable");
+  if (action === "close_misconception") {
+    for (const r of past) if (r.conceptId === conceptId && r.status === "active") {
+      await evidence.saveStageIntervention({ ...r, status: "applied", updatedAt: nowIso });
+    }
+  }
   await evidence.saveStageIntervention(record);
   if (misconception) {
     await evidence.updateMisconceptionRemediation!(learnerId, misconception.misconceptionId, {

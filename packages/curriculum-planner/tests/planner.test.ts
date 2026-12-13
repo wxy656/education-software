@@ -9,7 +9,7 @@ import {
   DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
 import {
-  DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver, computePolicyDiff, createOpenAiPlanReranker, createOpenAiPolicyLlm, deriveConceptTiers,
+  DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver, computePolicyDiff, createMidStageDiagnosisDispatcher, createOpenAiPolicyLlm, deriveConceptTiers,
   createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
   buildAntiSpoilerContext, buildParentQuickReview, computeUnitCoverageLedger, evaluateStageUnlocks, gateConceptByPurpose,
   recallStageEnrichment, refineStage, runMidStageDiagnosis, shouldTriggerMidStageDiagnosis,
@@ -139,7 +139,7 @@ function fixture(t: TestContext, { single = false, longLectureMs, extend }: {
     customConcepts: [{ learnerId, conceptId: custom, displayText: "skateboarding", createdAt: generatedAt }],
   };
   const standingPolicy: StandingPolicy = {
-    policyId: "family", kind: "standing", curriculumId: "power_up_l1", weekdayMinutes: 10, weekendMinutes: 20,
+    policyId: "family", kind: "standing", curriculumId: "power_up_l1",
     seriesTargets: single ? { [pu]: 2 } : { [pu]: 2, [raz]: 1, [fly]: 1 }, carryOverUnfinished: true,
     skillWeights: { decoding_reading: 1 },
   };
@@ -214,16 +214,15 @@ test("policy synthesis overlays maps, treats false and zero as values, and isola
   const { standingPolicy } = fixture(t);
   const original = structuredClone(standingPolicy);
   const policy = effective(standingPolicy, {
-    weekdayMinutes: 0, carryOverUnfinished: false, seriesTargets: { [raz]: 0 }, focusConceptIds: [custom],
+    carryOverUnfinished: false, seriesTargets: { [raz]: 0 }, focusConceptIds: [custom],
   });
-  assert.equal(policy.weekdayMinutes, 0);
   assert.equal(policy.carryOverUnfinished, false);
   assert.deepEqual(policy.seriesTargets, { [pu]: 2, [raz]: 0, [fly]: 1 });
   assert.deepEqual(policy.focusConceptIds, [custom]);
   policy.skillWeights.decoding_reading = 0;
   policy.seriesTargets[pu] = 0;
   assert.deepEqual(standingPolicy, original);
-  assert.equal(effective(standingPolicy, { weekLabel: "old", weekdayMinutes: 0 }).weekdayMinutes, 10);
+  assert.equal(effective(standingPolicy, { weekLabel: "old", carryOverUnfinished: false }).carryOverUnfinished, true);
   const tiers = deriveConceptTiers({
     ...DEFAULT_PU1_CURRICULUM_PROFILE, conceptTierOverrides: { [custom]: "tier1_productive" },
   }, [
@@ -240,20 +239,20 @@ test("direct translator supports bilingual scopes, weekly edits and structured f
   const { standingPolicy, graph, evidence } = fixture(t);
   const direct = await translatePolicyRequest({
     ...translateContext, standingPolicy, graph, evidence,
-    request: "以后每周工作日 12 分钟，周末 25 分钟，听力权重 3，RAZ 每周 2 本，不结转",
+    request: "以后每周听力权重 3，RAZ 每周 2 本，不结转",
   });
   assert.equal(direct.mode, "direct");
   assert.deepEqual(direct.proposedPolicy, {
-    ...standingPolicy, weekdayMinutes: 12, weekendMinutes: 25, carryOverUnfinished: false,
+    ...standingPolicy, carryOverUnfinished: false,
     skillWeights: { decoding_reading: 1, listening_comprehension: 3 }, seriesTargets: { [pu]: 2, [raz]: 2, [fly]: 1 },
   });
-  assert.ok(direct.diff.some(entry => entry.path === "weekdayMinutes" && entry.before === 10 && entry.after === 12));
+  assert.ok(direct.diff.some(entry => entry.path === "carryOverUnfinished" && entry.before === true && entry.after === false));
   const weekly = await translatePolicyRequest({
     ...translateContext, standingPolicy, graph, evidence,
-    request: "This week weekdays 6 minutes, focus on ride and skateboarding, skip raz-f22, notes: school trip",
+    request: "This week no carry, focus on ride and skateboarding, skip raz-f22, notes: school trip",
   });
   assert.equal(weekly.proposedPolicy.kind, "weekly_override");
-  assert.equal(weekly.proposedPolicy.weekdayMinutes, 6);
+  assert.equal(weekly.proposedPolicy.carryOverUnfinished, false);
   assert.deepEqual(new Set(weekly.proposedPolicy.focusConceptIds), new Set([ride, custom]));
   assert.deepEqual(weekly.proposedPolicy.excludedWorkIds, ["raz-f22"]);
   assert.equal(weekly.proposedPolicy.notes, "school trip");
@@ -262,7 +261,7 @@ test("direct translator supports bilingual scopes, weekly edits and structured f
     weeklyOverride: weekly.proposedPolicy, patch: { focusThemeIds: [theme], focusConceptIds: [], carryOverUnfinished: true },
   });
   assert.ok(patch.diff.some(entry => entry.path === "focusConceptIds" && Array.isArray(entry.after) && !entry.after.length));
-  assert.equal(standingPolicy.weekdayMinutes, 10);
+  assert.equal(standingPolicy.carryOverUnfinished, true);
   assert.equal(validateContract("policyTranslationProposal", patch).ok, true);
 });
 
@@ -275,7 +274,7 @@ test("LLM sees Protocol A and B candidates and fabricated IDs never survive", as
       for (const id of [ride, custom, theme, pu, book]) assert.ok(groundedEntities.some(entity => entity.id === id), id);
       return {
         kind: "weekly_override", patch: {
-          weekdayMinutes: 9, focusConceptIds: [alias, custom, "custom:fake"],
+          stageFocus: "regular", focusConceptIds: [alias, custom, "custom:fake"],
           focusThemeIds: [theme, "fake-theme"], excludedWorkIds: [book, "fake-work"],
           seriesTargets: { [pu]: 1, "series:fake": 5 },
         },
@@ -300,47 +299,23 @@ test("OpenAI adapter sends grounded context and propagates the deadline signal",
       assert.equal(url, "https://models.example/v1/chat/completions");
       assert.equal(options?.signal, controller.signal);
       assert.match(String(options?.body), /skateboarding/);
-      return Response.json({ choices: [{ message: { content: '{"patch":{"weekdayMinutes":5}}' } }] });
+      return Response.json({ choices: [{ message: { content: '{"patch":{"carryOverUnfinished":false}}' } }] });
     },
   });
   const { standingPolicy } = { standingPolicy: {
-    kind: "standing", policyId: "family", curriculumId: "power_up_l1", weekdayMinutes: 10,
-    weekendMinutes: 20, carryOverUnfinished: true, seriesTargets: {}, skillWeights: {},
+    kind: "standing", policyId: "family", curriculumId: "power_up_l1",
+    carryOverUnfinished: true, seriesTargets: {}, skillWeights: {},
   } satisfies StandingPolicy };
   assert.deepEqual(await llm({
-    request: "weekdays 5 minutes", weekLabel, standingPolicy, signal: controller.signal,
+    request: "no carry", weekLabel, standingPolicy, signal: controller.signal,
     groundedEntities: [{ kind: "concept", id: custom, label: "skateboarding" }],
-  }), { patch: { weekdayMinutes: 5 } });
-});
-
-test("OpenAI plan reranker sends candidate IDs and filters the returned ranking", async () => {
-  const { signal } = new AbortController();
-  const rerank = createOpenAiPlanReranker({ baseUrl: "https://models.example/v1/", apiKey: "test", model: "model",
-    fetchImpl: async (url, init) => {
-      assert.equal(url, "https://models.example/v1/chat/completions");
-      assert.equal(init?.method, "POST");
-      assert.equal(init?.signal, signal);
-      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test");
-      const body = JSON.parse(String(init?.body));
-      assert.equal(body.model, "model");
-      assert.deepEqual(body.response_format, { type: "json_object" });
-      assert.deepEqual(JSON.parse(body.messages[1].content), { candidateAtomIds: ["first", "second"], conceptIds: [ride] });
-      return Response.json({ choices: [{ message: { content: '{"orderedAtomIds":["second","invented","first","second"]}' } }] });
-    },
-  });
-  assert.deepEqual(await rerank({ candidateAtomIds: ["first", "second"], conceptIds: [ride], signal }), ["second", "first"]);
+  }), { patch: { carryOverUnfinished: false } });
 });
 
 test("multi-series solver preserves backbone, carryover, exposure, quiz and chapter unlocks", async t => {
   const data = fixture(t);
   const context = solveContext(data, { focusConceptIds: [ride, custom] });
-  const delivery = await new DefaultPlanSolver({
-    rerankCandidates: async ({ candidateAtomIds, signal }) => {
-      assert.deepEqual(candidateAtomIds, [`${exposed}:clip`]);
-      assert.equal(signal.aborted, false);
-      return [`${unseen}:clip`, ...candidateAtomIds];
-    },
-  }).solve(context);
+  const delivery = await new DefaultPlanSolver().solve(context);
   const { slots } = delivery.plan;
   const at = (atomId: string) => slots.findIndex(slot => slot.atomId === atomId);
   assert.deepEqual(data.evidence.lastQuery, { learnerId });
@@ -366,6 +341,8 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   assert.ok(delivery.lessonBriefs.find(brief => brief.atomId === "carry-workbook")?.crossSeriesHooks?.some(hook => hook.workId === exposed));
   const { items } = delivery.assessmentSet;
   assert.ok(items.length > 20);
+  assert.deepEqual(delivery.lessonBriefs[0].postVideoCheckItemIds, items.slice(0, 4).map(i => i.itemId));
+  assert.equal(delivery.lessonBriefs[at("raz-read")].postVideoCheckItemIds, undefined);
   assert.equal(items.filter(item => item.workId === book).length, 5);
   assert.ok(items.some(item => item.atomId === "pu-adaptation" && item.audioRelPath === "prepared/action.mp3"));
   const clip = items.find(item => item.atomId === `${exposed}:clip`);
@@ -388,10 +365,26 @@ test("multi-series solver preserves backbone, carryover, exposure, quiz and chap
   assert.deepEqual(result.issues.map(issue => issue.code), ["LOW_OBJECTIVE_COVERAGE", "UNSCHEDULED_TARGET"]);
 });
 
-test("whole video ignores minute budgets, resumes once and rejects fabricated slices", async t => {
+test("post-video checks stay within the work and reference known items", async t => {
+  const data = fixture(t, { extend(pkg) {
+    pkg.atoms = pkg.atoms.filter(a => a.workId !== u7 || ["carry-workbook", "pu-q1"].includes(a.atomId));
+    pkg.appearances = pkg.appearances.filter(a => pkg.atoms.some(atom => atom.atomId === a.atomId));
+  } });
+  const context = solveContext(data, { focusConceptIds: [ride] });
+  const delivery = await new DefaultPlanSolver().solve(context);
+  const brief = delivery.lessonBriefs.find(b => b.atomId === "carry-workbook")!;
+  const { items } = delivery.assessmentSet;
+  assert.ok(items.some(i => i.workId === book && i.conceptIds.includes(ride)));
+  assert.deepEqual(brief.postVideoCheckItemIds, [items.find(i => i.atomId === "pu-q1")!.itemId]);
+  brief.postVideoCheckItemIds.push("missing-check");
+  const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+  assert.ok(result.issues.some(i => i.code === "UNKNOWN_ID" && i.message.includes("missing-check")));
+});
+
+test("whole video resumes once and rejects fabricated slices", async t => {
   const data = fixture(t, { single: true, longLectureMs: 2400000 });
   data.snapshot.seriesCursors.push({ learnerId, seriesId: pu, nextWorkId: u8, updatedAt: generatedAt });
-  const context = solveContext(data, { carryOverUnfinished: false, weekdayMinutes: 10 });
+  const context = solveContext(data, { carryOverUnfinished: false });
   const solver = new DefaultPlanSolver();
   const delivery = await solver.solve(context);
   const [video] = delivery.plan.slots;
@@ -424,12 +417,14 @@ test("syllabus ledger separates taught, authentic checks and verified aspects, g
   workDetail.work.skillDimensionIds = [];
   const state = mastery("decoding_reading");
   state.aspectStates = { decoding: { status: "mastered", passedCount: 2, distinctQuestionIds: [], distinctWorkIds: [] } };
-  snapshot.mastery.push(state);
-  const ledger = computeUnitCoverageLedger({ workDetail, snapshot, assessmentItems: [
+  snapshot.mastery.push(state, { ...state, conceptId: "sight" });
+  const ledger = computeUnitCoverageLedger({ workDetail, snapshot,
+    bridges: [{ lemma: "ride", lexemeConceptId: ride, sightWordConceptId: "sight" }], assessmentItems: [
     makeItem("pu-q1", { verificationAspect: "meaning" }), makeItem("pu-q2", { skillDimension: "written_spelling" })],
     offlineTaskCards: [{ taskId: "oral", kind: "oral", skillDimension: "oral_expression", interactionFormId: "oral_retell",
       conceptIds: [ride], instructions: "Retell", sourceAnchors: [] }] });
   assert.deepEqual(ledger.summary, { total: 5, taught: 2, scheduledForCheck: 2, verified: 1 });
+  for (const cell of ledger.cells) assert.equal(!!cell.relatedBridgeHint, cell.status !== "verified");
   assert.equal(ledger.cells.find(c => c.skillDimension === "written_spelling")?.status, "taught");
   for (const purpose of ["teach", "verify"] as const) assert.deepEqual(gateConceptByPurpose({ purpose, mastery: state }), { allow: true, priorityBoost: 0 });
   assert.equal(gateConceptByPurpose({ purpose: "scaffold", mastery: state }).priorityBoost, 2);
@@ -519,10 +514,34 @@ test("RAZ future recurrence does not advance the cursor or insert drills", async
     }
   } });
   data.snapshot.mastery.push(mastery("decoding_reading", "unstable"));
+  data.snapshot.exposedWorks.push({ learnerId, workId: book, source: "planned_session", exposedAt: generatedAt });
   const delivery = await new DefaultPlanSolver().solve(solveContext(data, { seriesTargets: { [pu]: 0, [fly]: 0 } }));
   assert.deepEqual(delivery.plan.slots.filter(s => s.activityKind === "read").map(s => s.workId), [book]);
   assert.equal(delivery.lessonBriefs[0].lookaheadFocus?.[0].upcomingWorkId, "raz-f24");
   assert.deepEqual(data.snapshot.seriesCursors, []);
+  assert.equal(delivery.offlineTaskCards.length, 0);
+});
+
+test("exposed reader gaps get an oral check, gated only after independent success", async t => {
+  const data = fixture(t);
+  data.snapshot.exposedWorks.push({ learnerId, workId: book, source: "planned_session", exposedAt: generatedAt });
+  const state = mastery("decoding_reading", "learning");
+  data.snapshot.mastery.push(state);
+  for (const first of [undefined, generatedAt]) {
+    state.firstIndependentSuccessAt = first;
+    const delivery = await new DefaultPlanSolver().solve(solveContext(data, { seriesTargets: { [raz]: 0 } }));
+    const cards = delivery.offlineTaskCards.filter(c => c.skillDimension === "decoding_reading" && c.taskTier === "conditional");
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].kind, "oral");
+    assert.deepEqual(cards[0].conceptIds, [ride]);
+    assert.equal(cards[0].unlockAfterEvidence?.minElapsedHours, first ? 24 : undefined);
+  }
+  state.status = "mastered";
+  state.aspectStates = { decoding: { status: "mastered", passedCount: 2, distinctQuestionIds: [], distinctWorkIds: [] } };
+  const solve = () => new DefaultPlanSolver().solve(solveContext(data, { seriesTargets: { [raz]: 0, [pu]: 0, [fly]: 0 } }));
+  assert.equal((await solve()).offlineTaskCards.length, 1);
+  state.aspectStates.meaning = state.aspectStates.decoding;
+  assert.equal((await solve()).offlineTaskCards.length, 0);
 });
 
 function makeSlot(workId: string, atomId: string, dayIndex = 1, fields: Partial<PlanSlot> = {}): PlanSlot {
@@ -573,7 +592,7 @@ test("validator blocks every hard failure while retaining coverage warnings", as
 test("validator counts distinct objective atoms across aliases and permits warning-only plans", async t => {
   const data = fixture(t);
   data.snapshot.atomProgress.find(a => a.atomId === "carry-workbook")!.status = "completed";
-  const context = solveContext(data, { focusConceptIds: [ride, custom], weekdayMinutes: 0, weekendMinutes: 0 });
+  const context = solveContext(data, { focusConceptIds: [ride, custom] });
   const delivery = makeDelivery([], [
     makeItem("pu-q1", { conceptIds: [alias, custom] }),
     makeItem("pu-q1", { itemId: "duplicate-question", conceptIds: [ride] }),
@@ -694,16 +713,43 @@ test("seven recall channels, controlled topology, two-hop evidence and FTS-only 
   } });
 });
 
+test("stage LLM receives target context and active gaps, and slots share no scenes", async t => {
+  const data = fixture(t, { extend(pkg) {
+    const index = pkg.atoms.findIndex(a => a.atomId === exposed + ":episode");
+    const target = pkg.atoms[index];
+    pkg.atoms[index] = { ...target, sourceAnchor: { ...target.sourceAnchor, quote: "Let's ride!" },
+      sceneSummary: "At the park", listeningFocusNote: "Final consonant" };
+    pkg.appearances.find(a => a.atomId === target.atomId)!.collocationTarget = "ride a bike";
+  } });
+  const memory = gap();
+  data.snapshot.misconceptions.push(memory);
+  const delivery = await new DefaultPlanSolver({ stageLlm: { async rerankAndRefine(input) {
+    assert.equal("offlineTaskCards" in input, false);
+    assert.deepEqual(input.activeMisconceptions, [{ conceptId: ride, weakSkillAspect: memory.weakSkillAspect, patternSummary: memory.patternSummary }]);
+    if (input.phase === "score") return { orderedAtomIds: input.candidates.map(c => c.atomId!) };
+    const c = input.candidates.find(c => c.atomId === exposed + ":episode")!;
+    assert.deepEqual([c.quote, c.sceneSummary, c.listeningFocusNote, c.collocationTarget],
+      ["Let's ride!", "At the park", "Final consonant", "ride a bike"]);
+    return { orderedAtomIds: input.candidates.map(c => c.atomId!) };
+  } } }).solve(solveContext(data));
+  assert.ok(validateContract("weeklyDeliveryBundle", delivery).ok);
+  const briefs = delivery.lessonBriefs.filter(b => b.workId === u7 && b.crossSeriesHooks?.length);
+  assert.ok(briefs.length > 1);
+  const scenes = briefs.flatMap(b => b.crossSeriesHooks!.map(h => [h.atomId, h.conceptId].join("/")));
+  assert.equal(new Set(scenes).size, scenes.length);
+});
+
 test("stage LLM batches only above 24 and grounds global copies in supplied scenes", async () => {
   for (const count of [24, 25]) {
     const candidates = Array.from({ length: count }, (_, i) => ({
-      channel: "exact" as const, score: i, conceptId: ride, sourceWorkId: u7, seriesId: raz, title: "Reader",
+      channel: "exact" as const, score: i, conceptId: i === 5 ? custom : ride, sourceWorkId: u7, seriesId: raz, title: "Reader",
       workId: book, atomId: "scene" + i,
     }));
     const phases: string[] = [];
     const brief: WeeklyDeliveryBundle["lessonBriefs"][number] = { slotId: "s", workId: u7, atomId: "lecture",
       objectives: [], conceptIds: [ride], sourceAnchors: [] };
-    await refineStage({ candidates, briefs: [brief], works: [{ workId: u7, title: "Story", discourseProfile: { kind: "story" } }] }, {
+    const second = { ...brief, slotId: "s2", conceptIds: [custom] };
+    await refineStage({ candidates, briefs: [brief, second], works: [{ workId: u7, title: "Story", discourseProfile: { kind: "story" } }] }, {
       async rerankAndRefine(input) {
         phases.push(input.phase);
         assert.equal(input.works[0].discourseProfile?.kind, "story");
@@ -715,6 +761,7 @@ test("stage LLM batches only above 24 and grounds global copies in supplied scen
     assert.deepEqual(brief.objectives, ["复述故事"]);
     assert.equal(brief.crossSeriesHooks?.length, 3);
     assert.equal(brief.crossSeriesHooks?.[0].teacherCue, "后来呢？");
+    assert.equal(second.crossSeriesHooks?.[0].atomId, "scene5");
   }
 });
 
@@ -739,6 +786,54 @@ test("conditional tasks require atom completion and both exact timestamps", t =>
   assert.equal(shouldTriggerMidStageDiagnosis({ isCorrect: true }), false);
 });
 
+test("dispatcher coalesces pending events and serializes diagnoses per learner and concept", async t => {
+  const { graph, evidence } = fixture(t);
+  const delivery = makeDelivery([], [makeItem("q")]);
+  delivery.plan.status = "active";
+  evidence.deliveries.set("test", delivery);
+  const calls: string[] = [];
+  const errors: unknown[] = [];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const dispatcher = createMidStageDiagnosisDispatcher({
+    getGraph: () => graph, getEvidence: () => Object.assign(evidence, { async saveStageIntervention() {} }),
+    getMode: () => "llm", onError: error => errors.push(error),
+    getLlm: () => async ({ triggerEvent }) => {
+      if (triggerEvent.note === "fail") throw new Error("diagnosis failed");
+      if (triggerEvent.note === "multi") {
+        assert.equal(triggerEvent.questionId, "q");
+        assert.equal(triggerEvent.atomId, "lecture");
+      }
+      calls.push(triggerEvent.note === "multi" ? triggerEvent.conceptId! : triggerEvent.note!);
+      assert.deepEqual(triggerEvent.options, options);
+      assert.deepEqual(triggerEvent.correctOptionIds, ["a"]);
+      started.resolve();
+      await release.promise;
+      return { action: "embed_light_probe", diagnosis: { errorNature: "slip", weakSkillAspect: "oral_expression", knowledgeCause: "slip" } };
+    },
+  });
+  const signal = { conceptIds: [ride], skillDimension: "oral_expression", questionId: "q", isCorrect: false };
+  dispatcher.enqueueIfNeeded(learnerId, [signal, { ...signal, note: "first" }, { ...signal, isCorrect: true }]);
+  await started.promise;
+  dispatcher.enqueueIfNeeded(learnerId, signal);
+  dispatcher.enqueueIfNeeded(learnerId, { ...signal, note: "latest" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["first"]);
+  release.resolve();
+  await dispatcher.flush();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls, ["first", "latest"]);
+  dispatcher.enqueueIfNeeded(learnerId, [
+    { ...signal, conceptIds: [ride, custom], atomId: "lecture", note: "multi" },
+    { ...signal, questionId: undefined, atomId: undefined },
+  ]);
+  await dispatcher.flush();
+  assert.deepEqual(calls.slice(2).sort(), [ride, custom].sort());
+  dispatcher.enqueueIfNeeded(learnerId, { ...signal, note: "fail" });
+  await dispatcher.flush();
+  assert.deepEqual(errors, [new Error("diagnosis failed")]);
+});
+
 test("six intervention actions, reserve whitelist, rounds, independent closure and isolated writes", async t => {
   const data = fixture(t);
   const { snapshot, graph } = data;
@@ -760,6 +855,7 @@ test("six intervention actions, reserve whitelist, rounds, independent closure a
   const patches: unknown[] = [];
   const evidence = Object.assign(data.evidence, {
     async saveStageIntervention(r: StageInterventionRecord) { writes.push(r); },
+    async listStageInterventions() { return writes.slice(); },
     async updateMisconceptionRemediation(_id: string, _mid: string, patch: unknown) { patches.push(patch); },
     async saveParentDiagnosisCard(card: ParentDiagnosisCard) { cards.push(card); },
   });
@@ -789,7 +885,9 @@ test("six intervention actions, reserve whitelist, rounds, independent closure a
   await assert.rejects(run("close_misconception"), /Insufficient/);
   state.distinctSuccessQuestionIds.push("b");
   assert.equal((await run("close_misconception")).action, "close_misconception");
-  assert.equal(writes.length, 6);
+  assert.equal(writes.length, 11);
+  assert.deepEqual(writes.slice(5, 10), writes.slice(0, 5).map(r => ({ ...r, status: "applied" })));
+  assert.equal(writes.at(-1)?.status, "applied");
   assert.equal(patches.length, 6);
 });
 

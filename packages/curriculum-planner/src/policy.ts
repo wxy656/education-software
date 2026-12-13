@@ -26,8 +26,6 @@ export function synthesizeEffectivePolicy(
   return {
     curriculumProfile: structuredClone(curriculumProfile),
     weekLabel,
-    weekdayMinutes: weekly?.weekdayMinutes ?? standingPolicy.weekdayMinutes,
-    weekendMinutes: weekly?.weekendMinutes ?? standingPolicy.weekendMinutes,
     skillWeights: { ...standingPolicy.skillWeights, ...weekly?.skillWeights },
     seriesTargets: { ...standingPolicy.seriesTargets, ...weekly?.seriesTargets },
     carryOverUnfinished: weekly?.carryOverUnfinished ?? standingPolicy.carryOverUnfinished,

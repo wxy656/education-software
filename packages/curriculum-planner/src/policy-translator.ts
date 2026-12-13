@@ -57,10 +57,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 function readPatch(value: unknown, ambiguities: string[]): PolicyPatch {
   const patch: PolicyPatch = {};
   for (const [key, field] of Object.entries(asRecord(value))) {
-    if ((key === "weekdayMinutes" || key === "weekendMinutes") && typeof field === "number" &&
-      Number.isFinite(field) && field >= 0) {
-      patch[key] = field;
-    } else if (key === "carryOverUnfinished" && typeof field === "boolean") {
+    if (key === "carryOverUnfinished" && typeof field === "boolean") {
       patch[key] = field;
     } else if (key === "stageFocus" && (field === "regular" || field === "unit_assessment_sprint" || field === "remediation_focus")) {
       patch.stageFocus = field;
@@ -100,15 +97,6 @@ const skillLabels: Record<string, RegExp> = {
 
 function directPatch(request: string, entities: Entity[]): PolicyPatch {
   const patch: PolicyPatch = {};
-  for (const [key, label] of [
-    ["weekdayMinutes", "工作日|平日|周一到周五|weekdays?"],
-    ["weekendMinutes", "周末|weekends?"],
-  ] as const) {
-    const minutes = "(\\d+(?:\\.\\d+)?)\\s*(?:分钟|min\\b|minutes?\\b)";
-    const match = request.match(new RegExp(`(?:${label})[^0-9,，;；。]*?${minutes}`, "i")) ??
-      request.match(new RegExp(`${minutes}\\s*(?:on\\s+|for\\s+|per\\s+)?(?:${label})`, "i"));
-    if (match) patch[key] = Number(match[1]);
-  }
   if (/不结转|不补做|不要.*结转|don't carry|do not carry|no carry|disable carry/i.test(request)) patch.carryOverUnfinished = false;
   else if (/结转|补做未完成|carry[ -]?over|carry unfinished/i.test(request)) patch.carryOverUnfinished = true;
   const skills = Object.entries(skillLabels).flatMap(([id, label]): Array<[string, number]> => {
@@ -234,9 +222,7 @@ export async function translatePolicyRequest(params: TranslatePolicyRequestParam
     if (excludedWorkIds) proposedPolicy.excludedWorkIds = excludedWorkIds;
     if (notes) proposedPolicy.notes = notes;
   }
-  for (const key of ["weekdayMinutes", "weekendMinutes", "carryOverUnfinished"] as const) {
-    if (settings[key] !== undefined) Object.assign(proposedPolicy, { [key]: settings[key] });
-  }
+  if (settings.carryOverUnfinished !== undefined) proposedPolicy.carryOverUnfinished = settings.carryOverUnfinished;
   for (const key of ["skillWeights", "seriesTargets"] as const) {
     if (settings[key]) proposedPolicy[key] = { ...proposedPolicy[key], ...settings[key] };
   }
@@ -315,7 +301,7 @@ export function createOpenAiPolicyLlm({ baseUrl, apiKey, model, fetchImpl = fetc
         messages: [{
           role: "system",
           content: "Translate the parent's request into JSON with kind (standing or weekly_override), patch, summary, and ambiguities. " +
-            "Return only changes in patch. Allowed fields: weekdayMinutes, weekendMinutes, skillWeights, seriesTargets, " +
+            "Return only changes in patch. Allowed fields: skillWeights, seriesTargets, " +
             "carryOverUnfinished, focusConceptIds, focusThemeIds, excludedWorkIds, notes, stageFocus (regular, unit_assessment_sprint or remediation_focus). The last five are weekly-only. " +
             "Use grounded entity IDs. Report unresolved requests in ambiguities.",
         }, { role: "user", content: JSON.stringify(context) }],

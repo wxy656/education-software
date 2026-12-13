@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMidStageDiagnosisDispatcher, createOpenAiDiagnosticianLlm } from '@education-software/curriculum-planner';
 import { AIHarness, createDefaultModelProviderSet } from '@education-software/ai-core';
 import {
   explainWrongPracticeQuestion, type PracticeExplanationInput,
@@ -39,7 +40,7 @@ import {
 } from './knowledge-api.js';
 import { createLearningView, getLearningPlan, unique, windowKeys } from './learning-view.js';
 import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
-import { createProtocolApi } from './protocol-api.js';
+import { createProtocolApi, providerOptions } from './protocol-api.js';
 import { createPipelineApi } from './pipeline-api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,7 +186,7 @@ const getCompanionHistory = () => companionHistory ??= openCompanionHistory(lear
 function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
-      courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
+      diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
         const { store } = getAppServices();
@@ -240,11 +241,16 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
 }
 
 const getStore = () => getAppServices().store;
-const knowledgeApi = createKnowledgeApi({ getStore, getGraph, practiceBanksDir, jsonBody, send });
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
 });
+const diagnosisDispatcher = createMidStageDiagnosisDispatcher({
+  getGraph, getEvidence: () => getStore().learnerState, getMode: pipelineApi.getSemanticMode,
+  getLlm: () => createOpenAiDiagnosticianLlm(providerOptions(pipelineApi.getLlm())),
+});
+const knowledgeApi = createKnowledgeApi({ diagnosisDispatcher, getStore, getGraph, practiceBanksDir, jsonBody, send });
 const protocolApi = createProtocolApi({
+  diagnosisDispatcher,
   getStore, getGraph, jsonBody, send, getSemanticMode: pipelineApi.getSemanticMode, getLlm: pipelineApi.getLlm,
 });
 type WorkspaceHandler = ReturnType<typeof import('./workspace-api.js').createWorkspaceApi>;

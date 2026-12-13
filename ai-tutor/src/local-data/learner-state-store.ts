@@ -33,6 +33,12 @@ import { LocalDataError } from "./errors.js";
 import { applyMigrations } from "./migrations.js";
 
 type PlanningPolicy = StandingPolicy | WeeklyOverride;
+
+function readPolicy({ weekdayMinutes, weekendMinutes, ...policy }: PlanningPolicy & {
+  weekdayMinutes?: number; weekendMinutes?: number;
+}) {
+  return policy;
+}
 type ObservationReport = Extract<EvidenceReport, { kind: "observation" }>;
 type PracticeReport = Extract<EvidenceReport, { kind: "practice_attempt" }> & { patternSummary?: string };
 type ObservationFilters = Partial<Pick<TeachingObservation, "unitKey" | "skillDimension" | "channel" | "sessionId">>
@@ -80,7 +86,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     if (this.database.isOpen) this.database.close();
   }
 
-  recordEvidence(learnerId: string, report: ObservationReport, deduplicateSession?: boolean): Promise<TeachingObservation>;
+  recordEvidence(learnerId: string, report: ObservationReport, deduplicateSession?: boolean): Promise<TeachingObservation & { atomId?: string }>;
   recordEvidence(learnerId: string, report: PracticeReport): Promise<boolean>;
   recordEvidence(learnerId: string, report: EvidenceReport): Promise<void>;
   async recordEvidence(
@@ -360,6 +366,17 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   async saveParentDiagnosisCard(card: ParentDiagnosisCard): Promise<void> {
+    if (card.status === "pending") {
+      const existing = this.#get<ParentDiagnosisCard>(`
+        SELECT data FROM parent_diagnosis_cards WHERE learner_id = ? AND concept_id = ?
+          AND status = 'pending' AND json_extract(data, '$.weakSkillAspect') = ?
+      `, card.learnerId, card.conceptId, card.weakSkillAspect);
+      if (existing) {
+        const rounds = new Map([...existing.triedRounds, ...card.triedRounds].map(r => [JSON.stringify([r.round, r.approach]), r]));
+        card = { ...card, cardId: existing.cardId, createdAt: existing.createdAt, triedRounds: [...rounds.values()],
+          suggestedParentActions: [...new Set([...existing.suggestedParentActions, ...card.suggestedParentActions])] };
+      }
+    }
     this.database.prepare(`
       INSERT INTO parent_diagnosis_cards
         (card_id, learner_id, concept_id, misconception_id, status, created_at, data)
@@ -403,11 +420,12 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   async getPolicy(learnerId: string, policyId: string): Promise<PlanningPolicy | null> {
-    return this.#get("SELECT data FROM planning_policies WHERE learner_id = ? AND policy_id = ?", learnerId, policyId);
+    const policy = this.#get<PlanningPolicy>("SELECT data FROM planning_policies WHERE learner_id = ? AND policy_id = ?", learnerId, policyId);
+    return policy && readPolicy(policy);
   }
 
   async listPolicies(learnerId: string): Promise<PlanningPolicy[]> {
-    return this.#list("planning_policies", learnerId, "policy_id");
+    return this.#list<PlanningPolicy>("planning_policies", learnerId, "policy_id").map(readPolicy);
   }
 
   async saveWeeklyDelivery(learnerId: string, delivery: WeeklyDeliveryBundle): Promise<void> {

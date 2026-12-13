@@ -7,7 +7,7 @@ import {
 import {
   buildParentQuickReview, computeUnitCoverageLedger, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
   evaluateStageUnlocks, runMidStageDiagnosis,
-  createOpenAiPlanReranker, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
+  type MidStageDiagnosisDispatcher, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
   translatePolicyRequest, validateWeeklyDelivery, type TranslatePolicyRequestParams,
 } from '@education-software/curriculum-planner';
@@ -39,23 +39,25 @@ function strictOpenAiCall<Args extends unknown[], Output>(call: (...args: Args) 
   };
 }
 
-export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm: requireLlm, jsonBody, send }: {
+export const providerOptions = (llm: { baseUrl: string; model: string; apiKey: string; timeoutMs: number }) => ({
+  ...llm,
+  fetchImpl: ((url, init) => {
+    const timeout = AbortSignal.timeout(llm.timeoutMs);
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    return fetch(url, { ...init, signal });
+  }) satisfies typeof fetch,
+});
+
+export function createProtocolApi({ diagnosisDispatcher, getGraph, getStore, getSemanticMode, getLlm: requireLlm, jsonBody, send }: {
+  diagnosisDispatcher?: Pick<MidStageDiagnosisDispatcher, 'enqueueIfNeeded'>;
   getGraph: () => GraphProtocolClient | undefined;
   getStore: () => LocalDataStore;
   getSemanticMode: () => 'llm' | 'rule';
-  getLlm: () => { baseUrl: string; model: string; apiKey: string; timeoutMs: number };
+  getLlm: () => Parameters<typeof providerOptions>[0];
   jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   send: (res: ServerResponse, status: number, body: unknown) => void;
 }) {
   const solver = new DefaultPlanSolver();
-  const providerOptions = (llm: ReturnType<typeof requireLlm>) => ({
-    ...llm,
-    fetchImpl: ((url, init) => {
-      const timeout = AbortSignal.timeout(llm.timeoutMs);
-      const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-      return fetch(url, { ...init, signal });
-    }) satisfies typeof fetch,
-  });
   function requireGraph() {
     const graph = getGraph();
     if (!graph) throw requestError('Knowledge graph is not mounted', 503);
@@ -182,9 +184,11 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
         }
         const workDetail = workId && await requireGraph().getWorkDetail(workId);
         if (!workDetail) return respond(null);
+        const conceptIds = [...new Set(workDetail.appearances.filter(a => a.pedagogicalRole === 'systematic_teach').map(a => a.conceptId))];
+        const bridges = conceptIds.length ? await requireGraph().getCrossSubtypeLemmaLinks({ conceptIds }) : [];
         const ledger = delivery?.unitCoverage;
         return respond(computeUnitCoverageLedger({
-          workDetail, snapshot: await evidence.queryLearnerSnapshot({ learnerId }),
+          workDetail, bridges, snapshot: await evidence.queryLearnerSnapshot({ learnerId }),
           assessmentItems: delivery?.assessmentSet.items ?? [], offlineTaskCards: delivery?.offlineTaskCards ?? [],
           stageProgressLabel: ledger?.workId === workId ? ledger?.stageProgressLabel : undefined,
           labels: new Map(ledger?.cells.map(cell => [cell.conceptId, cell.displayText])),
@@ -238,6 +242,7 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
         const payload = report ?? fields;
         requireContract('evidenceReport', payload);
         await evidence.recordEvidence(learnerId, payload as EvidenceReport);
+        diagnosisDispatcher?.enqueueIfNeeded(learnerId, payload as EvidenceReport);
         return respond({ ok: true });
       }
       case '/api/learner/progress':
@@ -292,11 +297,7 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
             throw error;
           }
         }
-        const { useLlmRerank } = body;
-        if (useLlmRerank !== undefined && typeof useLlmRerank !== 'boolean') throw requestError('Invalid useLlmRerank');
-        const useLlm = useLlmRerank === true || mode === 'llm'
-          || (mode === undefined && useLlmRerank !== false && getSemanticMode() === 'llm');
-        const llm = useLlm ? requireLlm() : undefined;
+        const llm = (mode ?? getSemanticMode()) === 'llm' ? requireLlm() : undefined;
         const graph = requireGraph();
         requireContract('curriculumProfile', body.curriculumProfile);
         const curriculumProfile = body.curriculumProfile as CurriculumProfile;
@@ -307,7 +308,6 @@ export function createProtocolApi({ getGraph, getStore, getSemanticMode, getLlm:
         const effectivePolicy = synthesizeEffectivePolicy(curriculumProfile, standingPolicy, weeklyOverride, weekLabel);
         if (llm) await testOpenAiConnection(llm);
         const planSolver = llm ? new DefaultPlanSolver({
-          rerankCandidates: strictOpenAiCall(createOpenAiPlanReranker(providerOptions(llm))),
           stageLlm: { rerankAndRefine: strictOpenAiCall(createOpenAiStageLlm(providerOptions(llm)).rerankAndRefine) },
         }) : solver;
         const [delivery, snapshot] = await Promise.all([

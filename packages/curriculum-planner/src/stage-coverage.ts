@@ -1,5 +1,5 @@
 import type {
-  GraphConcept, GraphWorkDetail, LearnerSnapshot, NeutralAssessmentItem, OfflineTaskCard, UnitCoverageCell, UnitCoverageLedger,
+  CrossSubtypeLemmaLink, GraphConcept, GraphWorkDetail, LearnerSnapshot, NeutralAssessmentItem, OfflineTaskCard, UnitCoverageCell, UnitCoverageLedger,
 } from "@education-software/contracts";
 import { isVerificationFormAllowed } from "@education-software/learner-engine";
 
@@ -21,7 +21,7 @@ export function gateConceptByPurpose({ concept, mastery, purpose, reviewDueBy }:
 }
 
 export function computeUnitCoverageLedger({
-  workDetail: { work, appearances }, snapshot, assessmentItems, offlineTaskCards, stageProgressLabel, labels,
+  workDetail: { work, appearances }, snapshot, assessmentItems, offlineTaskCards, stageProgressLabel, labels, bridges = [],
 }: {
   workDetail: GraphWorkDetail;
   snapshot: LearnerSnapshot;
@@ -29,11 +29,18 @@ export function computeUnitCoverageLedger({
   offlineTaskCards: OfflineTaskCard[];
   stageProgressLabel?: string;
   labels?: ReadonlyMap<string, string>;
+  bridges?: readonly CrossSubtypeLemmaLink[];
 }): UnitCoverageLedger {
   const skills = work.skillDimensionIds.length ? work.skillDimensionIds :
     ["listening_comprehension", "decoding_reading", "oral_expression", "written_spelling"];
   const syllabus = appearances.filter(a => a.pedagogicalRole === "systematic_teach");
   const checks = [...assessmentItems, ...offlineTaskCards].filter(item => item.taskTier !== "reserve");
+  const mastered = new Set(snapshot.mastery.filter(m => m.status === "mastered").map(m => m.conceptId));
+  const related = new Set<string>();
+  for (const { sightWordConceptId, lexemeConceptId } of bridges) {
+    if (mastered.has(sightWordConceptId)) related.add(lexemeConceptId);
+    if (mastered.has(lexemeConceptId)) related.add(sightWordConceptId);
+  }
   const cells: UnitCoverageCell[] = [];
   for (const conceptId of new Set(syllabus.map(a => a.conceptId))) {
     const entries = syllabus.filter(a => a.conceptId === conceptId);
@@ -48,6 +55,7 @@ export function computeUnitCoverageLedger({
           item.interactionFormId && (!aspect || ("verificationAspect" in item && item.verificationAspect === aspect)) &&
           isVerificationFormAllowed(skillDimension, item.interactionFormId, aspect ?? ("verificationAspect" in item ? item.verificationAspect : undefined)));
         cells.push({ conceptId, displayText, skillDimension, ...(aspect && { aspect }),
+          ...(!verified && related.has(conceptId) && { relatedBridgeHint: "关联词形已掌握（仅供参考，不替代本维验证）" }),
           status: verified ? "verified" : scheduled ? "scheduled_for_check" : "taught" });
       }
     }

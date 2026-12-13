@@ -320,14 +320,14 @@ test("Protocol B records evidence, tracks progression, and persists scoped polic
   await assert.rejects(client.logCustomConcept({ ...custom, conceptId }), /must start with custom:/);
 
   const standing: StandingPolicy = {
-    policyId: "policy-standing", kind: "standing", curriculumId: "english", weekdayMinutes: 20, weekendMinutes: 40,
+    policyId: "policy-standing", kind: "standing", curriculumId: "english",
     skillWeights: { listening: 1 }, seriesTargets: { "series-1": 2 }, carryOverUnfinished: true,
   };
   const weekly: WeeklyOverride = {
-    policyId: "policy-weekly", kind: "weekly_override", curriculumId: "english", weekLabel: "2026-W02", weekdayMinutes: 15,
+    policyId: "policy-weekly", kind: "weekly_override", curriculumId: "english", weekLabel: "2026-W02", carryOverUnfinished: true,
   };
   await client.savePolicy(learnerId, standing);
-  await client.savePolicy(learnerId, { ...weekly, weekdayMinutes: 10 });
+  await client.savePolicy(learnerId, { ...weekly, carryOverUnfinished: false });
   await client.savePolicy(learnerId, weekly);
   assert.deepEqual(await client.getPolicy(learnerId, standing.policyId), standing);
   assert.deepEqual(await client.listPolicies(learnerId), [standing, weekly]);
@@ -387,17 +387,20 @@ test("Protocol B commits an approved policy and weekly delivery together", async
   applyMigrations(database);
   const client = new LearnerStateStore(database);
   const policy: WeeklyOverride = {
-    policyId: "weekly", kind: "weekly_override", curriculumId: "english", weekLabel: "2026-W02", weekdayMinutes: 15,
+    policyId: "weekly", kind: "weekly_override", curriculumId: "english", weekLabel: "2026-W02", carryOverUnfinished: true,
   };
   const bundle = delivery("test-atomic-publish", policy.weekLabel, "active");
-  await client.savePolicy(learnerId, { ...policy, weekdayMinutes: 10 });
+  await client.savePolicy(learnerId, { ...policy, carryOverUnfinished: false });
+  database.exec("UPDATE planning_policies SET data = json_set(data, '$.weekdayMinutes', 10, '$.weekendMinutes', 20)");
+  assert.deepEqual(await client.listPolicies(learnerId), [{ ...policy, carryOverUnfinished: false }]);
+  assert.deepEqual(await client.getPolicy(learnerId, policy.policyId), { ...policy, carryOverUnfinished: false });
   database.exec(`
     CREATE TEMP TRIGGER reject_delivery BEFORE INSERT ON weekly_plans
     BEGIN SELECT RAISE(ABORT, 'test delivery failure'); END;
   `);
   await assert.rejects(client.savePlanningPublication(learnerId, policy, bundle), /test delivery failure/);
   assert.equal(database.isTransaction, false);
-  assert.equal((await client.getPolicy(learnerId, policy.policyId))?.weekdayMinutes, 10);
+  assert.equal((await client.getPolicy(learnerId, policy.policyId))?.carryOverUnfinished, false);
   assert.equal(await client.getWeeklyDelivery(learnerId, bundle.plan.planId), null);
 
   database.exec("DROP TRIGGER reject_delivery");
@@ -433,8 +436,9 @@ test("v8 persists stage interventions and parent decisions by learner", async t 
   };
   await store.saveParentDiagnosisCard(card);
   assert.deepEqual(await store.listParentDiagnosisCards(learnerId), [card]);
-  const revised = { ...card, summary: "Check in context" };
-  await store.saveParentDiagnosisCard(revised);
+  const revised = { ...card, summary: "Check in context", misconceptionId: "new-gap", suggestedParentActions: ["Read together", "Ask why"] };
+  await store.saveParentDiagnosisCard({ ...revised, cardId: "c2", createdAt: nextDay, suggestedParentActions: ["Ask why", "Ask why"] });
+  assert.deepEqual(await store.listParentDiagnosisCards(learnerId), [revised]);
   assert.equal(await store.acknowledgeParentDiagnosisCard(otherLearnerId, "c1", "resolved"), null);
   assert.deepEqual(await store.acknowledgeParentDiagnosisCard(learnerId, "c1", "acknowledged", nextDay),
     { ...revised, status: "acknowledged", acknowledgedAt: nextDay });

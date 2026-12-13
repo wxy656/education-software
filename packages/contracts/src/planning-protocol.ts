@@ -26,8 +26,6 @@ export const CurriculumProfileSchema = Type.Object({
 export type CurriculumProfile = Static<typeof CurriculumProfileSchema>;
 
 const PlanningSettings = Type.Object({
-  weekdayMinutes: Minutes,
-  weekendMinutes: Minutes,
   skillWeights: Type.Record(Text, Type.Number({ minimum: 0 })),
   seriesTargets: Type.Record(Text, Count),
   carryOverUnfinished: Type.Boolean(),
@@ -188,6 +186,7 @@ export const LessonBriefSchema = Type.Object({
     prevTitle: Type.Optional(Text),
     recapCue: Type.Optional(Text),
   }, Closed)),
+  postVideoCheckItemIds: Type.Optional(Ids),
   crossSeriesHooks: Type.Optional(Type.Array(Type.Object({
     conceptId: Text,
     seriesId: Text,
@@ -278,6 +277,7 @@ export const UnitCoverageStatusSchema = Type.Union([
 export type UnitCoverageStatus = Static<typeof UnitCoverageStatusSchema>;
 
 export const UnitCoverageCellSchema = Type.Object({
+  relatedBridgeHint: Type.Optional(Text),
   conceptId: Text,
   displayText: Text,
   skillDimension: Text,

@@ -217,7 +217,7 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
     } else {
       const { messages, response_format } = JSON.parse(bytes.toString());
       if (response_format?.type === 'json_object') {
-        const content = JSON.stringify({ kind: 'weekly_override', patch: { weekdayMinutes: 8, focusConceptIds: [putOn] } });
+        const content = JSON.stringify({ kind: 'weekly_override', patch: { carryOverUnfinished: false, focusConceptIds: [putOn] } });
         res.end(JSON.stringify({ choices: [{ message: { content } }] }));
       } else {
         explanationMessages.push(messages);
@@ -314,7 +314,7 @@ test('W3 live routes share the profile, plan and learner ledger across clients a
   assert.match(JSON.stringify(explanationMessages[0]), /Explain briefly in zh-CN/);
   const translated = await json('/api/planner/translate', 200, {
     mode: 'llm', request: 'This week focus on put on.', weekLabel: weeklyPlan.weekLabel,
-    standingPolicy: { policyId: 'household', kind: 'standing', curriculumId, weekdayMinutes: 10, weekendMinutes: 15,
+    standingPolicy: { policyId: 'household', kind: 'standing', curriculumId,
       carryOverUnfinished: true, seriesTargets: {}, skillWeights: {} },
   });
   assert.equal(translated.mode, 'llm');

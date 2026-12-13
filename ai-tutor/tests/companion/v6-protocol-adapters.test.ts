@@ -282,7 +282,7 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
   let plannedSlot: { slotId: string; workId: string; atomId: string } | undefined;
   await t.test('Module 3 translates, solves, validates and publishes atomically', async () => {
     const standingPolicy: StandingPolicy = {
-      policyId: 'family', kind: 'standing', curriculumId: 'english-aj', weekdayMinutes: 10, weekendMinutes: 15,
+      policyId: 'family', kind: 'standing', curriculumId: 'english-aj',
       seriesTargets: { [seriesId]: 1 }, carryOverUnfinished: true, skillWeights: { [skillDimension]: 1 },
     };
     const policyStore = LocalDataStore.open(database);
@@ -296,8 +296,8 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       tierByPedagogicalRole: { systematic_teach: 'tier1_productive' },
     };
     const translation = {
-      learnerId, standingPolicy, weekLabel, request: 'This week: weekdays 8 minutes.',
-      patch: { weekdayMinutes: 8, focusConceptIds: [alias] },
+      learnerId, standingPolicy, weekLabel, request: 'This week: no carry.',
+      patch: { carryOverUnfinished: false, focusConceptIds: [alias] },
     };
     assert.match((await request('planner/translate', { ...translation, mode: 'llm' }, 400)).error, /semanticMode.*rule/);
     const approvedProposal = await request('planner/translate', { ...translation, mode: 'direct' });
@@ -308,12 +308,11 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       generatedAt: timestamp, planId: 'week-aj',
     };
     await request('planner/solve', { ...solve, mode: 'llm' }, 400);
-    await request('planner/solve', { ...solve, useLlmRerank: true }, 400);
     const solved = await request('planner/solve', solve);
     assert.deepEqual(Object.keys(solved.quickReview).sort(),
       ['remediationAndDiagnosis', 'stageChecklist', 'unitCoverage', 'validationSummary']);
     assert.equal(await request('planner/coverage'), null);
-    assert.equal(solved.effectivePolicy.weekdayMinutes, 8);
+    assert.equal(solved.effectivePolicy.carryOverUnfinished, false);
     assert.equal(solved.validation.valid, true, JSON.stringify(solved.validation));
     plannedSlot = solved.delivery.plan.slots.find((slot: { atomId: string }) => slot.atomId === 'current:video');
     assert.ok(plannedSlot);
@@ -424,10 +423,14 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.equal(snapshot.mastery[0].skillDimension, skillDimension);
     assert.equal(snapshot.mastery[0].evidenceIds.filter((id: string) => id === attempt.attemptId).length, 1);
     assert.equal(snapshot.misconceptions.find((row: { trapId: string }) => row.trapId === trapId).occurrenceCount, 2);
+    const interventions = await request('planner/interventions');
+    assert.equal(interventions.length, 1);
+    assert.equal(interventions[0].conceptId, conceptId);
+    assert.equal(interventions[0].diagnosis.weakSkillAspect, skillDimension);
   });
 
   await t.test('Module 3 evaluates live coverage and unlocks, overlays notes and escalates to parents', async () => {
-    const sealed = await request('planner/delivery/active');
+    const [sealed] = await request('planner/deliveries');
     const { planId } = sealed.plan;
     const coverage = await request('planner/coverage');
     assert.equal(coverage.workId, current.workId);
@@ -443,7 +446,9 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     const { intervention } = await request('planner/diagnose', diagnosis);
     assert.ok(intervention.nextLessonNote);
     assert.equal(intervention.diagnosis.weakSkillAspect, triggerEvent.skillDimension);
-    assert.deepEqual(await request('planner/interventions?' + params({ planId, status: 'active' })), [intervention]);
+    const activeRecords = await request('planner/interventions?' + params({ planId, status: 'active' }));
+    assert.equal(activeRecords.length, 2);
+    assert.ok(activeRecords.some((r: { interventionId: string }) => r.interventionId === intervention.interventionId));
     await request('planner/diagnose', { ...diagnosis, planId });
     const active = await request('planner/delivery/active');
     const brief = active.lessonBriefs.find((b: { atomId: string }) => b.atomId === 'current:video');
@@ -463,6 +468,21 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.deepEqual(await request('planner/diagnosis-cards?status=pending'), []);
     assert.equal((await request(route, { status: 'resolved' })).card.status, 'resolved');
     await request('planner/diagnosis-cards/missing/acknowledge', {}, 404);
+  });
+
+  await t.test('evidence, quick log and companion gaps each trigger a canonical diagnosis', async () => {
+    const count = (await request('planner/interventions')).length;
+    const observation = { skillDimension, polarity: 'confirmed_gap', note: 'Needs another example.' };
+    await request('learner/evidence', { learnerId, report: { kind: 'observation', ...observation, conceptId, channel: 'paper_homework' } });
+    assert.equal((await request('planner/interventions')).length, count + 1);
+    await request('observations/quick-log', { ...observation, unitKey: alias, channel: 'external_app_log' }, 201);
+    assert.equal((await request('planner/interventions')).length, count + 2);
+    const { alignment } = await request('companion/align', { mode: 'adhoc', inputKind: 'camera', workId: 'current' });
+    await request('companion/wrap-up', { alignment, sessionId: alignment.sessionId, durationMs: 5000, turns: [],
+      observations: [{ ...observation, unitKey: alias }] });
+    const records = await request('planner/interventions');
+    assert.equal(records.length, count + 3);
+    assert.ok(records.every((r: { conceptId: string }) => r.conceptId === conceptId));
   });
 
   assert.deepEqual(await readFile(graphPath), originalGraph);
@@ -530,7 +550,7 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     await request('pipeline/config', { semanticMode: 'llm', llm }, 200, 'PUT');
     assert.deepEqual(await request('pipeline/config/test', {}), { ok: true, models: [model] });
     const standingPolicy = (await request('planner/policies')).policies.find((entry: StandingPolicy) => entry.kind === 'standing');
-    const translation = { standingPolicy, weekLabel, request: 'This week: weekdays 8 minutes.' };
+    const translation = { standingPolicy, weekLabel, request: 'This week: no carry.' };
     assert.match((await request('planner/translate', translation, 503)).error, /OpenAI.*semanticMode.*rule/);
     assert.deepEqual(upstreamRequests, [
       ['GET', '/v1/models', 'Bearer fixture-env-key'], ['GET', '/v1/models', 'Bearer fixture-env-key'],
@@ -538,10 +558,10 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     ]);
     completion = { summary: 'Missing patch' };
     await request('planner/translate', translation, 503);
-    completion = { patch: { weekdayMinutes: 8 } };
+    completion = { patch: { carryOverUnfinished: false } };
     const translated = await request('planner/translate', translation);
     assert.equal(translated.mode, 'llm');
-    assert.equal(translated.proposedPolicy.weekdayMinutes, 8);
+    assert.equal(translated.proposedPolicy.carryOverUnfinished, false);
     const solve = {
       standingPolicy, weekLabel, curriculumProfile: {
         curriculumId: standingPolicy.curriculumId, mainSeriesId: seriesId,
@@ -556,7 +576,6 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.match((await request('pipeline/config/test', {}, 400)).error, /baseUrl.*model.*apiKey.*rule/);
     await request('planner/translate', translation, 400);
     await request('planner/solve', solve, 400);
-    await request('planner/solve', { ...solve, useLlmRerank: false });
     await request('planner/solve', { ...solve, mode: 'rule' });
     assert.match((await request('pipeline/import', {}, 400)).error, /baseUrl.*model.*apiKey.*rule/);
     assert.deepEqual(await request('pipeline/jobs'), { jobs: [] });

@@ -24,10 +24,18 @@ export interface StageCandidate extends Hook {
   sourceWorkId: string;
   channel: "exact" | "application" | "topology" | "listening" | "strategy" | "theme" | "fts";
   score: number;
+  quote?: string;
+  sceneSummary?: string;
+  listeningFocusNote?: string;
+  collocationTarget?: string;
 }
 const unique = (ids: string[]) => [...new Set(ids)];
 export const isGoldenClip = (atom: LearningAtom) => ["golden_audio_clip", "review_clip"].includes(atom.atomType) &&
   atom.mediaStatus === "ready" && !atom.conflictFlag && (atom.durationMs ?? 0) >= 3000 && (atom.durationMs ?? 0) <= 8000;
+
+export const hasMasteryGap = ({ skillDimension, status, aspectStates }: LearnerSnapshot["mastery"][number]) =>
+  status !== "mastered" || skillDimension === "decoding_reading" && aspectStates &&
+    (aspectStates.decoding?.status !== "mastered" || aspectStates.meaning?.status !== "mastered");
 
 export async function recallStageEnrichment({
   graph, snapshot, works, scheduledAtomIds, focusConceptIds = [], excludedWorkIds = [], reviewDueBy,
@@ -45,7 +53,7 @@ export async function recallStageEnrichment({
   const { exposedWorks, completedAtoms, isAtomSafelyExposed } = buildAntiSpoilerContext(snapshot);
   const active = snapshot.misconceptions.filter(m => !m.resolvedAt && (!m.status || m.status === "active" || m.status === "probe_pending"));
   const gaps = new Set(active.map(m => m.conceptId));
-  const weak = snapshot.mastery.filter(m => m.status !== "mastered" ||
+  const weak = snapshot.mastery.filter(m => hasMasteryGap(m) ||
     gateConceptByPurpose({ mastery: m, purpose: "review", reviewDueBy }).allow);
   const listeningGaps = weak.filter(m => m.skillDimension === "listening_comprehension").map(m => m.conceptId);
   const listening = unique([...listeningGaps, ...active.flatMap(m => m.weakSkillAspect ? [m.weakSkillAspect] : []),
@@ -136,7 +144,7 @@ export async function recallStageEnrichment({
     const ranked: StageCandidate[] = [];
     const collocations = new Set(local.flatMap(a => a.collocationTarget ?? []));
     async function add(channel: StageCandidate["channel"], targetId: string, atomId: string, conceptId: string,
-      clarity: number, cue?: string) {
+      clarity: number, cue?: string, collocationTarget?: string) {
       if (!conceptId || targetId === workId || excludedWorkIds.includes(targetId)) return;
       const synergy = scheduledAtomIds.has(atomId);
       if (!synergy && !seenAtoms.has(atomId)) return;
@@ -156,6 +164,7 @@ export async function recallStageEnrichment({
         (scaffold ? 2 : gate.priorityBoost) + rarity - (recent && Date.parse(reviewDueBy) - Date.parse(recent.exposedAt) < 7 * 86400000 ? 0.5 : 0);
       ranked.push({ sourceWorkId: workId, channel, score, conceptId, atomId, workId: targetId,
         seriesId: target.work.seriesId, title: target.work.title,
+        quote: atom.sourceAnchor.quote, sceneSummary: atom.sceneSummary, listeningFocusNote: atom.listeningFocusNote, collocationTarget,
         relationType: synergy ? "sameStageSynergy" : channel,
         ...(synergy && { conditionAtomIds: [atomId] }),
         teacherCue: cue ?? "还记得《" + target.work.title + "》里怎么用“" + (label(conceptId) ?? "这个表达") + "”吗？" });
@@ -170,16 +179,16 @@ export async function recallStageEnrichment({
     ]);
     if (collocations.size) for (const hit of pool) for (const a of hit.appearances) {
       if (a.collocationTarget && collocations.has(a.collocationTarget)) {
-        await add("application", hit.atom.workId, a.atomId, a.conceptId, a.clarity, a.contextBrief);
+        await add("application", hit.atom.workId, a.atomId, a.conceptId, a.clarity, a.contextBrief, a.collocationTarget);
       }
     }
     for (const match of cross.conceptMatches) for (const a of match.appearances) {
       if (concepts.includes(a.conceptId)) await add(a.collocationTarget ? "application" : "exact",
-        match.work.workId, a.atomId, a.conceptId, a.clarity, a.contextBrief);
+        match.work.workId, a.atomId, a.conceptId, a.clarity, a.contextBrief, a.collocationTarget);
     }
     for (const [channel, hits] of [["application", applications], ["listening", audio], ["strategy", reading], ["topology", neighbors]] as const) {
       for (const hit of hits) for (const a of hit.appearances) {
-        if (channel !== "topology" || related.has(a.conceptId)) await add(channel, hit.atom.workId, hit.atom.atomId, a.conceptId, a.clarity);
+        if (channel !== "topology" || related.has(a.conceptId)) await add(channel, hit.atom.workId, hit.atom.atomId, a.conceptId, a.clarity, undefined, a.collocationTarget);
       }
     }
     for (const theme of themes.themeMatches) {
@@ -213,6 +222,7 @@ export async function recallStageEnrichment({
 }
 
 interface StageInput {
+  activeMisconceptions?: Array<{ conceptId: string; weakSkillAspect?: string; patternSummary: string }>;
   candidates: StageCandidate[];
   works: Pick<GraphWork, "workId" | "title" | "discourseProfile">[];
   briefs: LessonBrief[];
@@ -274,16 +284,16 @@ export async function refineStage(input: Omit<StageInput, "phase">, llm?: StageL
     candidates = unique(output.orderedAtomIds).flatMap(id => candidates.filter(c => c.atomId === id));
   }
   const used = new Set<string>();
-  const linked = new Set<string>();
   for (const brief of input.briefs) {
     const copy = output.lessons?.find(l => l.slotId === brief.slotId);
     if (copy?.objectives.length) brief.objectives = copy.objectives;
-    if (linked.has(brief.workId)) continue;
-    linked.add(brief.workId);
     const hooks: Hook[] = [];
-    for (const { sourceWorkId, channel, score, ...hook } of candidates) {
+    const local = candidates.filter(c => c.sourceWorkId === brief.workId);
+    if (brief.conceptIds.length) local.sort((a, b) =>
+      Number(brief.conceptIds.includes(b.conceptId)) - Number(brief.conceptIds.includes(a.conceptId)));
+    for (const { sourceWorkId, channel, score, quote, sceneSummary, listeningFocusNote, collocationTarget, ...hook } of local) {
       const key = JSON.stringify([hook.atomId, hook.conceptId]);
-      if (sourceWorkId !== brief.workId || used.has(key)) continue;
+      if (used.has(key)) continue;
       const cue = output.cues?.find(c => c.atomId === hook.atomId);
       if (cue) hook.teacherCue = cue.teacherCue;
       hooks.push(hook);

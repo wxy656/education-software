@@ -850,7 +850,7 @@ Image.effect_noise((1200, 1200), 100).convert("RGB").save(root / "oversize.webp"
   };
   const evidence = { queryLearnerSnapshot: async () => snapshot } satisfies Pick<EvidenceProtocolClient, "queryLearnerSnapshot">;
   const effectivePolicy = synthesizeEffectivePolicy(DEFAULT_PU1_CURRICULUM_PROFILE, {
-    policyId: "family", kind: "standing", curriculumId: "power_up_l1", weekdayMinutes: 10, weekendMinutes: 10,
+    policyId: "family", kind: "standing", curriculumId: "power_up_l1",
     seriesTargets: { "series:pu1": 0, "series:peppa_s1": 0 }, carryOverUnfinished: false, skillWeights: {},
   }, { policyId: "week", kind: "weekly_override", curriculumId: "power_up_l1", weekLabel: "2026-W50", focusConceptIds }, "2026-W50");
   const { assessmentSet } = await new DefaultPlanSolver().solve({

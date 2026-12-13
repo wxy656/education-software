@@ -102,12 +102,12 @@ const curriculumProfile = {
   curriculumId, mainSeriesId: seriesId, tierByPedagogicalRole: { deliberate_practice: "tier1_productive" },
 };
 const planningSettings = {
-  weekdayMinutes: 20, weekendMinutes: 30, skillWeights: { [skillDimension]: 1 },
+  skillWeights: { [skillDimension]: 1 },
   seriesTargets: { [seriesId]: 2 }, carryOverUnfinished: true,
 };
 const standingPolicy = { policyId: "standing-1", kind: "standing", curriculumId, ...planningSettings };
 const weeklyOverride = {
-  policyId: "override-1", kind: "weekly_override", curriculumId, weekLabel, weekdayMinutes: 15,
+  policyId: "override-1", kind: "weekly_override", curriculumId, weekLabel, carryOverUnfinished: false,
   focusConceptIds: [conceptId], focusThemeIds: [themeId], excludedWorkIds: ["work-6"], notes: "Review clothing.",
 };
 const assessmentItem = {

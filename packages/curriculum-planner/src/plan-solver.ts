@@ -5,8 +5,7 @@ import type {
 } from "@education-software/contracts";
 import { MS_PER_DAY, isVerificationFormAllowed } from "@education-software/learner-engine";
 import { computeUnitCoverageLedger } from "./stage-coverage.js";
-import { recallStageEnrichment, refineStage, type StageLlmClient } from "./recall-and-briefs.js";
-import { withinPlanningBudget } from "./policy.js";
+import { hasMasteryGap, recallStageEnrichment, refineStage, type StageLlmClient } from "./recall-and-briefs.js";
 
 const MS_PER_MINUTE = 60_000;
 const MAX_REVIEW_CLIPS = 4;
@@ -32,43 +31,6 @@ export interface PlanSolver {
 
 export interface DefaultPlanSolverOptions {
   stageLlm?: StageLlmClient;
-  rerankCandidates?: (input: {
-    candidateAtomIds: readonly string[];
-    conceptIds: readonly string[];
-    signal: AbortSignal;
-  }) => Promise<readonly string[]>;
-}
-
-export function createOpenAiPlanReranker({ baseUrl, apiKey, model, fetchImpl = fetch }: {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  fetchImpl?: typeof fetch;
-}): NonNullable<DefaultPlanSolverOptions["rerankCandidates"]> {
-  return async ({ signal, candidateAtomIds, conceptIds }) => {
-    const response = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST", signal,
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [{
-          role: "system",
-          content: "Rank the supplied review atoms for the focus concepts. Return JSON with an orderedAtomIds array using only candidate IDs.",
-        }, { role: "user", content: JSON.stringify({ candidateAtomIds, conceptIds }) }],
-      }),
-    });
-    if (!response.ok) throw new Error(`Plan reranker returned HTTP ${response.status}`);
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) throw new Error("Plan reranker returned no ranking");
-    const { orderedAtomIds }: { orderedAtomIds?: string[] } = JSON.parse(content);
-    if (!Array.isArray(orderedAtomIds) || !orderedAtomIds.every(id => typeof id === "string")) {
-      throw new Error("Plan reranker returned an invalid ranking");
-    }
-    const candidates = new Set(candidateAtomIds);
-    return unique(orderedAtomIds.filter(id => candidates.has(id)));
-  };
 }
 
 export const isComplete = (status?: AtomProgressRecord["status"]) =>
@@ -199,7 +161,7 @@ export class DefaultPlanSolver implements PlanSolver {
     const progress = new Map(snapshot.atomProgress.map(p => [p.atomId, p]));
     const done = (a: LearningAtom) => isComplete(progress.get(a.atomId)?.status);
     const gaps = snapshot.misconceptions.filter(m => !m.resolvedAt && (!m.status || m.status === "active" || m.status === "probe_pending"));
-    const weak = new Set([...gaps.map(m => m.conceptId), ...snapshot.mastery.filter(m => m.status !== "mastered" ||
+    const weak = new Set([...gaps.map(m => m.conceptId), ...snapshot.mastery.filter(m => hasMasteryGap(m) ||
       (m.repetition.nextReviewAt && Date.parse(m.repetition.nextReviewAt) <= Date.parse(reviewDueBy))).map(m => m.conceptId)]);
     const details = new Map<string, Promise<GraphWorkDetail | null>>();
     function getDetail(id: string) {
@@ -294,11 +256,8 @@ export class DefaultPlanSolver implements PlanSolver {
       discrimination.has(id) ? 5 : gaps.some(m => m.conceptId === id) ? 4 : weak.has(id) ? 3 : focusConceptIds.includes(id) ? 2 : 1));
     const score = (hit: typeof clips[number]) => priority(hit.appearances.map(a => a.conceptId));
     const clipIds = clips.filter(c => sprint || remediation || !c.appearances.every(a => natural.has(a.conceptId))).sort((a, b) => score(b) - score(a)).map(c => c.atom.atomId);
-    const rerank = this.options.rerankCandidates;
-    const preferred = rerank && clipIds.length ? await withinPlanningBudget(signal =>
-      rerank({ candidateAtomIds: clipIds, conceptIds: [...recall.focus], signal })) : [];
     const entries = [...primary];
-    for (const id of unique([...preferred, ...clipIds]).filter(id => clipIds.includes(id)).slice(0, MAX_REVIEW_CLIPS)) {
+    for (const id of clipIds.slice(0, MAX_REVIEW_CLIPS)) {
       const hit = clips.find(c => c.atom.atomId === id)!;
       const detail = await getDetail(hit.atom.workId);
       if (detail) entries.push({ atom: hit.atom, detail, tier: score(hit) >= 3 ? "conditional" : "reserve" });
@@ -395,7 +354,14 @@ export class DefaultPlanSolver implements PlanSolver {
       if (recap) brief.storyContinuity = { ...brief.storyContinuity, recapCue: "还记得上一章最后发生了什么吗？用一句话接上故事。" };
       lessonBriefs.push(brief);
     }
-    const addCard = (id: string, skill: string, tier: TaskTier) => {
+    for (const [i, slot] of slots.entries()) {
+      if (slot.activityKind !== "teach" || !series.some(s => s.seriesId === slot.seriesId && s.genre === "structured_textbook")) continue;
+      const brief = lessonBriefs[i];
+      const checks = items.filter(item => item.workId === slot.workId && item.correctOptionIds?.length && (item.unlockAfterAtomIds?.includes(slot.atomId) ||
+        item.conceptIds.some(id => brief.conceptIds.includes(id)))).slice(0, 4);
+      if (checks.length) brief.postVideoCheckItemIds = checks.map(item => item.itemId);
+    }
+    const addCard = (id: string, skill: string, tier: TaskTier, gate?: OfflineTaskCard["unlockAfterEvidence"]) => {
       const label = labels.get(id);
       if (!label || offlineTaskCards.some(c => c.conceptIds.includes(id) && c.skillDimension === skill && c.taskTier === tier)) return;
       const paper = skill === "written_spelling";
@@ -405,6 +371,7 @@ export class DefaultPlanSolver implements PlanSolver {
       const unlockAfterAtomIds = primary.filter(e => e.detail === unit && activityFor(e.atom, e.detail) === "teach" &&
         conceptsFor(e).includes(id)).map(e => e.atom.atomId);
       offlineTaskCards.push({ unlockAfterAtomIds, taskId: planId + ":check:" + (offlineTaskCards.length + 1), taskTier: tier,
+        ...(gate && { unlockAfterEvidence: gate }),
         kind: paper ? "paper" : "oral", conceptIds: [id], skillDimension: skill,
         interactionFormId: paper ? "sentence_writing" : reading ? "story_read_aloud" : "oral_retell",
         instructions: paper ? "用“" + label + "”独立写一句话。" :
@@ -412,6 +379,19 @@ export class DefaultPlanSolver implements PlanSolver {
           listening ? "听老师读含有“" + label + "”的句子，再复述意思。" : "用“" + label + "”复述一个熟悉的场景。",
         sourceAnchors: source ? [source.sourceAnchor] : [] });
     };
+    const readerWords = new Set<string>();
+    for (const { workId } of snapshot.exposedWorks) {
+      const detail = await getDetail(workId);
+      if (detail && series.some(s => s.seriesId === detail.work.seriesId && s.genre === "graded_reader")) {
+        for (const a of detail.appearances) readerWords.add(a.conceptId);
+      }
+    }
+    for (const state of snapshot.mastery) {
+      const { conceptId, skillDimension } = state;
+      if (skillDimension !== "decoding_reading" || !hasMasteryGap(state) || !readerWords.has(conceptId) || natural.has(conceptId)) continue;
+      addCard(conceptId, skillDimension, "conditional", state.firstIndependentSuccessAt ?
+        { conceptId, skillDimension, minElapsedHours: 24 } : undefined);
+    }
     for (const gap of gaps) {
       const skill = gap.weakSkillAspect ?? snapshot.mastery.find(m => m.conceptId === gap.conceptId && m.status !== "mastered")?.skillDimension;
       if (remediation || sprint || !natural.has(gap.conceptId)) addCard(gap.conceptId, skill ?? "oral_expression", "conditional");
@@ -427,10 +407,14 @@ export class DefaultPlanSolver implements PlanSolver {
     const tierSort = (a: OfflineTaskCard, b: OfflineTaskCard) =>
       tierOrder[a.taskTier!] - tierOrder[b.taskTier!] || (remediation ? priority(b.conceptIds) - priority(a.conceptIds) : 0);
     offlineTaskCards.sort(tierSort);
-    await refineStage({ candidates: candidates.filter(c => !c.conditionAtomIds || c.conditionAtomIds.every(id => primaryIds.has(id))), works: works.map(({ work: { workId, title, discourseProfile } }) =>
-      ({ workId, title, discourseProfile })), briefs: lessonBriefs.filter((_, i) => slots[i].taskTier === "primary") }, this.options.stageLlm);
+    await refineStage({
+      activeMisconceptions: gaps.map(({ conceptId, weakSkillAspect, patternSummary }) => ({ conceptId, weakSkillAspect, patternSummary })),
+      candidates: candidates.filter(c => !c.conditionAtomIds || c.conditionAtomIds.every(id => primaryIds.has(id))),
+      works: works.map(({ work: { workId, title, discourseProfile } }) => ({ workId, title, discourseProfile })),
+      briefs: lessonBriefs.filter((_, i) => slots[i].taskTier === "primary"),
+    }, this.options.stageLlm);
     const unitCoverage = unit && computeUnitCoverageLedger({ workDetail: unit, snapshot, assessmentItems: items,
-      offlineTaskCards, stageProgressLabel, labels });
+      offlineTaskCards, stageProgressLabel, labels, bridges: recall.bridges });
     return { plan: { planId, weekLabel: policy.weekLabel, curriculumId: policy.curriculumProfile.curriculumId,
       status: "draft", slots, generatedAt }, stageFocus, unitCoverage, lessonBriefs,
       assessmentSet: { assessmentSetId: planId + ":assessment", items }, offlineTaskCards };

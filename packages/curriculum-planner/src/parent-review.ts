@@ -24,7 +24,7 @@ export function buildParentQuickReview({ delivery, validation, snapshot, seriesL
   const coverage = ledger?.cells.map(c => [
     c.displayText === c.conceptId ? "单元重点" : c.displayText, skills[c.skillDimension] ?? "综合能力",
     c.aspect === "meaning" ? "词义" : c.aspect === "decoding" ? "拼读" : "",
-    { verified: "已过关", scheduled_for_check: "已安排验证", taught: "已教学，待验证" }[c.status],
+    { verified: "已过关", scheduled_for_check: "已安排验证", taught: "已教学，待验证" }[c.status], c.relatedBridgeHint,
   ].filter(Boolean).join(" ")) ?? [];
   const gaps = snapshot.misconceptions.filter(m => !m.resolvedAt && m.status !== "resolved").slice(0, 3).map(m => {
     const action = interventions.find(i => i.misconceptionId === m.misconceptionId);
