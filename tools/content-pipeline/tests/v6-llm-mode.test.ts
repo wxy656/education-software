@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import type { GraphConcept } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { planVocabulary } from "../src/v6/extract-readers.js";
-import { checkTerms, checkThemes, validatedTask } from "../src/v6/step1-validator.js";
+import { checkClips, checkTerms, checkThemes, validatedTask } from "../src/v6/step1-validator.js";
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import {
@@ -506,6 +506,30 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
   assert.equal(batchAttempts, 2);
   assert.equal(result.traps.length, 1);
   assert.deepEqual(result.traps[0].evidenceAnchors, [item.sourceAnchor]);
+});
+
+test("overlapping chunks retry twice while invalid rules remain fatal", async () => {
+  const quality = new QualityReportCollector();
+  const chunks = ["take_a_drink", "comes_to_take_a_drink"].map(prototype => ({ prototype, subtype: "chunk", taxonomyRuleId: null }));
+  await validatedTask("peppa_fixture", "language", quality, async () => chunks,
+    (terms, finalAttempt) => checkTerms("authentic_video", terms, false, finalAttempt));
+  assert.deepEqual(quality.stage2Retries.map(r => r.attempt), [1, 2]);
+  assert.throws(() => checkTerms("authentic_video", [chunks[0], { ...chunks[1], taxonomyRuleId: "invalid" }], false, true),
+    /Invalid chunk rule ID/);
+});
+
+test("clip count retries twice and clamps only after validating every clip", async () => {
+  const quality = new QualityReportCollector();
+  const cues = Array.from({ length: 6 }, (_, index) => ({
+    index, startMs: index * 3000, endMs: (index + 1) * 3000, isIntro: false, text: "Hello",
+  }));
+  const clips = cues.map(({ index }) => ({ startCueIndex: index, endCueIndex: index, listeningSkillId: "audio_visual_mapping" }));
+  assert.throws(() => checkClips(cues, 18000, [], true), /at least one valid clip/);
+  assert.throws(() => checkClips(cues, 17999, clips, true), /within episode/);
+  await validatedTask("peppa_fixture", "peppa_t1_scenes", quality, async () => clips,
+    (rows, finalAttempt) => checkClips(cues, 18000, rows, finalAttempt));
+  assert.equal(quality.stage2Retries.length, 2);
+  assert.equal(clips.length, 5);
 });
 
 test("chunk review accepts content words and pragmatic chunks but flags light verbs", () => {

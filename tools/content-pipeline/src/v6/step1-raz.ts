@@ -64,7 +64,7 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
     context, ["themes", "strategies", "grammarRules"], { pageText, targets: concepts, items, worksheet: source.worksheet,
       quizFlags: source.quizFlags }, (row, finalAttempt) => {
       checkThemes(genre, row, finalAttempt);
-      checkTerms(genre, row.chunks);
+      checkTerms(genre, row.chunks, false, finalAttempt);
       for (const use of [...row.instances, ...row.chunks]) checkPage(pageText, use);
       for (const use of row.instances) requireValid(byId.has(use.conceptId), "Unknown target " + use.conceptId);
       for (const link of row.attributions) {

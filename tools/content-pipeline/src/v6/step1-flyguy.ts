@@ -29,8 +29,8 @@ export async function flyGuy(builder: ProfileBuilder, source: ChapterSource, { t
   const { concepts } = await task("flyguy_t2_language",
     "抽取高迁移叙事词块、短语动词和核心扫障词，建议 6–10 个，可少于 6 或为空。禁泛标 past_simple_narrative。"
     + "quote 为指定原页完整引文，surfaceForm 必须是quote中连续逐字的原文子串。可分短语动词如 put your boots on，prototype 为 put_on，surfaceForm 为 put your boots on，collocationTarget 为 boots。",
-    language, ["grammarRules", "pragmaticsFunctions"], { pageText, discourse: result.discourseProfile }, row => {
-      checkTerms(genre, row.concepts);
+    language, ["grammarRules", "pragmaticsFunctions"], { pageText, discourse: result.discourseProfile }, (row, finalAttempt) => {
+      checkTerms(genre, row.concepts, false, finalAttempt);
       for (const use of row.concepts) {
         checkPage(pageText, use);
         requireValid(chapters.some(c => c.startPdfPage <= use.pdfPage && use.pdfPage <= c.endPdfPage),

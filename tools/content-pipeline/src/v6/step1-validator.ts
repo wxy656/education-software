@@ -74,7 +74,7 @@ const lightVerbs = new Set(("look put get go come take make have give play turn 
   + "try use work wake hold bring call fall move open close").split(" "));
 
 type Term = { subtype: string; prototype: string; taxonomyRuleId: string | null };
-export function checkTerms(genre: ContentGenre, terms: Term[], official = false) {
+export function checkTerms(genre: ContentGenre, terms: Term[], official = false, finalAttempt = false) {
   const live = new Set<string>();
   const chunks = terms.filter(t => t.subtype === "chunk").map(t => normalizePrototype(t.prototype));
   for (const { subtype, prototype, taxonomyRuleId } of terms) {
@@ -86,7 +86,7 @@ export function checkTerms(genre: ContentGenre, terms: Term[], official = false)
       requireValid(tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length),
         `Invalid ${subtype} rule ID: ${taxonomyRuleId} (must be in ${tables.join("/")} or null)`);
     }
-    if (official) continue;
+    if (official || finalAttempt) continue;
     if (genre === "chapter_book" && [key, taxonomyRuleId].includes("past_simple_narrative")) {
       throw new Review("Remove generic past_simple_narrative");
     }
@@ -120,7 +120,7 @@ export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdf
 
 export function checkClips(cues: Cue[], duration: number, clips: {
   startCueIndex: number; endCueIndex: number; listeningSkillId: string;
-}[]) {
+}[], finalAttempt = false) {
   checkIds("listeningSkills", clips.map(c => c.listeningSkillId));
   const spans = clips.map(({ startCueIndex, endCueIndex }) => {
     const startIdx = cues.findIndex(c => c.index === startCueIndex);
@@ -134,5 +134,9 @@ export function checkClips(cues: Cue[], duration: number, clips: {
     return { start: start.startMs, end: end.endMs };
   }).sort((a, b) => a.start - b.start);
   for (let i = 1; i < spans.length; i++) requireValid(spans[i].start >= spans[i-1].end, "Clip overlap at " + spans[i].start);
-  if (clips.length < 3 || clips.length > 5) throw new Review("Select 3–5 complete clips");
+  if (clips.length < 3 || clips.length > 5) {
+    if (!finalAttempt) throw new Review("Select 3–5 complete clips");
+    requireValid(clips.length >= 1, "Select at least one valid clip");
+    if (clips.length > 5) clips.splice(5);
+  }
 }
