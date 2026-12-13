@@ -7,3 +7,4 @@ export * from "./stage-coverage.js";
 export * from "./recall-and-briefs.js";
 export * from "./mid-stage-diagnostician.js";
 export * from "./parent-review.js";
+export * from "./tv-bank-adapter.js";

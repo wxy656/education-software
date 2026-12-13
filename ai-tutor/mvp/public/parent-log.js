@@ -1,11 +1,11 @@
 import { buildQuickLogPayload, suggestUnitKey } from './quick-log.js';
 import {
-  formatCardTitle, formatChannel, formatContent, formatObservationNote, formatPhrase, formatPolarity,
+  formatChannel, formatContent, formatObservationNote, formatPhrase, formatPolarity,
   formatUnit,
 } from './workspace-labels.js';
 import {
-  byId, button, completeCard, el, get, inputField, noteField, observationSkills,
-  openReader, post, runAction, selectField, setOptions, skillOptions, topics, pill,
+  byId, button, el, get, inputField, noteField, observationSkills,
+  post, runAction, selectField, setOptions, skillOptions, pill,
 } from './workspace-ui.js';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -26,78 +26,115 @@ function logForm(title, action, submit) {
 }
 
 function bookLog(overview, onSaved) {
-  const tracks = (overview.series ?? []).filter(item => ['graded_reader', 'chapter_book'].includes(item.genre));
-  const track = selectField('系列', 'track', tracks.map(item => [item.seriesId, item.title]), '全部读物');
-  const search = inputField('找一本书', 'q', { type: 'search', placeholder: '输入书名或主题' });
-  const book = selectField('读物', 'book', [], '请选择读物');
-  const feeling = selectField('阅读表现', 'polarity', [
-    ['positive_signal', '自主流畅读完'], ['hesitation_or_hint', '有生词或需要提示'],
-  ]);
-  const title = el('div', 'ws-stack ws-stack-sm');
-  const select = book.querySelector('select');
-  select.required = true;
-  let books = [];
-  let request;
-  let timer;
-  const { form, fields, status, save } = logForm('读物打卡', '完成打卡', async values => {
-    const card = books.find(item => item.cardId === values.get('book'));
-    await completeCard(card, overview.curriculumId, {
-      polarity: values.get('polarity'),
-      skillDimension: 'reading_fluency',
-      displayText: formatCardTitle(card),
-      note: values.get('note').trim() || `《${formatCardTitle(card)}》· ${formatPolarity(values.get('polarity'))}`,
+  const quick = el('div', 'ws-stack ws-stack-sm');
+  const track = selectField('系列', 'seriesId', [], '全部系列');
+  const search = inputField('找一本书', 'q', { type: 'search', placeholder: '输入书名或编号' });
+  const book = selectField('读物', 'workId', [], '请选择读物');
+  const content = el('div', 'ws-stack');
+  const check = el('a', 'ws-btn', '直连 AI 3 分钟精准抽查');
+  const { form, fields, status, save } = logForm('纸书 10 秒气泡打卡', '纸书已读完并打卡', async values => {
+    const currentSheet = sheet;
+    const result = await post('/api/offline/paper-read-checkin', {
+      workId: values.get('workId'), atomId: sheet.selectedAtomId, stuckConceptIds: [...stuck],
+      stuckPolarity: values.get('stuckPolarity'), note: values.get('note'),
     });
     await onSaved();
-    form.elements.note.value = '';
+    if (sheet !== currentSheet) return;
+    for (const atom of sheet.atoms) {
+      if (atom.atomId === result.atomId) atom.completed = true;
+    }
+    renderSheet(currentSheet);
+    status.textContent = `已打卡《${sheet.work.title}》，记录了 ${result.recordedStuckCount} 个卡壳词，可直接进入 AI 抽查。`;
   });
-  const updateBook = () => {
-    const selected = books.find(item => item.cardId === select.value);
-    save.disabled = !selected;
-    title.replaceChildren();
-    if (selected) {
-      title.append(el('strong', '', formatCardTitle(selected)), topics(selected));
-      if (selected.asset?.mediaKind === 'pdf') title.append(el('div', 'ws-actions',
-        button('打开绘本/听音频', () => openReader(selected), '', 'book')));
+  fields.append(quick, track, search, book, content);
+  save.after(check);
+  const { seriesId, q, workId } = form.elements;
+  workId.required = true;
+  const stuck = new Set();
+  let sheet;
+  let request;
+  let timer;
+
+  function renderSheet(data) {
+    sheet = data;
+    stuck.clear();
+    content.replaceChildren();
+    if (data.work.genre === 'chapter_book' && data.atoms.length > 1) {
+      const chapter = selectField('章节', 'atomId', data.atoms.map(a => [a.atomId, a.title + (a.completed ? ' · 已读' : '')]));
+      const select = chapter.querySelector('select');
+      select.value = data.selectedAtomId;
+      select.onchange = () => load({ workId: workId.value, atomId: select.value });
+      content.append(chapter);
     }
-  };
-  async function loadBooks() {
-    const controller = new AbortController();
-    request = controller;
-    const selectedTrack = track.querySelector('select').value;
-    const params = new URLSearchParams({ q: search.querySelector('input').value.trim() });
-    if (selectedTrack) params.set('trackId', selectedTrack);
-    status.textContent = '正在查找读物…';
-    try {
-      const data = await get('/api/workspace/materials?' + params, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      books = data.materials.filter(item => item.asset?.mediaKind === 'pdf');
-      setOptions(select, books.map(item => [item.cardId, formatCardTitle(item)]), '请选择读物');
-      status.textContent = books.length ? '' : '没有找到符合条件的读物。';
-    } catch {
-      if (controller.signal.aborted) return;
-      books = [];
-      setOptions(select, [], '请选择读物');
-      status.textContent = '暂时无法查找读物，请再试一次。';
+    const count = el('strong');
+    const update = () => { count.textContent = `已点选 ${stuck.size} 个卡壳词（没卡壳可直接点打卡）`; };
+    update();
+    const grid = el('div', 'ws-bubble-grid');
+    for (const { conceptId, displayText, meaningBrief, masteryStatus } of data.bubbles) {
+      const bubble = el('button', 'ws-bubble', displayText);
+      bubble.type = 'button';
+      bubble.setAttribute('aria-pressed', 'false');
+      if (meaningBrief) bubble.append(el('small', '', meaningBrief.length > 18 ? meaningBrief.slice(0, 18) + '…' : meaningBrief));
+      if (masteryStatus === 'mastered') bubble.append(el('small', '', '✓ 已掌握'));
+      bubble.onclick = () => {
+        if (!stuck.delete(conceptId)) stuck.add(conceptId);
+        bubble.setAttribute('aria-pressed', String(stuck.has(conceptId)));
+        update();
+      };
+      grid.append(bubble);
     }
-    updateBook();
+    content.append(count, grid, selectField('卡壳程度', 'stuckPolarity', [
+      ['hesitation_or_hint', '有点卡壳 / 需提示'], ['confirmed_gap', '完全不认得 / 需重学'],
+    ]), noteField('比如：读到哪里卡住了？'));
+    check.href = data.companionQuickCheckUrl;
+    check.hidden = false;
+    save.disabled = !data.selectedAtomId;
   }
-  function searchBooks(delay = 0) {
+
+  function load(params, delay = 0) {
     clearTimeout(timer);
     request?.abort();
-    save.disabled = true;
-    select.value = '';
-    title.replaceChildren();
-    timer = setTimeout(loadBooks, delay);
+    sheet = undefined;
+    save.disabled = check.hidden = true;
+    content.replaceChildren();
+    if (!params) {
+      status.textContent = '';
+      return;
+    }
+    if (!params.workId) {
+      quick.replaceChildren();
+      setOptions(workId, [], '请选择读物');
+    }
+    status.textContent = '正在加载纸书…';
+    timer = setTimeout(async () => {
+      const controller = new AbortController();
+      request = controller;
+      let data;
+      try {
+        data = await get('/api/offline/work-bubble-sheet?' + new URLSearchParams(params), { signal: controller.signal });
+      } catch (error) {
+        if (!controller.signal.aborted) status.textContent = '暂时无法加载纸书，请稍后再试。' + error.message;
+        return;
+      }
+      if (controller.signal.aborted) return;
+      status.textContent = '';
+      if (params.workId) return renderSheet(data);
+      setOptions(seriesId, data.series.map(s => [s.seriesId, s.title]), '全部系列');
+      setOptions(workId, data.works.map(w => [w.workId, w.title]), '请选择读物');
+      const active = data.works.filter(w => w.inActiveStage).slice(0, 6);
+      if (active.length) quick.append(el('strong', '', '本周计划纸书'), el('div', 'ws-actions',
+        ...active.map(w => button(w.title, () => {
+          workId.value = w.workId;
+          load({ workId: w.workId });
+        }))));
+      if (!data.works.length) status.textContent = '没有找到纸书，请切换系列或清空搜索。';
+    }, delay);
   }
-  select.addEventListener('change', updateBook);
-  track.addEventListener('change', () => searchBooks());
-  search.addEventListener('input', () => searchBooks(220));
-  const details = el('details');
-  const summary = el('summary', '', '查找与选择读物');
-  details.append(summary, el('div', 'ws-stack ws-stack-sm', track, search, book));
-  details.addEventListener('toggle', () => { if (details.open && !request && !timer) searchBooks(); });
-  fields.append(details, title, feeling, noteField('比如：读到哪里卡住了？'));
-  save.disabled = true;
+  const filter = delay => load({ seriesId: seriesId.value, q: q.value.trim() }, delay);
+  seriesId.onchange = () => filter();
+  q.oninput = () => filter(220);
+  workId.onchange = () => workId.value ? load({ workId: workId.value }) : load();
+  load({});
   return form;
 }
 
@@ -193,7 +230,7 @@ export function setupLogs(overview, onSaved) {
   const sections = [bookLog(overview, onSaved), phraseLog(overview, onSaved), paperLog(overview, onSaved)];
   const selectors = el('div', 'ws-tabs');
   selectors.setAttribute('aria-label', '记录类型');
-  const controls = ['读物打卡', '生词 / 好词块', '纸笔作业错题'].map((name, index) =>
+  const controls = ['纸书 10 秒打卡', '生词 / 好词块', '纸笔作业错题'].map((name, index) =>
     button(name, () => select(index)));
   function select(index) {
     sections.forEach((form, i) => {
@@ -204,7 +241,6 @@ export function setupLogs(overview, onSaved) {
   selectors.append(...controls);
   byId('logForms').replaceChildren(selectors, ...sections);
   select(0);
-  sections[0].querySelector('details').open = true;
 }
 
 export function renderRecent(observations) {

@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   asRecord, type AtomProgressRecord, type CrossSeriesMatchesQuery, type CurriculumProfile, type EffectivePlanningPolicy,
@@ -5,7 +8,7 @@ import {
   type PolicyTranslationProposal, type SeriesCursorRecord, type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
 } from '@education-software/contracts';
 import {
-  buildParentQuickReview, computeUnitCoverageLedger, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
+  buildTvBankFromAssessmentSet, buildParentQuickReview, computeUnitCoverageLedger, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
   evaluateStageUnlocks, runMidStageDiagnosis,
   type MidStageDiagnosisDispatcher, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
@@ -48,7 +51,11 @@ export const providerOptions = (llm: { baseUrl: string; model: string; apiKey: s
   }) satisfies typeof fetch,
 });
 
-export function createProtocolApi({ diagnosisDispatcher, getGraph, getStore, getSemanticMode, getLlm: requireLlm, jsonBody, send }: {
+export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoot,
+  diagnosisDispatcher, getGraph, getStore, getSemanticMode, getLlm: requireLlm, jsonBody, send }: {
+  practiceBanksDir?: string;
+  preparedMediaDir?: string;
+  mediaRoot?: string;
   diagnosisDispatcher?: Pick<MidStageDiagnosisDispatcher, 'enqueueIfNeeded'>;
   getGraph: () => GraphProtocolClient | undefined;
   getStore: () => LocalDataStore;
@@ -339,7 +346,38 @@ export function createProtocolApi({ diagnosisDispatcher, getGraph, getStore, get
           effectivePolicy: body.effectivePolicy as EffectivePlanningPolicy,
           approvedProposal: body.approvedProposal as PolicyTranslationProposal | undefined,
         });
-        return respond(result, result.ok ? 200 : 422);
+        if (!result.ok) return respond(result, 422);
+        const { plan, assessmentSet } = result.delivery;
+        if (!practiceBanksDir || plan.status !== 'active') return respond(result);
+        const bankId = `weekly-${plan.weekLabel.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+        const version = plan.publishedAt ?? plan.generatedAt;
+        const { bankData, mediaFiles } = buildTvBankFromAssessmentSet({
+          assessmentSet, preparedMediaDir, mediaRoot, bankId, version,
+          title: `本周互动练习 · ${plan.weekLabel}`, curriculumId: plan.curriculumId,
+        });
+        if (!bankData) return respond(result);
+        const questionCount = bankData.questions.length;
+        const dataFile = `${bankId}.json`;
+        const zipFile = `${bankId}.zip`;
+        const questions = strToU8(JSON.stringify(bankData));
+        const zip = zipSync({
+          'questions.json': questions,
+          'bank-manifest.json': strToU8(JSON.stringify({
+            formatVersion: 1, bankId, version, name: bankData.title, questionCount,
+            resources: ['questions.json', ...mediaFiles.keys()],
+          })),
+          ...Object.fromEntries(mediaFiles),
+        });
+        mkdirSync(practiceBanksDir, { recursive: true });
+        const temp = mkdtempSync(join(practiceBanksDir, '.weekly-'));
+        try {
+          writeFileSync(join(temp, dataFile), questions);
+          writeFileSync(join(temp, zipFile), zip);
+          for (const file of [zipFile, dataFile]) renameSync(join(temp, file), join(practiceBanksDir, file));
+        } finally {
+          rmSync(temp, { recursive: true, force: true });
+        }
+        return respond({ ...result, exportedPracticeBank: { bankId, version, questionCount, dataFile, zipFile } });
       }
     }
     return false;

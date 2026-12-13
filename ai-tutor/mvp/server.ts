@@ -40,6 +40,7 @@ import { handleCompanionMcpRequest } from './companion-mcp.js';
 import {
   applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
+import { createOfflineCheckinApi } from './offline-checkin-api.js';
 import { createLearningView, getLearningPlan, unique, windowKeys } from './learning-view.js';
 import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
 import { createProtocolApi, providerOptions } from './protocol-api.js';
@@ -255,7 +256,9 @@ const diagnosisDispatcher = createMidStageDiagnosisDispatcher({
   getLlm: () => createOpenAiDiagnosticianLlm(providerOptions(pipelineApi.getLlm())),
 });
 const knowledgeApi = createKnowledgeApi({ diagnosisDispatcher, getStore, getGraph, practiceBanksDir, jsonBody, send });
+const offlineCheckinApi = createOfflineCheckinApi({ diagnosisDispatcher, getStore, getGraph, jsonBody, send });
 const protocolApi = createProtocolApi({
+  practiceBanksDir, preparedMediaDir, mediaRoot,
   diagnosisDispatcher,
   getStore, getGraph, jsonBody, send, getSemanticMode: pipelineApi.getSemanticMode, getLlm: pipelineApi.getLlm,
 });
@@ -437,6 +440,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       return await servePractice(req, res, rawPath);
     }
     if (await knowledgeApi(req, res, requestUrl)) return;
+    if (await offlineCheckinApi(req, res, requestUrl)) return;
     if (await pipelineApi.handle(req, res, requestUrl)) return;
     if (await protocolApi(req, res, requestUrl)) return;
     const defaultCourseId = getDefaultCourseId();

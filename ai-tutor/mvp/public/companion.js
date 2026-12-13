@@ -211,6 +211,20 @@ async function loadSetup() {
     choice('scene', kind, title),
   ));
   $('course').replaceChildren(...bootstrap.courses.map(({ courseId, title }) => new Option(formatContent(title, '已备课视频'), courseId)));
+  const workId = launchParams.get('workId');
+  let paper;
+  if (workId) {
+    const slotId = launchParams.get('slotId');
+    const atomId = launchParams.get('atomId') || undefined;
+    const slots = bootstrap.stageSlots ??= [];
+    paper = slots.find(slot => slot.slotId === slotId)
+      ?? slots.find(slot => slot.workId === workId && slot.atomId === atomId);
+    if (!paper) {
+      paper = { slotId: slotId || `paper:${workId}`, workId, atomId, seriesId: launchParams.get('seriesId') || 'paper_book',
+        subjectId: 'english', title: launchParams.get('title') || workId, syntheticPaperTarget: true };
+      slots.unshift(paper);
+    }
+  }
   $('stageSlot').replaceChildren(
     ...(bootstrap.stageSlots ?? []).map(slot => new Option(
       [formatTrack(slot.seriesId), formatContent(slot.title),
@@ -250,6 +264,11 @@ async function loadSetup() {
     $('course').value = linkedCourse;
     $('stageSlot').value = '';
   }
+  if (paper) {
+    selectChoice('source', launchParams.get('inputKind'));
+    selectChoice('mode', launchParams.get('mode'));
+    $('stageSlot').value = paper.slotId;
+  }
   const { profileSummary, weakConcepts, effectiveApproaches } = bootstrap.learnerBrief;
   $('learnerProfile').textContent = formatContent(profileSummary, '会根据近期学习情况调整陪学方式。');
   $('weakConcepts').textContent = weakConcepts.map(({ title, note }) => formatContent(`${title}（${note}）`)).filter(Boolean).join('、') || '暂无记录';
@@ -258,7 +277,9 @@ async function loadSetup() {
   showSetupFields();
   $('setupControls').disabled = false;
   const anchorLabel = !directLaunch && requestedAnchor && formatAnchorHuman(requestedAnchor);
-  $('setupStatus').textContent = anchorLabel
+  $('setupStatus').textContent = paper
+    ? `已锁定纸书抽查：《${paper.title}》· 点击「开始伴学」即可进行 3 分钟抽查。`
+    : anchorLabel
     ? `来源位置 · ${anchorLabel}${requestedAnchor.startMs !== undefined && $('course').value !== linkedCourse
       ? '。请选择对应课程或本地视频。' : ''}`
     : '';
@@ -818,7 +839,7 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
   }
   const config = {
     inputKind, mode, scenePreset, courseId: course?.courseId,
-    ...(task?.workId && { workId: task.workId, atomId: task.atomId, slotId: task.slotId }),
+    ...(task?.workId && { workId: task.workId, atomId: task.atomId, ...(!task.syntheticPaperTarget && { slotId: task.slotId }) }),
   };
   $('setupControls').disabled = true;
   $('setupStatus').textContent = '正在准备伴学…';

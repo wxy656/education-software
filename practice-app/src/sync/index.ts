@@ -11,7 +11,30 @@ export interface TodayPracticeBank {
   version: string;
   dataPath: string;
   zipPath?: string;
+  activeQuestionIds?: string[];
+  reserveQuestionIdsByConcept?: Record<string, string[]>;
   questionCount: number;
+}
+
+export interface BankQueueHints {
+  version: string;
+  activeQuestionIds: string[];
+  reserveQuestionIdsByConcept?: Record<string, string[]>;
+}
+
+export function saveBankQueueHints(bankId: string, hints: BankQueueHints | null) {
+  const key = `shuati-bank-queue:${bankId}`;
+  if (hints) localStorage.setItem(key, JSON.stringify(hints));
+  else localStorage.removeItem(key);
+}
+
+export function readBankQueueHints(bankId: string): BankQueueHints | null {
+  try {
+    const hints = JSON.parse(localStorage.getItem(`shuati-bank-queue:${bankId}`) ?? 'null');
+    return Array.isArray(hints?.activeQuestionIds) ? hints : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface TodayPracticeSummary {

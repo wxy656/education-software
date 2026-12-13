@@ -572,7 +572,7 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
           conceptIds: ["en:chunk:watch_tv"],
           trapIds: ["trap.u7.1"],
           skillDimension: "listening_comprehension",
-          interactionFormId: "audio_scene_choice",
+          interactionFormId: "audio_scene_choice", taskTier: "conditional", verificationAspect: "listening",
           prompt: "Listen and pick what happens.",
           sourceAnchor: { assetId: "v1", startMs: 1000, endMs: 5000, quote },
           preparedMediaSlices: [{ sourceAnchor: { assetId: "v1", startMs: 1000, endMs: 5000 }, audioRelPath: audioRel, keyframeRelPath: imageRel }],
@@ -598,6 +598,9 @@ test("TV practice adapter filters neutral AssessmentSet, reuses prepped media, a
   assert.deepEqual(adapted.skippedItemIds, ["item-paper-skip"]);
   const [q] = adapted.bankData.questions;
   assert.equal(q.presentationMode, "scene_context_choice");
+  assert.equal(q.taskTier, "conditional");
+  assert.equal(q.interactionFormId, "audio_scene_choice");
+  assert.equal(q.verificationAspect, "listening");
   assert.equal(q.explanation, quote);
   assert.equal(q.readOptionsOnFocus, true);
   assert.equal(q.autoPlayCount, 2);

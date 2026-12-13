@@ -32,7 +32,15 @@ export interface QuestionOption {
   highlightSpans?: HighlightSpan[];
 }
 
+export const TaskTierSchema = Type.Union([
+  Type.Literal("primary"),
+  Type.Literal("conditional"),
+  Type.Literal("reserve"),
+]);
+export type TaskTier = Static<typeof TaskTierSchema>;
+
 export interface Question {
+  taskTier?: TaskTier;
   id: string;
   revision: number;
   displayNumber: string;
@@ -106,6 +114,7 @@ const QuestionOptionSchema = Type.Object({
 });
 
 const QuestionSchema = Type.Object({
+  taskTier: Type.Optional(TaskTierSchema),
   id: Text,
   revision: Type.Number(),
   displayNumber: Text,

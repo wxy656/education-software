@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { DiagnosisTrigger, MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
+import { evaluateStageUnlocks, type DiagnosisTrigger, type MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
 import {
   validateContract, type BankData, type ContractName, type GraphProtocolClient, type LearnerLedgerQuery,
   type LearnerCustomConcept, type PracticeAttemptsSyncRequest, type PracticeAttemptsSyncResponse, type PracticeTodayQuery,
@@ -181,7 +181,34 @@ export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient,
         if (Number.isNaN(Date.parse(asOfIso)) || new Date(asOfIso).toISOString().slice(0, 10) !== date) {
           throw requestError('Invalid practice date');
         }
-        const { plan } = await getLearningPlan(learnerState, learnerId, curriculumId);
+        const { plan, delivery } = await getLearningPlan(learnerState, learnerId, curriculumId);
+        let queueHints: ((bank: BankData) => Partial<PracticeTodayResponse['banks'][number]> | undefined) | undefined;
+        if (delivery) {
+          const nowIso = query.date ? asOfIso : new Date().toISOString();
+          const [snapshot, interventions] = await Promise.all([
+            learnerState.queryLearnerSnapshot({ learnerId }),
+            learnerState.listStageInterventions(learnerId, { planId: delivery.plan.planId, status: 'active' }),
+          ]);
+          const unlocked = new Set(evaluateStageUnlocks({ delivery, snapshot, nowIso }).unlockedAssessmentItemIds);
+          const activated = new Set(interventions.flatMap(row => row.activatedItemIds ?? []));
+          const items = new Set(delivery.assessmentSet.items.map(item => item.itemId));
+          queueHints = ({ questions }) => {
+            if (!questions.some(q => q.taskTier || items.has(q.id))) return;
+            const activeQuestionIds: string[] = [];
+            const reserveQuestionIdsByConcept: Record<string, string[]> = Object.create(null);
+            for (const q of questions) {
+              if (!q.taskTier || q.taskTier === 'primary' || activated.has(q.id)
+                  || (q.taskTier === 'conditional' && unlocked.has(q.id))) {
+                activeQuestionIds.push(q.id);
+              } else if (q.taskTier === 'reserve') {
+                for (const id of q.conceptIds ?? q.canonicalUnitKeys ?? []) {
+                  (reserveQuestionIdsByConcept[id] ??= []).push(q.id);
+                }
+              }
+            }
+            return { activeQuestionIds, reserveQuestionIdsByConcept };
+          };
+        }
         const view = createLearningView(graph, [], plan);
         const due = await Promise.all(learnerState.listDueReviewStates(learnerId, asOfIso).map(async ({ unitKey }) => {
           const unit = await view.getUnit(unitKey);
@@ -192,6 +219,7 @@ export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient,
           bank.meta?.curriculumId && bank.meta.curriculumId !== curriculumId ? [] : [{
             bankId: bank.bankId, version: bank.version, dataPath: banksPath + encodeURIComponent(file),
             questionCount: bank.questions.length,
+            ...queueHints?.(bank),
             ...(zipFile && { zipPath: banksPath + encodeURIComponent(zipFile) }),
           }]);
         const response: PracticeTodayResponse = {

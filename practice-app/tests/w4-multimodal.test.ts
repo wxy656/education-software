@@ -108,6 +108,17 @@ function installZip(files = zipFiles()) {
   return importBankZip(new Blob([Uint8Array.from(zipSync(files))]), storage, () => {});
 }
 
+test('weekly ZIP accepts week labels and publication timestamps', async () => {
+  const files = zipFiles();
+  const bankId = 'weekly-2026-W50';
+  const version = '2026-12-08T09:00:00.000Z';
+  files['questions.json'] = strToU8(JSON.stringify({ ...unit7, bankId, version }));
+  files['bank-manifest.json'] = strToU8(JSON.stringify({ formatVersion: 1, bankId, version, name: '本周互动练习' }));
+  const bank = await loadBank(await installZip(files));
+  assert.equal(bank.bankId, bankId);
+  assert.equal(bank.version, version);
+});
+
 test('Unit 7 ZIP preserves metadata, caches typed media and is ready offline', { timeout: 5000 }, async () => {
   const entry = await installZip();
   const bank = await loadBank(entry);

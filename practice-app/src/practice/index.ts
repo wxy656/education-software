@@ -1,3 +1,4 @@
+import { buildTieredQueue, injectReserveOnWrong, type TieredQueue } from './tiered-queue';
 import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
 import { createAudioPlayer } from '../audio/index';
 import { gradeQuestion } from '@education-software/learner-engine/grading';
@@ -12,6 +13,7 @@ import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 import { importBankJson, importBankZip } from '../banks/import';
 import {
+  readBankQueueHints, saveBankQueueHints,
   detectSameOriginSync, fetchTodayPractice, readLanSyncConfig, saveLanSyncConfig, syncAttemptsToServer, type LanSyncConfig,
 } from '../sync/index';
 import type {
@@ -118,6 +120,7 @@ export function createPractice(offline: Offline) {
   let aiRequest: AbortController | null = null;
   let progressWrites = Promise.resolve();
   let settingsWrites = Promise.resolve();
+  let tieredQueue: TieredQueue | null = null;
   let reviewPositions: number[] = [];
   let waitingForWorker = import.meta.env.PROD && Boolean(navigator.serviceWorker) && !navigator.serviceWorker.controller;
   const notify = () => listeners.forEach((listener) => listener(state));
@@ -132,7 +135,9 @@ export function createPractice(offline: Offline) {
   }) ?? [];
   const navigation = () => reviewPositions.length
     ? { index: reviewPositions.indexOf(state.position), total: reviewPositions.length, reviewing: true }
-    : { index: state.position, total: state.bank?.questions.length ?? 0, reviewing: false };
+    : tieredQueue
+      ? { index: tieredQueue.positions.indexOf(state.position), total: tieredQueue.positions.length, reviewing: false }
+      : { index: state.position, total: state.bank?.questions.length ?? 0, reviewing: false };
   const inBankMenu = () => state.screen === 'home' || state.screen === 'settings';
   const localMediaPending = () => Boolean(waitingForWorker && state.bank?.local &&
     !navigator.serviceWorker.controller && !state.offline.error && (state.offline.audioTotal || state.offline.imageTotal));
@@ -241,6 +246,7 @@ export function createPractice(offline: Offline) {
     const saved = await storage.readBankState(entry.bankId);
     const previous = state.bank;
     state.bank = bank;
+    tieredQueue = buildTieredQueue(bank, readBankQueueHints(bank.bankId));
     state.results = new Map(saved.states.map((item) => [item.questionId, item]));
     state.wrong = new Map(saved.wrong.map((item) => [item.questionId, item]));
     state.drafts = {};
@@ -377,7 +383,15 @@ export function createPractice(offline: Offline) {
     const savedPosition = state.bank.positionById.get(state.savedQuestionId!);
     state.notice = state.savedQuestionId && savedPosition === undefined
       ? '上次浏览的题目已移除，已从第一题开始。' : '';
-    enterQuestion(savedPosition ?? 0);
+    if (tieredQueue) {
+      if (!tieredQueue.positions.length) {
+        state.notice = '当前没有已解锁的练习题目。';
+        notify();
+        return;
+      }
+      enterQuestion(savedPosition !== undefined && tieredQueue.positions.includes(savedPosition)
+        ? savedPosition : tieredQueue.positions[0]);
+    } else enterQuestion(savedPosition ?? 0);
   }
 
   async function resetFromStart() {
@@ -387,14 +401,17 @@ export function createPractice(offline: Offline) {
     notify();
     try {
       await progressWrites.catch(() => {});
-      await storage.resetBank(state.bank.bankId, state.bank.questions[0].id);
+      if (tieredQueue) tieredQueue = buildTieredQueue(state.bank, readBankQueueHints(state.bank.bankId));
+      const first = tieredQueue?.positions[0] ?? 0;
+      await storage.resetBank(state.bank.bankId, state.bank.questions[first].id);
       state.results = new Map();
       state.drafts = {};
       state.sessionResult = null;
       state.stats = calculateStats(state.bank, state.results);
-      state.savedQuestionId = state.bank.questions[0].id;
+      state.savedQuestionId = state.bank.questions[first].id;
       state.notice = '';
-      enterQuestion(0);
+      if (tieredQueue && !tieredQueue.positions.length) state.notice = '当前没有已解锁的练习题目。';
+      else enterQuestion(first);
     } catch (error) {
       state.error = `从头开始失败：${(error as Error).message}`;
     } finally {
@@ -412,6 +429,7 @@ export function createPractice(offline: Offline) {
       return;
     }
     state.notice = '';
+    if (tieredQueue && !tieredQueue.positions.includes(position)) tieredQueue.positions.push(position);
     enterQuestion(position);
   }
 
@@ -425,7 +443,7 @@ export function createPractice(offline: Offline) {
       return;
     }
     state.notice = '';
-    enterQuestion(reviewing ? reviewPositions[next] : next);
+    enterQuestion(reviewing ? reviewPositions[next] : tieredQueue?.positions[next] ?? next);
   }
 
   function backToBanks() {
@@ -651,6 +669,9 @@ export function createPractice(offline: Offline) {
       const savedAttempt = await storage.saveAttempt(attempt, progress);
       state.drafts = {};
       state.sessionResult = attempt;
+      if (!attempt.isCorrect && !reviewPositions.length && tieredQueue && injectReserveOnWrong(tieredQueue, question) !== null) {
+        state.notice = '已补充 1 道同类巩固题，继续作答即可练习。';
+      }
       state.results.set(question.id, {
         bankId: attempt.bankId, questionId: question.id, revision: question.revision,
         isCorrect: attempt.isCorrect, submittedAt: attempt.submittedAt,
@@ -904,6 +925,10 @@ export function createPractice(offline: Offline) {
     state.todayBankIds = today.banks.map(bank => bank.bankId);
     let ready = 0;
     for (const bank of today.banks) {
+      saveBankQueueHints(bank.bankId, bank.activeQuestionIds ? {
+        version: bank.version, activeQuestionIds: bank.activeQuestionIds,
+        reserveQuestionIdsByConcept: bank.reserveQuestionIdsByConcept,
+      } : null);
       const local = state.banks.find(item => item.bankId === bank.bankId);
       if (silent && local?.version === bank.version && local.questionCount === bank.questionCount) ready += 1;
       else {
@@ -916,6 +941,10 @@ export function createPractice(offline: Offline) {
       if (preferred && inBankMenu()) await selectBank(preferred.bankId);
     } else if (inBankMenu()) {
       await refreshSelectedBank();
+    }
+    if (inBankMenu() && state.bank && state.todayBankIds.includes(state.bank.bankId)) {
+      tieredQueue = buildTieredQueue(state.bank, readBankQueueHints(state.bank.bankId));
+      notify();
     }
     if (!silent && ready < today.banks.length) state.syncError = `有 ${today.banks.length - ready} 套题包未能导入。`;
     return `已拉取今日题包：共 ${ready} 套（含待复习 ${today.dueReviewUnitKeys.length} 项）。`;

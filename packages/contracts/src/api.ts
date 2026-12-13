@@ -31,6 +31,9 @@ export const PracticeTodayResponseSchema = Type.Object({
     bankId: Text,
     version: Text,
     dataPath: Text,
+    zipPath: Type.Optional(Text),
+    activeQuestionIds: Type.Optional(Type.Array(Text, { uniqueItems: true })),
+    reserveQuestionIdsByConcept: Type.Optional(Type.Record(Text, Type.Array(Text, { uniqueItems: true }))),
     questionCount: Type.Integer({ minimum: 0 }),
   })),
 });

@@ -214,8 +214,8 @@ export async function importBankZip(
     const manifest: BankManifest = JSON.parse(await manifestBlob.text());
     const data: BankData = JSON.parse(await questionsBlob.text());
     if (manifest?.formatVersion !== 1 || typeof manifest.bankId !== 'string' ||
-        !/^[a-z0-9][a-z0-9-]*$/.test(manifest.bankId) || typeof manifest.version !== 'string' ||
-        !/^[A-Za-z0-9._-]+$/.test(manifest.version) || typeof manifest.name !== 'string' ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(manifest.bankId) || typeof manifest.version !== 'string' ||
+        !/^[A-Za-z0-9._:-]+$/.test(manifest.version) || typeof manifest.name !== 'string' ||
         (manifest.description !== undefined && typeof manifest.description !== 'string') ||
         data?.bankId !== manifest.bankId || data.version !== manifest.version) {
       throw new Error('题库包信息不完整或版本不匹配');

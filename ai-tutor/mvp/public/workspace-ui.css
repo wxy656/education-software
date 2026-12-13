@@ -63,6 +63,9 @@
 .ws-stack-sm { gap: 8px; }
 .ws-row, .ws-actions, .ws-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .ws-actions { gap: 10px; }
+.ws-bubble-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.ws-bubble { display: grid; gap: 2px; max-width: 100%; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 22px; background: var(--card); color: inherit; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.ws-bubble[aria-pressed="true"] { background: var(--cream); border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
 .ws-between { justify-content: space-between; }
 .ws-card { min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); overflow-wrap: anywhere; }
 .ws-card-lg { padding: 24px; }

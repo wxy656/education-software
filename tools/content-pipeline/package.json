@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@education-software/contracts": "0.1.0",
+    "@education-software/curriculum-planner": "0.1.0",
     "@education-software/knowledge-graph": "0.1.0",
     "@education-software/learner-engine": "0.1.0",
     "@sinclair/typebox": "^0.34.41",

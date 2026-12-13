@@ -6,7 +6,7 @@ import {
   PreparedMediaSliceSchema,
 } from "./graph-protocol.js";
 import { MasteryTierSchema } from "./knowledge-graph.js";
-import { AssessmentWeightSchema } from "./practice.js";
+import { AssessmentWeightSchema, TaskTierSchema } from "./practice.js";
 import { SourceAnchorSchema } from "./resource-index.js";
 
 const Text = Type.String({ minLength: 1 });
@@ -104,13 +104,6 @@ export const UnlockAfterEvidenceSchema = Type.Object({
   requiredAspect: Type.Optional(Text),
 }, Closed);
 export type UnlockAfterEvidence = Static<typeof UnlockAfterEvidenceSchema>;
-
-export const TaskTierSchema = Type.Union([
-  Type.Literal("primary"),
-  Type.Literal("conditional"),
-  Type.Literal("reserve"),
-]);
-export type TaskTier = Static<typeof TaskTierSchema>;
 
 const TaskSettings = {
   taskTier: Type.Optional(TaskTierSchema),
