@@ -84,7 +84,7 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
       ? [{ kind: "pdf", assetId: ref.assetId, pdfPath, pages, rotations, foldedSpreads: bundle.genre === "graded_reader" }] : [];
   }
   async function task<S extends TSchema>(taskId: string, prompt: string, schema: S, dependencies: Table[],
-    input: unknown, validate: (result: Static<S>) => void, visuals: Step1VisualSource[] = []): Promise<Static<S>> {
+    input: unknown, validate: (result: Static<S>, finalAttempt: boolean) => void, visuals: Step1VisualSource[] = []): Promise<Static<S>> {
     const sources: Step1VisualSource[] = [];
     const fingerprints = [];
     for (const media of visuals) {

@@ -33,12 +33,12 @@ export class QualityReportCollector {
 class Review extends InvalidSemanticJson {}
 
 export async function validatedTask<T>(workId: string, taskId: string, quality: QualityReportCollector,
-  request: (feedback: string) => Promise<T>, validate: (result: T) => void): Promise<T> {
+  request: (feedback: string) => Promise<T>, validate: (result: T, finalAttempt: boolean) => void): Promise<T> {
   let feedback = "";
   for (let attempt = 0; ; attempt++) {
     try {
       const result = await request(feedback);
-      validate(result);
+      validate(result, attempt === 2);
       return result;
     } catch (error) {
       if (!(error instanceof InvalidSemanticJson) || attempt === 2) throw error;
@@ -57,14 +57,16 @@ export function checkIds(table: Table, ids: string[]) {
   for (const id of ids) requireValid(taxonomyIds(table, [id]).length, "Invalid " + table + " ID: " + id);
 }
 
-export function checkThemes(genre: ContentGenre, { primaryThemeId, secondaryThemeIds }: {
+export function checkThemes(genre: ContentGenre, row: {
   primaryThemeId: string; secondaryThemeIds: string[];
-}) {
+}, clamp = false) {
+  const { primaryThemeId, secondaryThemeIds } = row;
   const ids = [primaryThemeId, ...secondaryThemeIds];
   checkIds("themes", ids);
-  if (ids.length > (genre === "structured_textbook" ? 3 : 2) || new Set(ids).size !== ids.length) {
-    const maxSecondary = genre === "structured_textbook" ? 2 : 1;
-    throw new Review(`Choose one primary theme and at most ${maxSecondary} distinct secondary themes (got primary=${primaryThemeId}, secondary=${JSON.stringify(secondaryThemeIds)}; do not repeat primaryThemeId in secondaryThemeIds)`);
+  const maxSecondary = genre === "structured_textbook" ? 2 : 1;
+  if (ids.length > maxSecondary + 1 || new Set(ids).size !== ids.length) {
+    if (!clamp) throw new Review(`Choose one primary theme and at most ${maxSecondary} distinct secondary themes (got primary=${primaryThemeId}, secondary=${JSON.stringify(secondaryThemeIds)}; do not repeat primaryThemeId in secondaryThemeIds)`);
+    row.secondaryThemeIds = [...new Set(secondaryThemeIds)].filter(id => id !== primaryThemeId).slice(0, maxSecondary);
   }
 }
 

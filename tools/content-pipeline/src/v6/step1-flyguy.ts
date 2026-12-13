@@ -21,8 +21,8 @@ export async function flyGuy(builder: ProfileBuilder, source: ChapterSource, { t
   const result = await task("flyguy_t1_discourse",
     "结合分章插画和逐页正文梳理人物动机、问题与解决，在 events 中明确跨章因果、伏笔、反转与图文反差。"
     + "注明故事延续，1 主至多 1 次主题，勿机械贴 bugs_creatures，选 1–2 个突出阅读策略。",
-    discourse, ["themes", "strategies"], { chapters, pageText }, row => {
-      checkThemes(genre, row);
+    discourse, ["themes", "strategies"], { chapters, pageText }, (row, finalAttempt) => {
+      checkThemes(genre, row, finalAttempt);
       checkIds("strategies", row.strategyIds);
       requireValid(row.strategyIds.length <= 2, "Keep at most two strategies");
     }, pages);

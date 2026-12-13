@@ -25,8 +25,8 @@ export async function peppa(builder: ProfileBuilder, source: EpisodeSource, { ta
   const result = await task("peppa_t1_scenes",
     "按场景梳理事件和笑点、延续线。1 主至多 1 次主题，不能因家人常驻就选 family_friends。"
     + "选 3–5 个完整话轮，音画强关联，首尾 cue 包含在内，每段 3000–8000ms，互不重叠。听力焦点仅据文本推断。",
-    scenes, ["themes", "listeningSkills"], { dialogue, wordsPerMinute: source.wordsPerMinute }, row => {
-      checkThemes(genre, row);
+    scenes, ["themes", "listeningSkills"], { dialogue, wordsPerMinute: source.wordsPerMinute }, (row, finalAttempt) => {
+      checkThemes(genre, row, finalAttempt);
       checkClips(cues, durationMs, row.goldenClips);
     }, videoPath ? [{ kind: "video", assetId: source.video.assetId, videoPath, durationMs, cues }] : []);
   setStory(work, result);

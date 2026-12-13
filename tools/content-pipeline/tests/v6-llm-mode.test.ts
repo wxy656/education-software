@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import type { GraphConcept } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { planVocabulary } from "../src/v6/extract-readers.js";
-import { checkTerms } from "../src/v6/step1-validator.js";
+import { checkTerms, checkThemes, validatedTask } from "../src/v6/step1-validator.js";
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import {
@@ -183,6 +183,17 @@ const videoReply = {
 };
 const videoLanguage = { concepts: [{ ...appearance, subtype: "lexeme", prototype: "ruler",
   displayText: "ruler", sense: "measuring_tool", cueIndex: 12 }] };
+
+test("video themes retry twice before clamping valid excess IDs", async () => {
+  const quality = new QualityReportCollector();
+  const result = await validatedTask("peppa_fixture", "peppa_t1_scenes", quality,
+    async () => ({ ...scene, secondaryThemeIds: ["sports_hobbies", "family_friends"] }),
+    (row, finalAttempt) => checkThemes("authentic_video", row, finalAttempt));
+  assert.deepEqual(quality.stage2Retries.map(r => r.attempt), [1, 2]);
+  assert.deepEqual(result.secondaryThemeIds, ["sports_hobbies"]);
+  assert.throws(() => checkThemes("authentic_video", { ...scene, secondaryThemeIds: ["sports_hobbies", "invalid"] }, true),
+    /Invalid themes ID: invalid/);
+});
 
 test("video tasks retry locally, preserve cue IDs and invalidate only the relevant taxonomy", async t => {
   const mediaRoot = fixtureDir(t);

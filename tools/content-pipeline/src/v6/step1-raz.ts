@@ -62,8 +62,8 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
     "结合去重跨页及插画，区分故事与科普，找隐形角色延续线，1 主至多 1 次主题。逐页引用目标词真实搭配及跨页重复句型 chunks。"
     + "对每个 Quiz、Q6、Worksheet 按 atomId 归因到给定目标 conceptId 与策略。surfaceForm 必须是 quote 中连续逐字的原文子串。无正文则不编引文。",
     context, ["themes", "strategies", "grammarRules"], { pageText, targets: concepts, items, worksheet: source.worksheet,
-      quizFlags: source.quizFlags }, row => {
-      checkThemes(genre, row);
+      quizFlags: source.quizFlags }, (row, finalAttempt) => {
+      checkThemes(genre, row, finalAttempt);
       checkTerms(genre, row.chunks);
       for (const use of [...row.instances, ...row.chunks]) checkPage(pageText, use);
       for (const use of row.instances) requireValid(byId.has(use.conceptId), "Unknown target " + use.conceptId);

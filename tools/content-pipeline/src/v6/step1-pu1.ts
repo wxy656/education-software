@@ -47,8 +47,8 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
     "结合 SB 核心页、目标及例句拆分规范知识点，targetIndex 为 targets 从 0 开始的下标。"
     + "映射拼读、语法和语用标尺。prototype 用简短英文规范键，grammar / pragmatics / phonics 用简短规则键（已映射则用 taxonomyRuleId），不用整句。"
     + "sense 仅为多义 lexeme 填英文粗义项键，其余填 null。meaningBrief 用中文。选 1 主至多 2 次主题。",
-    normalization, ["themes", "phonicsRules", "grammarRules", "pragmaticsFunctions"], plan, row => {
-      checkThemes(genre, row);
+    normalization, ["themes", "phonicsRules", "grammarRules", "pragmaticsFunctions"], plan, (row, finalAttempt) => {
+      checkThemes(genre, row, finalAttempt);
       checkTerms(genre, row.concepts, true);
       for (const c of row.concepts) requireValid(plan.targets[c.targetIndex], "Invalid targetIndex " + c.targetIndex);
     }, sb ? pdf(sb, pages) : []);
