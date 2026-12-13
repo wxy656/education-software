@@ -90,9 +90,9 @@ export function checkTerms(genre: ContentGenre, terms: Term[], official = false)
     if (/^(oh|ah|uh|um|hmm|ha|haha|wow|hey|ok|okay|yeah|yes|no|well|oink|snort|peppa|george|mummy|daddy|the|a|an|it|is|are|i|you)$/.test(key)) {
       throw new Review("Remove conversational noise: " + prototype);
     }
-    if ((subtype === "chunk" || inferLexicalFeature(key, "lexeme") !== "content_word" || lightVerbs.has(key))
-      && chunks.some(chunk => chunk !== key && ("_" + chunk + "_").includes("_" + key + "_"))) {
-      throw new Review("Review possible chunk fragment: " + prototype);
+    if (subtype === "chunk" || inferLexicalFeature(key, "lexeme") !== "content_word" || lightVerbs.has(key)) {
+      const container = chunks.find(chunk => chunk !== key && ("_" + chunk + "_").includes("_" + key + "_"));
+      if (container) throw new Review(`Review possible chunk fragment: ${prototype} overlaps with chunk ${container}; remove the shorter fragment or unify both to one prototype`);
     }
   }
   if (live.size > 2) throw new Review("Keep at most two demonstrated grammar/pragmatics targets");
