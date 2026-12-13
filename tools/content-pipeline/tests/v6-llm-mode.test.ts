@@ -530,6 +530,12 @@ test("clip count retries twice and clamps only after validating every clip", asy
     (rows, finalAttempt) => checkClips(cues, 18000, rows, finalAttempt));
   assert.equal(quality.stage2Retries.length, 2);
   assert.equal(clips.length, 5);
+  const extended = [...cues, { ...cues[5], index: 6, startMs: 18000, endMs: 27360 }];
+  const long = { ...clips[0], startCueIndex: 6, endCueIndex: 6 };
+  const mixed = [clips[0], long, clips[1]];
+  checkClips(extended, 27360, mixed, true);
+  assert.deepEqual(mixed, [clips[0], clips[1]]);
+  assert.throws(() => checkClips(extended, 27360, [long], true), /at least one valid clip/);
 });
 
 test("chunk review accepts content words and pragmatic chunks but flags light verbs", () => {
