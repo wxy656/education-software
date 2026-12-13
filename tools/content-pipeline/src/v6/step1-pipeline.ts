@@ -1,3 +1,4 @@
+import type { TaskLimiter } from "./task-scheduler.js";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { ENGLISH_KNOWLEDGE_SUBTYPES, type GraphConcept, type GraphWork } from "@education-software/contracts/graph-protocol";
@@ -14,7 +15,7 @@ export type Step1VisualSource =
   | ({ kind: "video"; assetId: string } & Omit<VideoStoryboardOptions, "outDir">);
 
 export interface Step1Options extends SemanticStageOptions {
-  runLimited?: <T>(fn: () => Promise<T>) => Promise<T>;
+  runMedia?: TaskLimiter;
   mediaRoot?: string;
   renderImages?: (sources: readonly Step1VisualSource[], outDir: string | undefined) => Promise<readonly string[]> | readonly string[];
   quality?: QualityReportCollector;
@@ -65,7 +66,8 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
   const { mediaRoot, cacheDir, renderImages, quality = new QualityReportCollector() } = options;
   const readonlyRoots = [...(options.readonlyRoots ?? []), ...(mediaRoot ? [mediaRoot] : [])];
   const ask = stageRequest(options);
-  const runLimited = options.runLimited ?? (<T>(fn: () => Promise<T>) => fn());
+  const direct: TaskLimiter = fn => fn();
+  const { runLimited = direct, runMedia = direct } = options;
   const { workId, title } = bundle.work;
   function path(ref: RawAnchor) {
     if (!mediaRoot) return;
@@ -102,17 +104,17 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
       + "释义用中文。无依据的可选集合返回 []，不凑数。" + prompt;
     const userPrompt = JSON.stringify({ title, taxonomy, input });
     return cachedTask({ ...options, readonlyRoots }, "step1", workId, taskId, "1", versions,
-      [systemPrompt, schema, userPrompt, sources, fingerprints], value => validateSemanticJson(schema, value, taskId), () => runLimited(async () => {
+      [systemPrompt, schema, userPrompt, sources, fingerprints], value => validateSemanticJson(schema, value, taskId), async () => {
         const outDir = cacheDir && join(cacheDir, "visuals");
         if (sources.length && !outDir && !renderImages) throw new Error("Step 1 needs cacheDir to render local visual evidence.");
-        const images = !sources.length ? [] : renderImages ? await renderImages(sources, outDir)
+        const images = !sources.length ? [] : await runMedia(async () => renderImages ? renderImages(sources, outDir)
           : (await Promise.all(sources.map(media => media.kind === "pdf"
             ? renderPdfContactSheets({ ...media, outDir: outDir!, readonlyRoots })
-            : renderVideoStoryboard({ ...media, outDir: outDir!, readonlyRoots })))).flat();
-        return validatedTask(workId, taskId, quality, feedback => ask({
+            : renderVideoStoryboard({ ...media, outDir: outDir!, readonlyRoots })))).flat());
+        return runLimited(() => validatedTask(workId, taskId, quality, feedback => ask({
           schemaName: taskId, schema, systemPrompt, userPrompt: userPrompt + feedback, images,
-        }), validate);
-      }));
+        }), validate));
+      });
   }
   return { task, pdf, path, quality, runLimited, genre: bundle.genre };
 }

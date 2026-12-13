@@ -1,3 +1,4 @@
+import { DEFAULT_PIPELINE_CONCURRENCY, MAX_PIPELINE_CONCURRENCY } from "./task-scheduler.js";
 import { readJson, writeJson } from "./io.js";
 
 export type SemanticMode = "llm" | "rule";
@@ -8,11 +9,11 @@ export type OpenAiLlmConfig = {
   apiKeyEnv?: string;
   timeoutMs?: number;
 };
-export type PipelineSemanticConfig = { semanticMode: SemanticMode; llm?: OpenAiLlmConfig };
+export type PipelineSemanticConfig = { semanticMode: SemanticMode; concurrency?: number; llm?: OpenAiLlmConfig };
 export type ResolvedOpenAiConfig = { baseUrl: string; model: string; apiKey: string; timeoutMs: number };
 export type ResolvedPipelineConfig =
-  | { semanticMode: "rule"; llm?: undefined }
-  | { semanticMode: "llm"; llm: ResolvedOpenAiConfig };
+  | { semanticMode: "rule"; concurrency: number; llm?: undefined }
+  | { semanticMode: "llm"; concurrency: number; llm: ResolvedOpenAiConfig };
 
 export class SemanticConfigError extends Error {
   constructor(message: string, readonly statusCode: 400 | 503 = 400, options?: ErrorOptions) {
@@ -28,18 +29,28 @@ function mode(value: unknown): SemanticMode {
   return value;
 }
 
+function parseConcurrency(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_PIPELINE_CONCURRENCY) {
+    throw new SemanticConfigError(`concurrency must be an integer between 1 and ${MAX_PIPELINE_CONCURRENCY}.`);
+  }
+  return value;
+}
+
 function parseConfig(value: unknown): PipelineSemanticConfig {
   if (!value || typeof value !== "object" || Array.isArray(value) || !("semanticMode" in value)) {
     throw new SemanticConfigError('Pipeline config must be a JSON object with semanticMode set to "llm" or "rule".');
   }
-  const semanticMode = mode(value.semanticMode);
-  if (!("llm" in value) || value.llm === undefined) return { semanticMode };
+  const config = {
+    semanticMode: mode(value.semanticMode),
+    ...("concurrency" in value && value.concurrency !== undefined && { concurrency: parseConcurrency(value.concurrency) }),
+  };
+  if (!("llm" in value) || value.llm === undefined) return config;
   const llm = value.llm as OpenAiLlmConfig;
   if (!llm || typeof llm !== "object" || Array.isArray(llm)) {
     throw new SemanticConfigError("Pipeline config llm must be a JSON object.");
   }
   const { baseUrl, model, apiKey, apiKeyEnv, timeoutMs } = llm;
-  return { semanticMode, llm: {
+  return { ...config, llm: {
     baseUrl, model,
     ...(apiKey !== undefined && { apiKey }),
     ...(apiKeyEnv !== undefined && { apiKeyEnv }),
@@ -85,18 +96,21 @@ export function resolveOpenAiConfig(config: PipelineSemanticConfig, env = proces
 }
 
 export function resolvePipelineConfig({
-  configPath, modeOverride, llmOverride, defaultMode = "rule", env = process.env,
+  configPath, modeOverride, concurrencyOverride, llmOverride, defaultMode = "rule", env = process.env,
 }: {
   configPath?: string;
   modeOverride?: string;
+  concurrencyOverride?: number | string;
   llmOverride?: Partial<OpenAiLlmConfig>;
   defaultMode?: SemanticMode;
   env?: NodeJS.ProcessEnv;
 } = {}): ResolvedPipelineConfig {
   const file = configPath === undefined ? undefined : readPipelineConfig(configPath);
   const semanticMode = mode(modeOverride ?? file?.semanticMode ?? defaultMode);
-  if (semanticMode === "rule") return { semanticMode };
+  const concurrency = concurrencyOverride === undefined
+    ? file?.concurrency ?? DEFAULT_PIPELINE_CONCURRENCY : parseConcurrency(Number(concurrencyOverride));
+  if (semanticMode === "rule") return { semanticMode, concurrency };
   const overrides = Object.fromEntries(Object.entries(llmOverride ?? {}).filter(([, value]) => value !== undefined));
   const llm = { baseUrl: "", model: "", ...file?.llm, ...overrides };
-  return { semanticMode, llm: resolveOpenAiConfig({ semanticMode, llm }, env) };
+  return { semanticMode, concurrency, llm: resolveOpenAiConfig({ semanticMode, llm }, env) };
 }

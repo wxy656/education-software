@@ -1,3 +1,4 @@
+import type { TaskLimiter } from "./task-scheduler.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { type Static, type TSchema } from "@sinclair/typebox";
@@ -8,6 +9,7 @@ import { requestOpenAiJson, type OpenAiJsonRequest, type OpenAiJsonRequester } f
 import { SemanticConfigError, type ResolvedOpenAiConfig, type SemanticMode } from "./semantic-config.js";
 
 export interface SemanticStageOptions {
+  runLimited?: TaskLimiter;
   semanticMode: SemanticMode;
   llmConfig?: ResolvedOpenAiConfig;
   cacheDir?: string;

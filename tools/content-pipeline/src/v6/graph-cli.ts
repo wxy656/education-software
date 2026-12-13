@@ -1,3 +1,4 @@
+import { createTaskScheduler, estimateSeriesWeight, estimateWorkWeight, runWeightedPool } from "./task-scheduler.js";
 import { QualityReportCollector } from "./step1-validator.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -25,9 +26,9 @@ const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
-  "prep-media": ["in-dir", "media-root", "out-dir", "media-mode", "errata"],
-  step2: ["in-dir", "out-dir", ...semanticArgs],
-  step3: ["in-dir", "out-dir", ...semanticArgs],
+  "prep-media": ["concurrency", "in-dir", "media-root", "out-dir", "media-mode", "errata"],
+  step2: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
+  step3: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
   "check-llm": semanticArgs,
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
@@ -37,9 +38,9 @@ const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <c
 
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
-  prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--media-mode real|synthetic] [--errata <path>]
-  step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [semantic options]
-  step3 --in-dir <step2Dir> --out-dir <dir> [semantic options]
+  prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [--media-mode real|synthetic] [--errata <path>]
+  step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [--concurrency <n>] [semantic options]
+  step3 --in-dir <step2Dir> --out-dir <dir> [--concurrency <n>] [semantic options]
   check-llm [semantic options]
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
   run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [selection options]
@@ -112,20 +113,6 @@ function carryMedia(atoms: readonly LearningAtom[], inDir: string, outDir: strin
   }
 }
 
-function createLimiter(slots: number) {
-  const waiting: (() => void)[] = [];
-  return async <T>(fn: () => Promise<T>) => {
-    if (slots) slots--;
-    else await new Promise<void>(resolve => waiting.push(resolve));
-    try {
-      return await fn();
-    } finally {
-      if (waiting.length) waiting.shift()!();
-      else slots++;
-    }
-  };
-}
-
 export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   if (!command || ["--help", "-h"].includes(command) || args.some(arg => ["--help", "-h"].includes(arg))) {
     console.log(usage);
@@ -141,15 +128,14 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
-  const concurrency = Number(value("concurrency") ?? 1);
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error("--concurrency must be a positive integer");
-  const usesSemantics = ["step1", "step2", "step3", "run-all", "check-llm"].includes(command);
-  const semantic = usesSemantics ? resolvePipelineConfig({
-    configPath: value("config"), modeOverride: value("semantic-mode"),
+  const semantic = resolvePipelineConfig({
+    configPath: value("config"), modeOverride: command === "step0" ? undefined : value("semantic-mode"),
+    concurrencyOverride: value("concurrency"),
     llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model") },
     defaultMode: command === "check-llm" ? "llm" : "rule",
-  }) : { semanticMode: "rule" as const };
-  const llmConfig = "llm" in semantic ? semantic.llm : undefined;
+  });
+  const scheduler = createTaskScheduler(semantic.concurrency);
+  const llmConfig = semantic.llm;
   if (command === "check-llm" && !llmConfig) throw new SemanticConfigError('check-llm requires semanticMode "llm".');
   if (llmConfig) {
     const ready = await checkOpenAiReady(llmConfig);
@@ -164,7 +150,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   const semanticMeta: SemanticMeta = { semanticMode: semantic.semanticMode, llmModel: llmConfig?.model };
   const quality = new QualityReportCollector();
   const semanticOptions = {
-    runLimited: createLimiter(concurrency),
+    runLimited: scheduler.llmLimit, runMedia: scheduler.mediaLimit,
     quality,
     semanticMode: semantic.semanticMode, llmConfig, mediaRoot, readonlyRoots,
     cacheDir: llmConfig ? outputPath(value("llm-cache-dir") ?? join(outDir, "llm-cache"), readonlyRoots) : undefined,
@@ -195,23 +181,12 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return bundles;
   };
   const step1 = async (bundles: CleanSourceBundle[], directory: string) => {
-    const profiles: WorkProfile[] = [];
-    let next = 0;
-    let done = 0;
-    async function worker() {
-      while (next < bundles.length) {
-        const index = next++;
-        const bundle = bundles[index];
-        try {
-          profiles[index] = await extractWorkProfileAsync(bundle, semanticOptions);
-        } catch (error) {
-          next = bundles.length;
-          throw error;
-        }
-        console.log(`step1 [${++done}/${bundles.length}] ${bundle.work.workId}`);
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(concurrency, bundles.length) }, worker));
+    console.log(`step1: ${bundles.length} works · ${scheduler.concurrency} workers (LPT)`);
+    const profiles = await runWeightedPool(bundles, {
+      concurrency: scheduler.concurrency, weight: estimateWorkWeight,
+      worker: bundle => extractWorkProfileAsync(bundle, semanticOptions),
+      onDone: ({ item, workerId, done, total }) => console.log(`step1 [W${workerId} · ${done}/${total}] ${item.work.workId}`),
+    });
     write(directory, files.profiles, profiles);
     write(directory, "quality-report.json", quality.toReport());
     write(directory, files.semantic, semanticMeta);
@@ -219,6 +194,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   };
   const prep = async (profiles: WorkProfile[], input: string, directory: string) => {
     const prepared = await prepareOfflineMedia(profiles, {
+      concurrency: scheduler.mediaConcurrency,
       mediaRoot: requireArg("media-root"), outDir: directory, mediaMode, errataOverlayPath: value("errata"), readonlyRoots,
     });
     write(directory, files.profiles, prepared);
@@ -229,13 +205,19 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const found = new Set(profiles.map(profile => profile.work.seriesId));
     const descriptions = ENGLISH_SERIES.filter(series => found.has(series.seriesId));
     if (descriptions.length !== found.size) throw new Error("Step 2 found an unrecognized English series");
-    for (const series of descriptions) {
-      const graph = await buildSeriesGraphAsync(series, profiles.filter(profile => profile.work.seriesId === series.seriesId),
-        DEFAULT_ENGLISH_TAXONOMIES, semanticOptions);
-      carryMedia(graph.atoms, input, directory, readonlyRoots);
-      const safeId = encodeURIComponent(series.seriesId.replace(/^series:/, ""));
-      write(directory, join(files.graphs, safeId + ".json"), graph);
-    }
+    const seriesProfiles = (id: string) => profiles.filter(profile => profile.work.seriesId === id);
+    await runWeightedPool(descriptions, {
+      concurrency: scheduler.concurrency,
+      weight: series => estimateSeriesWeight(seriesProfiles(series.seriesId), series.genre),
+      worker: async series => {
+        const graph = await buildSeriesGraphAsync(series, seriesProfiles(series.seriesId),
+          DEFAULT_ENGLISH_TAXONOMIES, semanticOptions);
+        carryMedia(graph.atoms, input, directory, readonlyRoots);
+        const safeId = encodeURIComponent(series.seriesId.replace(/^series:/, ""));
+        write(directory, join(files.graphs, safeId + ".json"), graph);
+      },
+      onDone: ({ item, workerId, done, total }) => console.log(`step2 [W${workerId} · ${done}/${total}] ${item.seriesId}`),
+    });
     write(directory, files.semantic, combineSemantic(semanticMeta, stageMeta(input)));
   };
   const step3 = async (graphs: SeriesGraph[], directory: string) => {

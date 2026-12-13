@@ -125,6 +125,9 @@
             <option value="llm">LLM 语义处理（多模态 OpenAI 接口）</option>
           </select>
         </label>
+        <label class="ws-field">默认并行任务数（1–16）
+          <input id="pipelineConcurrency" class="ws-input" type="number" min="1" max="16" placeholder="4">
+        </label>
         <p id="semanticModeHint" class="ws-small ws-muted">此设置用于建图和排课。选择 LLM 模式时，模型未配置或不可用会直接报错，不会自动切换到规则模式。</p>
         <div class="ws-grid">
           <label class="ws-field">API Base URL
@@ -165,6 +168,9 @@
               <option value="small">小切片验证</option>
               <option value="full">一期全量</option>
             </select>
+          </label>
+          <label class="ws-field">本次并行任务数
+            <input id="importConcurrency" class="ws-input" type="number" min="1" max="16" required>
           </label>
           <label class="ws-field">媒体模式
             <select id="importMediaMode" class="ws-input">

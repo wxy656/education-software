@@ -7,6 +7,7 @@ export * from "./step2-series-graph.js";
 export * from "./step3-shelf-bridge.js";
 export * from "./tv-practice-adapter.js";
 export * from "./semantic-config.js";
+export * from "./task-scheduler.js";
 export * from "./openai-llm.js";
 export { renderPdfContactSheets, renderPdfPages, renderVideoStoryboard, type PdfRenderOptions, type VideoStoryboardOptions } from "./media-render.js";
 export { QualityReportCollector } from "./step1-validator.js";

@@ -1,3 +1,4 @@
+import { DEFAULT_PIPELINE_CONCURRENCY, runWeightedPool } from "./task-scheduler.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -168,12 +169,11 @@ async function audibleClip(ffmpegPath: string, path: string, duration: number): 
 
 export async function prepareOfflineMedia(
   profiles: readonly WorkProfile[],
-  { mediaRoot, outDir, mediaMode = "real", errataOverlayPath, concurrency = 4, readonlyRoots = [] }: {
+  { mediaRoot, outDir, mediaMode = "real", errataOverlayPath, concurrency = DEFAULT_PIPELINE_CONCURRENCY, readonlyRoots = [] }: {
     mediaRoot: string; outDir: string; mediaMode?: MediaMode; errataOverlayPath?: string;
     concurrency?: number; readonlyRoots?: readonly string[];
   },
 ): Promise<WorkProfile[]> {
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error("Media concurrency must be a positive integer");
   const protectedInputs = [mediaRoot, ...readonlyRoots];
   outputPath(outDir, protectedInputs);
   const overlay = errataOverlayPath ? readJson<ErrataOverlay>(errataOverlayPath) : undefined;
@@ -183,7 +183,7 @@ export async function prepareOfflineMedia(
   const needsClips = result.some(profile => profile.atoms.some(atom => atom.atomType === "golden_audio_clip"));
   const ffmpeg = mediaMode === "real" && needsClips ? resolveFfmpegBinary() : undefined;
   if (needsClips && mediaMode === "real" && !ffmpeg) throw new Error("ffmpeg is required to prepare real clips");
-  const pending: Array<() => Promise<void>> = [];
+  const pending: Array<{ weight: number; run: () => Promise<void> }> = [];
   const sourceHashes = new Map<string, Promise<string>>();
   const illustrations = new Map<string, Promise<Buffer>>();
   const hashSource = (path: string) => {
@@ -294,7 +294,7 @@ export async function prepareOfflineMedia(
         if (patch.conflictFlag === false && !patch.conflictNote) delete atom.conflictNote;
       }
       if (atom.preparedAdaptationDraft) {
-        pending.push(async () => {
+        pending.push({ weight: 2, run: async () => {
           const draft = atom.preparedAdaptationDraft!;
           const choices = new Set(draft.options.map(opt => opt.optionId));
           if (!draft.prompt.trim() || choices.size !== draft.options.length || !draft.correctOptionIds.length
@@ -305,25 +305,22 @@ export async function prepareOfflineMedia(
           const needsIllustration = /\b(?:illustrations?|pictures?|figures?)\b|插图|原图|配图/.test(draft.passage?.toLowerCase() ?? "");
           if (needsIllustration && !draft.imageRelPath) draft.imageRelPath = await materializeIllustration(atom, profile);
           atom.mediaStatus = needsIllustration && !draft.imageRelPath ? "missing" : "ready";
-        });
+        } });
       }
       if (atom.atomType === "golden_audio_clip") {
-        pending.push(async () => {
+        pending.push({ weight: 4, run: async () => {
           const slices = await Promise.all((atom.preparedMediaSlices ?? []).map(slice => materialize(atom, profile, slice)));
           atom.preparedMediaSlices = slices.map(result => result.slice);
           atom.mediaStatus = !slices.length || slices.some(result => result.status === "missing") ? "missing"
             : slices.every(result => result.status === "ready") ? "ready" : "unverified";
-        });
+        } });
       }
     }
     if (workPatch?.conflictFlag === undefined && profile.atoms.some(atom => overlay?.atoms?.[atom.atomId]?.conflictFlag !== undefined)) {
       profile.work.conflictFlag = profile.atoms.some(atom => atom.conflictFlag) || undefined;
     }
   }
-  let cursor = 0;
-  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
-    while (cursor < pending.length) await pending[cursor++]();
-  }));
+  await runWeightedPool(pending, { concurrency, weight: task => task.weight, worker: task => task.run() });
   if (Object.keys(cache).length) writeJson(cachePath, cache, protectedInputs);
   for (const profile of result) checkContract("workProfile", profile, profile.work.workId);
   return result;

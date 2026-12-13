@@ -29,7 +29,10 @@ function task<S extends TSchema>(graph: SeriesGraph, options: AsyncSeriesGraphOp
   const { grammarRules, phonicsRules, pragmaticsFunctions } = graph.taxonomies.versions;
   const versions: Record<string, string> = schemaName.startsWith("b1_") || schemaName === "b3_story" ? {} : { grammarRules, phonicsRules, pragmaticsFunctions };
   return cachedTask(options, "step2", seriesId, schemaName, "1", versions, request,
-    value => validateSemanticJson(schema, value, schemaName), () => stageRequest(options)(request));
+    value => validateSemanticJson(schema, value, schemaName), () => {
+      const ask = () => stageRequest(options)(request);
+      return options.runLimited ? options.runLimited(ask) : ask();
+    });
 }
 
 const protectedPairs = ["saw was", "were where", "no on", "form from", "quiet quite", "than then", "of off", "to too"];
@@ -89,14 +92,13 @@ export async function mergeWithLlm(graph: SeriesGraph, options: AsyncSeriesGraph
     applyAliases(graph, clusters, result.aliases);
   }
   const scan = scanText(graph, true);
-  const confirmed = new Set<string>();
-  for (let i = 0; i < scan.pending.length; i += 30) {
-    const batch = scan.pending.slice(i, i + 30);
-    const result = await task(graph, options, "b1_disambiguate_" + i / 30, confirmations,
+  const batches = await Promise.all(Array.from({ length: Math.ceil(scan.pending.length / 30) }, async (_, i) => {
+    const batch = scan.pending.slice(i * 30, (i + 1) * 30);
+    const result = await task(graph, options, "b1_disambiguate_" + i, confirmations,
       "Confirm only hits whose context demonstrates the target sense or separable phrasal verb usage.", batch);
-    for (const hit of batch) if (result.confirmedHitIds.includes(hit.hitId)) confirmed.add(hit.hitId);
-  }
-  scan.apply(confirmed);
+    return batch.filter(hit => result.confirmedHitIds.includes(hit.hitId)).map(hit => hit.hitId);
+  }));
+  scan.apply(new Set(batches.flat()));
 }
 
 export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[], options: AsyncSeriesGraphOptions) {
@@ -113,7 +115,8 @@ export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[],
       taxonomyGroupId: c.taxonomyGroupId, earliestWorkOrder: earliest.get(c.conceptId),
       ...(type === "requires" ? { example: c.examples?.[0] } : { meaningBrief: c.meaningBrief }),
     }));
-    if (input.length < 2) return;
+    if (input.length < 2) return [];
+    const accepted: GraphEdge[] = [];
     const ids = new Set(input.map(c => c.conceptId));
     const adjacency = new Map<string, Set<string>>();
     const result = await task(graph, options, "b2_" + type, edges, prompt, input);
@@ -122,37 +125,47 @@ export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[],
       if (!ids.has(fromId) || !ids.has(toId) || neighbors.has(toId) || reachable(adjacency, toId, fromId)) continue;
       neighbors.add(toId);
       adjacency.set(fromId, neighbors);
-      graph.edges.push({ type, fromId, toId });
+      accepted.push({ type, fromId, toId });
     }
+    return accepted;
   };
   const confirm = async (type: "combines_with" | "confusable_with", pairs: { fromId: string; toId: string }[], prompt: string) => {
-    if (!pairs.length) return;
+    if (!pairs.length) return [];
+    const accepted: GraphEdge[] = [];
     const result = await task(graph, options, type === "combines_with" ? "b2_combines" : "b2_confusable", edges, prompt, pairs);
     const submitted = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
     for (const pair of result.edges) {
       const ids = [pair.fromId, pair.toId];
       if (type === "confusable_with") ids.sort();
-      if (submitted.delete(JSON.stringify(ids))) graph.edges.push({ type, fromId: ids[0], toId: ids[1] });
+      if (submitted.delete(JSON.stringify(ids))) accepted.push({ type, fromId: ids[0], toId: ids[1] });
     }
+    return accepted;
   };
-  if (textbook) await progression("requires", ["grammar", "phonics"], "Only strictly necessary logical prerequisites, prerequisite → dependent.");
-  if (textbook || graph.series.genre === "graded_reader") {
-    await progression("extends", ["grammar", "pragmatics", "phonics", "chunk"],
-      "Knowledge progression, base → extended, e.g. short_i → i_e, present_continuous_statement → present_continuous_wh, be_verb_identity → be_description.");
-    await confirm("combines_with", combinations(graph.concepts),
-      "Confirm only valid rule → instance pairs. Reject pronunciation exceptions like give or live /ɪ/ for i_e and bread for long-e ea.");
-  }
-  await confirm("confusable_with", confusions(graph), "Keep only genuinely learner-confusable pairs from the supplied channels.");
-  if (!candidates.length) return;
-  const pairs = candidates.map(({ fromId, toId }) => ({ fromId, toId }));
-  const ids = new Set(pairs.flatMap(p => [p.fromId, p.toId]));
-  const works = graph.works.filter(w => ids.has(w.workId)).map(({ workId, order, title, storyUniverse, characters,
-    storyArcNote, discourseProfile, synopsis }) => ({ workId, order, title, storyUniverse, characters, storyArcNote, discourseProfile, synopsis }));
-  const result = await task(graph, options, "b3_story", stories,
-    "Confirm only genuine forward plot callbacks or continuing arcs with a short recap. Shared topics or recurring characters "
-    + "alone (especially Peppa, George, Mummy and Daddy in authentic video) never suffice. Return [] for independent stories.", { pairs, works });
-  const valid = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
-  for (const edge of result.edges) {
-    if (valid.delete(JSON.stringify([edge.fromId, edge.toId]))) graph.edges.push({ type: "continues_story", ...edge });
-  }
+  const story = async () => {
+    if (!candidates.length) return [];
+    const accepted: GraphEdge[] = [];
+    const pairs = candidates.map(({ fromId, toId }) => ({ fromId, toId }));
+    const ids = new Set(pairs.flatMap(p => [p.fromId, p.toId]));
+    const works = graph.works.filter(w => ids.has(w.workId)).map(({ workId, order, title, storyUniverse, characters,
+      storyArcNote, discourseProfile, synopsis }) => ({ workId, order, title, storyUniverse, characters, storyArcNote, discourseProfile, synopsis }));
+    const result = await task(graph, options, "b3_story", stories,
+      "Confirm only genuine forward plot callbacks or continuing arcs with a short recap. Shared topics or recurring characters "
+      + "alone (especially Peppa, George, Mummy and Daddy in authentic video) never suffice. Return [] for independent stories.", { pairs, works });
+    const valid = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
+    for (const edge of result.edges) {
+      if (valid.delete(JSON.stringify([edge.fromId, edge.toId]))) accepted.push({ type: "continues_story", ...edge });
+    }
+    return accepted;
+  };
+  const academic = textbook || graph.series.genre === "graded_reader";
+  const groups = await Promise.all([
+    textbook ? progression("requires", ["grammar", "phonics"], "Only strictly necessary logical prerequisites, prerequisite → dependent.") : [],
+    academic ? progression("extends", ["grammar", "pragmatics", "phonics", "chunk"],
+      "Knowledge progression, base → extended, e.g. short_i → i_e, present_continuous_statement → present_continuous_wh, be_verb_identity → be_description.") : [],
+    academic ? confirm("combines_with", combinations(graph.concepts),
+      "Confirm only valid rule → instance pairs. Reject pronunciation exceptions like give or live /ɪ/ for i_e and bread for long-e ea.") : [],
+    confirm("confusable_with", confusions(graph), "Keep only genuinely learner-confusable pairs from the supplied channels."),
+    story(),
+  ]);
+  for (const group of groups) graph.edges.push(...group);
 }

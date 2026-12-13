@@ -471,6 +471,11 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     const initial = await request('pipeline/config');
     assert.equal(initial.semanticMode, 'rule');
     assert.equal(initial.configPath, configPath);
+    assert.equal(initial.concurrency, 4);
+    assert.equal(initial.maxConcurrency, 16);
+    for (const concurrency of [0, 17, 1.5, '4']) {
+      await request('pipeline/config', { semanticMode: 'rule', concurrency }, 400, 'PUT');
+    }
     assert.equal(initial.preparedDir, preparedDir);
     assert.equal(initial.graphDbPath, graphPath);
     assert.equal(initial.buildMeta, null);
@@ -489,9 +494,11 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.deepEqual((await request('pipeline/config')).llm, saved.llm);
     assert.deepEqual(JSON.parse(await readFile(configPath, 'utf8')), config);
     assert.equal((await stat(configPath)).mode & 0o777, 0o600);
-    await request('pipeline/config', { semanticMode: 'rule', llm: { model: 'other-model' } }, 200, 'PUT');
+    await request('pipeline/config', { semanticMode: 'rule', concurrency: 6, llm: { model: 'other-model' } }, 200, 'PUT');
     assert.equal(JSON.parse(await readFile(configPath, 'utf8')).llm.apiKey, config.llm.apiKey);
     const cleared = await request('pipeline/config', { semanticMode: 'rule', llm: { clearApiKey: true } }, 200, 'PUT');
+    assert.equal(cleared.concurrency, 6);
+    assert.equal(JSON.parse(await readFile(configPath, 'utf8')).concurrency, 6);
     assert.equal(cleared.llm.hasInlineApiKey, false);
     assert.equal(cleared.llm.hasApiKey, true);
     assert.equal(JSON.parse(await readFile(configPath, 'utf8')).llm.apiKey, undefined);
@@ -588,7 +595,9 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.deepEqual(before.mountedSeries.map(({ workCount }: { workCount: number }) => workCount), [2, 1]);
     assert.deepEqual(before.importableSeries.map((row: { seriesId: string }) => row.seriesId), [importSeriesId]);
     const selection = { preparedDir, mediaRoot, mediaMode: 'synthetic', seriesIds: [importSeriesId], workIds: [workId] };
-    const { job } = await request('pipeline/import', selection, 202);
+    await request('pipeline/import', { ...selection, concurrency: 17 }, 400);
+    const { job } = await request('pipeline/import', { ...selection, concurrency: 3 }, 202);
+    assert.equal(job.concurrency, 3);
     assert.equal(job.status, 'running');
     assert.equal(job.semanticMode, 'rule');
     await request('pipeline/import', selection, 409);

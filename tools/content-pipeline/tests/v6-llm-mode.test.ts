@@ -13,7 +13,7 @@ import { runGraphCli } from "../src/v6/graph-cli.js";
 import {
   buildSeriesGraphAsync, buildShelfBridgeWithMode, checkOpenAiReady, extractWorkProfile, extractWorkProfileAsync,
   QualityReportCollector, readPipelineConfig, renderPdfContactSheets, renderPdfPages, renderVideoStoryboard, requestOpenAiJson, resolveOpenAiConfig,
-  resolvePipelineConfig, SemanticConfigError, writePipelineConfig, type OpenAiJsonRequest, type OpenAiJsonRequester,
+  createTaskScheduler, runWeightedPool, resolvePipelineConfig, SemanticConfigError, writePipelineConfig, type OpenAiJsonRequest, type OpenAiJsonRequester,
 } from "../src/v6/index.js";
 
 function fixtureDir(t: TestContext) {
@@ -40,16 +40,45 @@ function requester(fn: (request: OpenAiJsonRequest) => unknown): OpenAiJsonReque
   return async <T>(request: OpenAiJsonRequest) => fn(request) as T;
 }
 
+test("weighted workers take the heaviest remaining work and return input order", async () => {
+  const starts: number[][] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const results = await runWeightedPool([1, 3, 5, 3], {
+    concurrency: 2, weight: n => n,
+    worker: async (n, { index, workerId }) => {
+      starts.push([index, workerId]);
+      if (n === 5) await held;
+      if (n === 1) release();
+      return index;
+    },
+  });
+  assert.deepEqual(starts, [[2, 1], [1, 2], [3, 2], [0, 2]]);
+  assert.deepEqual(results, [0, 1, 2, 3]);
+});
+
+test("concurrency resolves CLI over file over default and rejects out-of-range values", t => {
+  const configPath = join(fixtureDir(t), "pipeline.json");
+  assert.equal(resolvePipelineConfig().concurrency, 4);
+  writePipelineConfig(configPath, { semanticMode: "rule", concurrency: 6 });
+  assert.equal(resolvePipelineConfig({ configPath }).concurrency, 6);
+  assert.equal(resolvePipelineConfig({ configPath, concurrencyOverride: "2" }).concurrency, 2);
+  for (const concurrency of [0, 17]) {
+    assert.throws(() => resolvePipelineConfig({ concurrencyOverride: String(concurrency) }), SemanticConfigError);
+    assert.throws(() => writePipelineConfig(configPath, { semanticMode: "rule", concurrency }), SemanticConfigError);
+  }
+});
+
 test("semantic mode is explicit, validates credentials, and merges defined overrides", async t => {
   const configPath = join(fixtureDir(t), "pipeline.json");
   const config = { semanticMode: "llm", llm: { baseUrl: "https://example.test/v1/", model: "configured", apiKeyEnv: "PIPELINE_KEY" } } as const;
   writePipelineConfig(configPath, config);
   assert.deepEqual(JSON.parse(JSON.stringify(readPipelineConfig(configPath))), config);
   assert.deepEqual(resolvePipelineConfig({ configPath, llmOverride: { model: "override", baseUrl: undefined }, env: { PIPELINE_KEY: "secret" } }), {
-    semanticMode: "llm", llm: { baseUrl: "https://example.test/v1", model: "override", apiKey: "secret", timeoutMs: 120_000 },
+    concurrency: 4, semanticMode: "llm", llm: { baseUrl: "https://example.test/v1", model: "override", apiKey: "secret", timeoutMs: 120_000 },
   });
-  assert.deepEqual(resolvePipelineConfig({ env: { OPENAI_API_KEY: "secret" } }), { semanticMode: "rule" });
-  assert.deepEqual(resolvePipelineConfig({ configPath, modeOverride: "rule", env: {} }), { semanticMode: "rule" });
+  assert.deepEqual(resolvePipelineConfig({ env: { OPENAI_API_KEY: "secret" } }), { concurrency: 4, semanticMode: "rule" });
+  assert.deepEqual(resolvePipelineConfig({ configPath, modeOverride: "rule", env: {} }), { concurrency: 4, semanticMode: "rule" });
   for (const [missing, llm] of [
     ["baseUrl", { baseUrl: "ftp://example.test", model: "model", apiKey: "secret" }],
     ["model", { baseUrl: "https://example.test/v1", model: "  ", apiKey: "secret" }],
@@ -401,11 +430,21 @@ test("step1 shares the concurrency limit across works and preserves work and bat
 
 test("textbook inference keeps controlled drafts and locks item links and traps to real itemRefs", async t => {
   const input = textbookBundle();
+  const { mediaLimit, llmLimit } = createTaskScheduler(1);
+  let rendering = false;
   let batchAttempts = 0;
   const mediaRoot = fixtureDir(t);
   writeFileSync(join(mediaRoot, "guide.pdf"), "synthetic");
   const result = await extractWorkProfileAsync(input, { semanticMode: "llm", mediaRoot,
+    runLimited: llmLimit,
+    runMedia: fn => mediaLimit(async () => {
+      rendering = true;
+      const images = await fn();
+      rendering = false;
+      return images;
+    }),
     requestJson: requester(({ userPrompt, images, schemaName, systemPrompt }) => {
+      if (images?.length) assert.equal(rendering, false);
       if (schemaName === "pu1_t1_requirements") assert.doesNotMatch(systemPrompt, /prototype/);
       if (schemaName === "pu1_t2_normalize") assert.match(systemPrompt, /prototype/);
       if (schemaName === "pu1_t1_requirements") return {
@@ -425,7 +464,8 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
         traps: visual ? [{ itemRefs: [itemRef], conceptIds: batchAttempts === 1 ? [] : conceptIds, description: "Check the tip.", exampleWrong: "pencil",
           exampleRight: "pen", remediationGuidance: "Check the writing tip." }] : [] };
     }),
-    renderImages: sources => {
+    renderImages: async sources => {
+      await llmLimit(async () => assert.equal(rendering, true));
       assert.equal(sources.length, 1);
       assert.deepEqual(sources[0].kind === "pdf" && sources[0].pages, [1]);
       return ["injected.jpg"];
@@ -521,8 +561,12 @@ test("L2 tasks cache separately, enforce genre, candidate membership and both DA
   const concepts = [...grammar, phonics, ...words, knowledge("chunk", "ride_bike", undefined, "action_verb_collocations"),
     knowledge("chunk", "play_ball", undefined, "action_verb_collocations")];
   const calls: string[] = [];
-  const options = { semanticMode: "llm" as const, cacheDir: fixtureDir(t), requestJson: requester(({ schemaName, userPrompt }) => {
+  const options = { semanticMode: "llm" as const, cacheDir: fixtureDir(t), requestJson: requester(async ({ schemaName, userPrompt }) => {
     calls.push(schemaName);
+    if (schemaName === "b2_requires") {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(calls.length, 6);
+    }
     const input = JSON.parse(userPrompt);
     switch (schemaName) {
       case "b0_merge": return { aliases: [alias(grammar[0], grammar[1])] };
@@ -551,6 +595,10 @@ test("L2 tasks cache separately, enforce genre, candidate membership and both DA
     const academic = genre === "structured_textbook" || genre === "graded_reader";
     assert.deepEqual(calls, ["b0_merge", ...(genre === "structured_textbook" ? ["b2_requires"] : []),
       ...(academic ? ["b2_extends", "b2_combines"] : []), "b2_confusable", "b3_story"]);
+    if (genre === "structured_textbook") {
+      assert.deepEqual(graph.edges.slice(-6).map(edge => edge.type),
+        ["requires", "requires", "extends", "combines_with", "confusable_with", "continues_story"]);
+    }
     const pairs = (type: string) => graph.edges.filter(e => e.type === type).map(e => [e.fromId, e.toId]);
     assert.deepEqual(pairs("requires"), genre === "structured_textbook" ? [[a, c], [c, b]] : []);
     assert.deepEqual(pairs("extends"), academic ? [[a, b]] : []);

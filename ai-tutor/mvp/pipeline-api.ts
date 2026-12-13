@@ -9,11 +9,12 @@ import { isText, requestError } from './knowledge-api.js';
 
 type SemanticMode = 'llm' | 'rule';
 type LlmSettings = { baseUrl: string; model: string; apiKey?: string; apiKeyEnv?: string; timeoutMs?: number };
-type PipelineConfig = { semanticMode: SemanticMode; llm?: LlmSettings };
+type PipelineConfig = { concurrency?: number; semanticMode: SemanticMode; llm?: LlmSettings };
 type ImportJob = {
   jobId: string;
   status: 'running' | 'completed' | 'failed';
   semanticMode: SemanticMode;
+  concurrency: number;
   model?: string;
   startedAt: string;
   finishedAt?: string;
@@ -23,6 +24,8 @@ type ImportJob = {
   summary?: unknown;
 };
 
+const defaultConcurrency = 4;
+const maxConcurrency = 16;
 const defaultKeyEnv = 'OPENAI_API_KEY';
 const defaultTimeoutMs = 120_000;
 const maxLogLength = 16_000;
@@ -37,11 +40,20 @@ function isApiRoot(value: string) {
   return Boolean(hostname && !username && !password && !search && !hash);
 }
 
+function parseConcurrency(value: unknown) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > maxConcurrency) {
+    throw requestError(`concurrency 必须为 1 至 ${maxConcurrency} 的整数。`);
+  }
+  return value;
+}
+
 function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig {
   const input = asRecord(value);
   const semanticMode = input?.semanticMode ?? previous?.semanticMode;
   if (!input || !isMode(semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
-  if (input.llm === undefined) return { semanticMode, ...(previous?.llm && { llm: previous.llm }) };
+  const concurrency = input.concurrency === undefined ? previous?.concurrency : parseConcurrency(input.concurrency);
+  const config = { semanticMode, ...(concurrency !== undefined && { concurrency }) };
+  if (input.llm === undefined) return { ...config, ...(previous?.llm && { llm: previous.llm }) };
 
   const patch = asRecord(input.llm);
   const textFields = ['baseUrl', 'model', 'apiKey', 'apiKeyEnv'] as const;
@@ -62,7 +74,7 @@ function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig 
     llm.timeoutMs = patch.timeoutMs;
   }
   if (patch.clearApiKey || !llm.apiKey) delete llm.apiKey;
-  return { semanticMode, llm };
+  return { ...config, llm };
 }
 
 function readOptionalJson(file: string): unknown {
@@ -188,10 +200,10 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
   }
 
   function publicConfigView() {
-    const { semanticMode, llm } = semanticState();
+    const { semanticMode, llm, concurrency = defaultConcurrency } = semanticState();
     const { baseUrl = '', model = '', apiKeyEnv = defaultKeyEnv, timeoutMs = defaultTimeoutMs } = llm ?? {};
     return {
-      configPath, semanticMode, llm: {
+      configPath, semanticMode, concurrency, maxConcurrency, llm: {
         baseUrl, model, apiKeyEnv: apiKeyEnv || defaultKeyEnv, timeoutMs, hasApiKey: Boolean(effectiveKey(llm)),
         hasInlineApiKey: Boolean(llm?.apiKey), hasEnvApiKey: Boolean(stringValue(process.env[apiKeyEnv || defaultKeyEnv])),
       },
@@ -202,7 +214,8 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
     if (importBusy()) throw requestError('已有图谱导入任务正在运行。', 409);
     startingImport = true;
     try {
-      const { semanticMode, llm: settings } = semanticState();
+      const { semanticMode, llm: settings, concurrency: savedConcurrency = defaultConcurrency } = semanticState();
+      const concurrency = body.concurrency === undefined ? savedConcurrency : parseConcurrency(body.concurrency);
       const llm = semanticMode === 'llm' ? resolveStrictOpenAiConfig(settings) : undefined;
       if (llm) await testOpenAiConnection(llm);
 
@@ -228,12 +241,12 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
       const child = spawn(process.execPath, [
         ...command, 'run-all', '--config', configPath, '--semantic-mode', semanticMode,
         '--prepared-dir', sourceDir, '--media-root', isText(mediaOverride) ? path.resolve(mediaOverride) : mediaRoot,
-        '--out-dir', graphOutDir, '--slice', slice, '--media-mode', mediaMode,
+        '--out-dir', graphOutDir, '--slice', slice, '--media-mode', mediaMode, '--concurrency', String(concurrency),
         ...(seriesIds.length ? ['--series', seriesIds.join(',')] : []),
         ...(workIds.length ? ['--work-ids', workIds.join(',')] : []),
       ], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
       const job: ImportJob = {
-        jobId: randomUUID(), status: 'running', semanticMode, model: llm?.model, startedAt: new Date().toISOString(), logs: '',
+        jobId: randomUUID(), status: 'running', semanticMode, concurrency, model: llm?.model, startedAt: new Date().toISOString(), logs: '',
       };
       jobs.unshift(job);
       if (jobs.length > 10) jobs.pop();

@@ -25,7 +25,8 @@ export async function setupImports(refreshOverview) {
     start.disabled = importBusy || !hasSources;
   }
 
-  function renderConfig({ semanticMode, llm }) {
+  function renderConfig({ semanticMode, llm, concurrency }) {
+    $('pipelineConcurrency').value = $('importConcurrency').value = concurrency;
     $('semanticMode').value = semanticMode;
     $('llmBaseUrl').value = llm.baseUrl;
     $('llmModel').value = llm.model;
@@ -41,6 +42,7 @@ export async function setupImports(refreshOverview) {
     const timeout = $('llmTimeoutMs').valueAsNumber;
     return {
       semanticMode: $('semanticMode').value,
+      concurrency: $('pipelineConcurrency').valueAsNumber || undefined,
       llm: {
         baseUrl: $('llmBaseUrl').value.trim(), model: $('llmModel').value.trim(),
         apiKeyEnv: $('llmApiKeyEnv').value.trim(),
@@ -95,7 +97,7 @@ export async function setupImports(refreshOverview) {
 
   function renderJob(job) {
     const label = { running: '正在解析并构建图谱…', completed: '图谱已构建并挂载', failed: '图谱导入失败' }[job.status];
-    const message = [label, modeNames[job.semanticMode], job.model].filter(Boolean).join(' · ');
+    const message = [label, modeNames[job.semanticMode], job.model, `并行 ${job.concurrency} 任务`].filter(Boolean).join(' · ');
     if (status.textContent !== message) status.textContent = message;
     if (log.textContent !== job.logs) log.textContent = job.logs;
     log.hidden = !job.logs;
@@ -146,9 +148,11 @@ export async function setupImports(refreshOverview) {
     });
   });
   start.addEventListener('click', () => void trackImport(async () => {
+    if (!$('importConcurrency').reportValidity()) return;
     status.textContent = '正在启动导入…';
     log.hidden = true;
     const { job } = await post(api + '/import', {
+      concurrency: $('importConcurrency').valueAsNumber,
       slice: $('importSlice').value, mediaMode: $('importMediaMode').value,
       seriesIds: [...choices.querySelectorAll('input:checked')].map(input => input.value),
     });

@@ -39,7 +39,7 @@ export async function buildShelfBridgeWithMode(
       if (!groups.length) return [];
       const request = { systemPrompt, userPrompt: JSON.stringify(groups), schemaName: "shelf_aliases", schema };
       const result = await cachedTask(options, "step3", "shelf", request.schemaName, "1", {}, request,
-        value => validateSemanticJson(schema, value, "Shelf alias cache"), () => ask(request));
+        value => validateSemanticJson(schema, value, "Shelf alias cache"), () => options.runLimited ? options.runLimited(() => ask(request)) : ask(request));
       return result.aliases;
     },
   });
