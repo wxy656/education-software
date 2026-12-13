@@ -10,6 +10,7 @@ export function encodeFrame(blob) {
 export function createRealtimeCompanionEngine({
   wsUrl,
   source,
+  isMicMuted = () => false,
   getMicrophoneStream = () => navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
   }),
@@ -159,7 +160,7 @@ export function createRealtimeCompanionEngine({
         track.addEventListener('ended', () => fail('麦克风已断开。'), { once: true });
       }
       recorder.port.onmessage = ({ data: { pcm, level } }) => {
-        if (closed || !capabilities) return;
+        if (closed || !capabilities || isMicMuted()) return;
         if (socket.bufferedAmount > 256 * 1024) return fail('实时通话网络拥堵。');
         if (!skipAudio && level > 0.035 && (playing.size || upstreamStatus === 'speaking')) interrupt();
         send({ type: 'audio', audio: btoa(String.fromCharCode(...new Uint8Array(pcm))) });

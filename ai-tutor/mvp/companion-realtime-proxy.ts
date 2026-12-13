@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { formatAlignmentInstructions } from '@education-software/ai-core';
-import { asRecord, type GraphProtocolClient } from '@education-software/contracts';
+import { asRecord } from '@education-software/contracts';
+import type { CompanionControlPlane } from './companion-control-plane.js';
+import { imageBytes } from './live-companion.js';
 import type {
   CompanionAlignmentPack, DirectorDirective, EngineEvent, ProactiveSpeakingMode,
 } from '@education-software/contracts/companion';
@@ -40,19 +42,15 @@ type UpstreamEvent = {
 const toolDefinitions = {
   report_attempt: ['记录学习者的一次实际作答，判定仅供导演参考。', { questionId: 'string', text: 'string' }],
   report_hint_used: ['给出预设题提示后报告题目和提示级别，级别从 1 开始。', { questionId: 'string', level: 'integer' }],
-  propose_blackboard_note: ['把一句值得保留的重点展示到小黑板。', { body: 'string' }],
-  suggest_resume: ['讨论自然结束时建议继续观看，播放由学习者控制。', {}],
-  lookup_knowledge_graph: ['按知识点、作品或词句查询教学背景。只向学习者说明可读内容。',
-    { conceptId: 'string', workId: 'string', query: 'string' }],
 } as const;
 type ToolName = keyof typeof toolDefinitions;
 
-const tools = Object.entries(toolDefinitions).map(([name, [description, fields]]) => ({
+const checkpointTools = Object.entries(toolDefinitions).map(([name, [description, fields]]) => ({
   type: 'function', name, description,
   parameters: {
     type: 'object',
     properties: Object.fromEntries(Object.entries(fields).map(([field, type]) => [field, { type }])),
-    required: name === 'lookup_knowledge_graph' ? [] : Object.keys(fields),
+    required: Object.keys(fields),
     additionalProperties: false,
   },
 }));
@@ -123,40 +121,8 @@ function openAIResampler() {
   };
 }
 
-async function lookupKnowledgeGraph(graph: GraphProtocolClient | undefined, payload: Record<string, unknown>) {
-  if (!graph) return { error: '知识图谱暂不可用。' };
-  const { conceptId, workId, query } = payload;
-  const requested = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim());
-  const [neighborhood, detail, matches, results] = await Promise.all([
-    requested(conceptId) ? graph.getConceptNeighborhood(conceptId) : undefined,
-    requested(workId) ? graph.getWorkDetail(workId) : undefined,
-    requested(workId) ? graph.getCrossSeriesMatches({ workId }) : undefined,
-    requested(query) ? graph.searchConcepts({ text: query, limit: 5 }) : undefined,
-  ]);
-  const summarizeConcept = ({ conceptId, displayText, prototype, meaningBrief }: NonNullable<typeof neighborhood>['concept']) =>
-    ({ conceptId, displayText: displayText ?? prototype, meaningBrief });
-  const summarizeWork = ({ workId, title }: NonNullable<typeof detail>['work']) => ({ workId, title });
-  return {
-    concept: neighborhood && {
-      ...summarizeConcept(neighborhood.concept),
-      traps: neighborhood.traps.slice(0, 5).map(({ description }) => description),
-      aliases: neighborhood.aliases.slice(0, 5).map(({ aliasKey }) => aliasKey),
-      appearances: neighborhood.appearances.slice(0, 5).map(({ atomId, surfaceForm, pedagogicalRole }) =>
-        ({ atomId, surfaceForm, pedagogicalRole })),
-    },
-    work: detail && {
-      ...summarizeWork(detail.work), synopsis: detail.work.synopsis, characters: detail.work.characters,
-      storyContinuations: detail.storyContinuations.slice(0, 5).map(({ fromId, toId, note }) => ({ fromId, toId, note })),
-      crossSeriesMatches: matches && {
-        conceptMatches: matches.conceptMatches.slice(0, 5).map(({ work }) => summarizeWork(work)),
-        themeMatches: matches.themeMatches.slice(0, 5).map(summarizeWork),
-      },
-    },
-    results: results?.map(summarizeConcept),
-  };
-}
-
-export function createCompanionRealtimeProxy(env = process.env, options?: { getGraph?: () => GraphProtocolClient | undefined }) {
+export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPlane }: { controlPlane: CompanionControlPlane }) {
+  const tools = [...checkpointTools, ...controlPlane.getOpenAiTools().map(tool => ({ type: tool.type, ...tool.function }))];
   const server = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
   server.on('connection', client => {
     const config = realtimeConfig(env);
@@ -174,6 +140,8 @@ export function createCompanionRealtimeProxy(env = process.env, options?: { getG
     let learnerSpeaking = false;
     let interrupted = false;
     let pendingResponse: ResponseRequest | undefined;
+    let sessionId: string;
+    let learnerId: string;
     let toolTurn = { pending: new Set<Promise<void>>(), done: false, continueAfterTools: false };
     let scriptedSpeech: string | undefined;
     let learnerText = '';
@@ -262,11 +230,13 @@ export function createCompanionRealtimeProxy(env = process.env, options?: { getG
       if (handledCalls.has(call.call_id)) return;
       handledCalls.add(call.call_id);
       const turn = toolTurn;
-      turn.continueAfterTools ||= openai || call.name === 'lookup_knowledge_graph';
+      const checkpoint = Object.hasOwn(toolDefinitions, call.name);
+      turn.continueAfterTools ||= openai || !checkpoint;
       busy = true;
       const payload = asRecord(parseJson<unknown>(call.arguments));
       const complete = (result: object) => {
         if (turn !== toolTurn || interrupted || closingSession || client.readyState !== WebSocket.OPEN) return;
+        if ('silent' in result && result.silent) turn.continueAfterTools = false;
         const output = JSON.stringify(result);
         forward(openai
           ? { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.call_id, output } }
@@ -274,14 +244,16 @@ export function createCompanionRealtimeProxy(env = process.env, options?: { getG
               { role: 'tool', call_id: call.call_id, content: [{ type: 'input_text', text: output }] },
             ] });
       };
-      if (call.name === 'lookup_knowledge_graph' && payload) {
-        const pending = Promise.resolve().then(() => lookupKnowledgeGraph(options?.getGraph?.(), payload))
-          .then(complete, () => complete({ error: '暂时无法查询知识图谱。' }))
+      if (payload && !checkpoint) {
+        const execution = call.name === 'lookup_graph_or_fts' && !controlPlane.getSession(sessionId)
+          ? controlPlane.lookupGraphOrFts({ ...payload, learnerId, sessionWorkId: undefined, sessionAtomId: undefined })
+          : controlPlane.callTool(sessionId, call.name, payload);
+        const pending = execution.then(complete, error => complete({ error: error.message }))
           .finally(() => turn.pending.delete(pending));
         turn.pending.add(pending);
         return;
       }
-      const accepted = Boolean(payload && Object.hasOwn(toolDefinitions, call.name));
+      const accepted = Boolean(payload && checkpoint);
       if (accepted) send({ type: 'tool_proposal', name: call.name as ToolName, payload });
       complete({ accepted });
     }
@@ -400,11 +372,13 @@ export function createCompanionRealtimeProxy(env = process.env, options?: { getG
     function start({ alignment, instructions, staticPrefix, dynamicSuffix, asrLanguage, proactiveSpeaking }: Start) {
       if (!config) return fail(unavailable, 1000);
       if (!alignment) return fail('缺少伴学对齐信息。', 1008);
+      sessionId = alignment.sessionId;
+      learnerId = alignment.learnerBrief.learnerId;
       proactive = proactiveSpeaking ?? alignment.proactiveSpeaking;
       prompt = [
         staticPrefix || instructions || formatAlignmentInstructions(alignment),
         ...(dynamicSuffix ? [dynamicSuffix] : []),
-        '导演指令中的判定要点只供内部参考。工具提交的是建议，由导演决定是否采用。',
+        '导演指令中的判定要点只供内部参考。作答和提示报告由导演处理，舞台工具会直接展示内容。',
         '主动开口以导演最新模式为准，画面和播放位置更新只作为对话背景。',
       ].join('\n');
       upstream = new WebSocket(config.url, { headers: config.headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
@@ -459,6 +433,10 @@ export function createCompanionRealtimeProxy(env = process.env, options?: { getG
           forward({ type: 'input_audio_buffer.append', audio: openai ? resample(message.audio) : message.audio });
           return;
         case 'frame': {
+          if (controlPlane.getSession(sessionId)) {
+            imageBytes(message.imageDataUrl);
+            controlPlane.updateFrame(sessionId, { imageDataUrl: message.imageDataUrl, note: message.note });
+          }
           if (!config?.supportsVisionFrames) return;
           const content = [{ type: 'input_image', image_url: message.imageDataUrl }, ...(message.note
             ? [{ type: 'input_text', text: message.note }] : [])];

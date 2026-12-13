@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { formatAlignmentInstructions } from '@education-software/ai-core';
+import { createCompanionControlPlane } from '../../mvp/companion-control-plane.js';
 import {
   validateContract, type BankData, type CanonicalKnowledgeUnit, type ContractName, type DimensionalMasteryState,
   type LearnerLedgerResponse, type ResourceAsset, type WeeklyPlan,
@@ -112,6 +112,7 @@ async function companionFixture(context: TestContext) {
   store.learnerState.saveLegacyWeeklyPlan(weeklyPlan);
   const profileRegistry = await loadProfileRegistry({ profilesDir, defaultTutorProfileFile: defaultFile });
   const service = createCompanionService({
+    controlPlane: createCompanionControlPlane({ getGraph: () => graph, getStore: () => store }),
     courseCatalog: new CourseCatalog(), tutorProfile: profileRegistry.defaultTutorProfile, profileRegistry,
     graphClient: graph, learnerState: store.learnerState, readLearner: () => learner, readStoredCourses: () => [],
     speech: { remoteTTS: false, remoteStreamingASR: false, remoteBufferedASR: false, browserFallback: true },
@@ -143,11 +144,11 @@ test('companion alignment puts bilingual policy, weekly focus and traps in the c
   assert.match(focused.staticPrefix ?? '', /Active focus terms: Can I \.\.\.\?/);
 
   const legacy = await service.align(alignRequest);
-  assert.equal(legacy.instructions, formatAlignmentInstructions(legacy.alignment));
-  assert.ok(!('staticPrefix' in legacy));
+  assert.equal(legacy.instructions, [legacy.staticPrefix, legacy.dynamicSuffix].filter(Boolean).join('\n'));
+  assert.equal(legacy.interactionPolicy.micModeDuringPlayback, 'open');
 });
 
-test('companion wrap-up persists explicit and derived observations with asymmetric mastery', async context => {
+test('companion wrap-up isolates explicit observations from unrelated linked units', async context => {
   const { service, state, graph } = await companionFixture(context);
   const { alignment } = await service.align(alignRequest);
   const linkedOnly = 'en.chunk.take_off';
@@ -166,10 +167,10 @@ test('companion wrap-up persists explicit and derived observations with asymmetr
   }), { statusCode: 400 });
   assert.equal(state.listObservations(learnerId).length, 0);
   const result = await service.wrapUp(body);
-  assert.equal(result.candidateEvidenceIds.length, 3);
+  assert.equal(result.candidateEvidenceIds.length, 2);
   const saved = state.listObservations(learnerId, { sessionId: alignment.sessionId, channel: 'companion_voice' });
   assert.deepEqual(new Set(result.candidateEvidenceIds), new Set(saved.map(({ observationId }) => observationId)));
-  assert.equal(saved.find(observation => observation.unitKey === linkedOnly)?.polarity, 'hesitation_or_hint');
+  assert.ok(!saved.some(observation => observation.unitKey === linkedOnly));
   assert.equal(saved.find(observation => observation.unitKey === putOn)?.polarity, 'positive_signal');
   assert.equal(await graph.getConceptNeighborhood(linkedOnly), null);
   assert.equal((await graph.getConceptNeighborhood(putOn))?.concept.displayText, 'put on');

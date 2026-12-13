@@ -119,6 +119,10 @@ video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 70vh; obj
 }
 .blackboard p { white-space: pre-wrap; }
 .blackboard img { max-width: 100%; }
+.stage-card { margin-block: 0.75rem; overflow-wrap: anywhere; }
+.stage-card img { max-width: 100%; max-height: 14rem; object-fit: contain; }
+.stage-card audio { max-width: 100%; }
+.stage-card button[aria-pressed="true"] { background: #d9f3e7; color: #174936; }
 #boardBody { margin-block: 0.35rem 0.6rem; }
 .board-hint { margin-block: 0.65rem; color: #624715; }
 .teacher-bar, .alignment, .lesson-focus { padding: 0.65rem 0.8rem; background: var(--surface); border: 1px solid var(--line); }

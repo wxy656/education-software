@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCompanionControlPlane } from '../../mvp/companion-control-plane.js';
 import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -69,7 +70,8 @@ async function openPeer(context: TestContext, url: string) {
 }
 
 async function listenProxy(context: TestContext, env: NodeJS.ProcessEnv) {
-  const proxy = createCompanionRealtimeProxy(env);
+  const controlPlane = createCompanionControlPlane({ getGraph: () => undefined, getStore: () => assert.fail('Unexpected store access') });
+  const proxy = createCompanionRealtimeProxy(env, { controlPlane });
   const server = createServer();
   server.on('upgrade', (req, socket, head) => {
     proxy.handleUpgrade(req, socket, head, client => proxy.emit('connection', client, req));
@@ -131,7 +133,10 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   }
 
   const browser = await openPeer(context, `${origin.replace('http:', 'ws:')}/api/companion/realtime`);
-  browser.send(start);
+  const aligned = await (await fetch(origin + '/api/companion/align', {
+    method: 'POST', body: JSON.stringify({ mode: 'adhoc', inputKind: 'camera' }),
+  })).json();
+  browser.send({ ...start, alignment: aligned.alignment });
   const { upstream, url, authorization } = await mock.connection;
   assert.equal(url, '/v1/realtime?model=fixture-vision');
   assert.equal(authorization, 'Bearer fixture-key');
@@ -141,7 +146,8 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
   assert.deepEqual(session.audio.input.format, { type: 'audio/pcm', rate: 24000 });
   assert.deepEqual(session.tools.map((tool: { name: string }) => tool.name),
-    ['report_attempt', 'report_hint_used', 'propose_blackboard_note', 'suggest_resume', 'lookup_knowledge_graph']);
+    ['report_attempt', 'report_hint_used', 'get_session_brief', 'save_prewarm_brief', 'lookup_graph_or_fts',
+      'write_blackboard', 'show_practice_item', 'play_audio_clip', 'get_current_frame', 'record_observation', 'suggest_resume', 'stay_silent']);
   upstream.send({ type: 'session.updated' });
   assert.deepEqual(await browser.next('ready'), {
     type: 'ready', provider: 'openai', supportsVisionFrames: true, supportsProactive: true,
@@ -168,10 +174,13 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   browser.send({ type: 'text', text: 'What is on the left?' });
   assert.equal((await upstream.next('conversation.item.create')).item.content[0].text, 'What is on the left?');
   await upstream.next('response.create');
-  const call = { name: 'propose_blackboard_note', call_id: 'tool-note', arguments: '{"body":"Look at the left side."}' };
+  upstream.send({ type: 'response.function_call_arguments.done', name: 'get_current_frame', call_id: 'frame', arguments: '{}' });
+  const frame = JSON.parse((await upstream.next('conversation.item.create')).item.output);
+  assert.equal(frame.imageDataUrl, 'data:image/jpeg;base64,c2Vjb25k');
+  const call = { name: 'report_attempt', call_id: 'tool-note', arguments: '{"questionId":"fixture-question","text":"Left"}' };
   upstream.send({ type: 'response.function_call_arguments.done', ...call });
   assert.deepEqual(await browser.next('tool_proposal'), {
-    type: 'tool_proposal', name: call.name, payload: { body: 'Look at the left side.' },
+    type: 'tool_proposal', name: call.name, payload: JSON.parse(call.arguments),
   });
   assert.deepEqual((await upstream.next('conversation.item.create')).item, {
     type: 'function_call_output', call_id: 'tool-note', output: '{"accepted":true}',

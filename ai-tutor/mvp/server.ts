@@ -34,7 +34,9 @@ import { createInSessionService } from './in-session-service.js';
 import { createPostSessionService } from './post-session-service.js';
 import { createPreSessionService } from './pre-session-service.js';
 import { synthesizeRemoteTTS } from './tts-provider.js';
-import { explainLiveScene } from './live-companion.js';
+import { explainLiveScene, imageBytes } from './live-companion.js';
+import { createCompanionControlPlane } from './companion-control-plane.js';
+import { handleCompanionMcpRequest } from './companion-mcp.js';
 import {
   applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
@@ -103,7 +105,8 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
   inputFormat: process.env.DOUBAO_REALTIME_INPUT_FORMAT,
   outputFormat: process.env.DOUBAO_REALTIME_OUTPUT_FORMAT,
 });
-const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { getGraph });
+const preparedRoot = resolveLocalPath(process.env.PREPARED_MEDIA_DIR, path.join(path.dirname(graphDbPath), 'prepared-media'));
+const preparedMediaDir = fs.existsSync(preparedRoot) ? preparedRoot : path.join(learnerDataDir, 'prepared-media');
 
 const profileRegistry = await loadProfileRegistry({ profilesDir: path.join(root, 'profiles'), defaultTutorProfileFile: tutorProfileFile });
 const tutorProfile = profileRegistry.defaultTutorProfile;
@@ -186,6 +189,7 @@ const getCompanionHistory = () => companionHistory ??= openCompanionHistory(lear
 function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
+      controlPlane,
       diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
@@ -241,6 +245,8 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
 }
 
 const getStore = () => getAppServices().store;
+const controlPlane = createCompanionControlPlane({ getGraph, getStore });
+const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { controlPlane });
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
 });
@@ -605,8 +611,41 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return await serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/api/companion/mcp') {
+      return await handleCompanionMcpRequest(req, res, requestUrl, controlPlane, jsonBody, send);
+    }
+    const sessionRoute = requestUrl.pathname.match(/^\/api\/companion\/sessions\/([^/]+)\/(events|frame)$/);
+    if (sessionRoute) {
+      let id: string;
+      try { id = decodeURIComponent(sessionRoute[1]); }
+      catch { throw requestError('Invalid sessionId'); }
+      if (sessionRoute[2] === 'events' && req.method === 'GET') {
+        const unsubscribe = controlPlane.subscribeStage(id, event => res.write('data: ' + JSON.stringify(event) + '\n\n'));
+        req.once('close', unsubscribe);
+        res.once('close', unsubscribe);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        return res.flushHeaders();
+      }
+      if (sessionRoute[2] === 'frame' && req.method === 'POST') {
+        const { imageDataUrl, note } = await jsonBody(req, 6 * 1024 * 1024);
+        if (!isText(imageDataUrl) || (note !== undefined && typeof note !== 'string')) throw requestError('Invalid frame');
+        imageBytes(imageDataUrl);
+        controlPlane.updateFrame(id, { imageDataUrl, note });
+        return send(res, 200, { ok: true });
+      }
+    }
+    const mediaPrefix = '/api/companion/prepared-media/';
+    if (rawPath.startsWith(mediaPrefix) && req.method === 'GET') {
+      let relative;
+      try { relative = decodeURIComponent(rawPath.slice(mediaPrefix.length)); }
+      catch { throw requestError('Invalid media path'); }
+      const file = resolveLocalFile(preparedMediaDir, relative);
+      if (file === null) throw requestError('Invalid media path', 403);
+      if (!file || !/\.(mp3|webp|png|jpe?g|m4a|wav)$/i.test(file)) throw requestError('Media not found', 404);
+      return await serveLibraryMedia(req, res, file);
+    }
     if (requestUrl.pathname === '/api/companion/bootstrap' && req.method === 'GET') {
-      return send(res, 200, (await getCompanionService()).bootstrap());
+      return send(res, 200, await (await getCompanionService()).bootstrap());
     }
     if (requestUrl.pathname === '/api/companion/align' && (req.method === 'POST' || req.method === 'GET')) {
       const companion = await getCompanionService();
@@ -641,6 +680,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       res.once('close', abortProvider);
       try {
         const result = await explainLiveScene(body, {
+          controlPlane,
           apiKey: process.env.OPENAI_API_KEY, baseUrl, model, signal: controller.signal,
         });
         return send(res, 200, result);

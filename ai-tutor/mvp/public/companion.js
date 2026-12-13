@@ -6,7 +6,11 @@ import { createLiveASRController } from '/live-asr.js';
 import { createTTSController } from '/tts.js';
 import { createRealtimeCompanionEngine, encodeFrame } from '/companion-realtime.js';
 import {
-  formatAnchorHuman, formatCardTitle, formatContent, formatLanguagePolicy, formatOffset, formatPhrase,
+  createCompanionStageController, findDueCheckpoint, shouldEnterPostWatchWrapUp,
+  shouldMuteMicDuringPlayback, showPostWatchBanner,
+} from './companion-stage.js';
+import {
+  formatAnchorHuman, formatCardTitle, formatContent, formatLanguagePolicy, formatOffset, formatPhrase, formatTrack,
 } from './workspace-labels.js';
 import { updateWorkspaceNav } from './workspace-nav.js';
 import { button, el, get, icon, minutesLabel, overviewRequest, phrases, trackPill } from './workspace-ui.js';
@@ -52,6 +56,35 @@ let realtimeHint;
 let view = 'setup';
 let workbenchView = 'setup';
 
+const stageController = createCompanionStageController({
+  elements: { practiceCard: $('stagePractice'), clipCard: $('stageAudioClip') },
+  onBlackboard: showCard,
+  onSuggestResume: reason => { $('stageStatus').textContent = reason || '想好了，可以继续看视频。'; },
+  onStaySilent: () => { $('teacherStatus').textContent = '静等自主拼读中…'; },
+  onPrewarmReady: brief => {
+    if (session) session.prewarmedBrief = brief;
+    $('stageStatus').textContent = brief.openingLine || '老师已备好互动内容。';
+  },
+  onObservationRecorded: () => { $('stageStatus').textContent = '老师已记下学习观察。'; },
+  onPracticeAnswered: ({ item, isCorrect }) => {
+    session.turns.push({ role: 'director', event: 'attempt', questionId: item.itemId,
+      text: `${item.prompt}（${isCorrect ? '答对' : '答错'}）` });
+  },
+  submitEvidence: report => request('/api/learner/evidence', report),
+});
+
+async function launchStageTool(name, args) {
+  try {
+    const { error, result } = await request('/api/companion/mcp', {
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+    }, undefined, { 'Mcp-Session-Id': session.alignment.sessionId });
+    if (error) throw new Error(error.message);
+    if (result.isError) throw new Error(JSON.parse(result.content[0].text).error);
+  } catch (error) {
+    $('stageStatus').textContent = error.message;
+  }
+}
+
 function readAnchor() {
   function readOffset(name) {
     const value = launchParams.get(name);
@@ -79,10 +112,10 @@ function fillList(id, entries, empty) {
   $(id).replaceChildren(...(entries.length ? entries : [empty]).map(text => node('li', text)));
 }
 
-async function request(path, body, signal) {
+async function request(path, body, signal, headers) {
   const response = await fetch(path, body === undefined ? { signal } : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
     signal,
   });
@@ -119,19 +152,31 @@ function selectedCourse() {
   return bootstrap.courses.find(({ courseId }) => courseId === $('course').value);
 }
 
+function selectedSlot() {
+  return bootstrap.stageSlots?.find(slot => slot.slotId === $('stageSlot').value);
+}
+
 function showSetupFields() {
   const inputKind = selected('source');
   const web = inputKind === 'web_player';
-  const course = selectedCourse();
-  $('planned').disabled = !web || !course;
+  const hasSlots = Boolean(bootstrap.stageSlots?.length);
+  const hasCourses = web && bootstrap.courses.length > 0;
+  $('planned').disabled = !hasSlots && !hasCourses;
+  $('slotField').hidden = !hasSlots;
+  if (bootstrap.courses.length) $('stageSlot').lastElementChild.disabled = !web;
+  if (hasSlots && !web && !selectedSlot()) $('stageSlot').value = bootstrap.stageSlots[0].slotId;
+  const slot = selectedSlot();
+  $('courseField').hidden = !hasCourses || Boolean(slot);
+  $('courseOutline').hidden = $('courseField').hidden;
+  const course = !slot && selectedCourse();
   if ($('planned').disabled) $('adhoc').checked = true;
   const planned = $('planned').checked;
   $('plannedFields').hidden = !planned;
   $('adhocFields').hidden = planned;
-  $('fileField').hidden = !web || planned;
-  $('videoFile').required = web && !planned;
+  $('fileField').hidden = !web || (planned && Boolean(slot?.mediaUrl || course));
+  $('videoFile').required = !$('fileField').hidden;
   $('modeNote').textContent = web
-    ? course ? '' : '当前没有可播放的已预处理课程，可以选择本地视频开始。'
+    ? $('planned').disabled ? '当前没有可播放的已预处理课程，可以选择本地视频开始。' : ''
     : bootstrap.engines.realtime_multimodal.supportsVisionFrames
       ? '开启实时通话后，老师会持续听声音和看画面。'
       : bootstrap.inputSources[inputKind].readinessNote;
@@ -166,6 +211,12 @@ async function loadSetup() {
     choice('scene', kind, title),
   ));
   $('course').replaceChildren(...bootstrap.courses.map(({ courseId, title }) => new Option(formatContent(title, '已备课视频'), courseId)));
+  $('stageSlot').replaceChildren(
+    ...(bootstrap.stageSlots ?? []).map(slot => new Option(
+      [formatTrack(slot.seriesId), formatContent(slot.title),
+        slot.postVideoCheckCount > 0 && `${slot.postVideoCheckCount} 道收口题`].filter(Boolean).join(' · '), slot.slotId)),
+    ...(bootstrap.courses.length ? [new Option('使用已预处理课程', '')] : []),
+  );
   $('tutorProfileSelect').replaceChildren(
     new Option(`默认老师 · ${formatContent(bootstrap.tutorProfile.title, 'AI 老师')}`, ''),
     ...(bootstrap.tutorProfiles ?? []).map(({ id, title }) => new Option(formatContent(title, 'AI 老师'), id)),
@@ -186,13 +237,18 @@ async function loadSetup() {
   selectChoice('mode', previous?.mode ?? 'adhoc');
   selectChoice('scene', 'watch_lesson');
   selectChoice('scene', previous?.scenePreset);
-  if (bootstrap.courses.some(({ courseId }) => courseId === previous?.courseId)) $('course').value = previous.courseId;
+  if (bootstrap.stageSlots?.some(slot => slot.slotId === previous?.slotId)) $('stageSlot').value = previous.slotId;
+  if (bootstrap.courses.some(({ courseId }) => courseId === previous?.courseId)) {
+    $('course').value = previous.courseId;
+    $('stageSlot').value = '';
+  }
   const linkedCourse = launchParams.get('courseId');
   if (requestedAnchor?.startMs !== undefined) selectChoice('source', 'web_player');
   if (bootstrap.courses.some(({ courseId }) => courseId === linkedCourse)) {
     selectChoice('source', 'web_player');
     selectChoice('mode', 'planned');
     $('course').value = linkedCourse;
+    $('stageSlot').value = '';
   }
   const { profileSummary, weakConcepts, effectiveApproaches } = bootstrap.learnerBrief;
   $('learnerProfile').textContent = formatContent(profileSummary, '会根据近期学习情况调整陪学方式。');
@@ -221,10 +277,26 @@ function showMediaNote(text) {
   $('mediaNote').hidden = !text;
 }
 
+function playbackMicMuted() {
+  return shouldMuteMicDuringPlayback(session?.interactionPolicy, { playing: Boolean(source?.playback) && !video.paused && !video.ended });
+}
+
+function syncPlaybackMic() {
+  const muted = playbackMicMuted();
+  if (muted) voice.cancel();
+  $('voice').disabled = muted;
+  $('pauseToAsk').hidden = !muted;
+  updateTeacherStatus();
+}
+
 function updateTeacherStatus() {
   const liveLabels = { watching: '实时陪看中', listening: '在听你说', thinking: '老师在想', speaking: '老师在讲' };
-  $('teacherStatus').textContent = realtime ? liveLabels[realtimeStatus] || '正在连接实时通话…' : listening ? '在听你说'
-    : questionRequest ? '老师在想' : speaking ? '老师在讲' : '安静陪看中';
+  const muted = playbackMicMuted();
+  if (muted) $('voice').disabled = true;
+  $('teacherStatus').textContent = muted ? '安静陪看中（播片静音）'
+    : realtime ? liveLabels[realtimeStatus] || '正在连接实时通话…' : listening ? '在听你说'
+    : questionRequest ? '老师在想' : speaking ? '老师在讲'
+    : !$('postWatchBanner').hidden ? '视频看完啦，开始收口互动' : '安静陪看中';
   $('interrupt').hidden = !(listening || questionRequest || speaking || ['thinking', 'speaking'].includes(realtimeStatus));
 }
 
@@ -324,7 +396,9 @@ async function toggleRealtime() {
   const active = session;
   const url = new URL('/api/companion/realtime', window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const engine = createRealtimeCompanionEngine({ wsUrl: url, source, wrapUp: () => requestWrapUp(active) });
+  const engine = createRealtimeCompanionEngine({
+    wsUrl: url, source, isMicMuted: playbackMicMuted, wrapUp: () => requestWrapUp(active),
+  });
   realtime = engine;
   engine.setMuted($('mute').getAttribute('aria-pressed') === 'true');
   $('stageStatus').textContent = '正在连接实时通话，请允许使用麦克风。';
@@ -496,12 +570,21 @@ function checkPosition(position) {
     return;
   }
   syncRealtimePosition(position);
-  const question = session.preparedQuestions.find(({ questionId, atMs, endMs }) =>
-    !session.shown.has(questionId) && position >= atMs && position < endMs,
-  );
-  if (!question) return;
+  const checkpoint = findDueCheckpoint(session.interactionPolicy, session.shown, position);
+  if (!checkpoint) return;
+  const { checkpointId, title, prompt, hintLadder = [], assessmentCriteria, itemId } = checkpoint;
+  session.shown.add(checkpointId);
+  if (checkpoint.pausePolicy === 'suggest_pause') {
+    $('stageStatus').textContent = prompt;
+    return;
+  }
   source.playback.pause();
-  session.shown.add(question.questionId);
+  if (itemId) return void launchStageTool('show_practice_item', { itemId });
+  const question = session.preparedQuestions.find(q => q.questionId === checkpointId) ?? {
+    kind: 'present_prepared_question', questionId: checkpointId, hintLadder, assessmentCriteria,
+    card: { kind: 'prepared_question', title, body: prompt, allowSkip: true,
+      hintProgress: hintLadder.length ? { used: 0, max: hintLadder.length } : undefined },
+  };
   session.currentQuestion = { ...question, hintsUsed: 0 };
   recordQuestion(question, 'presented');
   showCard(question.card);
@@ -509,6 +592,11 @@ function checkPosition(position) {
 }
 
 function clearMedia() {
+  stageController.disconnect();
+  stageController.clear();
+  $('postWatchBanner').hidden = true;
+  $('pauseToAsk').hidden = true;
+  $('captureFrameBtn').disabled = true;
   session?.removePlaybackListeners?.();
   visualBuffer?.stop();
   visualBuffer?.clear();
@@ -563,6 +651,8 @@ function openStage(data, label, card) {
   $('conversation').replaceChildren();
   clearBoard();
   setupSpeech();
+  stageController.connect(session.alignment.sessionId);
+  $('captureFrameBtn').disabled = false;
   updateRealtimeControls();
   showView('stage');
   visualBuffer = createVisualContextBuffer(source);
@@ -594,20 +684,31 @@ function openStage(data, label, card) {
     const clearFrames = () => visualBuffer?.clear();
     const removeTime = source.playback.onTimeUpdate(checkPosition);
     const removeEnded = source.playback.onEnded(() => {
+      if (shouldEnterPostWatchWrapUp(active.interactionPolicy)) {
+        showPostWatchBanner($('postWatchBanner'), active, launchStageTool);
+        syncPlaybackMic();
+        $('teacherStatus').textContent = '视频看完啦，开始收口互动';
+        return;
+      }
       // A seek to the final frame should keep the stage available for review.
       if (!anchoredAtEnd || hasPlayed) void finish();
     });
     const onPlaying = () => {
+      syncPlaybackMic();
       hasPlayed = true;
       if (!seekNote || $('mediaNote').textContent !== seekNote) showMediaNote('');
       checkPosition(source.playback.getCurrentTimeMs());
     };
     video.addEventListener('seeking', clearFrames);
+    video.addEventListener('play', syncPlaybackMic);
+    video.addEventListener('pause', syncPlaybackMic);
     video.addEventListener('playing', onPlaying);
     session.removePlaybackListeners = () => {
       removeTime();
       removeEnded();
       video.removeEventListener('seeking', clearFrames);
+      video.removeEventListener('play', syncPlaybackMic);
+      video.removeEventListener('pause', syncPlaybackMic);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('loadedmetadata', seekToAnchor);
       clearTimeout(seekNoteTimer);
@@ -660,13 +761,8 @@ function renderRecommendations() {
 }
 
 function startCard(card) {
-  const english = card.asset.mediaKind === 'video' &&
-    (card.subjectId === 'english' || ['backbone_pu1', 'peppa_video'].includes(card.trackId) || overview?.curriculumId === 'power_up_l1'
-      || launchParams.get('curriculumId') === 'power_up_l1');
   return startSession({
     inputKind: 'web_player', mode: card.slotId && card.workId ? 'planned' : 'adhoc', scenePreset: 'watch_lesson',
-    tutorProfileId: english ? 'english-early-native' : undefined,
-    languagePolicyId: english ? 'english-early-native.v1' : undefined,
     asset: card.asset, card,
   });
 }
@@ -703,17 +799,27 @@ function start(event) {
   const inputKind = selected('source');
   const mode = selected('mode');
   const scenePreset = mode === 'planned' ? 'watch_lesson' : selected('scene');
+  const slot = mode === 'planned' ? selectedSlot() : undefined;
   void startSession({
-    inputKind, mode, scenePreset, course: mode === 'planned' ? selectedCourse() : undefined,
-    file: $('videoFile').files[0], tutorProfileId: $('tutorProfileSelect').value || undefined,
+    inputKind, mode, scenePreset, slot, course: mode === 'planned' && !slot ? selectedCourse() : undefined,
+    asset: inputKind === 'web_player' ? slot : undefined, file: $('videoFile').files[0],
+    tutorProfileId: $('tutorProfileSelect').value || undefined,
     languagePolicyId: $('languagePolicySelect').value || undefined,
   });
 }
 
-async function startSession({ inputKind, mode, scenePreset, course, file, tutorProfileId, languagePolicyId, asset, card }) {
+async function startSession({ inputKind, mode, scenePreset, course, file, tutorProfileId, languagePolicyId, asset, card, slot }) {
   if (starting || view !== 'setup') return;
   starting = true;
-  const config = { inputKind, mode, scenePreset, courseId: course?.courseId };
+  const task = slot ?? card;
+  if (task?.subjectId === 'english') {
+    tutorProfileId ??= 'english-early-native';
+    languagePolicyId ??= 'english-early-native.v1';
+  }
+  const config = {
+    inputKind, mode, scenePreset, courseId: course?.courseId,
+    ...(task?.workId && { workId: task.workId, atomId: task.atomId, slotId: task.slotId }),
+  };
   $('setupControls').disabled = true;
   $('setupStatus').textContent = '正在准备伴学…';
   showMediaNote('');
@@ -730,7 +836,7 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
 
   try {
     if (inputKind === 'web_player') {
-      if (!course && !asset) videoUrl = URL.createObjectURL(file);
+      if (!course && !asset?.mediaUrl) videoUrl = URL.createObjectURL(file);
       video.src = asset?.mediaUrl ?? course?.videoUrl ?? videoUrl;
       if (asset?.subtitleUrl) {
         const track = Object.assign(node('track'), {
@@ -754,15 +860,14 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
       ...config, parentNote: $('parentNote').value,
       ...(curriculumId && { curriculumId }),
       ...(activeFocusUnitKeys.length && { activeFocusUnitKeys }),
-      ...(card?.workId && { workId: card.workId, atomId: card.atomId, slotId: card.slotId }),
       tutorProfileId, languagePolicyId,
     });
     if (!source) return;
-    const title = card ? formatCardTitle(card) : formatContent(course?.title ?? file?.name, sourceLabels[inputKind]);
+    const title = card ? formatCardTitle(card) : formatContent(task?.title ?? course?.title ?? file?.name, sourceLabels[inputKind]);
     openStage(data, title, card);
     const active = session;
     void transcript?.then(value => { if (value) active.transcript = value.segments; });
-    if (asset) return;
+    if (asset && !slot) return;
     try {
       localStorage.setItem(setupKey, JSON.stringify(config));
     } catch {
@@ -850,6 +955,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
   questionRequest = controller;
   setQuestionBusy(true);
   let speech;
+  let silent = false;
   try {
     const seconds = source.playback?.getCurrentTimeMs() / 1000;
     const lessonExcerpt = excerptAt(active.transcript, seconds);
@@ -865,6 +971,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
       if (current && session.currentQuestion === current) $('continueVideo').textContent = '继续看视频';
     }
     const reply = await request('/api/live/explain', {
+      sessionId: session.alignment.sessionId,
       mode: session.alignment.inputKind === 'screen_capture' ? 'screen' : session.alignment.inputKind,
       question: text,
       imageDataUrls,
@@ -876,6 +983,9 @@ async function ask({ text: spokenText, hint = false } = {}) {
         : undefined,
     }, controller.signal);
     if (controller.signal.aborted) return;
+    if (!hint && input.value === draft && (!spokenText || spokenText === draft)) input.value = '';
+    silent = reply.silent === true;
+    if (silent) return;
     const demo = reply.mode === 'demo';
     const response = !demo ? formatContent(reply.reply, '我们再看一遍这段画面。') : hint
       ? demoHints[Math.min(current.hintsUsed, demoHints.length - 1)]
@@ -887,8 +997,6 @@ async function ask({ text: spokenText, hint = false } = {}) {
         $('boardHint').textContent = `提示 ${current.hintsUsed} · ${response}`;
         $('boardHint').hidden = false;
       }
-    } else if (input.value === draft && (!spokenText || spokenText === draft)) {
-      input.value = '';
     }
     addTurn('tutor', response, { demo, questionId, hint });
     if (!hint && !demo && session.alignment.mode === 'adhoc') {
@@ -903,7 +1011,8 @@ async function ask({ text: spokenText, hint = false } = {}) {
       questionRequest = undefined;
       if (session === active && !active.endedAt) {
         setQuestionBusy(false);
-        if (speech) void speak(speech, active.beginPlayback);
+        if (silent) $('teacherStatus').textContent = '静等自主拼读中…';
+        else if (speech) void speak(speech, active.beginPlayback);
         else active.beginPlayback?.();
       }
     }
@@ -1063,6 +1172,29 @@ $('pinNote').addEventListener('click', () => showCard({
   kind: 'visual_note', title: '小黑板', body: session.lastNote, allowSkip: true,
 }));
 $('interrupt').addEventListener('click', interrupt);
+$('pauseToAsk').addEventListener('click', () => {
+  video.pause();
+  syncPlaybackMic();
+  $('question').focus();
+});
+$('captureFrameBtn').addEventListener('click', async () => {
+  const active = session;
+  const status = $('stageStatus');
+  try {
+    const frame = await source.captureFrame();
+    if (!frame) throw new Error('当前没有可拍摄的画面。');
+    const imageDataUrl = await encodeFrame(frame);
+    await request(`/api/companion/sessions/${encodeURIComponent(active.alignment.sessionId)}/frame`, { imageDataUrl });
+    if (active !== session || active.endedAt) return;
+    const message = '已拍下当前画面发给老师';
+    status.textContent = message;
+    setTimeout(() => {
+      if (status.textContent === message) status.textContent = '';
+    }, 3000);
+  } catch (error) {
+    if (active === session && !active.endedAt) status.textContent = error.message;
+  }
+});
 $('mute').addEventListener('click', () => {
   const mute = $('mute').getAttribute('aria-pressed') === 'false';
   $('mute').setAttribute('aria-pressed', String(mute));

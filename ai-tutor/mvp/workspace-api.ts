@@ -25,7 +25,7 @@ const reviewMediaPrefix = workspace + 'review-media/';
 const readRoutes = new Set(['overview', 'materials', 'ledger'].map(name => workspace + name));
 const writeRoutes = new Set(['review/publish-bank', 'tasks/complete'].map(name => workspace + name));
 const checkInPrefix = 'workspace:';
-const assetUrl = (id: string, endpoint = 'media') => `/api/assets/${encodeURIComponent(id)}/${endpoint}`;
+export const assetUrl = (id: string, endpoint = 'media') => `/api/assets/${encodeURIComponent(id)}/${endpoint}`;
 const lower = (value: string) => value.toLowerCase();
 const normalize = (value: string) => lower(value.normalize('NFKC')).replace(/[^\p{L}\p{N}]/gu, '');
 const stem = (asset: ResourceAsset) => path.basename(asset.localRelPath, path.extname(asset.localRelPath));
@@ -88,7 +88,7 @@ async function loadPaperTasks(file: string): Promise<PaperTask[]> {
   }
 }
 
-function matchingAsset(asset: ResourceAsset, candidates: ResourceAsset[], title: string) {
+export function matchingAsset(asset: ResourceAsset, candidates: ResourceAsset[], title: string) {
   const filename = stem(asset);
   const sameStem = candidates.find(candidate => normalize(stem(candidate)) === normalize(filename));
   if (sameStem) return sameStem;

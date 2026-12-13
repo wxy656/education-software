@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCompanionControlPlane } from '../../mvp/companion-control-plane.js';
 import { spawn } from 'node:child_process';
 import { EventEmitter, on, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -93,10 +94,14 @@ test('realtime Protocol A lookups deliver graph context before continuing withou
     const lookupStarted = once(sync, 'lookup');
     const releaseLookup = once(sync, 'release');
     const getWorkDetail = client.getWorkDetail.bind(client);
+    const store = LocalDataStore.open(path.join(directory, provider + '.sqlite'));
+    t.after(() => store.close());
+    for (const { workId } of works) await store.learnerState.markExposedWork({ learnerId, workId, exposedAt: timestamp, source: 'planned_session' });
+    const controlPlane = createCompanionControlPlane({ getGraph: () => { graphRequests++; return client; }, getStore: () => store });
     const proxy = createCompanionRealtimeProxy(provider === 'openai' ? {
       OPENAI_API_KEY: 'test-key', OPENAI_REALTIME_WS_URL: url, COMPANION_REALTIME_PROVIDER: provider,
     } : { DOUBAO_REALTIME_API_KEY: 'test-key', DOUBAO_REALTIME_WS_URL: url, COMPANION_REALTIME_PROVIDER: provider }, {
-      getGraph: () => { graphRequests++; return client; },
+      controlPlane,
     });
     client.getWorkDetail = async id => {
       sync.emit('lookup');
@@ -118,7 +123,7 @@ test('realtime Protocol A lookups deliver graph context before continuing withou
     const browser = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`);
     await once(browser, 'open');
     const staticPrefix = 'Begin the lesson in English.';
-    browser.send(JSON.stringify({ type: 'start', alignment: { proactiveSpeaking: 'off' }, staticPrefix }));
+    browser.send(JSON.stringify({ type: 'start', alignment: { sessionId: 'unregistered', learnerBrief: { learnerId }, proactiveSpeaking: 'off' }, staticPrefix }));
     const [model] = await connection as [WebSocket];
     const events = on(model, 'message', { signal: AbortSignal.timeout(5000) });
     t.after(async () => { await events.return?.(); });
@@ -127,13 +132,11 @@ test('realtime Protocol A lookups deliver graph context before continuing withou
     const session = await next();
     assert.equal(session.type, provider === 'openai' ? 'session.update' : 'session.create');
     assert.ok(session.session.instructions.startsWith(staticPrefix));
-    const parameters = session.session.tools.find((tool: { name: string }) => tool.name === 'lookup_knowledge_graph').parameters;
-    assert.deepEqual(parameters, {
-      type: 'object', properties: { conceptId: { type: 'string' }, workId: { type: 'string' }, query: { type: 'string' } },
-      required: [], additionalProperties: false,
-    });
+    const parameters = session.session.tools.find((tool: { name: string }) => tool.name === 'lookup_graph_or_fts').parameters;
+    assert.deepEqual(Object.keys(parameters.properties), ['conceptId', 'workId', 'query', 'ftsQuery']);
+    assert.equal(parameters.additionalProperties, false);
     assert.equal(graphRequests, 0);
-    const call = { type: 'function_call', name: 'lookup_knowledge_graph', call_id: 'graph-call',
+    const call = { type: 'function_call', name: 'lookup_graph_or_fts', call_id: 'graph-call',
       arguments: JSON.stringify({ conceptId: alias, workId: current.workId, query: 'put on' }) };
     send({ ...call, type: 'response.function_call_arguments.done', ...(provider === 'doubao' && { items: [call] }) });
     send({ type: 'response.done', response: { status: 'completed', output: [call] } });
@@ -369,9 +372,11 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       'page_or_chapter_manual', 'pause manually']) assert.ok(planned.staticPrefix.includes(part), part);
     const adhoc = await request('companion/align', { mode: 'adhoc', inputKind: 'camera', workId: 'current' });
     for (const text of [current.storyUniverse, 'Robin, Kit', current.synopsis]) assert.ok(adhoc.staticPrefix.includes(text));
-    const lookup = await request('companion/graph-lookup?' + params({ conceptId: alias, workId: 'current' }));
-    assert.equal(lookup.concept.concept.conceptId, conceptId);
-    assert.equal(lookup.work.work.workId, 'current');
+    const lookup = await request('companion/graph-lookup?' + params({ sessionId: planned.alignment.sessionId, conceptId: alias, workId: 'current' }));
+    assert.equal(lookup.concept.conceptId, conceptId);
+    assert.equal(lookup.work.workId, 'current');
+    const bootstrap = await request('companion/bootstrap');
+    assert.ok(bootstrap.stageSlots.some((slot: { slotId: string }) => slot.slotId === plannedSlot!.slotId));
     const again = await request('companion/align', { ...input, parentNote: 'Pause for questions.' });
     assert.equal(again.staticPrefix, planned.staticPrefix);
     assert.notEqual(again.dynamicSuffix, planned.dynamicSuffix);

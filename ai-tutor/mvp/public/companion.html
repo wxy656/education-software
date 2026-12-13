@@ -56,7 +56,7 @@
             <input id="videoFile" type="file" accept="video/*">
           </div>
           <details class="ws-card">
-            <summary>伴学偏好设置（老师风格 / 语言策略 / 旧课程 / 家长嘱咐）</summary>
+            <summary>伴学偏好设置（阶段包任务 / 老师风格 / 语言策略 / 旧课程 / 家长嘱咐）</summary>
             <div class="setup-grid">
               <div class="setup-panel">
                 <fieldset>
@@ -67,9 +67,15 @@
                   </div>
                 </fieldset>
                 <div id="plannedFields" class="mode-fields" hidden>
-                  <label for="course">已预处理课程</label>
-                  <select id="course"></select>
-                  <details>
+                  <div id="slotField" class="mode-fields">
+                    <label for="stageSlot">当前阶段包任务</label>
+                    <select id="stageSlot"></select>
+                  </div>
+                  <div id="courseField" class="mode-fields">
+                    <label for="course">已预处理课程</label>
+                    <select id="course"></select>
+                  </div>
+                  <details id="courseOutline">
                     <summary id="lessonOutline">本课教案</summary>
                     <ul id="lessonPoints"></ul>
                   </details>
@@ -138,9 +144,14 @@
               </div>
             </section>
           </div>
+          <section id="postWatchBanner" class="ws-card ws-row stage-card" hidden></section>
+          <section id="stagePractice" class="ws-card ws-stack stage-card" hidden></section>
+          <section id="stageAudioClip" class="ws-card ws-stack stage-card" hidden></section>
           <div class="teacher-bar">
             <p id="teacherStatus" class="teacher-status" role="status">安静陪看中</p>
             <div class="toolbar">
+              <button id="pauseToAsk" type="button" hidden>暂停提问</button>
+              <button id="captureFrameBtn" type="button">拍一页发给老师</button>
               <button id="realtimeToggle" type="button" aria-pressed="false" aria-describedby="stageStatus">实时通话：关闭</button>
               <button id="proactive" type="button" aria-describedby="proactiveNote">主动开口：仅提问时答</button>
               <button id="subtitlesToggle" type="button" aria-pressed="true" hidden>英文字幕</button>

@@ -104,6 +104,75 @@ export interface CompanionBlackboardCard {
   hintProgress?: { used: number; max: number };
 }
 
+export interface CompanionCheckpoint {
+  checkpointId: string;
+  atMs: number;
+  endMs?: number;
+  title?: string;
+  prompt: string;
+  itemId?: string;
+  assessmentCriteria?: string;
+  hintLadder?: string[];
+  pausePolicy: "auto_pause" | "suggest_pause";
+}
+
+export interface SessionInteractionPolicy {
+  midVideoCheckpoints: CompanionCheckpoint[];
+  micModeDuringPlayback: "muted" | "push_to_talk" | "open";
+  postWatchWrapUp: boolean;
+  readingPatienceMs: number;
+  allowStaySilent: boolean;
+  prewarmPolicy: "none" | "on_playback_start";
+}
+
+export interface CompanionPrewarmBrief {
+  summary?: string;
+  openingLine?: string;
+  blackboardNotes?: Array<{ title?: string; body: string }>;
+  prioritizedCheckItemIds?: string[];
+  prioritizedClipAtomIds?: string[];
+  backupTactics?: string[];
+  updatedAt: string;
+}
+
+export interface CompanionStagePracticeItem {
+  itemId: string;
+  atomId: string;
+  workId?: string;
+  conceptIds: string[];
+  skillDimension: string;
+  interactionFormId: string;
+  verificationAspect?: string;
+  prompt: string;
+  passage?: string;
+  options: Array<{ optionId: string; text?: string; imageUrl?: string; audioUrl?: string }>;
+  correctOptionIds: string[];
+  imageUrl?: string;
+  audioUrl?: string;
+  quote?: string;
+}
+
+export interface CompanionStageAudioClip {
+  atomId: string;
+  workId: string;
+  title: string;
+  audioUrl: string;
+  keyframeUrl?: string;
+  quote?: string;
+  sceneSummary?: string;
+  listeningFocusNote?: string;
+  durationMs?: number;
+}
+
+export type CompanionStageEvent =
+  | { type: "blackboard"; card: CompanionBlackboardCard }
+  | { type: "practice_item"; item: CompanionStagePracticeItem }
+  | { type: "audio_clip"; clip: CompanionStageAudioClip }
+  | { type: "suggest_resume"; reason?: string }
+  | { type: "stay_silent"; reason?: string }
+  | { type: "prewarm_ready"; brief: CompanionPrewarmBrief }
+  | { type: "observation_recorded"; observation: { conceptId: string; skillDimension?: string; polarity: string; note: string } };
+
 export type DirectorDirective =
   | {
       kind: "present_prepared_question";

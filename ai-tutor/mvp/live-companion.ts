@@ -1,8 +1,11 @@
 import { asRecord } from '@education-software/contracts/primitives';
+import type { CompanionControlPlane } from './companion-control-plane.js';
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 
 type LiveCompanionConfig = {
+  sessionId?: string;
+  controlPlane?: CompanionControlPlane;
   apiKey?: string;
   baseUrl: string;
   model: string;
@@ -16,7 +19,7 @@ class LiveCompanionError extends Error {
   }
 }
 
-function imageBytes(dataUrl: unknown): number {
+export function imageBytes(dataUrl: unknown): number {
   if (typeof dataUrl !== 'string') throw new LiveCompanionError(400, '画面必须是 Base64 图片');
   const comma = dataUrl.indexOf(',');
   const prefix = dataUrl.slice(0, comma + 1);
@@ -46,6 +49,10 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
   const frameCaptured = Boolean(frameBytes);
   if (!question && !frameCaptured) throw new LiveCompanionError(400, '请提供问题或一张画面');
 
+  const sessionId = config.sessionId ?? body.sessionId;
+  if (sessionId !== undefined && typeof sessionId !== 'string') throw new LiveCompanionError(400, 'Invalid sessionId');
+  const plane = config.controlPlane;
+  if (plane && sessionId && images.length) plane.updateFrame(sessionId, { imageDataUrl: images.at(-1)!, note: question || undefined });
   if (!config.apiKey) {
     const received = [frameCaptured && '画面', question && '问题'].filter(Boolean).join('和');
     return {
@@ -79,7 +86,7 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
     images.length > 1 && '画面按时间从早到晚排列，最后一张是提问时的画面。',
     prompt,
   ].filter(Boolean).join('\n');
-  const messages = [
+  const messages: object[] = [
     { role: 'system', content: alignment ? `${system}\n\n${alignment}` : system },
     ...history,
     {
@@ -87,21 +94,44 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
       content: [{ type: 'text', text }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))],
     },
   ];
+  const tools = plane && sessionId ? plane.getOpenAiTools() : undefined;
+  const toolCalls: { name: string; result: object }[] = [];
   let reply: unknown;
-  try {
-    const response = await (config.fetchImpl ?? fetch)(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: config.model, messages }),
-      signal: config.signal,
-    });
-    if (!response.ok) throw new LiveCompanionError(502, `讲解模型返回 HTTP ${response.status}`);
-    const result = await response.json();
-    reply = result?.choices?.[0]?.message?.content;
-  } catch (error) {
-    if (config.signal?.aborted || error instanceof LiveCompanionError) throw error;
-    throw new LiveCompanionError(502, '暂时无法连接讲解模型，请稍后重试');
+  for (let round = 0; round < 4; round++) {
+    let message;
+    try {
+      const response = await (config.fetchImpl ?? fetch)(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: config.model, messages, tools }),
+        signal: config.signal,
+      });
+      if (!response.ok) throw new LiveCompanionError(502, `讲解模型返回 HTTP ${response.status}`);
+      message = (await response.json())?.choices?.[0]?.message;
+    } catch (error) {
+      if (config.signal?.aborted || error instanceof LiveCompanionError) throw error;
+      throw new LiveCompanionError(502, '暂时无法连接讲解模型，请稍后重试');
+    }
+    reply = message?.content;
+    if (!plane || !sessionId || !message?.tool_calls?.length) break;
+    messages.push(message);
+    for (const call of message.tool_calls) {
+      const { name, arguments: args } = call.function;
+      let result;
+      try {
+        result = await plane.callTool(sessionId, name, JSON.parse(args || '{}'));
+      } catch (error) {
+        if (!(error instanceof SyntaxError || (error instanceof Error && 'statusCode' in error))) throw error;
+        result = { error: error.message };
+      }
+      toolCalls.push({ name, result });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+    }
+    if (toolCalls.some(call => 'silent' in call.result && call.result.silent)) {
+      const speech = typeof reply === 'string' ? reply.trim() : '';
+      return { mode: 'live' as const, reply: speech, silent: !speech, toolCalls, frameCaptured, frameBytes };
+    }
   }
   if (typeof reply !== 'string' || !reply.trim()) throw new LiveCompanionError(502, '讲解模型没有返回文字');
-  return { mode: 'live' as const, reply: reply.trim(), frameCaptured, frameBytes };
+  return { mode: 'live' as const, reply: reply.trim(), frameCaptured, frameBytes, ...(tools && { toolCalls }) };
 }

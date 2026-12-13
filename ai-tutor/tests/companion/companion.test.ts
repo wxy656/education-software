@@ -311,11 +311,16 @@ test('compiled server serves the workbench and preserves wrap-ups and mastery ac
   assert.deepEqual(bootstrap.speech, {
     remoteTTS: false, remoteStreamingASR: false, remoteBufferedASR: false, browserFallback: true,
   });
+  assert.deepEqual(bootstrap.stageSlots, []);
   assert.equal(bootstrap.courses[0].preparedQuestionCount, 1);
   assert.equal(await (await call(bootstrap.courses[0].videoUrl)).text(), 'synthetic-video');
 
   const config = { inputKind: 'web_player', mode: 'planned', scenePreset: 'watch_lesson', courseId };
-  const { alignment, instructions, preparedQuestions } = await (await call('/api/companion/align', config)).json();
+  const { alignment, instructions, preparedQuestions, interactionPolicy } = await (await call('/api/companion/align', config)).json();
+  assert.equal(interactionPolicy.midVideoCheckpoints[0].checkpointId, segment.mediaSegmentId);
+  assert.equal(interactionPolicy.midVideoCheckpoints[0].prompt, question);
+  assert.equal(interactionPolicy.postWatchWrapUp, false);
+  assert.equal(interactionPolicy.prewarmPolicy, 'none');
   assert.deepEqual(alignment.lessonContext.preparedQuestionIds, [segment.mediaSegmentId]);
   assert.ok(instructions.includes(lesson.title));
   assert.deepEqual(preparedQuestions.map(({ atMs, endMs, card }: { atMs: number; endMs: number; card: { body: string } }) =>
@@ -326,6 +331,7 @@ test('compiled server serves the workbench and preserves wrap-ups and mastery ac
     ...config, inputKind: 'camera', mode: 'adhoc', scenePreset: 'homework_coach',
   })).json();
   assert.equal(adhoc.alignment.lessonContext, undefined);
+  assert.equal(adhoc.interactionPolicy.readingPatienceMs, 1000);
   assert.deepEqual(adhoc.preparedQuestions, []);
 
   const durationMs = 43_000;

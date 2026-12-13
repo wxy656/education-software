@@ -5,7 +5,7 @@ import { createEntityId } from "@education-software/contracts/primitives";
 import {
   COMPANION_SCENE_PRESETS,
   DEFAULT_INPUT_CAPABILITIES,
-  type CompanionAlignmentPack,
+  type CompanionAlignmentPack, type SessionInteractionPolicy,
 } from "@education-software/contracts/companion";
 import { createDefaultSubjectAdapterRegistry } from "../subjects/index.js";
 
@@ -24,7 +24,12 @@ export interface AlignmentPromptOptions {
   activeFocusTerms?: readonly string[];
   knownTraps?: readonly string[];
   weakUnitAnchors?: readonly WeakUnitAnchorBrief[];
+  dynamicInterventionNotes?: readonly string[];
   lessonBrief?: {
+    discourseSummary?: string;
+    topologyNotes?: readonly string[];
+    postVideoCheckItemIds?: readonly string[];
+    interactionPolicy?: Pick<SessionInteractionPolicy, "micModeDuringPlayback" | "postWatchWrapUp" | "readingPatienceMs" | "allowStaySilent">;
     title?: string;
     objectives?: readonly string[];
     focusConcepts?: readonly string[];
@@ -200,6 +205,7 @@ export function buildCompanionSystemPrompt(
   const { role, rules, learner, parentNote } = options?.languagePolicy || options?.subjectAdapter
     ? policyAlignmentSections(pack, options) : legacyAlignmentSections(pack);
   const { activeFocusTerms, knownTraps, weakUnitAnchors, lessonBrief, adhocWorkContext } = options ?? {};
+  const policy = lessonBrief?.interactionPolicy;
   const staticPrefix = [
     role,
     ...rules,
@@ -211,7 +217,11 @@ export function buildCompanionSystemPrompt(
       lessonBrief.focusConcepts?.length && `Focus concepts: ${lessonBrief.focusConcepts.join(", ")}`,
       lessonBrief.traps?.length && `Lesson traps: ${lessonBrief.traps.join("; ")}`,
       lessonBrief.storyContinuity && `L2 story continuity: ${lessonBrief.storyContinuity}`,
-      lessonBrief.crossSeriesHooks?.length && `L3 cross-series hooks: ${lessonBrief.crossSeriesHooks.join("; ")}`,
+      lessonBrief.discourseSummary && `Discourse: ${lessonBrief.discourseSummary}`,
+      lessonBrief.topologyNotes?.length && `Topology: ${lessonBrief.topologyNotes.slice(0, 3).join("; ")}`,
+      lessonBrief.crossSeriesHooks?.length && `L3 cross-series hooks: ${lessonBrief.crossSeriesHooks.slice(0, 3).join("; ")}`,
+      lessonBrief.postVideoCheckItemIds?.length && `Post-video checks: ${lessonBrief.postVideoCheckItemIds.join(", ")}`,
+      policy && `Playback mic ${policy.micModeDuringPlayback}, wrap-up ${policy.postWatchWrapUp}, wait ${policy.readingPatienceMs} ms, allow stay_silent ${policy.allowStaySilent}.`,
       lessonBrief.guideMode === "page_or_chapter_manual" &&
         "Guide mode: page_or_chapter_manual. For AJ video without second-level ASR, ask the learner to pause manually at the relevant page or chapter and resume when ready. Use visible page or chapter cues and avoid assuming precise timestamps.",
       lessonBrief.guideMode === "timed_asr" && "Guide mode: timed_asr.",
@@ -224,6 +234,7 @@ export function buildCompanionSystemPrompt(
     ]),
   ].filter(Boolean).join("\n");
   const dynamicSuffix = [
+    ...(options?.dynamicInterventionNotes ?? []),
     ...learner,
     weakUnitAnchors?.length && `Weak unit anchors: ${weakUnitAnchors.map(({ unitKey, label, status, sourceRef }) =>
       `${unitKey}: ${label} (${status})${sourceRef ? ` [${sourceRef}]` : ""}`).join("; ")}`,
@@ -233,7 +244,7 @@ export function buildCompanionSystemPrompt(
 }
 
 export function formatAlignmentInstructions(pack: CompanionAlignmentPack, options?: AlignmentPromptOptions): string {
-  if (options?.languagePolicy || options?.subjectAdapter || options?.activeFocusTerms?.length
+  if (options?.dynamicInterventionNotes?.length || options?.languagePolicy || options?.subjectAdapter || options?.activeFocusTerms?.length
     || options?.knownTraps?.length || options?.weakUnitAnchors?.length || options?.lessonBrief || options?.adhocWorkContext) {
     return buildCompanionSystemPrompt(pack, options).fullInstructions;
   }
