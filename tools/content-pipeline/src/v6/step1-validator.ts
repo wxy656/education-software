@@ -111,10 +111,32 @@ function containsSpan(text: string, span: string) {
   return Boolean(n) && ` ${h} `.includes(` ${n} `);
 }
 
+function hasReorderedLine(pageText: string, quote: string): boolean {
+  const lower = quote.toLowerCase();
+  const tokens = lower.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (tokens.length < 2) return false;
+  const words = lower.match(/\p{L}{3,}/gu) ?? [];
+  const needed = new Map<string, number>();
+  for (const char of tokens.join("")) needed.set(char, (needed.get(char) ?? 0) + 1);
+
+  const lines = pageText.toLowerCase().split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
+  return lines.some((line, i) => {
+    const window = lines[i + 1] ? line + " " + lines[i + 1] : line;
+    if (words.filter(word => !window.includes(word)).length > 1) return false;
+    const remaining = new Map(needed);
+    for (const char of window) {
+      const count = remaining.get(char);
+      if (count === 1) remaining.delete(char);
+      else if (count) remaining.set(char, count - 1);
+    }
+    return remaining.size === 0;
+  });
+}
+
 export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdfPage: number; quote: string; surfaceForm: string }) {
   const page = pages.find(p => p.pdfPage === row.pdfPage);
   requireValid(page, "Invalid PDF page " + row.pdfPage);
-  requireValid(containsSpan(page.text, row.quote) && containsSpan(row.quote, row.surfaceForm),
+  requireValid((containsSpan(page.text, row.quote) || hasReorderedLine(page.text, row.quote)) && containsSpan(row.quote, row.surfaceForm),
     "No matching quote or surface form on PDF page " + row.pdfPage + ": " + row.quote);
 }
 

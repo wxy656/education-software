@@ -670,6 +670,15 @@ test("RAZ quotes match across PDF line breaks and typography", () => {
   assert.equal(quoteKey("“Hello!”"), quoteKey('"Hello!"'));
 });
 
+test("RAZ quotes tolerate reordered PDF text runs on one or two lines", () => {
+  const check = (text: string, quote: string, surfaceForm: string) =>
+    checkPage([{ pdfPage: 9, text }], { pdfPage: 9, quote, surfaceForm });
+  check("s bed. ’ Dad and I sneak back upstairs to Mom", "Dad and I sneak back upstairs to Mom’s bed.", "sneak");
+  const text = "s Day! ’\r\nr We both say, “Happy Mothe";
+  check(text, "We both say, “Happy Mother’s Day!”", "Happy");
+  assert.throws(() => check(text, "We ran to the park.", "ran"), /No matching quote/);
+});
+
 test("RAZ quotes tolerate relocated punctuation while matching contiguous whole words", () => {
   const pages = [{ pdfPage: 1, text: "But some very odd pets have lived \r\n. at the White House, too" }];
   const row = { pdfPage: 1, quote: "But some very odd pets have lived at the White House, too.", surfaceForm: "lived. at" };
