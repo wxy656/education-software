@@ -63,7 +63,8 @@ export function checkThemes(genre: ContentGenre, { primaryThemeId, secondaryThem
   const ids = [primaryThemeId, ...secondaryThemeIds];
   checkIds("themes", ids);
   if (ids.length > (genre === "structured_textbook" ? 3 : 2) || new Set(ids).size !== ids.length) {
-    throw new Review("Choose one primary theme and at most " + (genre === "structured_textbook" ? 2 : 1) + " distinct secondary themes");
+    const maxSecondary = genre === "structured_textbook" ? 2 : 1;
+    throw new Review(`Choose one primary theme and at most ${maxSecondary} distinct secondary themes (got primary=${primaryThemeId}, secondary=${JSON.stringify(secondaryThemeIds)}; do not repeat primaryThemeId in secondaryThemeIds)`);
   }
 }
 
