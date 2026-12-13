@@ -1,4 +1,5 @@
 import { extractPdfTexts, uniqueStoryPages } from "../src/v6/pdf-text-extract.js";
+import { quoteKey } from "../src/v6/profile.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -661,6 +662,20 @@ test("canonical forms keep inflections, senses and controlled rules consistent",
   assert.deepEqual(sync, asyncBridge);
   for (const [from, to] of pairs) assert.ok(sync.conceptAliases.some(a => a.aliasKey === from.conceptId && a.canonicalKey === to.conceptId));
   assert.ok(sync.conceptAliases.some(a => a.aliasKey === alias.aliasKey && a.canonicalKey === alias.canonicalKey));
+});
+
+test("RAZ quotes match across PDF line breaks and typography", () => {
+  assert.equal(quoteKey("Today is Mother\r\n’s Day ."), quoteKey("Today is Mother’s Day."));
+  assert.equal(quoteKey("“Hello!”"), quoteKey('"Hello!"'));
+});
+
+test("RAZ rotated copies match even with split words", () => {
+  const pages = uniqueStoryPages([
+    { pdfPage: 3, rotationDegrees: 0, text: "Today is Mother\r\n’s Day." },
+    { pdfPage: 4, rotationDegrees: 180, text: "s Day. ’\r\nr Today is Mothe" },
+    { pdfPage: 5, rotationDegrees: 180, text: "We made a card." },
+  ]);
+  assert.deepEqual(pages.map(p => p.pdfPage), [3, 5]);
 });
 
 test("RAZ text cache preserves first spread, excludes covers and keeps different rotated pages", t => {

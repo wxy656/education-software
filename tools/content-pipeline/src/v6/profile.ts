@@ -6,7 +6,9 @@ import type { ChapterSource, ReaderSource, TextbookSource, SourceOption } from "
 
 export const wordsIn = (text: string) => text.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu) ?? [];
 export const unique = <T>(values: Iterable<T>) => [...new Set(values)];
-export const quoteKey = (text: string) => text.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
+export const quoteKey = (text: string) => text.toLowerCase()
+  .replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ")
+  .replace(/(\p{L}) '(\p{L})/gu, "$1'$2").replace(/\s+([.,!?;:])/g, "$1").trim();
 
 export function detectNames(text: string, names: readonly string[]): string[] {
   return names.filter(name => new RegExp(`\\b${name}\\b`, "i").test(text));

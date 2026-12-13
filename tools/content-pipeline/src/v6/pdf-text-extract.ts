@@ -44,11 +44,12 @@ export function extractPdfTexts(paths: string[], outDir: string, readonlyRoots: 
 
 export function uniqueStoryPages(pages: PdfTextPage[]) {
   const words = (text: string) => text.match(/[\p{L}\p{N}]+/gu)?.sort().join(" ") ?? "";
+  const chars = (t: string) => [...t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")].sort().join("");
   let previous = "";
   return pages.filter(({ pdfPage, rotationDegrees, text }) => {
     const key = text.replace(/\s+/g, " ").trim();
     const duplicate = previous === key || rotationDegrees === 180 &&
-      Boolean(previous) && words(previous) === words(key);
+      Boolean(previous) && (words(previous) === words(key) || chars(previous) === chars(key));
     previous = key;
     return pdfPage > 2 && key && !duplicate && !/readinga-z\.com|©\s*Learning A[–-]Z|Level F Leveled Book/i.test(key);
   });
