@@ -24,7 +24,10 @@ async function fetchJson(
     const response = await fetchImpl(path, {
       ...init, headers: { Authorization: `Bearer ${config.apiKey}`, ...init.headers },
     });
-    if (!response.ok) throw new SemanticConfigError(`${context} returned HTTP ${response.status}. ${advice}`, 503);
+    if (!response.ok) {
+      const body = (await response.text()).trim().slice(0, 300);
+      throw new SemanticConfigError(`${context} returned HTTP ${response.status}.${body ? " " + body : ""} ${advice}`, 503);
+    }
     return await response.json();
   } catch (cause) {
     if (cause instanceof SemanticConfigError) throw cause;

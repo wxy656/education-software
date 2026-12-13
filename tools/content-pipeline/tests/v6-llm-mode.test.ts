@@ -60,9 +60,9 @@ test("semantic mode is explicit, validates credentials, and merges defined overr
   }
   await assert.rejects(runGraphCli(["step1", "--semantic-mode", "llm"]), /baseUrl/);
   await assert.rejects(extractWorkProfileAsync(videoBundle(), { semanticMode: "llm" }), /requires resolved OpenAI/);
-  const baseUrl = await serve(t, (_req, res) => { res.writeHead(401).end(); });
+  const baseUrl = await serve(t, (_req, res) => { res.writeHead(401).end("usage limit exceeded"); });
   writePipelineConfig(configPath, { semanticMode: "llm", llm: { baseUrl, model: "model", apiKey: "secret" } });
-  await assert.rejects(runGraphCli(["run-all", "--config", configPath]), { statusCode: 503, message: /HTTP 401/ });
+  await assert.rejects(runGraphCli(["run-all", "--config", configPath]), { statusCode: 503, message: /HTTP 401.*usage limit exceeded/ });
 });
 
 test("OpenAI client uses standard endpoints, image data URLs, and strict structured output", async t => {
@@ -353,6 +353,51 @@ function textbookBundle() {
       originalInteractionType: "listening_short_response", category: "adaptation", assessment: true, answerKey: "14 / fourteen" }],
   }, [resource("guide"), resource("aj", "video", { durationMs: 40_000 })]);
 }
+
+test("step1 shares the concurrency limit across works and preserves work and batch order", async t => {
+  const dir = fixtureDir(t);
+  const ids = ["pu1_b", "pu1_a"];
+  const bundles = ids.map(workId => {
+    const input = textbookBundle();
+    input.work.workId = input.work.title = workId;
+    return input;
+  });
+  writeFileSync(join(dir, "clean-source-bundles.json"), JSON.stringify(bundles));
+  let active = 0, peak = 0;
+  const baseUrl = await serve(t, async (req, res) => {
+    if (req.url === "/v1/models") {
+      res.end(JSON.stringify({ data: [{ id: "test" }] }));
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { messages, response_format } = JSON.parse(body);
+    const { title, input } = JSON.parse(messages[1].content);
+    const name = response_format.json_schema.name;
+    const itemRef = input.items?.[0].itemRef;
+    const conceptIds = ["en:lexeme:pen:writing_tool"];
+    const result = name === "pu1_t1_requirements" ? {
+      discourseProfile: { kind: "textbook_unit", topic: "Tools", objectives: [] }, storyline: null,
+      targets: [{ assetId: "guide", displayText: "pen", examples: [] }],
+    } : name === "pu1_t2_normalize" ? { ...scene, concepts: [{
+      ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool",
+    }] } : {
+      links: [{ itemRef, conceptIds, skillDimensionIds: [], evidence: "pen" }],
+      traps: [{ itemRefs: [itemRef], conceptIds, description: itemRef, exampleWrong: null, exampleRight: null, remediationGuidance: null }],
+    };
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, itemRef && title === ids[0] && name.endsWith("_1") ? 120 : 30));
+    active--;
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }));
+  });
+  const config = join(dir, "config.json");
+  writePipelineConfig(config, { semanticMode: "llm", llm: { baseUrl, model: "test", apiKey: "secret" } });
+  await runGraphCli(["step1", "--config", config, "--in-dir", dir, "--out-dir", dir, "--concurrency", "3"]);
+  assert.equal(peak, 3);
+  const profiles: WorkProfile[] = JSON.parse(readFileSync(join(dir, "work-profiles.json"), "utf8"));
+  assert.deepEqual(profiles.map(p => p.work.workId), ids);
+  for (const p of profiles) assert.deepEqual(p.traps.map(trap => trap.description), ["w:guide:1:1", "t:test:2"]);
+});
 
 test("textbook inference keeps controlled drafts and locks item links and traps to real itemRefs", async t => {
   const input = textbookBundle();

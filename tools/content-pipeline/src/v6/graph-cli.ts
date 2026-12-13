@@ -24,25 +24,25 @@ const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "l
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
-  step1: ["in-dir", "out-dir", "media-root", ...semanticArgs],
+  step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
   "prep-media": ["in-dir", "media-root", "out-dir", "media-mode", "errata"],
   step2: ["in-dir", "out-dir", ...semanticArgs],
   step3: ["in-dir", "out-dir", ...semanticArgs],
   "check-llm": semanticArgs,
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
-  "run-all": ["prepared-dir", "media-root", "out-dir", "media-mode", "errata", ...selectionArgs, ...semanticArgs],
+  "run-all": ["prepared-dir", "media-root", "out-dir", "media-mode", "errata", "concurrency", ...selectionArgs, ...semanticArgs],
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
-  step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [semantic options]
+  step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--media-mode real|synthetic] [--errata <path>]
   step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [semantic options]
   step3 --in-dir <step2Dir> --out-dir <dir> [semantic options]
   check-llm [semantic options]
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
-  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options]
+  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [selection options]
           [--media-mode real|synthetic] [--errata <path>] [semantic options]
 
   Selection options: --slice small|full --series <ids> --work-ids <ids>
@@ -112,6 +112,20 @@ function carryMedia(atoms: readonly LearningAtom[], inDir: string, outDir: strin
   }
 }
 
+function createLimiter(slots: number) {
+  const waiting: (() => void)[] = [];
+  return async <T>(fn: () => Promise<T>) => {
+    if (slots) slots--;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      if (waiting.length) waiting.shift()!();
+      else slots++;
+    }
+  };
+}
+
 export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   if (!command || ["--help", "-h"].includes(command) || args.some(arg => ["--help", "-h"].includes(arg))) {
     console.log(usage);
@@ -127,6 +141,8 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
+  const concurrency = Number(value("concurrency") ?? 1);
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error("--concurrency must be a positive integer");
   const usesSemantics = ["step1", "step2", "step3", "run-all", "check-llm"].includes(command);
   const semantic = usesSemantics ? resolvePipelineConfig({
     configPath: value("config"), modeOverride: value("semantic-mode"),
@@ -148,6 +164,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   const semanticMeta: SemanticMeta = { semanticMode: semantic.semanticMode, llmModel: llmConfig?.model };
   const quality = new QualityReportCollector();
   const semanticOptions = {
+    runLimited: createLimiter(concurrency),
     quality,
     semanticMode: semantic.semanticMode, llmConfig, mediaRoot, readonlyRoots,
     cacheDir: llmConfig ? outputPath(value("llm-cache-dir") ?? join(outDir, "llm-cache"), readonlyRoots) : undefined,
@@ -179,7 +196,22 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   };
   const step1 = async (bundles: CleanSourceBundle[], directory: string) => {
     const profiles: WorkProfile[] = [];
-    for (const bundle of bundles) profiles.push(await extractWorkProfileAsync(bundle, semanticOptions));
+    let next = 0;
+    let done = 0;
+    async function worker() {
+      while (next < bundles.length) {
+        const index = next++;
+        const bundle = bundles[index];
+        try {
+          profiles[index] = await extractWorkProfileAsync(bundle, semanticOptions);
+        } catch (error) {
+          next = bundles.length;
+          throw error;
+        }
+        console.log(`step1 [${++done}/${bundles.length}] ${bundle.work.workId}`);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, bundles.length) }, worker));
     write(directory, files.profiles, profiles);
     write(directory, "quality-report.json", quality.toReport());
     write(directory, files.semantic, semanticMeta);

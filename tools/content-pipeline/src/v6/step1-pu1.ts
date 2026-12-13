@@ -64,7 +64,7 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
   const byId = new Map(concepts.map(c => [c.conceptId, c]));
   const byAtom = new Map(atoms.map(a => [a.atomId, a]));
   const groups = groupBy(source.items, item => item.itemRef.split(":").slice(0, 2).join(":"));
-  let batch = 0;
+  const batches = [];
   for (const group of groups) for (let i = 0; i < group.length; i += 25) {
     const items = group.slice(i, i + 25).map(({ linkedUnitKeys, linkedTrapIds, ...item }) => item);
     const refs = new Map(items.map(item => [item.itemRef, item]));
@@ -74,7 +74,10 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
     });
     const images = [...groupBy(visual, a => a.assetId)].flatMap(rows =>
       pdf(rows[0], unique(rows.map(a => a.pdfPage ?? 1))));
-    const result = await task("pu1_t3_items_batch_" + ++batch,
+    batches.push({ items, refs, images });
+  }
+  const results = await Promise.all(batches.map(({ items, refs, images }, index) =>
+    task("pu1_t3_items_batch_" + (index + 1),
       "逐题给出考查的规范 conceptIds、能力维度与题面依据，无匹配用空数组。"
       + "仅从有实证的题目提炼易错点，每条易错点必须同时关联本批 itemRefs 和给定 concepts 中至少 1 个 conceptId；若题目未匹配给定 concepts 则不要生成该易错点。",
       attribution, ["skillDimensions"], { items, concepts }, row => {
@@ -90,7 +93,9 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
         for (const link of [...row.links, ...row.traps]) for (const id of link.conceptIds) {
           requireValid(byId.has(id), "Unknown conceptId " + id);
         }
-      }, images);
+      }, images)));
+  for (const [index, result] of results.entries()) {
+    const { refs } = batches[index];
     const itemAtom = (ref: string) => byAtom.get(work.workId + ":" + ref)!;
     for (const link of result.links) {
       const atom = itemAtom(link.itemRef);
