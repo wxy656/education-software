@@ -79,8 +79,9 @@ export function checkTerms(genre: ContentGenre, terms: Term[], official = false)
     requireValid(key, "Empty prototype: " + prototype);
     if (taxonomyRuleId !== null) {
       const tables: Table[] = subtype === "phonics" ? ["phonicsRules"] : subtype === "pragmatics" ? ["pragmaticsFunctions"]
-        : subtype === "grammar" ? ["grammarRules"] : ["grammarRules", subtype === "chunk" ? "pragmaticsFunctions" : "phonicsRules"];
-      requireValid(tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length), "Invalid " + subtype + " rule ID: " + taxonomyRuleId);
+        : subtype === "grammar" ? ["grammarRules"] : ["grammarRules", "phonicsRules", "pragmaticsFunctions"];
+      requireValid(tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length),
+        `Invalid ${subtype} rule ID: ${taxonomyRuleId} (must be in ${tables.join("/")} or null)`);
     }
     if (official) continue;
     if (genre === "chapter_book" && [key, taxonomyRuleId].includes("past_simple_narrative")) {
