@@ -152,10 +152,10 @@ export function checkClips(cues: Cue[], duration: number, clips: {
     requireValid(startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx && start.startMs <= end.startMs, "Invalid cueIndex range " + startCueIndex + "-" + endCueIndex);
     const length = end.endMs - start.startMs;
     requireValid(start.startMs >= 0 && end.endMs <= duration && length >= 3000 && length <= 8000,
-      "Clip must be 3000–8000ms within episode at cue " + startCueIndex);
-    return { start: start.startMs, end: end.endMs };
+      `Clip cues ${startCueIndex}–${endCueIndex} is ${length}ms (${start.startMs}–${end.endMs}ms, episode ${duration}ms); must be 3000–8000ms within episode`);
+    return { start: start.startMs, end: end.endMs, range: `${startCueIndex}–${endCueIndex}` };
   }).sort((a, b) => a.start - b.start);
-  for (let i = 1; i < spans.length; i++) requireValid(spans[i].start >= spans[i-1].end, "Clip overlap at " + spans[i].start);
+  for (let i = 1; i < spans.length; i++) requireValid(spans[i].start >= spans[i-1].end, `Clip overlap between cues ${spans[i-1].range} and ${spans[i].range}`);
   if (clips.length < 3 || clips.length > 5) {
     if (!finalAttempt) throw new Review("Select 3–5 complete clips");
     requireValid(clips.length >= 1, "Select at least one valid clip");
