@@ -1,5 +1,6 @@
 import { extractPdfTexts, uniqueStoryPages } from "../src/v6/pdf-text-extract.js";
 import { quoteKey } from "../src/v6/profile.js";
+import { checkPage } from "../src/v6/step1-validator.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -667,6 +668,14 @@ test("canonical forms keep inflections, senses and controlled rules consistent",
 test("RAZ quotes match across PDF line breaks and typography", () => {
   assert.equal(quoteKey("Today is Mother\r\n’s Day ."), quoteKey("Today is Mother’s Day."));
   assert.equal(quoteKey("“Hello!”"), quoteKey('"Hello!"'));
+});
+
+test("RAZ quotes tolerate relocated punctuation while matching contiguous whole words", () => {
+  const pages = [{ pdfPage: 1, text: "But some very odd pets have lived \r\n. at the White House, too" }];
+  const row = { pdfPage: 1, quote: "But some very odd pets have lived at the White House, too.", surfaceForm: "lived. at" };
+  checkPage(pages, row);
+  assert.throws(() => checkPage(pages, { ...row, surfaceForm: "lived near" }), /No matching quote/);
+  assert.throws(() => checkPage([{ pdfPage: 1, text: "cats" }], { ...row, quote: "cat.", surfaceForm: "cat" }), /No matching quote/);
 });
 
 test("RAZ rotated copies match even with split words", () => {

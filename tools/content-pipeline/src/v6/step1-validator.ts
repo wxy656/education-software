@@ -1,7 +1,7 @@
 import type { ContentGenre, GraphTaxonomies } from "@education-software/contracts/graph-protocol";
 import type { PipelineQualityReport, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { inferLexicalFeature, normalizePrototype, taxonomyIds } from "./canonical-key.js";
-import { quoteKey } from "./profile.js";
+import { quoteKey, wordsIn } from "./profile.js";
 import { InvalidSemanticJson } from "./semantic-cache.js";
 import type { Cue } from "./source-data.js";
 
@@ -98,10 +98,19 @@ export function checkTerms(genre: ContentGenre, terms: Term[], official = false)
   if (live.size > 2) throw new Review("Keep at most two demonstrated grammar/pragmatics targets");
 }
 
+function containsSpan(text: string, span: string) {
+  const haystack = quoteKey(text);
+  const needle = quoteKey(span);
+  if (haystack.includes(needle)) return true;
+  const h = wordsIn(haystack).join(" ");
+  const n = wordsIn(needle).join(" ");
+  return Boolean(n) && ` ${h} `.includes(` ${n} `);
+}
+
 export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdfPage: number; quote: string; surfaceForm: string }) {
   const page = pages.find(p => p.pdfPage === row.pdfPage);
   requireValid(page, "Invalid PDF page " + row.pdfPage);
-  requireValid(quoteKey(page.text).includes(quoteKey(row.quote)) && quoteKey(row.quote).includes(quoteKey(row.surfaceForm)),
+  requireValid(containsSpan(page.text, row.quote) && containsSpan(row.quote, row.surfaceForm),
     "No matching quote or surface form on PDF page " + row.pdfPage + ": " + row.quote);
 }
 
