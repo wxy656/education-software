@@ -6,9 +6,12 @@ const readerCharacters = ["Jupe", "Zog", "Monster", "Bonk", "Lurk", "Uzzle", "Ho
 const flyCharacters = ["Buzz", "Fly Guy", "Fly Girl", "Liz", "Mom", "Dad", "Grandma", "Grandpa"];
 
 export function planVocabulary(vocab: ReaderSource["lessonPlan"]["vocabulary"]) {
-  const contentWords = unique([...(vocab.storyWords ?? []), ...(vocab.contentWords ?? []), ...(vocab.contentVocabulary ?? []),
+  const normalize = (words: string[]) => unique(words.map(word => word
+    .replace(/^(?:story\s+critical|enrichment)\s*:\s*/i, "")
+    .replace(/\s*\((?:n|v|adj|adv|prep|pron|conj|interj)\.?\)\s*$/i, "").trim()).filter(Boolean));
+  const contentWords = normalize([...(vocab.storyWords ?? []), ...(vocab.contentWords ?? []), ...(vocab.contentVocabulary ?? []),
     ...(vocab.storyWordsStructured ?? []).map(word => word.word), ...(vocab.contentVocabularyStructured ?? []).map(word => word.word)]);
-  return [[vocab.highFrequencyWords ?? [], "sight_word"], [contentWords, "lexeme"]] as const;
+  return [[normalize(vocab.highFrequencyWords ?? []), "sight_word"], [contentWords, "lexeme"]] as const;
 }
 
 export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, source: ReaderSource, rule = true): void {

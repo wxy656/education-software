@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { GraphConcept } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
+import { planVocabulary } from "../src/v6/extract-readers.js";
 import { checkTerms } from "../src/v6/step1-validator.js";
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
 import { runGraphCli } from "../src/v6/graph-cli.js";
@@ -317,12 +318,19 @@ test("chapter inference ignores curated checkpoints and chunks and verifies quot
   assert.equal(badCalls, 3);
 });
 
+test("planVocabulary normalizes lesson plan entries before deduplication", () => {
+  assert.deepEqual(planVocabulary({
+    storyWords: ["defend"], contentWords: ["Story critical: defend (v.)", "parties (n)", "Enrichment: "],
+    highFrequencyWords: ["the", "the "],
+  }), [[["the"], "sight_word"], [["defend", "parties"], "lexeme"]]);
+});
+
 test("reader inference preserves official atoms and binds quiz attributions to source item anchors", async () => {
   const input = bundle("graded_reader", "raz_fixture", {
     book: anchor("book"), audio: anchor("audio"),
     uniqueStoryPages: [{ pdfPage: 4, rotationDegrees: 0, text: "Jo will order some juice." }],
     lessonPlan: { sourceAnchor: anchor("plan"), wordCount: 20, phonicsOrWordWork: ["Phonics: Long i"],
-      aboutTheBook: "Jo orders orange juice.", vocabulary: { storyWords: ["orange", "juice"], highFrequencyWords: ["they", "the"] } },
+      aboutTheBook: "Jo orders orange juice.", vocabulary: { storyWords: ["orange", "juice", "fire truck"], highFrequencyWords: ["they", "the"] } },
     quiz: { objectiveQuestions: [{ itemNo: 1, stem: "What did Jo order?", options: ["A. Juice", "B. Milk"],
       correctOptionId: "A", sourceAnchor: anchor("quiz") }],
     extendedResponse: { prompt: "Retell the story.", sourceAnchor: { ...anchor("quiz"), pdfPage: 2 } } },
@@ -334,8 +342,9 @@ test("reader inference preserves official atoms and binds quiz attributions to s
     if (schemaName === "raz_t1_plan") {
       assert.match(userPrompt, /Phonics: Long i/);
       return { strategyIds: ["main_idea_and_details"], unmappedStrategies: ["Trace character voice"],
-        targets: ["orange", "juice", "they", "the", "Long i"].map(word => ({
-          ...annotation, subtype: ["they", "the"].includes(word) ? "sight_word" : word === "Long i" ? "phonics" : "lexeme",
+        targets: ["orange", "juice", "they", "the", "Long i", "fire truck"].map(word => ({
+          ...annotation, subtype: ["they", "the"].includes(word) ? "sight_word" : word === "Long i" ? "phonics"
+            : word === "fire truck" ? "chunk" : "lexeme",
           sourceText: word, prototype: word, displayText: word, sense: word === "orange" ? "fruit" : null,
           meaningBrief: word === "orange" ? "柑橘" : "释义",
         })) };
@@ -365,6 +374,7 @@ test("reader inference preserves official atoms and binds quiz attributions to s
   const [quizUse] = result.appearances.filter(use => use.pedagogicalRole === "unit_assessment");
   assert.equal(quizUse.conceptId, "en:lexeme:orange:fruit");
   assert.deepEqual(quizUse.sourceAnchor, result.atoms[1].sourceAnchor);
+  assert.equal(result.appearances.find(use => use.conceptId === "en:chunk:fire_truck")?.sourceAnchor.originalItemNo, "Vocabulary");
   assert.equal(result.appearances.find(use => use.conceptId === "en:chunk:order_some_juice")?.sourceAnchor.pdfPage, 4);
 });
 

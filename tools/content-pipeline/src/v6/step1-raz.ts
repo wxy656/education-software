@@ -35,7 +35,9 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
       checkIds("strategies", row.strategyIds);
       checkTerms(genre, row.targets, true);
       for (const [words, subtype] of vocabulary) for (const word of words) {
-        requireValid(row.targets.some(t => t.subtype === subtype && quoteKey(t.sourceText) === quoteKey(word)),
+        const phrase = subtype === "lexeme" && /\s/.test(word);
+        requireValid(row.targets.some(t => quoteKey(t.sourceText) === quoteKey(word) &&
+          (phrase ? ["lexeme", "chunk", "pragmatics"].includes(t.subtype) : t.subtype === subtype)),
           "Missing official " + subtype + ": " + word);
       }
       const original = quoteKey(stringValues(planInput).join(" "));
@@ -46,8 +48,10 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
     workId: work.workId, subtype: "strategy", displayText,
   });
   reading.strategyIds = work.strategyIds = [...new Set(plan.strategyIds)];
+  const vocabWords = new Set(vocabulary.flatMap(([words]) => words.map(quoteKey)));
   for (const target of plan.targets) {
-    const heading = ["lexeme", "sight_word"].includes(target.subtype) ? "Vocabulary" : "Build Skills";
+    const heading = vocabWords.has(quoteKey(target.sourceText)) || ["lexeme", "sight_word"].includes(target.subtype)
+      ? "Vocabulary" : "Build Skills";
     const section = lessonPlan.rawSectionsSummary?.find(s => s.heading === heading);
     builder.learn(node(target), reading, lockAnchor(lessonPlan.sourceAnchor, work.workId,
       { originalItemNo: heading, quote: target.sourceText, pdfPage: section?.pdfPage ?? lessonPlan.sourceAnchor.pdfPage ?? undefined }),
