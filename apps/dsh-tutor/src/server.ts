@@ -14,6 +14,15 @@ interface PrewarmRequest {
 
 const SIDE_EFFECT_TOOLS = new Set(['show_practice_item', 'play_audio_clip', 'write_blackboard', 'record_observation']);
 
+interface AdvisorRequest extends Pick<PrewarmRequest, 'runId' | 'target' | 'mcpToken'> {
+  conversationId: string;
+  actor: { role: 'guardian' | 'learner' };
+  text?: string;
+  clarificationResponse?: { requestId: string; answers: object };
+}
+
+const nonempty = (value: unknown) => typeof value === 'string' && value.trim();
+
 interface TurnRequest extends Pick<PrewarmRequest, 'runId' | 'sessionId' | 'target' | 'genre' | 'mcpToken'> {
   turnId: string;
   text: string;
@@ -30,6 +39,58 @@ export function createTutorServer(runtime: ReturnType<typeof createRuntimeAdapte
     if (req.method === 'GET' && pathname === '/health') return send(runtime.getHealth());
     if (req.method === 'GET' && pathname === '/v1/skills') {
       return send({ skills: runtime.listSkills(Object.fromEntries(searchParams)) });
+    }
+    if (req.method === 'POST' && pathname === '/v1/advisor/chat') {
+      const body = await json(req).catch(error => {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }) as AdvisorRequest | null;
+      const answer = body?.clarificationResponse;
+      if (!body || ![body.runId, body.conversationId, body.mcpToken, body.target?.learnerId, body.actor?.role].every(nonempty)
+        || !['guardian', 'learner'].includes(body.actor.role)
+        || (body.target.subjectId !== undefined && !nonempty(body.target.subjectId))
+        || (answer !== undefined ? !nonempty(answer?.requestId) || !answer.answers || typeof answer.answers !== 'object' : !nonempty(body.text))
+        || [...Object.keys(body), ...Object.keys(body.target)].some(key => /url$/i.test(key))) {
+        res.statusCode = 400;
+        return send({ error: 'invalid_advisor_request' });
+      }
+      const { runId, conversationId, target, actor, mcpToken } = body;
+      const subject = target.subjectId ?? 'english';
+      const meta = { runId, conversationId };
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+      const emit = (event: object) => res.write('data: ' + JSON.stringify(event) + '\n\n');
+      emit({ type: 'meta', ...meta });
+      res.once('close', () => {
+        if (!res.writableEnded) runtime.cancelRun(runId);
+      });
+      let draftId: string | undefined;
+      try {
+        const result = await runtime.runTurn({
+          runId, preset: 'learning-advisor', mcpToken, subject,
+          audience: actor.role === 'guardian' ? 'guardian' : target.autonomyTier,
+          sessionId: `advisor:${target.learnerId}:${subject}:${actor.role}:${conversationId}`,
+          input: answer ? `用户对澄清请求 ${answer.requestId} 的回答：\n${JSON.stringify(answer.answers, null, 2)}` : body.text!,
+          systemExtra: '信息不足时调用 ask_user_question。策略和补录须沿用同一 draftId，最后调用 preview_stage_plan 交给用户审校。不能直接发布。',
+          onDelta: text => emit({ type: 'delta', text }),
+          onToolCall: name => emit({ type: 'tool', name }),
+          onToolResult(name, result) {
+            if (result.isError || !['draft_policy_proposal', 'draft_external_progress_proposal', 'preview_stage_plan'].includes(name)) return;
+            const block = result.content[0];
+            if (block.type !== 'text') return;
+            const proposal = JSON.parse(block.text);
+            if (proposal.draftId) {
+              draftId = proposal.draftId;
+              emit({ type: 'proposal', tool: name, draftId, basePlanVersion: proposal.basePlanVersion });
+            }
+          },
+        });
+        if (!('text' in result)) throw new Error(result.status);
+        if (result.clarification) emit({ type: 'clarification', ...meta, ...result.clarification });
+        emit({ type: 'complete', ...meta, status: result.status, text: result.text, ...result.clarification, draftId });
+      } catch (error) {
+        emit({ type: 'error', ...meta, message: error instanceof Error ? error.message : String(error) });
+      }
+      return res.end();
     }
     if (req.method === 'POST' && pathname === '/v1/companion/turns') {
       const body = await json(req).catch(error => {

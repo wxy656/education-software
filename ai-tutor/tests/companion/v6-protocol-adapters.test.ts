@@ -173,7 +173,8 @@ test('realtime Protocol A lookups deliver graph context before continuing withou
 
 test('parent planning studio keeps engineering IDs out of form markup', async () => {
   const html = await readFile(new URL('../../mvp/public/parent.html', import.meta.url), 'utf8');
-  assert.match(html, /<section id="plan"[^>]*>\s*<section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">/);
+  assert.match(html, /<section id="plan"[^>]*>\s*<section id="advisorStudio" class="ws-card ws-stack" aria-labelledby="advisorTitle">/);
+  assert.match(html, /<form id="advisorForm"[^>]*>[\s\S]*?<\/form>\s*<\/section>\s*<section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">/);
   assert.doesNotMatch(html, /name="(?:unitKey|curriculumId|trapId)"/);
   assert.match(html, /<a href="\/parent\?tab=import" data-tab="import">书架导入与图谱构建<\/a>/);
 });

@@ -432,9 +432,18 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     this.#writeWeeklyDelivery(learnerId, delivery);
   }
 
-  async savePlanningPublication(learnerId: string, policy: PlanningPolicy, delivery: WeeklyDeliveryBundle): Promise<void> {
+  async savePlanningPublication(learnerId: string, policy: PlanningPolicy | undefined, delivery: WeeklyDeliveryBundle,
+    progress: AtomProgressRecord[] = [], exposures: ExposedWorkRecord[] = [], basePlanVersion?: string): Promise<void> {
     this.#transaction("BEGIN IMMEDIATE", () => {
-      this.#writePolicy(learnerId, policy);
+      if (basePlanVersion !== undefined) {
+        const active = this.#activeDelivery(learnerId);
+        if (basePlanVersion !== (active?.plan.publishedAt ?? active?.plan.generatedAt)) {
+          throw Object.assign(new Error("活跃周计划已更新，请重新载入草案后再发布"), { statusCode: 409 });
+        }
+      }
+      for (const row of progress) this.#writeProgress(row);
+      for (const row of exposures) this.#writeExposedWork(row);
+      if (policy) this.#writePolicy(learnerId, policy);
       this.#writeWeeklyDelivery(learnerId, delivery);
     });
   }
@@ -453,10 +462,14 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   async getActiveWeeklyDelivery(learnerId: string, curriculumId?: string): Promise<WeeklyDeliveryBundle | null> {
+    return this.#activeDelivery(learnerId, curriculumId);
+  }
+
+  #activeDelivery(learnerId: string, curriculumId?: string): WeeklyDeliveryBundle | null {
     return this.#get(`
       SELECT data FROM weekly_plans WHERE learner_id = ? AND status = 'active' AND json_type(data, '$.plan') = 'object'
         AND (? IS NULL OR curriculum_id = ?)
-      ORDER BY week_label DESC, plan_id LIMIT 1
+      ORDER BY week_label DESC, coalesce(json_extract(data, '$.plan.publishedAt'), json_extract(data, '$.plan.generatedAt')) DESC, plan_id LIMIT 1
     `, learnerId, curriculumId ?? null, curriculumId ?? null);
   }
 

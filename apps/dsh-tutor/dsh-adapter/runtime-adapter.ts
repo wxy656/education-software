@@ -58,6 +58,7 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
         return { kind: 'cancel' };
       });
       agentCtx.on('user-questions/request', async request => {
+        onToolCall?.('ask_user_question', { questions: request.questions });
         clarification = { requestId: request.wait?.callId ?? randomUUID(), questions: request.questions };
         agent.cancel({ kind: 'hook', reason: 'clarification-required' });
         throw new UserQuestionError('Awaiting clarification', 'TASK_CLARIFICATION_PENDING');

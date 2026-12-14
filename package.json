@@ -7,6 +7,7 @@
   },
   "workspaces": ["packages/*", "ai-tutor", "practice-app", "tools/*"],
   "scripts": {
+    "dev:all": "sh -c 'DSH_TUTOR_URL=http://127.0.0.1:3100 npm --workspace=ai-tutor run dev & (cd apps/dsh-tutor && npm run dev) & wait'",
     "build": "npm run build:packages && npm run build:tutor && npm run build:practice",
     "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build && npm --workspace=packages/knowledge-graph run build && npm --workspace=packages/curriculum-planner run build",
     "build:tutor": "npm --workspace=ai-tutor run build",

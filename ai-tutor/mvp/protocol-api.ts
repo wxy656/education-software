@@ -8,13 +8,15 @@ import {
   type PolicyTranslationProposal, type SeriesCursorRecord, type StandingPolicy, type WeeklyDeliveryBundle, type WeeklyOverride,
 } from '@education-software/contracts';
 import {
-  buildTvBankFromAssessmentSet, buildParentQuickReview, computeUnitCoverageLedger, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
+  buildTvBankFromAssessmentSet, buildParentQuickReview, createOpenAiDiagnosticianLlm, createOpenAiStageLlm,
   evaluateStageUnlocks, runMidStageDiagnosis,
   type MidStageDiagnosisDispatcher, createOpenAiPolicyLlm, DEFAULT_PU1_CURRICULUM_PROFILE, DefaultPlanSolver,
   reviewAndPublishWeeklyPlan, synthesizeEffectivePolicy,
   translatePolicyRequest, validateWeeklyDelivery, type TranslatePolicyRequestParams,
 } from '@education-software/curriculum-planner';
 import type { LocalDataStore } from '../src/local-data/index.js';
+import { coverageLedger, externalSnapshot, externalSchema } from './planner-mcp.js';
+import { Value } from '@sinclair/typebox/value';
 import { applyCrossOriginHeaders, isText, requestError, requireContract } from './knowledge-api.js';
 import { openAiUnavailable, testOpenAiConnection } from './pipeline-api.js';
 
@@ -216,23 +218,7 @@ export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoo
         return respond(evaluateStageUnlocks({ delivery, snapshot: await evidence.queryLearnerSnapshot({ learnerId }), nowIso }));
       }
       if (pathname === '/api/planner/coverage') {
-        let workId = param('workId') ?? delivery?.unitCoverage?.workId;
-        if (!workId && delivery) {
-          const series = await requireGraph().listSeries();
-          workId = delivery.plan.slots.find(slot => series.some(s =>
-            s.seriesId === slot.seriesId && s.genre === 'structured_textbook'))?.workId;
-        }
-        const workDetail = workId && await requireGraph().getWorkDetail(workId);
-        if (!workDetail) return respond(null);
-        const conceptIds = [...new Set(workDetail.appearances.filter(a => a.pedagogicalRole === 'systematic_teach').map(a => a.conceptId))];
-        const bridges = conceptIds.length ? await requireGraph().getCrossSubtypeLemmaLinks({ conceptIds }) : [];
-        const ledger = delivery?.unitCoverage;
-        return respond(computeUnitCoverageLedger({
-          workDetail, bridges, snapshot: await evidence.queryLearnerSnapshot({ learnerId }),
-          assessmentItems: delivery?.assessmentSet.items ?? [], offlineTaskCards: delivery?.offlineTaskCards ?? [],
-          stageProgressLabel: ledger?.workId === workId ? ledger?.stageProgressLabel : undefined,
-          labels: new Map(ledger?.cells.map(cell => [cell.conceptId, cell.displayText])),
-        }));
+        return respond(await coverageLedger(requireGraph(), evidence, learnerId, delivery, param('workId')));
       }
       if (!delivery) return respond(null);
       const active = await evidence.listStageInterventions(learnerId, { planId: delivery.plan.planId, status: 'active' });
@@ -350,14 +336,14 @@ export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoo
         const planSolver = llm ? new DefaultPlanSolver({
           stageLlm: { rerankAndRefine: strictOpenAiCall(createOpenAiStageLlm(providerOptions(llm)).rerankAndRefine) },
         }) : solver;
-        const [delivery, snapshot] = await Promise.all([
-          planSolver.solve({
-            learnerId, effectivePolicy, graph, evidence,
-            planId: planId as string | undefined, generatedAt: generatedAt as string | undefined,
-            reviewDueBy: reviewDueBy as string | undefined,
-          }),
-          evidence.queryLearnerSnapshot({ learnerId }),
-        ]);
+        const { externalCompletions = [] } = body;
+        if (!Value.Check(externalSchema, externalCompletions)) throw requestError('Invalid externalCompletions');
+        const { snapshot, view } = await externalSnapshot(graph, evidence, learnerId, externalCompletions);
+        const delivery = await planSolver.solve({
+          learnerId, effectivePolicy, graph, evidence: view,
+          planId: planId as string | undefined, generatedAt: generatedAt as string | undefined,
+          reviewDueBy: reviewDueBy as string | undefined,
+        });
         const validation = await validateWeeklyDelivery({ delivery, effectivePolicy, graph, snapshot });
         const quickReview = buildParentQuickReview({
           delivery, validation, snapshot, seriesList: await graph.listSeries(),
@@ -373,8 +359,20 @@ export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoo
         if (publishStatus !== undefined && publishStatus !== 'active' && publishStatus !== 'approved' && publishStatus !== 'completed') {
           throw requestError('Invalid publish status');
         }
+        const { basePlanVersion, externalCompletions = [] } = body;
+        if (basePlanVersion !== undefined) {
+          const active = await evidence.getActiveWeeklyDelivery(learnerId);
+          if (basePlanVersion !== (active?.plan.publishedAt ?? active?.plan.generatedAt)) {
+            return respond({ error: '活跃周计划已更新，请重新载入草案后再发布' }, 409);
+          }
+        }
+        if (!Value.Check(externalSchema, externalCompletions)) throw requestError('Invalid externalCompletions');
+        const { view, progress, exposures } = await externalSnapshot(graph, evidence, learnerId, externalCompletions);
+        view.savePlanningPublication = (id, policy, delivery) =>
+          evidence.savePlanningPublication(id, policy, delivery, progress, exposures, basePlanVersion as string | undefined);
+        view.saveWeeklyDelivery = (id, delivery) => view.savePlanningPublication(id, undefined, delivery);
         const result = await reviewAndPublishWeeklyPlan({
-          learnerId, graph, evidence, publishStatus,
+          learnerId, graph, publishStatus, evidence: view,
           delivery: body.delivery as WeeklyDeliveryBundle,
           effectivePolicy: body.effectivePolicy as EffectivePlanningPolicy,
           approvedProposal: body.approvedProposal as PolicyTranslationProposal | undefined,

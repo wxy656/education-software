@@ -61,6 +61,25 @@
       <div class="ws-actions"><button id="loadMore" class="ws-btn" type="button" hidden>加载更多</button></div>
     </section>
     <section id="plan" class="ws-stack ws-stack-lg" aria-label="本周课表与题包审校" hidden>
+      <section id="advisorStudio" class="ws-card ws-stack" aria-labelledby="advisorTitle">
+        <h2 id="advisorTitle">学习规划顾问</h2>
+        <div id="advisorLog" class="ws-stack ws-stack-sm" role="log"></div>
+        <div id="advisorClarification" class="ws-callout ws-stack ws-stack-sm" hidden></div>
+        <div id="advisorDraftBar" class="ws-row" hidden>
+          <span id="advisorDraftSummary" class="ws-small"></span>
+          <button id="advisorLoadDraft" class="ws-btn ws-primary" type="button">载入本周审校</button>
+        </div>
+        <form id="advisorForm" class="ws-stack ws-stack-sm">
+          <label class="ws-field">这周有什么学习目标或已完成的内容？
+            <textarea id="advisorInput" class="ws-input" rows="3" required></textarea>
+          </label>
+          <div class="ws-row">
+            <button id="advisorSend" class="ws-btn ws-primary" type="submit">发送</button>
+            <button id="advisorReset" class="ws-btn" type="button">新话题</button>
+            <span id="advisorStatus" class="ws-small" role="status"></span>
+          </div>
+        </form>
+      </section>
       <section id="plannerStudio" class="ws-card ws-stack" aria-labelledby="plannerTitle">
         <h2 id="plannerTitle">下周/本周排课调整与快审发布</h2>
         <p id="plannerPolicy" class="ws-small ws-muted">正在加载家庭作息…</p>

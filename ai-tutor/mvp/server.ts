@@ -38,6 +38,8 @@ import { explainLiveScene, imageBytes } from './live-companion.js';
 import { formatPrewarmBriefInjection } from './prompt-templates.js';
 import { createCompanionControlPlane } from './companion-control-plane.js';
 import { handleCompanionMcpRequest } from './companion-mcp.js';
+import { createPlannerDraftStore, handlePlannerMcpRequest } from './planner-mcp.js';
+import { DEFAULT_PU1_CURRICULUM_PROFILE } from '@education-software/curriculum-planner';
 import { AGENT_ALLOWED_SCOPES, createMcpAuthorizer, type McpAgentId } from './mcp-authorizer.js';
 import { createDshGateway, readPrewarmStream } from './dsh-gateway.js';
 import {
@@ -259,6 +261,7 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
 const getStore = () => getAppServices().store;
 const controlPlane = createCompanionControlPlane({ getGraph, getStore });
 const mcpAuthorizer = createMcpAuthorizer();
+const plannerDrafts = createPlannerDraftStore();
 const dshGateway = createDshGateway({ authorizer: mcpAuthorizer });
 const prewarmRuns = new Map<string, string>();
 const activeTurnRuns = new Map<string, string>();
@@ -641,6 +644,70 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     const cancel = requestUrl.pathname.match(/^\/api\/dsh\/runs\/([^/]+)\/cancel$/);
     if (cancel && req.method === 'POST') {
       return send(res, 200, await cancelTurn(decodeURIComponent(cancel[1])));
+    }
+    if (requestUrl.pathname === '/api/planner/mcp') {
+      return await handlePlannerMcpRequest(req, res, requestUrl, {
+        drafts: plannerDrafts, getGraph, getEvidence: () => getStore().learnerState,
+      }, mcpAuthorizer, jsonBody, send);
+    }
+    const draftPath = /^\/api\/planner\/drafts\/([^/]+)$/.exec(requestUrl.pathname);
+    if (draftPath && req.method === 'GET') {
+      const draft = plannerDrafts.get(draftPath[1], getStore().readLearner()!.learnerId);
+      return draft ? send(res, 200, draft) : send(res, 404, { error: '草案不存在或已过期' });
+    }
+    if (requestUrl.pathname === '/api/planner/mcp/token' && req.method === 'POST') {
+      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) {
+        return send(res, 403, { error: 'Forbidden' });
+      }
+      const { role = 'guardian', autonomyTier = 'guided_child' } = await jsonBody(req);
+      if ((role !== 'guardian' && role !== 'learner') ||
+          (autonomyTier !== 'guided_child' && autonomyTier !== 'teen' && autonomyTier !== 'self_directed_adult')) {
+        throw requestError('Invalid role or autonomyTier');
+      }
+      const learnerId = getStore().readLearner()!.learnerId;
+      return send(res, 200, mcpAuthorizer.issueToken({ agentId: 'learning-advisor',
+        actor: { memberId: learnerId, role }, target: { learnerId, autonomyTier } }));
+    }
+    if (requestUrl.pathname === '/api/advisor/chat' && req.method === 'POST') {
+      if (req.headers.origin && req.headers.origin !== requestUrl.origin) throw requestError('Forbidden', 403);
+      const unavailable = () => send(res, 503, { error: '学习规划顾问服务未启动，您仍可直接在本页表单调整排课。' });
+      if (!dshGateway.isConfigured()) return unavailable();
+      const { conversationId, text, clarificationResponse } = await jsonBody(req);
+      const learnerId = getStore().readLearner()!.learnerId;
+      const actor = { memberId: learnerId, role: 'guardian' as const };
+      const target = { learnerId, autonomyTier: 'guided_child' as const, subjectId: 'english',
+        curriculumId: DEFAULT_PU1_CURRICULUM_PROFILE.curriculumId };
+      const runId = crypto.randomUUID();
+      const controller = new AbortController();
+      res.once('close', () => {
+        if (!res.writableEnded) {
+          controller.abort();
+          void dshGateway.cancelRun(runId);
+        }
+      });
+      const { token, caller } = dshGateway.issueAgentToken({ actor, target, agentId: 'learning-advisor', ttlMs: 120000 });
+      try {
+        const upstream = await dshGateway.proxySse('/v1/advisor/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+          body: JSON.stringify({ runId, conversationId, text, clarificationResponse, actor, target, mcpToken: token }),
+        });
+        if (!upstream.ok) return send(res, upstream.status, await upstream.json());
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+        const reader = upstream.body!.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(value);
+        }
+        return res.end();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (res.headersSent) return res.destroy(error as Error);
+        if (error instanceof TypeError) return unavailable();
+        throw error;
+      } finally {
+        mcpAuthorizer.revokeToken(caller.tokenId);
+      }
     }
     if (requestUrl.pathname === '/api/companion/mcp/token' && req.method === 'POST') {
       if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) {

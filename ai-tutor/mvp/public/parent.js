@@ -8,6 +8,7 @@ import {
   paperCard, phrases, pill, post, runAction, setOptions, taskCard,
 } from './workspace-ui.js';
 import { renderRecent, setupLogs } from './parent-log.js';
+import { readEvents } from './event-stream.js';
 
 const tabs = ['progress', 'plan', 'log', 'import'];
 const scopes = [
@@ -198,6 +199,116 @@ let plannerBusy = false;
 let proposal;
 let draft;
 
+const advisorLog = $('advisorLog');
+const clarification = $('advisorClarification');
+const advisorStatus = $('advisorStatus');
+const advisorInput = $('advisorInput');
+let conversationId = crypto.randomUUID();
+let advisorDraftId;
+
+function askAdvisor({ requestId, questions }) {
+  clarification.replaceChildren();
+  const fields = questions.map(({ id, question, detail, options = [], multiSelect }, index) => {
+    const group = el('fieldset', 'ws-stack ws-stack-sm', el('legend', '', question));
+    if (detail) group.append(el('p', 'ws-small', detail));
+    const choices = options.map(({ label, description }) => {
+      const choice = el('input');
+      choice.type = multiSelect ? 'checkbox' : 'radio';
+      choice.name = 'question-' + index;
+      choice.value = label;
+      group.append(el('label', 'ws-row', choice, description ? label + ' · ' + description : label));
+      return choice;
+    });
+    const extra = el('input', 'ws-input');
+    extra.placeholder = '补充回答';
+    group.append(extra);
+    clarification.append(group);
+    return () => ({ id, question, selected: choices.filter(c => c.checked).map(c => c.value), extra: extra.value.trim() });
+  });
+  clarification.append(button('提交回复继续', () => {
+    const answers = fields.map(read => read());
+    if (answers.some(a => !a.selected.length && !a.extra)) {
+      advisorStatus.textContent = '请回答每个问题。';
+      return;
+    }
+    void chatAdvisor({ clarificationResponse: { requestId, answers } },
+      answers.map(a => a.question + ' ' + [...a.selected, a.extra].join(' ')).join('；'));
+  }, 'ws-primary'));
+  clarification.hidden = false;
+}
+
+async function chatAdvisor(payload, message) {
+  const bubble = el('div', 'ws-callout');
+  advisorLog.append(el('p', 'ws-small', '我：' + message), bubble);
+  const controls = [$('advisorSend'), $('advisorReset'), $('advisorLoadDraft'), ...clarification.querySelectorAll('button')];
+  controls.forEach(control => control.disabled = true);
+  advisorStatus.textContent = '顾问正在思考…';
+  try {
+    const response = await fetch('/api/advisor/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId, ...payload }),
+    });
+    await readEvents(response, event => {
+      if (event.type === 'delta') bubble.textContent += event.text;
+      if (event.type === 'clarification') askAdvisor(event);
+      if (event.type === 'proposal') {
+        advisorDraftId = event.draftId;
+        $('advisorDraftSummary').textContent = event.tool === 'preview_stage_plan' ? '阶段计划已预览，请核对后发布。' : '顾问已更新草案。';
+        $('advisorDraftBar').hidden = false;
+      }
+      if (event.type === 'complete') {
+        bubble.textContent = event.text;
+        bubble.hidden = !event.text;
+        clarification.hidden = event.status !== 'waiting_clarification';
+        advisorStatus.textContent = clarification.hidden ? '' : '请补充信息后继续。';
+        if (advisorInput.value.trim() === payload.text) advisorInput.value = '';
+      }
+    });
+  } catch (error) {
+    advisorStatus.textContent = error.message;
+    if (!bubble.textContent) bubble.remove();
+  } finally {
+    controls.forEach(control => control.disabled = false);
+    $('advisorSend').disabled = !clarification.hidden;
+  }
+}
+
+$('advisorForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = advisorInput.value.trim();
+  if (text) void chatAdvisor({ text }, text);
+});
+$('advisorReset').addEventListener('click', () => {
+  conversationId = crypto.randomUUID();
+  advisorDraftId = undefined;
+  advisorLog.replaceChildren();
+  clarification.replaceChildren();
+  clarification.hidden = $('advisorDraftBar').hidden = true;
+  advisorInput.value = advisorStatus.textContent = '';
+  $('advisorSend').disabled = false;
+});
+$('advisorLoadDraft').addEventListener('click', () => {
+  void runPlanner('正在载入顾问草案…', async () => {
+    if (!plannerPolicies) await loadPlannerPolicies();
+    const { preview, ...record } = await get('/api/planner/drafts/' + encodeURIComponent(advisorDraftId));
+    resetPlannerPreview();
+    proposal = { ...record, curriculumProfile: plannerPolicies.defaultCurriculumProfile };
+    plannerWeek.value = record.weekLabel;
+    plannerRequest.value = '';
+    plannerScope.value = record.approvedProposal?.proposedPolicy.kind ?? '';
+    if (record.approvedProposal) renderPolicyDiff();
+    else plannerDiff.replaceChildren();
+    if (record.externalCompletions.length) {
+      plannerDiff.append(el('h3', '', '发布时一并确认以下已完成内容'),
+        el('ul', 'ws-list', ...record.externalCompletions.map(row => el('li', '', [row.title, row.note].filter(Boolean).join(' · ')))));
+      plannerDiff.hidden = false;
+    }
+    draft = preview;
+    if (draft) renderPlannerDraft(draft.delivery, draft.validation, draft.quickReview);
+    plannerStatus.textContent = draft ? '请核对草案与补录内容。' : '请生成草案后审校。';
+    $('plannerStudio').scrollIntoView();
+  });
+});
+
 function seriesName(id) {
   const name = formatTrack(id);
   return name === '学习素材'
@@ -314,7 +425,7 @@ function renderPlannerDraft(delivery, validation, quickReview) {
   const cards = quickReview ? [quickReview.stageChecklist, quickReview.unitCoverage,
     quickReview.remediationAndDiagnosis, quickReview.validationSummary] : [];
   const messages = validation.issues.map(({ code, message, conceptId }) => {
-    const label = proposal.approvedProposal.groundedEntities?.find(entity => entity.id === conceptId)?.label;
+    const label = proposal.approvedProposal?.groundedEntities?.find(entity => entity.id === conceptId)?.label;
     if (code === 'LOW_OBJECTIVE_COVERAGE') return `${formatContent(label, '部分重点词句')}的测评题较少，可用纸笔或口语补测。`;
     const target = /^(.+): fitted (\d+) of (\d+) targeted/.exec(message);
     if (code === 'UNSCHEDULED_TARGET' && target) return `${seriesName(target[1])}安排了 ${target[2]} / ${target[3]} 项。`;
@@ -360,11 +471,12 @@ $('plannerPreview').addEventListener('click', () => {
 $('plannerSolve').addEventListener('click', () => {
   clearPlannerDraft();
   void runPlanner('正在生成阶段学习包…', async () => {
-    const { approvedProposal, ...context } = proposal;
-    const { proposedPolicy } = approvedProposal;
+    const { approvedProposal, learnerId, standingPolicy, weeklyOverride, curriculumProfile, weekLabel, externalCompletions } = proposal;
+    const proposedPolicy = approvedProposal?.proposedPolicy;
     draft = await post('/api/planner/solve', {
-      ...context,
-      [proposedPolicy.kind === 'standing' ? 'standingPolicy' : 'weeklyOverride']: proposedPolicy,
+      learnerId, curriculumProfile, weekLabel, externalCompletions,
+      standingPolicy: proposedPolicy?.kind === 'standing' ? proposedPolicy : standingPolicy,
+      weeklyOverride: proposedPolicy?.kind === 'weekly_override' ? proposedPolicy : weeklyOverride,
     });
     renderPlannerDraft(draft.delivery, draft.validation, draft.quickReview);
     plannerStatus.textContent = draft.validation.valid ? '草案已生成，请审阅后确认发布。' : '草案未通过校验，请按提示调整后重新预览。';
@@ -372,12 +484,13 @@ $('plannerSolve').addEventListener('click', () => {
 });
 $('plannerPublish').addEventListener('click', () => {
   void runPlanner('正在锁版并发布…', async () => {
-    const { learnerId, approvedProposal } = proposal;
+    const { learnerId, approvedProposal, basePlanVersion, externalCompletions } = proposal;
     const { delivery, effectivePolicy } = draft;
     const response = await fetch('/api/planner/publish', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ learnerId, delivery, effectivePolicy, approvedProposal }),
+      body: JSON.stringify({ learnerId, delivery, effectivePolicy, approvedProposal, basePlanVersion, externalCompletions }),
     });
+    if (response.status === 409) throw new Error((await response.json()).error);
     if (!response.ok && response.status !== 422) throw new Error('发布未完成');
     const result = await response.json();
     if (!result.ok) {
