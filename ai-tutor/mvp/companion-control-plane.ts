@@ -114,9 +114,13 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
     const readable = ({ atomId }: { atomId: string }) => safe.has(atomId);
     const detail = details.find(row => row?.work.workId === workId);
     const label = ({ workId, title }: GraphWork) => ({ workId, title });
+    const stripExamples = <T extends { examples?: unknown }>(concept: T) => {
+      const { examples: _examples, ...safeConcept } = concept;
+      return safeConcept;
+    };
     return {
       concept: neighborhood && {
-        ...neighborhood.concept, aliases: neighborhood.aliases.map(row => row.aliasKey),
+        ...stripExamples(neighborhood.concept), aliases: neighborhood.aliases.map(row => row.aliasKey),
         traps: neighborhood.traps.map(row => row.description),
         appearances: neighborhood.appearances.filter(readable).slice(0, 5),
       },
@@ -131,7 +135,7 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
           themeMatches: matches.themeMatches.filter(work => exposedWorks.has(work.workId)).slice(0, 5).map(label),
         },
       },
-      results, ftsResults: hits.filter(readable),
+      results: results?.map(stripExamples), ftsResults: hits.filter(readable),
     };
   }
 
@@ -172,7 +176,10 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
       const { atomId, workId, conceptIds, skillDimension, interactionFormId, verificationAspect, prompt, passage } = row;
       const item = { itemId, atomId, workId, conceptIds, skillDimension, interactionFormId, verificationAspect, prompt, passage,
         ...urls({ audioRelPath: row.audioRelPath ?? slice?.audioRelPath, imageRelPath: row.imageRelPath ?? slice?.keyframeRelPath }),
-        quote: row.sourceAnchor.quote, correctOptionIds: row.correctOptionIds ?? [],
+        quote: row.sourceAnchor.quote, sourceAnchor: row.sourceAnchor,
+        ...(row.assessmentWeight && { assessmentWeight: row.assessmentWeight }),
+        ...(row.trapIds?.length && { trapIds: row.trapIds }),
+        correctOptionIds: row.correctOptionIds ?? [],
         options: (row.options ?? []).map(option => ({ optionId: option.optionId, text: option.text, ...urls(option) })) };
       emit(session, { type: 'practice_item', item });
       return { item };
@@ -209,6 +216,7 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
       return { suggested: true };
     }),
     tool('stay_silent', 'Wait without speaking.', { reason: optional }, (session, args) => {
+      if (!session.interactionPolicy.allowStaySilent) throw requestError('stay_silent is not allowed for this session', 403);
       emit(session, { type: 'stay_silent', ...args });
       return { silent: true };
     }),
@@ -229,6 +237,11 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
       const subscribers = requireSession(id).stageSubscribers;
       subscribers.add(send);
       return () => subscribers.delete(send);
+    },
+    peekObservations: (id: string) => [...requireSession(id).observationDrafts],
+    clearObservations: (id: string, count?: number) => {
+      const drafts = requireSession(id).observationDrafts;
+      drafts.splice(0, count ?? drafts.length);
     },
     drainObservations: (id: string) => requireSession(id).observationDrafts.splice(0),
     listToolDefinitions: () => toolkit.map(tool => tool.definition),

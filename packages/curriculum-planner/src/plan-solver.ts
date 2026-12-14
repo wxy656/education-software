@@ -1,3 +1,4 @@
+import { isChoiceInteractionForm } from "./tv-bank-adapter.js";
 import { randomUUID } from "node:crypto";
 import type {
   AtomProgressRecord, EffectivePlanningPolicy, EvidenceProtocolClient, TaskTier, GraphProtocolClient,
@@ -133,10 +134,20 @@ function assessment({ atom, detail }: Entry, slot: Pick<PlanSlot, "activityKind"
   const skillDimension = [...(clip ? ["listening_comprehension"] : preferred), "decoding_reading", "listening_comprehension"]
     .find(skill => isVerificationFormAllowed(skill, interactionFormId));
   if (!skillDimension) return;
+  const verificationAspect = skillDimension === "decoding_reading"
+    ? (slot.activityKind === "quiz"
+        ? "comprehension"
+        : isVerificationFormAllowed(skillDimension, interactionFormId, "meaning")
+          ? "meaning"
+          : isVerificationFormAllowed(skillDimension, interactionFormId, "decoding")
+            ? "decoding"
+            : undefined)
+    : undefined;
   return {
     itemId: atom.atomId, atomId: atom.atomId, workId: atom.workId, seriesId: detail.work.seriesId,
     taskTier: slot.taskTier, unlockAfterAtomIds: slot.unlockAfterAtomIds, unlockAfterEvidence: slot.unlockAfterEvidence,
     conceptIds: slot.focusConceptIds!, skillDimension, interactionFormId,
+    ...(verificationAspect && { verificationAspect }),
     prompt: draft?.prompt ?? atom.prompt ?? atom.title ?? detail.work.title,
     passage: draft?.passage ?? atom.passage, sourceAnchor: draft?.sourceAnchor ?? atom.sourceAnchor,
     audioRelPath: draft?.audioRelPath, imageRelPath: draft?.imageRelPath,
@@ -354,12 +365,22 @@ export class DefaultPlanSolver implements PlanSolver {
       if (recap) brief.storyContinuity = { ...brief.storyContinuity, recapCue: "还记得上一章最后发生了什么吗？用一句话接上故事。" };
       lessonBriefs.push(brief);
     }
+    const usedCheckIds = new Set<string>();
     for (const [i, slot] of slots.entries()) {
       if (slot.activityKind !== "teach" || !series.some(s => s.seriesId === slot.seriesId && s.genre === "structured_textbook")) continue;
       const brief = lessonBriefs[i];
-      const checks = items.filter(item => item.workId === slot.workId && item.correctOptionIds?.length && (item.unlockAfterAtomIds?.includes(slot.atomId) ||
-        item.conceptIds.some(id => brief.conceptIds.includes(id)))).slice(0, 4);
-      if (checks.length) brief.postVideoCheckItemIds = checks.map(item => item.itemId);
+      const checks = items.filter(item =>
+        item.workId === slot.workId
+        && (item.taskTier ?? "primary") === "primary"
+        && !usedCheckIds.has(item.itemId)
+        && isChoiceInteractionForm(item.interactionFormId)
+        && item.correctOptionIds?.length
+        && (item.unlockAfterAtomIds?.includes(slot.atomId) || item.conceptIds.some(id => brief.conceptIds.includes(id)))
+      ).slice(0, 4);
+      if (checks.length) {
+        for (const item of checks) usedCheckIds.add(item.itemId);
+        brief.postVideoCheckItemIds = checks.map(item => item.itemId);
+      }
     }
     const addCard = (id: string, skill: string, tier: TaskTier, gate?: OfflineTaskCard["unlockAfterEvidence"]) => {
       const label = labels.get(id);

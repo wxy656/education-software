@@ -43,6 +43,7 @@ function bookLog(overview, onSaved) {
     for (const atom of sheet.atoms) {
       if (atom.atomId === result.atomId) atom.completed = true;
     }
+    if (result.companionQuickCheckUrl) currentSheet.companionQuickCheckUrl = result.companionQuickCheckUrl;
     renderSheet(currentSheet);
     status.textContent = `已打卡《${sheet.work.title}》，记录了 ${result.recordedStuckCount} 个卡壳词，可直接进入 AI 抽查。`;
   });

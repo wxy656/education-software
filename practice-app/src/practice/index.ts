@@ -1,4 +1,4 @@
-import { buildTieredQueue, injectReserveOnWrong, type TieredQueue } from './tiered-queue';
+import { buildTieredQueue, canJumpToPosition, injectReserveOnWrong, type TieredQueue } from './tiered-queue';
 import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
 import { createAudioPlayer } from '../audio/index';
 import { gradeQuestion } from '@education-software/learner-engine/grading';
@@ -82,10 +82,11 @@ const defaultSettings: Settings = {
   },
 };
 
-function calculateStats(bank: Bank, results: Map<string, QuestionState>) {
+function calculateStats(bank: Bank, results: Map<string, QuestionState>, queue: TieredQueue | null = null) {
   let correct = 0;
   let incorrect = 0;
-  for (const question of bank.questions) {
+  const targets = queue ? queue.positions.map(index => bank.questions[index]).filter(Boolean) : bank.questions;
+  for (const question of targets) {
     const result = results.get(question.id);
     if (result?.revision !== question.revision) continue;
     if (result.isCorrect) correct += 1;
@@ -93,7 +94,7 @@ function calculateStats(bank: Bank, results: Map<string, QuestionState>) {
   }
   const completed = correct + incorrect;
   return {
-    total: bank.questions.length,
+    total: targets.length,
     completed,
     correct,
     incorrect,
@@ -252,7 +253,7 @@ export function createPractice(offline: Offline) {
     state.drafts = {};
     state.sessionResult = null;
     state.position = 0;
-    state.stats = calculateStats(bank, state.results);
+    state.stats = calculateStats(bank, state.results, tieredQueue);
     state.savedQuestionId = saved.progress?.questionId ?? null;
     state.notice = '';
     state.audio = { status: 'idle', kind: null, message: '' };
@@ -407,7 +408,7 @@ export function createPractice(offline: Offline) {
       state.results = new Map();
       state.drafts = {};
       state.sessionResult = null;
-      state.stats = calculateStats(state.bank, state.results);
+      state.stats = calculateStats(state.bank, state.results, tieredQueue);
       state.savedQuestionId = state.bank.questions[first].id;
       state.notice = '';
       if (tieredQueue && !tieredQueue.positions.length) state.notice = '当前没有已解锁的练习题目。';
@@ -428,8 +429,13 @@ export function createPractice(offline: Offline) {
       notify();
       return;
     }
+    if (!canJumpToPosition(tieredQueue, position)) {
+      state.error = '';
+      state.notice = '该题尚未解锁或属于备用题池，暂不可跳转。';
+      notify();
+      return;
+    }
     state.notice = '';
-    if (tieredQueue && !tieredQueue.positions.includes(position)) tieredQueue.positions.push(position);
     enterQuestion(position);
   }
 
@@ -670,6 +676,18 @@ export function createPractice(offline: Offline) {
       state.drafts = {};
       state.sessionResult = attempt;
       if (!attempt.isCorrect && !reviewPositions.length && tieredQueue && injectReserveOnWrong(tieredQueue, question) !== null) {
+        const activeQuestionIds = tieredQueue.positions.map(i => state.bank!.questions[i].id);
+        const reserveQuestionIdsByConcept = Object.fromEntries(
+          [...tieredQueue.reserveByConcept.entries()].map(([concept, indices]) => [
+            concept,
+            indices.filter(i => !tieredQueue!.positions.includes(i)).map(i => state.bank!.questions[i].id),
+          ]).filter(([, ids]) => ids.length > 0),
+        );
+        saveBankQueueHints(state.bank!.bankId, {
+          version: state.bank!.version,
+          activeQuestionIds,
+          reserveQuestionIdsByConcept,
+        });
         state.notice = '已补充 1 道同类巩固题，继续作答即可练习。';
       }
       state.results.set(question.id, {
@@ -680,7 +698,7 @@ export function createPractice(offline: Offline) {
         bankId: attempt.bankId, questionId: question.id, revision: question.revision,
         active: true, updatedAt: attempt.submittedAt,
       });
-      state.stats = calculateStats(state.bank!, state.results);
+      state.stats = calculateStats(state.bank!, state.results, tieredQueue);
       saved = true;
       const config = readLanSyncConfig();
       if (config && navigator.onLine) {
@@ -944,6 +962,7 @@ export function createPractice(offline: Offline) {
     }
     if (inBankMenu() && state.bank && state.todayBankIds.includes(state.bank.bankId)) {
       tieredQueue = buildTieredQueue(state.bank, readBankQueueHints(state.bank.bankId));
+      state.stats = calculateStats(state.bank, state.results, tieredQueue);
       notify();
     }
     if (!silent && ready < today.banks.length) state.syncError = `有 ${today.banks.length - ready} 套题包未能导入。`;

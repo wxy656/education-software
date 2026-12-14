@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DiagnosisTrigger } from '@education-software/curriculum-planner';
 import type { ConceptAtomAppearance, GraphProtocolClient, GraphWork, LearnerSnapshot, WeeklyDeliveryBundle } from '@education-software/contracts';
@@ -6,10 +7,19 @@ import { saveObservation, unique } from './learning-view.js';
 
 const roleRank = { systematic_teach: 0, deliberate_practice: 1, clear_authentic_context: 2, unit_assessment: 3, incidental: 4 };
 
-function quickCheckUrl({ workId, title, seriesId }: GraphWork, atomId: string | undefined, delivery: WeeklyDeliveryBundle | null) {
+const WORD_BUBBLE_SUBTYPES = new Set(['lexeme', 'sight_word', 'chunk']);
+
+function quickCheckUrl(
+  { workId, title, seriesId }: GraphWork,
+  atomId: string | undefined,
+  delivery: WeeklyDeliveryBundle | null,
+  checkinId?: string,
+) {
   const slotId = delivery?.plan.slots.find(slot => slot.workId === workId && (!atomId || slot.atomId === atomId))?.slotId;
   return '/companion.html?' + new URLSearchParams({
-    mode: 'planned', inputKind: 'camera', workId, ...(atomId && { atomId }), ...(slotId && { slotId }), title, seriesId,
+    mode: 'planned', inputKind: 'camera', workId,
+    ...(atomId && { atomId }), ...(slotId && { slotId }), ...(checkinId && { checkinId }),
+    title, seriesId,
   });
 }
 
@@ -31,7 +41,9 @@ async function conceptBubbles(graph: GraphProtocolClient, appearances: ConceptAt
       masteryStatus: mastery.find(item => item.skillDimension === 'decoding_reading')?.status ?? mastery[0]?.status ?? 'unknown',
     };
   }));
-  return bubbles.sort((a, b) => Number(b.source === 'official_syllabus') - Number(a.source === 'official_syllabus')
+  const wordBubbles = bubbles.filter(bubble => WORD_BUBBLE_SUBTYPES.has(bubble.subtype));
+  const selectedBubbles = wordBubbles.length ? wordBubbles : bubbles;
+  return selectedBubbles.sort((a, b) => Number(b.source === 'official_syllabus') - Number(a.source === 'official_syllabus')
     || roleRank[a.pedagogicalRole] - roleRank[b.pedagogicalRole]).slice(0, 24);
 }
 
@@ -83,7 +95,10 @@ export function createOfflineCheckinApi({ diagnosisDispatcher, getStore, getGrap
     const { seriesId, title } = work;
     const { genre, title: seriesTitle } = series.find(s => s.seriesId === seriesId)!;
     const chapter = genre === 'chapter_book';
-    const preferred = atoms.filter(a => a.atomType === 'reader_text' || (chapter && a.atomType === 'chapter'));
+    const chapterReadings = chapter ? atoms.filter(a => a.atomType === 'chapter_reading') : [];
+    const preferred = chapterReadings.length
+      ? chapterReadings
+      : atoms.filter(a => a.atomType === 'reader_text' || (chapter && a.atomType === 'chapter'));
     const readable = (preferred.length ? preferred : atoms).sort((a, b) => a.order - b.order);
     if (!checkin) {
       const snapshot = await learnerState.queryLearnerSnapshot({ learnerId });
@@ -121,20 +136,24 @@ export function createOfflineCheckinApi({ diagnosisDispatcher, getStore, getGrap
     await learnerState.recordCompletion({
       ...target, atomId: targetAtomId, status: 'completed', ...(cleanNote && { note: cleanNote }), updatedAt: timestamp,
     }, { ...target, source: 'offline_checkin', exposedAt: timestamp });
+    const targetAtom = readable.find(a => a.atomId === targetAtomId) ?? atoms.find(a => a.atomId === targetAtomId);
+    const anchor = targetAtom?.sourceAnchor ? { ...targetAtom.sourceAnchor, unitOrBookId: targetAtom.sourceAnchor.unitOrBookId ?? work.workId } : undefined;
+    const checkinId = `paper-checkin:${randomUUID()}`;
     const triggers: DiagnosisTrigger[] = [];
     const observationIds = [];
     for (const conceptId of unique(ids)) {
       const fields = { skillDimension: 'decoding_reading', polarity, independence: 'hinted', atomId: targetAtomId,
         note: cleanNote || `纸书《${title}》卡壳点选` } as const;
       const observation = await saveObservation(learnerState, {
-        learnerId, unitKey: conceptId, verificationAspect: 'decoding', channel: 'paper_homework', ...fields,
+        learnerId, unitKey: conceptId, verificationAspect: 'decoding', channel: 'paper_homework', sessionId: checkinId,
+        ...(anchor && { anchor }), ...fields,
       });
       observationIds.push(observation.observationId);
       triggers.push({ conceptId, ...fields });
     }
     if (triggers.length) diagnosisDispatcher?.enqueueIfNeeded(learnerId, triggers);
-    send(res, 201, { ok: true, workId, atomId: targetAtomId, recordedStuckCount: observationIds.length, observationIds,
-      companionQuickCheckUrl: quickCheckUrl(work, targetAtomId, delivery) });
+    send(res, 201, { ok: true, checkinId, workId, atomId: targetAtomId, recordedStuckCount: observationIds.length, observationIds,
+      companionQuickCheckUrl: quickCheckUrl(work, targetAtomId, delivery, checkinId) });
     return true;
   };
 }

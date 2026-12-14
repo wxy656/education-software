@@ -146,7 +146,7 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
   assert.deepEqual(session.audio.input.format, { type: 'audio/pcm', rate: 24000 });
   assert.deepEqual(session.tools.map((tool: { name: string }) => tool.name),
-    ['report_attempt', 'report_hint_used', 'get_session_brief', 'save_prewarm_brief', 'lookup_graph_or_fts',
+    ['report_attempt', 'report_hint_used', 'get_session_brief', 'lookup_graph_or_fts',
       'write_blackboard', 'show_practice_item', 'play_audio_clip', 'get_current_frame', 'record_observation', 'suggest_resume', 'stay_silent']);
   upstream.send({ type: 'session.updated' });
   assert.deepEqual(await browser.next('ready'), {
@@ -176,7 +176,11 @@ test('compiled companion uses OpenAI realtime for continuous audio, frames and d
   await upstream.next('response.create');
   upstream.send({ type: 'response.function_call_arguments.done', name: 'get_current_frame', call_id: 'frame', arguments: '{}' });
   const frame = JSON.parse((await upstream.next('conversation.item.create')).item.output);
-  assert.equal(frame.imageDataUrl, 'data:image/jpeg;base64,c2Vjb25k');
+  assert.equal(frame.available, true);
+  assert.equal('imageDataUrl' in frame, false);
+  assert.deepEqual((await upstream.next('conversation.item.create')).item.content, [
+    { type: 'input_image', image_url: 'data:image/jpeg;base64,c2Vjb25k' },
+  ]);
   const call = { name: 'report_attempt', call_id: 'tool-note', arguments: '{"questionId":"fixture-question","text":"Left"}' };
   upstream.send({ type: 'response.function_call_arguments.done', ...call });
   assert.deepEqual(await browser.next('tool_proposal'), {

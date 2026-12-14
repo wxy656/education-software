@@ -69,8 +69,16 @@ function getFile(root: string, relative: string) {
   return file;
 }
 
-function selectBank(banks: BankFile[], curriculumId?: string) {
-  return banks.find(({ bank }) => curriculumId && bank.meta?.curriculumId === curriculumId) ?? banks[0];
+function selectBank(banks: BankFile[], curriculumId?: string, delivery?: WeeklyDeliveryBundle) {
+  if (delivery) {
+    const expectedId = `weekly-${delivery.plan.weekLabel.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+    const byPlan = banks.find(({ bank }) => bank.meta?.planId === delivery.plan.planId);
+    if (byPlan) return byPlan;
+    const byWeek = banks.find(({ bank }) => bank.bankId === expectedId);
+    if (byWeek) return byWeek;
+  }
+  const matching = curriculumId ? banks.filter(({ bank }) => bank.meta?.curriculumId === curriculumId) : banks;
+  return matching.at(-1) ?? banks.at(-1);
 }
 
 function bankPaths(file: string, zipFile?: string) {
@@ -301,7 +309,7 @@ async function workspaceOverview(
   }));
   const days = [...groupBy(scheduledItems, item => item.dayIndex)]
     .sort(([a], [b]) => a - b).map(([dayIndex, items]) => ({ dayIndex, items }));
-  const currentBank = selectBank(banks, curriculumId);
+  const currentBank = selectBank(banks, curriculumId, delivery);
   const withMedia = enrichAnchors(graph, mediaRoot);
   const practice = currentBank ? {
     bankId: currentBank.bank.bankId, version: currentBank.bank.version, title: currentBank.bank.title ?? currentBank.bank.bankId,
@@ -602,7 +610,8 @@ export function createWorkspaceApi({
       if (file) await serveLibraryMedia(req, res, file, { 'Content-Type': type });
       else {
         const banks = await loadBanks(practiceBanksDir);
-        const selected = selectBank(banks, (await getLearningPlan(state, learnerId)).plan?.curriculumId);
+        const { plan, delivery } = await getLearningPlan(state, learnerId);
+        const selected = selectBank(banks, plan?.curriculumId, delivery);
         for (const bank of [selected, ...banks.filter(bank => bank !== selected)]) {
           if (!bank?.zipFile) continue;
           const archive = await readFile(path.join(practiceBanksDir, bank.zipFile));

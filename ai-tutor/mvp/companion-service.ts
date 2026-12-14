@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { buildAntiSpoilerContext, evaluateStageUnlocks, isGoldenClip, type MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
+import { buildAntiSpoilerContext, evaluateStageUnlocks, isChoiceInteractionForm, isGoldenClip, type MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
 import { observationKey, type CompanionControlPlane, type CompanionControlSession, type CompanionObservationDraft } from './companion-control-plane.js';
 import { assetUrl, matchingAsset } from './workspace-api.js';
 import {
@@ -29,6 +29,7 @@ type AlignRequest = Pick<CompanionAlignmentPack, 'inputKind' | 'mode' | 'scenePr
   workId?: string;
   slotId?: string;
   atomId?: string;
+  checkinId?: string;
   tutorProfileId?: string;
   languagePolicyId?: string;
   subjectId?: string;
@@ -50,6 +51,9 @@ interface WrapUpRequest {
   sessionId: string;
   alignment: CompanionAlignmentPack;
   durationMs: number;
+  completed?: boolean;
+  positionMs?: number;
+  durationTotalMs?: number;
   turns: CompanionTurn[];
   title?: string;
   cardId?: string;
@@ -96,7 +100,12 @@ export function createCompanionService({
 
   return {
     async wrapUp(body: Record<string, unknown>) {
-      const { alignment, title, cardId } = body as unknown as WrapUpRequest;
+      const { alignment, title, cardId, completed, positionMs, durationTotalMs } = body as unknown as WrapUpRequest;
+      if (completed !== undefined && typeof completed !== 'boolean') throw requestError('Invalid completed');
+      if (positionMs !== undefined && (!Number.isInteger(positionMs) || positionMs < 0)) throw requestError('Invalid positionMs');
+      if (durationTotalMs !== undefined && (!Number.isFinite(durationTotalMs) || durationTotalMs <= 0)) throw requestError('Invalid durationTotalMs');
+      const isCompleted = completed === true || (completed !== false && typeof positionMs === 'number'
+        && typeof durationTotalMs === 'number' && positionMs / durationTotalMs >= 0.8);
       const { summary, observations } = wrapUpCompanion(body);
       const { inputKind, mode, lessonContext, learnerBrief } = alignment;
       const session = controlPlane.getSession(summary.sessionId);
@@ -106,8 +115,21 @@ export function createCompanionService({
       const learnerId = session?.learnerId ?? learnerBrief?.learnerId;
       const candidateEvidenceIds = [];
       const client = graph();
-      const work = isText(workId) ? (await client?.getWorkDetail(workId))?.work : undefined;
-      if (session) observations.push(...controlPlane.drainObservations(session.sessionId));
+      const workDetail = isText(workId) ? await client?.getWorkDetail(workId) : undefined;
+      const work = workDetail?.work;
+      const drafts = session ? controlPlane.peekObservations(session.sessionId) : [];
+      const defaultSkill = session?.genre === 'authentic_video' ? 'listening_comprehension'
+        : session?.genre === 'graded_reader' || session?.genre === 'chapter_book' ? 'decoding_reading'
+        : 'oral_expression';
+      const defaultAnchor = isText(atomId)
+        ? workDetail?.atoms.find(atom => atom.atomId === atomId)?.sourceAnchor
+        : workDetail?.atoms[0]?.sourceAnchor;
+      const normalizedDrafts = drafts.map(draft => ({
+        ...draft,
+        skillDimension: draft.skillDimension ?? defaultSkill,
+        anchor: draft.anchor ?? (defaultAnchor ? { ...defaultAnchor, unitOrBookId: defaultAnchor.unitOrBookId ?? work?.workId } : undefined),
+      }));
+      observations.push(...normalizedDrafts);
       if (observations.length || workId || atomId) {
         if (!isText(learnerId)) throw requestError('Companion learner is required');
         const sessionId = summary.sessionId;
@@ -119,21 +141,32 @@ export function createCompanionService({
         } as const)));
         const distinct = new Map(reports.map(report => [observationKey(report), report]));
         const persisted = await Promise.all([...distinct.values()].map(report => saveObservation(learnerState, report, true)));
+        if (session && drafts.length) controlPlane.clearObservations(session.sessionId, drafts.length);
         if (persisted.length) diagnosisDispatcher?.enqueueIfNeeded(learnerId, persisted.map(
           ({ unitKey, skillDimension, polarity, independence, atomId, note }) =>
-            ({ conceptId: unitKey, skillDimension, polarity, independence, atomId, note })));
+            ({ conceptId: unitKey, skillDimension: skillDimension ?? defaultSkill, polarity, independence, atomId, note })));
         candidateEvidenceIds.push(...unique(persisted.map(row => row.observationId)));
         const now = new Date().toISOString();
         const seriesId = work?.seriesId;
-        const progress = isText(atomId) ? {
-          learnerId, atomId, workId: isText(workId) ? workId : undefined, seriesId, status: 'completed' as const, updatedAt: now,
-        } : undefined;
-        const exposure = isText(workId) ? {
-          learnerId, workId, seriesId, exposedAt: now, source: mode === 'planned' ? 'planned_session' : 'adhoc_companion',
-        } as const : undefined;
-        if (progress && exposure) await learnerState.recordCompletion(progress, exposure);
-        else if (progress) await learnerState.updateProgress(progress);
-        else if (exposure) await learnerState.markExposedWork(exposure);
+        if (isCompleted) {
+          const progress = isText(atomId) ? {
+            learnerId, atomId, workId: isText(workId) ? workId : undefined, seriesId, status: 'completed' as const, updatedAt: now,
+          } : undefined;
+          const exposure = isText(workId) ? {
+            learnerId, workId, seriesId, exposedAt: now, source: mode === 'planned' ? 'planned_session' : 'adhoc_companion',
+          } as const : undefined;
+          if (progress && exposure) await learnerState.recordCompletion(progress, exposure);
+          else if (progress) await learnerState.updateProgress(progress);
+          else if (exposure) await learnerState.markExposedWork(exposure);
+        } else if (isText(atomId)) {
+          const current = await learnerState.getAtomProgress(learnerId, atomId);
+          if (current?.status !== 'completed' && current?.status !== 'external_completed') {
+            await learnerState.updateProgress({
+              learnerId, atomId, workId: isText(workId) ? workId : undefined, seriesId, status: 'in_progress',
+              ...(positionMs !== undefined && { positionMs }), updatedAt: now,
+            });
+          }
+        }
       }
       const historyCard = isText(cardId) && (cardId === work?.workId || await client?.getWorkDetail(cardId)) ? cardId : undefined;
       history.save({
@@ -196,7 +229,9 @@ export function createCompanionService({
           const metadata = series.find(row => row.seriesId === seriesId);
           stageSlots.push({ slotId, workId, atomId, seriesId, genre: metadata?.genre, subjectId: metadata?.subjectId,
             title: brief?.title ?? title, activityKind, taskTier, postVideoCheckCount: brief?.postVideoCheckItemIds?.length ?? 0,
-            ...(asset && { assetId, mediaUrl: assetUrl(asset.assetId),
+            ...(asset && { assetId, mediaKind: asset.mediaKind,
+              ...(asset.mediaKind === 'video' && { mediaUrl: assetUrl(asset.assetId) }),
+              ...(asset.mediaKind === 'pdf' && { pdfUrl: assetUrl(asset.assetId) }),
               audioUrl: asset.mediaKind === 'audio' ? assetUrl(asset.assetId) : audio && assetUrl(audio.assetId),
               subtitleUrl: subtitle && assetUrl(subtitle.assetId, 'subtitles.vtt') }) });
         }
@@ -257,14 +292,14 @@ export function createCompanionService({
           || (proactiveSpeaking !== 'off' && proactiveSpeaking !== 'gentle' && proactiveSpeaking !== 'active')
           || (courseId !== undefined && typeof courseId !== 'string')
           || (parentNote !== undefined && typeof parentNote !== 'string')
-          || ['tutorProfileId', 'languagePolicyId', 'subjectId', 'workId', 'slotId', 'atomId']
+          || ['tutorProfileId', 'languagePolicyId', 'subjectId', 'workId', 'slotId', 'atomId', 'checkinId']
             .some(key => body[key] !== undefined && !isText(body[key]))
           || (body.curriculumId != null && !isText(body.curriculumId))
           || (body.activeFocusUnitKeys !== undefined && !isTextList(body.activeFocusUnitKeys))) {
         throw requestError('伴学配置无效');
       }
       const {
-        tutorProfileId, languagePolicyId, subjectId: requestedSubjectId, curriculumId, activeFocusUnitKeys, workId, slotId, atomId,
+        tutorProfileId, languagePolicyId, subjectId: requestedSubjectId, curriculumId, activeFocusUnitKeys, workId, slotId, atomId, checkinId,
       } = body as AlignRequest;
       const input = { inputKind, mode, scenePreset, proactiveSpeaking, parentNote } as AlignRequest;
       const resolved = profileRegistry?.resolve({ tutorProfileId, languagePolicyId, subjectId: requestedSubjectId });
@@ -311,14 +346,17 @@ export function createCompanionService({
       const snapshot = graphSource ? await learnerState.queryLearnerSnapshot({ learnerId }) : undefined;
       const exposure = snapshot && buildAntiSpoilerContext(snapshot);
       const lesson = mode === 'planned' && client && exposure && (workId || slotId || atomId)
-        ? await plannedGraphContext(client, learnerState, learnerId, delivery, exposure, { workId, slotId, atomId })
+        ? await plannedGraphContext(client, learnerState, learnerId, delivery, snapshot!, exposure, { workId, slotId, atomId, checkinId })
         : undefined;
       const adhoc = mode === 'adhoc' && workId ? await client?.getWorkDetail(workId) ?? undefined : undefined;
       if (adhoc && atomId && !adhoc.atoms.some(atom => atom.atomId === atomId)) throw requestError('Atom not found in work', 404);
+      const adhocSynopsisSafe = adhoc && exposure && exposure.exposedWorks.has(adhoc.work.workId)
+        && adhoc.atoms.every(atom => exposure.isAtomSafelyExposed(adhoc.work.workId, atom.atomId, adhoc.atoms));
       const adhocWorkContext = adhoc && {
-        title: adhoc.work.title, storyUniverse: adhoc.work.storyUniverse, characters: adhoc.work.characters, synopsis: adhoc.work.synopsis,
+        title: adhoc.work.title, storyUniverse: adhoc.work.storyUniverse, characters: adhoc.work.characters,
+        ...(adhocSynopsisSafe && adhoc.work.synopsis && { synopsis: adhoc.work.synopsis }),
       };
-      const context = curriculumId || languagePolicy || activeFocusUnitKeys
+      const context = !lesson && (curriculumId || languagePolicy || activeFocusUnitKeys)
         ? await knowledgePromptContext(client, learnerState, learnerModel.learnerId, subjectId, curriculumId ?? undefined, activeFocusUnitKeys)
         : undefined;
       const policy = interactionPolicy(input, preparedQuestions, lesson?.genre);
@@ -343,7 +381,9 @@ export function createCompanionService({
       return {
         alignment, preparedQuestions, ...(transcript && { transcript: transcriptContext(transcript) }), ...source,
         instructions: fullInstructions, staticPrefix, dynamicSuffix, ...(languagePolicy && { languagePolicy }),
-        interactionPolicy: policy, postVideoCheckItemIds, allowedClipIds: [...session.allowedAudioClips.keys()],
+        interactionPolicy: policy, postVideoCheckItemIds,
+        postWatchClipIds: materials?.postWatchClipIds ?? [],
+        allowedClipIds: [...session.allowedAudioClips.keys()],
         allowedPracticeItemIds: [...session.allowedPracticeItems.keys()],
       };
     },
@@ -357,32 +397,56 @@ async function sessionMaterials(
   const workId = detail?.work.workId;
   const unlockedAssessmentItemIds = delivery
     ? evaluateStageUnlocks({ delivery, snapshot, nowIso: new Date().toISOString() }).unlockedAssessmentItemIds : [];
-  const allowedPracticeItems = new Map((delivery?.assessmentSet.items ?? []).filter(item => item.conflictFlag !== true && (
+  const allowedPracticeItems = new Map((delivery?.assessmentSet.items ?? []).filter(item =>
+    isChoiceInteractionForm(item.interactionFormId) && Boolean(item.correctOptionIds?.length) && item.conflictFlag !== true && (
     checkIds.includes(item.itemId) ||
     (workId && item.workId === workId && (item.taskTier !== 'conditional' || unlockedAssessmentItemIds.includes(item.itemId))) ||
     (item.taskTier === 'reserve' && item.conceptIds.some(id => focusIds.includes(id)) &&
       (!item.workId || exposure.exposedWorks.has(item.workId) || item.workId === workId))))
     .map(item => [item.itemId, item]));
+  const MAX_ALLOWED_CLIPS = 8;
   const allowedAudioClips: CompanionControlSession['allowedAudioClips'] = new Map();
-  const ids = new Set(exposure.exposedWorks);
-  if (workId) ids.add(workId);
-  for (const id of ids) {
-    const source = id === workId ? detail : await graph.getWorkDetail(id);
+  const postWatchClipIds: string[] = [];
+  const focusSet = new Set(focusIds);
+  const scheduledClipIds = new Set((delivery?.plan.slots ?? [])
+    .filter(slot => slot.activityKind === 'review_clip')
+    .map(slot => slot.atomId));
+  const addClip = (source: GraphWorkDetail, atom: GraphWorkDetail['atoms'][number], isPostWatch = false) => {
+    if (allowedAudioClips.size >= MAX_ALLOWED_CLIPS && !isPostWatch) return;
+    if (!isGoldenClip(atom) || !atom.preparedMediaSlices?.[0]?.audioRelPath) return;
+    if (!allowedAudioClips.has(atom.atomId)) allowedAudioClips.set(atom.atomId, { atom, workTitle: source.work.title });
+    if (isPostWatch && !postWatchClipIds.includes(atom.atomId)) postWatchClipIds.push(atom.atomId);
+  };
+  if (detail && workId) {
+    for (const atom of detail.atoms) addClip(detail, atom, true);
+  }
+  const otherWorkIds = [...exposure.exposedWorks].filter(id => id !== workId);
+  const otherDetails = await Promise.all(otherWorkIds.map(id => graph.getWorkDetail(id)));
+  const candidates: Array<{ source: GraphWorkDetail; atom: GraphWorkDetail['atoms'][number]; priority: number }> = [];
+  for (const source of otherDetails) {
     if (!source) continue;
     for (const atom of source.atoms) {
-      if (isGoldenClip(atom) && atom.preparedMediaSlices?.[0]?.audioRelPath &&
-          (id === workId || exposure.isAtomSafelyExposed(id, atom.atomId, source.atoms))) {
-        allowedAudioClips.set(atom.atomId, { atom, workTitle: source.work.title });
-      }
+      if (!isGoldenClip(atom) || !atom.preparedMediaSlices?.[0]?.audioRelPath) continue;
+      if (source.atoms.some(a => a.atomType === 'chapter_reading')
+        && !exposure.isAtomSafelyExposed(source.work.workId, atom.atomId, source.atoms)) continue;
+      const isScheduled = scheduledClipIds.has(atom.atomId);
+      const matchesFocus = focusSet.size > 0 && source.appearances.some(row => row.atomId === atom.atomId && focusSet.has(row.conceptId));
+      if (!isScheduled && !matchesFocus) continue;
+      candidates.push({ source, atom, priority: isScheduled ? 2 : 1 });
     }
   }
-  return { allowedPracticeItems, allowedAudioClips };
+  candidates.sort((a, b) => b.priority - a.priority);
+  for (const { source, atom } of candidates) {
+    if (allowedAudioClips.size >= MAX_ALLOWED_CLIPS) break;
+    addClip(source, atom, false);
+  }
+  return { allowedPracticeItems, allowedAudioClips, postWatchClipIds };
 }
 
 async function plannedGraphContext(
   graph: GraphProtocolClient, state: LearnerStateStore, learnerId: string,
-  delivery: WeeklyDeliveryBundle | null, exposure: ReturnType<typeof buildAntiSpoilerContext>,
-  requested: Pick<AlignRequest, 'workId' | 'slotId' | 'atomId'>,
+  delivery: WeeklyDeliveryBundle | null, snapshot: LearnerSnapshot, exposure: ReturnType<typeof buildAntiSpoilerContext>,
+  requested: Pick<AlignRequest, 'workId' | 'slotId' | 'atomId' | 'checkinId'>,
 ) {
   const slot = delivery?.plan.slots.find(slot => requested.slotId ? slot.slotId === requested.slotId
     : (!requested.workId || slot.workId === requested.workId) && (!requested.atomId || slot.atomId === requested.atomId));
@@ -398,12 +462,31 @@ async function plannedGraphContext(
   if (slot && (workId !== slot.workId || atomId !== slot.atomId)) throw requestError('Planned slot does not match work or atom');
   const [detail, series] = await Promise.all([graph.getWorkDetail(workId), graph.listSeries()]);
   const { exposedWorks, completedAtoms } = exposure;
+  const completedWorks = new Set([
+    ...exposedWorks,
+    ...snapshot.atomProgress.filter(row => row.workId && (row.status === 'completed' || row.status === 'external_completed')).map(row => row.workId!),
+  ]);
   const genre = series.find(row => row.seriesId === (detail?.work.seriesId ?? slot?.seriesId))?.genre;
   if (!detail && !brief) throw requestError('Work not found', 404);
   if (atomId && detail && !detail.atoms.some(atom => atom.atomId === atomId)) throw requestError('Atom not found in work', 404);
   const appearances = detail?.appearances ?? [];
-  const focusIds = brief?.conceptIds ?? slot?.focusConceptIds ?? unique(appearances
-    .filter(row => !atomId || row.atomId === atomId).map(row => row.conceptId));
+  const allObservations = state.listObservations(learnerId);
+  const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+  const checkinStuck = requested.checkinId
+    ? allObservations.filter(obs => obs.sessionId === requested.checkinId && obs.polarity !== 'positive_signal')
+    : (genre === 'graded_reader' || genre === 'chapter_book')
+      ? allObservations.filter(obs =>
+          obs.channel === 'paper_homework'
+          && obs.anchor?.unitOrBookId === workId
+          && obs.polarity !== 'positive_signal'
+          && Date.parse(obs.createdAt) >= cutoffMs)
+      : [];
+  const stuckIds = unique(checkinStuck.map(obs => obs.unitKey));
+  const focusIds = unique([
+    ...stuckIds,
+    ...(brief?.conceptIds ?? slot?.focusConceptIds ?? unique(appearances
+      .filter(row => !atomId || row.atomId === atomId).map(row => row.conceptId))),
+  ]);
   const context = await Promise.all(focusIds.map(id => graph.getConceptNeighborhood(id)));
   const trapIds = new Set(brief?.trapIds);
   const traps = unique(context.flatMap(row => row?.traps
@@ -411,18 +494,36 @@ async function plannedGraphContext(
   const previous = detail?.storyContinuations.find(edge => edge.toId === workId);
   const recap = brief?.storyContinuity;
   const previousId = recap?.prevWorkId ?? previous?.fromId;
-  const previousTitle = recap?.prevTitle ?? (previousId ? (await graph.getWorkDetail(previousId))?.work.title : undefined);
+  const previousExposed = previousId ? completedWorks.has(previousId) : false;
+  const previousTitle = previousExposed
+    ? (recap?.prevTitle ?? (previousId ? (await graph.getWorkDetail(previousId))?.work.title : undefined))
+    : undefined;
+  const storyContinuity = previousExposed || (!previousId && recap?.recapCue)
+    ? [previousTitle ?? (previousExposed ? previousId : undefined), recap?.recapCue ?? previous?.note].filter(Boolean).join(' — ')
+    : '';
   const hooks = (brief?.crossSeriesHooks ?? []).filter(hook => hook.conditionAtomIds?.length
     ? hook.conditionAtomIds.every(id => completedAtoms.has(id)) : exposedWorks.has(hook.workId))
     .slice(0, 3).map(hook => [hook.title, hook.teacherCue].filter(Boolean).join(' — '));
   const planId = delivery?.plan.planId;
   const interventions = planId ? await state.listStageInterventions(learnerId, { planId, status: 'active' }) : [];
-  const dynamicInterventionNotes = unique([...(brief?.dynamicInterventionNotes ?? []), ...interventions
-    .filter(row => row.targetAtomId ? row.targetAtomId === atomId : row.targetWorkId ? row.targetWorkId === workId : focusIds.includes(row.conceptId))
-    .map(row => row.nextLessonNote).filter(isText)]);
+  const stuckLabels = stuckIds.map(id => {
+    const idx = focusIds.indexOf(id);
+    const node = idx >= 0 ? context[idx] : undefined;
+    return node?.concept.displayText ?? node?.concept.prototype ?? id;
+  });
+  const stuckNote = stuckLabels.length
+    ? `本次纸书刚标记卡壳词（优先围绕这些词做拼读拆词/熟词类比/语境主动提取）：${stuckLabels.join('、')}`
+    : undefined;
+  const dynamicInterventionNotes = unique([
+    ...(stuckNote ? [stuckNote] : []),
+    ...(brief?.dynamicInterventionNotes ?? []),
+    ...interventions
+      .filter(row => row.targetAtomId ? row.targetAtomId === atomId : row.targetWorkId ? row.targetWorkId === workId : focusIds.includes(row.conceptId))
+      .map(row => row.nextLessonNote).filter(isText),
+  ]);
   const profile = detail?.work.discourseProfile;
   const discourseSummary = profile && (profile.kind === 'story' ? [profile.setting, profile.problem]
-    : profile.kind === 'video_episode' ? [profile.coreEvent, profile.scenes?.[0]]
+    : profile.kind === 'video_episode' ? [profile.coreEvent, profile.punchline, profile.scenes?.[0]]
     : profile.kind === 'nonfiction' ? [profile.topic, profile.mainIdea] : [profile.topic, profile.objectives?.[0]])
     .filter(Boolean).join(' — ').slice(0, 300);
   const hasTimedAsr = brief?.hasTimedAsr ?? (brief?.guideMode ? brief.guideMode === 'timed_asr' : appearances.some(row => {
@@ -432,7 +533,7 @@ async function plannedGraphContext(
   const lessonBrief = {
     title: brief?.title ?? detail?.work.title, objectives: brief?.objectives,
     focusConcepts: focusIds.map((id, index) => context[index]?.concept.displayText ?? context[index]?.concept.prototype ?? id),
-    traps, storyContinuity: [previousTitle ?? previousId, recap?.recapCue ?? previous?.note].filter(Boolean).join(' — '),
+    traps, storyContinuity,
     discourseSummary, topologyNotes: brief?.topologyNotes?.slice(0, 3).map(row => row.note),
     postVideoCheckItemIds: brief?.postVideoCheckItemIds, crossSeriesHooks: hooks,
     guideMode: hasTimedAsr ? 'timed_asr' : 'page_or_chapter_manual',
@@ -451,12 +552,6 @@ async function knowledgePromptContext(
   const view = createLearningView(graph, snapshot.customConcepts, plan);
   const units = await view.unitsForKeys(plan ? windowKeys(plan.activeKnowledgeWindow) : activeFocusUnitKeys);
   const traps = units.flatMap(unit => unit.knownTraps);
-  const trapIds = new Set(plan?.activeKnowledgeWindow.referenceTrapIds);
-  for (const trap of traps) trapIds.delete(trap.trapId);
-  if (trapIds.size) {
-    traps.push(...(await view.listUnits({ curriculumId })).flatMap(unit =>
-      unit.knownTraps.filter(trap => trapIds.has(trap.trapId))));
-  }
   const weakUnitAnchors = [];
   const seen = new Set<string>();
   for (const { conceptId, status } of snapshot.mastery) {

@@ -4,13 +4,17 @@ import { basename, extname, join, resolve } from "node:path";
 
 import type { AssessmentSet, BankData, NeutralAssessmentItem, Question, QuestionPresentationMode } from "@education-software/contracts";
 
-const TV_COMPATIBLE_FORMS = new Set([
+export const CHOICE_INTERACTION_FORMS = new Set([
   "single_choice",
   "true_false",
   "audio_picture_match",
   "audio_scene_choice",
   "audio_to_image_choice",
 ]);
+
+export function isChoiceInteractionForm(formId?: string): boolean {
+  return formId !== undefined && CHOICE_INTERACTION_FORMS.has(formId);
+}
 
 const LABELS = ["A", "B", "C", "D", "E", "F"] as const;
 
@@ -22,6 +26,7 @@ export interface AdaptTvBankOptions {
   version: string;
   title?: string;
   curriculumId?: string;
+  planId?: string;
   subjectId?: string;
   language?: string;
   maxOptions?: number;
@@ -48,6 +53,7 @@ export function buildTvBankFromAssessmentSet({
   version,
   title,
   curriculumId,
+  planId,
   subjectId = "english",
   language = "en-GB",
   maxOptions = 6,
@@ -98,7 +104,7 @@ export function buildTvBankFromAssessmentSet({
     const correctIds = item.correctOptionIds ?? [];
     if (
       item.conflictFlag
-      || !TV_COMPATIBLE_FORMS.has(item.interactionFormId)
+      || !isChoiceInteractionForm(item.interactionFormId)
       || rawOptions.length < 2
       || rawOptions.length > Math.min(maxOptions, LABELS.length)
       || !correctIds.length
@@ -176,6 +182,7 @@ export function buildTvBankFromAssessmentSet({
     meta: {
       subjectId,
       ...(curriculumId && { curriculumId }),
+      ...(planId && { planId }),
       language,
       recommendedSessionSize: Math.min(12, questions.length),
     },

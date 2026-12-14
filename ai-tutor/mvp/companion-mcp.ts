@@ -9,10 +9,12 @@ const protocolVersion = '2025-03-26';
 export async function handleCompanionMcpRequest(req: IncomingMessage, res: ServerResponse, url: URL,
   toolkit: CompanionToolkit, jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>,
   send: (res: ServerResponse, status: number, body: unknown) => void) {
-  if (!applyCrossOriginHeaders(req, res, url, 'GET, POST, OPTIONS')) return;
+  if (!applyCrossOriginHeaders(req, res, url, 'POST, OPTIONS', 'Content-Type, Mcp-Session-Id')) return;
   const tools = toolkit.listToolDefinitions();
-  if (req.method === 'GET') return send(res, 200, { name, protocolVersion, transport: 'streamable-http', tools });
-  if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST, OPTIONS');
+    return send(res, 405, { error: 'Method not allowed' });
+  }
   let body;
   try {
     body = await jsonBody(req);
@@ -46,6 +48,18 @@ export async function handleCompanionMcpRequest(req: IncomingMessage, res: Serve
       delete args.sessionId;
       try {
         const result = await toolkit.callTool(sessionId, toolName, args);
+        if (toolName === 'get_current_frame' && 'imageDataUrl' in result && typeof result.imageDataUrl === 'string') {
+          const match = /^data:([^;]+);base64,(.+)$/i.exec(result.imageDataUrl);
+          if (match) {
+            const { imageDataUrl: _imageDataUrl, ...meta } = result as Record<string, unknown>;
+            return reply({
+              content: [
+                { type: 'text', text: JSON.stringify(meta) },
+                { type: 'image', mimeType: match[1], data: match[2] },
+              ],
+            });
+          }
+        }
         return reply({ content: [{ type: 'text', text: JSON.stringify(result) }] });
       } catch (error) {
         if (!(error instanceof Error && 'statusCode' in error)) throw error;

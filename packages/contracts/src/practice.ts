@@ -88,6 +88,7 @@ export type BankEntry = (BankMetadata & { local?: false }) | LocalBankEntry;
 export type BankDataMeta = {
   subjectId?: string;
   curriculumId?: string;
+  planId?: string;
   unitId?: string;
   isUnitTest?: boolean;
   language?: string;
@@ -151,6 +152,7 @@ export const BankDataSchema = Type.Object({
   meta: Type.Optional(Type.Object({
     subjectId: Type.Optional(Text),
     curriculumId: Type.Optional(Text),
+    planId: Type.Optional(Text),
     unitId: Type.Optional(Text),
     isUnitTest: Type.Optional(Type.Boolean()),
     language: Type.Optional(Text),

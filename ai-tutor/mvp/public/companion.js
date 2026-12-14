@@ -173,7 +173,7 @@ function showSetupFields() {
   const planned = $('planned').checked;
   $('plannedFields').hidden = !planned;
   $('adhocFields').hidden = planned;
-  $('fileField').hidden = !web || (planned && Boolean(slot?.mediaUrl || course));
+  $('fileField').hidden = !web || (planned && Boolean(slot?.mediaUrl || slot?.audioUrl || slot?.pdfUrl || course));
   $('videoFile').required = !$('fileField').hidden;
   $('modeNote').textContent = web
     ? $('planned').disabled ? '当前没有可播放的已预处理课程，可以选择本地视频开始。' : ''
@@ -212,6 +212,7 @@ async function loadSetup() {
   ));
   $('course').replaceChildren(...bootstrap.courses.map(({ courseId, title }) => new Option(formatContent(title, '已备课视频'), courseId)));
   const workId = launchParams.get('workId');
+  const checkinId = launchParams.get('checkinId') || undefined;
   let paper;
   if (workId) {
     const slotId = launchParams.get('slotId');
@@ -224,6 +225,7 @@ async function loadSetup() {
         subjectId: 'english', title: launchParams.get('title') || workId, syntheticPaperTarget: true };
       slots.unshift(paper);
     }
+    if (checkinId) paper.checkinId = checkinId;
   }
   $('stageSlot').replaceChildren(
     ...(bootstrap.stageSlots ?? []).map(slot => new Option(
@@ -370,6 +372,7 @@ function handleRealtimeEvent(event) {
     if (!event.final || !text) return;
     const hint = event.role === 'tutor' && realtimeHint;
     addTurn(event.role, text, { questionId: current?.questionId, ...(hint && { hint: true }) });
+    if (event.role === 'tutor') stageController.markHintUsed();
     if (hint) {
       realtimeHint = undefined;
       if (current === hint.question) {
@@ -613,11 +616,14 @@ function checkPosition(position) {
 }
 
 function clearMedia() {
+  $('markCompleteWrap').hidden = true;
   stageController.disconnect();
   stageController.clear();
   $('postWatchBanner').hidden = true;
   $('pauseToAsk').hidden = true;
   $('captureFrameBtn').disabled = true;
+  document.getElementById('slotAudioCard')?.remove();
+  video.hidden = false;
   session?.removePlaybackListeners?.();
   visualBuffer?.stop();
   visualBuffer?.clear();
@@ -642,8 +648,10 @@ function playVideo() {
 function openStage(data, label, card) {
   session = {
     ...data, label, cardId: card?.cardId, turns: [], shown: new Set(), startedAt: performance.now(),
-    proactiveMode: data.alignment.proactiveSpeaking,
+    proactiveMode: data.alignment.proactiveSpeaking, videoEnded: false,
   };
+  $('markComplete').checked = false;
+  $('markCompleteWrap').hidden = Boolean(source.playback || (!session.workId && !session.atomId));
   $('stageTitle').textContent = label;
   $('stageMode').textContent = modeLabels[data.alignment.mode];
   const profile = bootstrap.tutorProfiles?.find(({ id }) => id === data.alignment.tutorPolicy.profileId);
@@ -673,7 +681,14 @@ function openStage(data, label, card) {
   clearBoard();
   setupSpeech();
   stageController.connect(session.alignment.sessionId);
-  $('captureFrameBtn').disabled = false;
+  $('captureFrameBtn').disabled = Boolean(session.noVisualSource);
+  if (session.slotAudioUrl) {
+    const audioCard = el('section', 'ws-card ws-stack stage-card',
+      el('strong', '', '本本原声音频（自主读完后可裸听磨耳朵）'),
+      Object.assign(el('audio'), { controls: true, src: session.slotAudioUrl }));
+    audioCard.id = 'slotAudioCard';
+    $('postWatchBanner').after(audioCard);
+  }
   updateRealtimeControls();
   showView('stage');
   visualBuffer = createVisualContextBuffer(source);
@@ -705,6 +720,7 @@ function openStage(data, label, card) {
     const clearFrames = () => visualBuffer?.clear();
     const removeTime = source.playback.onTimeUpdate(checkPosition);
     const removeEnded = source.playback.onEnded(() => {
+      active.videoEnded = true;
       if (shouldEnterPostWatchWrapUp(active.interactionPolicy)) {
         showPostWatchBanner($('postWatchBanner'), active, launchStageTool);
         syncPlaybackMic();
@@ -840,6 +856,7 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
   const config = {
     inputKind, mode, scenePreset, courseId: course?.courseId,
     ...(task?.workId && { workId: task.workId, atomId: task.atomId, ...(!task.syntheticPaperTarget && { slotId: task.slotId }) }),
+    ...(task?.checkinId && { checkinId: task.checkinId }),
   };
   $('setupControls').disabled = true;
   $('setupStatus').textContent = '正在准备伴学…';
@@ -855,23 +872,45 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
     },
   };
 
+  let noVisualSource = false;
+  let fallbackMediaNote = '';
   try {
     if (inputKind === 'web_player') {
-      if (!course && !asset?.mediaUrl) videoUrl = URL.createObjectURL(file);
-      video.src = asset?.mediaUrl ?? course?.videoUrl ?? videoUrl;
-      if (asset?.subtitleUrl) {
-        const track = Object.assign(node('track'), {
-          kind: 'subtitles', srclang: 'en', label: '英文字幕', src: asset.subtitleUrl, default: true,
-        });
-        video.append(track);
-        track.track.mode = 'showing';
+      const hasVideo = Boolean(course?.videoUrl || asset?.mediaUrl || file);
+      if (hasVideo) {
+        if (!course && !asset?.mediaUrl) videoUrl = URL.createObjectURL(file);
+        video.src = asset?.mediaUrl ?? course?.videoUrl ?? videoUrl;
+        if (asset?.subtitleUrl) {
+          const track = Object.assign(node('track'), {
+            kind: 'subtitles', srclang: 'en', label: '英文字幕', src: asset.subtitleUrl, default: true,
+          });
+          video.append(track);
+          track.track.mode = 'showing';
+        }
+        source = createWebPlayerMediaSource(video);
+      } else {
+        noVisualSource = true;
+        video.hidden = true;
+        fallbackMediaNote = task?.audioUrl
+          ? '本任务为纸书/绘本读物，请先自主阅读，再和老师抽查或播放下方原声音频。'
+          : '本任务为纸书/阅读任务，可直接与老师语音或文字交流。';
+        source = { start: async () => {}, stop: () => {}, captureFrame: async () => null };
       }
-      source = createWebPlayerMediaSource(video);
     } else {
       source = inputKind === 'camera' ? createCameraMediaSource(options) : createScreenCaptureMediaSource(options);
     }
     // Screen sharing must be requested from the original click, before the network request.
-    await source.start();
+    try {
+      await source.start();
+    } catch (error) {
+      const isPaperTask = inputKind === 'camera' && (task?.syntheticPaperTarget
+        || task?.genre === 'graded_reader' || task?.genre === 'chapter_book' || Boolean(task?.checkinId));
+      if (!isPaperTask) throw error;
+      noVisualSource = true;
+      video.hidden = true;
+      fallbackMediaNote = '未检测到可用摄像头，已切换为语音/文字精准抽查模式。';
+      source = { start: async () => {}, stop: () => {}, captureFrame: async () => null };
+    }
     await overviewReady;
     const focus = card ? [...card.focusUnits, ...card.freshPhrases] : [];
     const transcript = asset?.transcriptUrl ? get(asset.transcriptUrl).catch(() => null) : undefined;
@@ -885,7 +924,8 @@ async function startSession({ inputKind, mode, scenePreset, course, file, tutorP
     });
     if (!source) return;
     const title = card ? formatCardTitle(card) : formatContent(task?.title ?? course?.title ?? file?.name, sourceLabels[inputKind]);
-    openStage(data, title, card);
+    openStage({ ...data, noVisualSource, slotAudioUrl: task?.audioUrl }, title, card);
+    if (fallbackMediaNote) showMediaNote(fallbackMediaNote);
     const active = session;
     void transcript?.then(value => { if (value) active.transcript = value.segments; });
     if (asset && !slot) return;
@@ -1020,6 +1060,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
       }
     }
     addTurn('tutor', response, { demo, questionId, hint });
+    if (!demo) stageController.markHintUsed();
     if (!hint && !demo && session.alignment.mode === 'adhoc') {
       session.lastNote = response;
       $('pinNote').hidden = false;
@@ -1054,8 +1095,10 @@ function interrupt() {
   session?.beginPlayback?.();
 }
 
-function requestWrapUp({ alignment, turns, startedAt, endedAt, label, cardId, workId, atomId }) {
+function requestWrapUp({ alignment, turns, startedAt, endedAt, label, cardId, workId, atomId,
+  wrapCompleted, wrapPositionMs, wrapDurationTotalMs }) {
   return request('/api/companion/wrap-up', {
+    completed: wrapCompleted, positionMs: wrapPositionMs, durationTotalMs: wrapDurationTotalMs,
     sessionId: alignment.sessionId, alignment, title: label, cardId, workId, atomId, durationMs: Math.round(endedAt - startedAt), turns,
   });
 }
@@ -1066,6 +1109,13 @@ async function finish() {
   let engine;
   if (!session.endedAt) {
     session.endedAt = performance.now();
+    if (source?.playback) {
+      session.wrapPositionMs = Math.max(0, Math.round(source.playback.getCurrentTimeMs()));
+      session.wrapDurationTotalMs = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration * 1000) : undefined;
+      session.wrapCompleted = Boolean(session.videoEnded || (session.wrapDurationTotalMs && session.wrapPositionMs / session.wrapDurationTotalMs >= 0.8));
+    } else {
+      session.wrapCompleted = Boolean(!$('markCompleteWrap').hidden && $('markComplete').checked);
+    }
     if (realtime) engine = detachRealtime();
     interrupt();
     clearMedia();

@@ -95,7 +95,7 @@ export function createRealtimeCompanionEngine({
   }
 
   async function captureFrame() {
-    if (frameInFlight) return;
+    if (frameInFlight || isMicMuted()) return;
     frameInFlight = true;
     try {
       const frame = await source.captureFrame();

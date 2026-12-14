@@ -952,3 +952,35 @@ test("OpenAI stage and diagnosis adapters keep JSON grounded and persist only th
   assert.equal(result.targetWorkId, undefined);
   assert.equal(result.action, "embed_light_probe");
 });
+
+test("PU1 postVideoCheckItemIds stays inside primary tier, avoids duplicates, and sets verificationAspect", async t => {
+  const data = fixture(t, { single: true, extend(pkg) {
+    pkg.atoms = [
+      atom(u7, "v1", "lecture_segment", 0),
+      atom(u7, "v2", "lecture_segment", 1),
+      { ...question(u7, "q-primary", 2), skillDimensionIds: ["decoding_reading"] },
+      { ...question(u7, "q-conditional", 3), skillDimensionIds: ["decoding_reading"] },
+      { ...question(u7, "q-reserve", 4), atomType: "controlled_adaptation", skillDimensionIds: ["decoding_reading"] },
+      { ...question(u7, "q-reorder", 5), interactionFormId: "word_card_reorder", skillDimensionIds: ["written_spelling"] },
+    ];
+    pkg.appearances = pkg.atoms.map(a => ({ atomId: a.atomId, conceptId: ride, pedagogicalRole: "systematic_teach", clarity: 1, sourceAnchor: a.sourceAnchor }));
+  } });
+  const context = solveContext(data);
+  const delivery = await new DefaultPlanSolver().solve(context);
+  const checkIds = delivery.lessonBriefs.flatMap(b => b.postVideoCheckItemIds ?? []);
+  assert.deepEqual(checkIds, ["q-primary"]);
+  const { items } = delivery.assessmentSet;
+  assert.equal(items.find(i => i.itemId === "q-reserve")?.taskTier, "reserve");
+  assert.equal(items.find(i => i.itemId === "q-reorder")?.taskTier, "primary");
+  const readingItem = delivery.assessmentSet.items.find(i => i.itemId === "q-primary");
+  assert.equal(readingItem?.verificationAspect, "meaning");
+  assert.equal(readingItem?.taskTier, "primary");
+  assert.equal(readingItem?.interactionFormId, "single_choice");
+
+  const second = delivery.lessonBriefs.find(b => b.atomId === "v2")!;
+  for (const id of ["q-reserve", "q-reorder", "q-primary"]) {
+    second.postVideoCheckItemIds = [id];
+    const result = await validateWeeklyDelivery({ ...context, delivery, snapshot: data.snapshot });
+    assert.ok(result.issues.some(i => i.code === "POST_VIDEO_CHECK_POOL_VIOLATION" && i.slotId === second.slotId), id);
+  }
+});

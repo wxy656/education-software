@@ -27,7 +27,7 @@ const reads = new Set([
 const writes = new Set([
   '/api/graph/text/search', '/api/graph/atoms/find', '/api/learner/evidence', '/api/learner/progress', '/api/learner/exposed-works',
   '/api/learner/series-cursor', '/api/learner/custom-concepts',
-  '/api/planner/translate', '/api/planner/solve', '/api/planner/publish', '/api/planner/diagnose',
+  '/api/planner/translate', '/api/planner/solve', '/api/planner/publish', '/api/planner/export-practice-bank', '/api/planner/diagnose',
 ]);
 
 function pathId(value: string) {
@@ -65,6 +65,39 @@ export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoo
   send: (res: ServerResponse, status: number, body: unknown) => void;
 }) {
   const solver = new DefaultPlanSolver();
+  function exportWeeklyPracticeBank(delivery: WeeklyDeliveryBundle) {
+    if (!practiceBanksDir) return undefined;
+    const { plan, assessmentSet } = delivery;
+    const bankId = `weekly-${plan.weekLabel.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
+    const version = plan.publishedAt ?? plan.generatedAt;
+    const { bankData, mediaFiles } = buildTvBankFromAssessmentSet({
+      assessmentSet, preparedMediaDir, mediaRoot, bankId, version,
+      title: `本周互动练习 · ${plan.weekLabel}`, curriculumId: plan.curriculumId, planId: plan.planId,
+    });
+    if (!bankData) return undefined;
+    const questionCount = bankData.questions.length;
+    const dataFile = `${bankId}.json`;
+    const zipFile = `${bankId}.zip`;
+    const questions = strToU8(JSON.stringify(bankData));
+    const zip = zipSync({
+      'questions.json': questions,
+      'bank-manifest.json': strToU8(JSON.stringify({
+        formatVersion: 1, bankId, version, name: bankData.title, questionCount,
+        resources: ['questions.json', ...mediaFiles.keys()],
+      })),
+      ...Object.fromEntries(mediaFiles),
+    });
+    mkdirSync(practiceBanksDir, { recursive: true });
+    const temp = mkdtempSync(join(practiceBanksDir, '.weekly-'));
+    try {
+      writeFileSync(join(temp, dataFile), questions);
+      writeFileSync(join(temp, zipFile), zip);
+      for (const file of [zipFile, dataFile]) renameSync(join(temp, file), join(practiceBanksDir, file));
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+    return { bankId, version, questionCount, dataFile, zipFile };
+  }
   function requireGraph() {
     const graph = getGraph();
     if (!graph) throw requestError('Knowledge graph is not mounted', 503);
@@ -347,37 +380,26 @@ export function createProtocolApi({ practiceBanksDir, preparedMediaDir, mediaRoo
           approvedProposal: body.approvedProposal as PolicyTranslationProposal | undefined,
         });
         if (!result.ok) return respond(result, 422);
-        const { plan, assessmentSet } = result.delivery;
-        if (!practiceBanksDir || plan.status !== 'active') return respond(result);
-        const bankId = `weekly-${plan.weekLabel.replace(/[^a-zA-Z0-9_-]+/g, '-')}`;
-        const version = plan.publishedAt ?? plan.generatedAt;
-        const { bankData, mediaFiles } = buildTvBankFromAssessmentSet({
-          assessmentSet, preparedMediaDir, mediaRoot, bankId, version,
-          title: `本周互动练习 · ${plan.weekLabel}`, curriculumId: plan.curriculumId,
-        });
-        if (!bankData) return respond(result);
-        const questionCount = bankData.questions.length;
-        const dataFile = `${bankId}.json`;
-        const zipFile = `${bankId}.zip`;
-        const questions = strToU8(JSON.stringify(bankData));
-        const zip = zipSync({
-          'questions.json': questions,
-          'bank-manifest.json': strToU8(JSON.stringify({
-            formatVersion: 1, bankId, version, name: bankData.title, questionCount,
-            resources: ['questions.json', ...mediaFiles.keys()],
-          })),
-          ...Object.fromEntries(mediaFiles),
-        });
-        mkdirSync(practiceBanksDir, { recursive: true });
-        const temp = mkdtempSync(join(practiceBanksDir, '.weekly-'));
+        if (!practiceBanksDir || result.delivery.plan.status !== 'active') return respond(result);
         try {
-          writeFileSync(join(temp, dataFile), questions);
-          writeFileSync(join(temp, zipFile), zip);
-          for (const file of [zipFile, dataFile]) renameSync(join(temp, file), join(practiceBanksDir, file));
-        } finally {
-          rmSync(temp, { recursive: true, force: true });
+          const exportedPracticeBank = exportWeeklyPracticeBank(result.delivery);
+          return respond(exportedPracticeBank ? { ...result, exportedPracticeBank } : result);
+        } catch (error) {
+          return respond({
+            ...result,
+            exportError: error instanceof Error ? error.message : String(error),
+          });
         }
-        return respond({ ...result, exportedPracticeBank: { bankId, version, questionCount, dataFile, zipFile } });
+      }
+      case '/api/planner/export-practice-bank': {
+        const { planId } = body;
+        if (planId !== undefined && !isText(planId)) throw requestError('Invalid planId');
+        const delivery = planId
+          ? await evidence.getWeeklyDelivery(learnerId, planId)
+          : await evidence.getActiveWeeklyDelivery(learnerId);
+        if (!delivery) throw requestError('Delivery not found', 404);
+        const exportedPracticeBank = exportWeeklyPracticeBank(delivery);
+        return respond({ ok: true, exportedPracticeBank: exportedPracticeBank ?? null });
       }
     }
     return false;

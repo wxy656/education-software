@@ -1,3 +1,6 @@
+import type { AssessmentWeight } from "./practice.js";
+import type { SourceAnchor } from "./resource-index.js";
+
 export type CompanionInputSourceKind = "web_player" | "screen_capture" | "camera";
 export type FeatureReadiness = "ready" | "experimental" | "coming_soon";
 export type CompanionTeachingMode = "planned" | "adhoc";
@@ -150,6 +153,9 @@ export interface CompanionStagePracticeItem {
   imageUrl?: string;
   audioUrl?: string;
   quote?: string;
+  sourceAnchor?: SourceAnchor;
+  assessmentWeight?: AssessmentWeight;
+  trapIds?: string[];
 }
 
 export interface CompanionStageAudioClip {

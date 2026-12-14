@@ -371,7 +371,8 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
       'L2 story continuity: The Missing Boots', 'Remember who found the boots.', 'L3 cross-series hooks: A Walk in the Rain',
       'page_or_chapter_manual', 'pause manually']) assert.ok(planned.staticPrefix.includes(part), part);
     const adhoc = await request('companion/align', { mode: 'adhoc', inputKind: 'camera', workId: 'current' });
-    for (const text of [current.storyUniverse, 'Robin, Kit', current.synopsis]) assert.ok(adhoc.staticPrefix.includes(text));
+    for (const text of [current.storyUniverse, 'Robin, Kit']) assert.ok(adhoc.staticPrefix.includes(text));
+    assert.equal(adhoc.staticPrefix.includes(current.synopsis), false);
     const lookup = await request('companion/graph-lookup?' + params({ sessionId: planned.alignment.sessionId, conceptId: alias, workId: 'current' }));
     assert.equal(lookup.concept.conceptId, conceptId);
     assert.equal(lookup.work.workId, 'current');
@@ -387,14 +388,27 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
         { unitKey: alias, skillDimension, polarity: 'positive_signal', note: 'Used the phrase in context.' },
       ],
     };
-    const result = await request('companion/wrap-up', wrap);
+    await request('companion/wrap-up', { ...wrap, positionMs: 10000, durationTotalMs: 120000 });
+    const early = await request('learner/snapshot?' + canonicalQuery);
+    const progress = early.atomProgress.find((row: { atomId: string }) => row.atomId === planned.atomId);
+    assert.equal(progress.status, 'in_progress');
+    assert.equal(progress.positionMs, 10000);
+    assert.ok(!early.exposedWorks.some((row: { workId: string }) => row.workId === planned.workId));
+    const complete = { ...wrap, completed: true };
+    const result = await request('companion/wrap-up', complete);
     assert.equal(result.candidateEvidenceIds.length, 1);
-    assert.deepEqual((await request('companion/wrap-up', wrap)).candidateEvidenceIds, result.candidateEvidenceIds);
+    assert.deepEqual((await request('companion/wrap-up', complete)).candidateEvidenceIds, result.candidateEvidenceIds);
+    const finished = await request('learner/snapshot?' + canonicalQuery);
+    assert.equal(finished.atomProgress.find((row: { atomId: string }) => row.atomId === planned.atomId).status, 'completed');
+    assert.equal(finished.exposedWorks.filter((row: { workId: string }) => row.workId === planned.workId).length, 1);
     const ledger = await request(`learner/ledger?unitKey=${conceptId}`);
     assert.ok(ledger.observations.some((row: { observationId: string }) => row.observationId === result.candidateEvidenceIds[0]));
     await request('workspace/tasks/complete', {
       kind: 'atom', atomId: practice.atomId, status: 'external_completed',
     }, 201);
+    await request('companion/wrap-up', { ...wrap, completed: false });
+    await request('companion/wrap-up', { alignment: adhoc.alignment, sessionId: adhoc.alignment.sessionId,
+      atomId: practice.atomId, durationMs: 5000, turns: [], completed: false });
     const snapshot = await request('learner/snapshot?' + canonicalQuery);
     assert.ok(snapshot.atomProgress.some((row: { atomId: string; status: string }) =>
       row.atomId === 'current:video' && row.status === 'completed'));

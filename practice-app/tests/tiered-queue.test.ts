@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { Bank } from '../src/banks/index';
-import { buildTieredQueue, injectReserveOnWrong } from '../src/practice/tiered-queue';
+import { buildTieredQueue, canJumpToPosition, injectReserveOnWrong } from '../src/practice/tiered-queue';
 import { readBankQueueHints, saveBankQueueHints } from '../src/sync/index';
 
 const questions = ['primary', 'conditional', 'reserve', 'reserve', 'reserve'].map((taskTier, i) => ({
@@ -18,6 +18,18 @@ test('Shanghai poetry stays linear without queue hints', () => {
   assert.equal(poetry.questions.length, existsSync(full) ? 1499 : 50);
   assert.equal(buildTieredQueue(poetry), null);
   assert.equal(buildTieredQueue({ ...bank, questions: [{ ...bank.questions[0], taskTier: undefined }] }), null);
+});
+
+test('jumps only reach active questions in a tiered bank', () => {
+  const queue = buildTieredQueue(bank)!;
+  assert.equal(canJumpToPosition(queue, 0), true);
+  assert.equal(canJumpToPosition(queue, 1), false);
+  assert.equal(canJumpToPosition(buildTieredQueue(bank, hints), 1), true);
+  assert.equal(canJumpToPosition(queue, 3), false);
+  injectReserveOnWrong(queue, bank.questions[0]);
+  assert.equal(canJumpToPosition(queue, 3), true);
+  assert.equal(canJumpToPosition(queue, 4), false);
+  assert.ok(questions.every((_, position) => canJumpToPosition(null, position)));
 });
 
 test('active order is stable until a wrong answer consumes one matching reserve', () => {
@@ -38,6 +50,12 @@ test('offline fallback, empty active list and overlapping versions', () => {
   assert.deepEqual(buildTieredQueue(bank, { version: 'v1', activeQuestionIds: [] })!.positions, []);
   assert.deepEqual(buildTieredQueue(bank, { version: 'old', activeQuestionIds: ['missing'] })!.positions, [0]);
   assert.deepEqual(buildTieredQueue(bank, { ...hints, version: 'old' })!.positions, [1, 0]);
+  const conditionalOnly = {
+    version: 'v1',
+    questions: [{ id: 'c1', taskTier: 'conditional' }, { id: 'r1', taskTier: 'reserve' }],
+    positionById: new Map([['c1', 0], ['r1', 1]]),
+  } as unknown as Bank;
+  assert.deepEqual(buildTieredQueue(conditionalOnly)!.positions, []);
 });
 
 test('queue hints persist, clear and tolerate invalid JSON', t => {

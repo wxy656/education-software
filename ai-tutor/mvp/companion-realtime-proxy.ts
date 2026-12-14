@@ -122,7 +122,12 @@ function openAIResampler() {
 }
 
 export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPlane }: { controlPlane: CompanionControlPlane }) {
-  const tools = [...checkpointTools, ...controlPlane.getOpenAiTools().map(tool => ({ type: tool.type, ...tool.function }))];
+  const tools = [
+    ...checkpointTools,
+    ...controlPlane.getOpenAiTools()
+      .filter(tool => tool.function.name !== 'save_prewarm_brief')
+      .map(tool => ({ type: tool.type, ...tool.function })),
+  ];
   const server = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
   server.on('connection', client => {
     const config = realtimeConfig(env);
@@ -237,12 +242,25 @@ export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPl
       const complete = (result: object) => {
         if (turn !== toolTurn || interrupted || closingSession || client.readyState !== WebSocket.OPEN) return;
         if ('silent' in result && result.silent) turn.continueAfterTools = false;
-        const output = JSON.stringify(result);
+        let payloadResult: object = result;
+        let frameUrl: string | undefined;
+        if (call.name === 'get_current_frame' && 'imageDataUrl' in result && typeof result.imageDataUrl === 'string') {
+          const { imageDataUrl, ...meta } = result as Record<string, unknown> & { imageDataUrl: string };
+          payloadResult = meta;
+          frameUrl = imageDataUrl;
+        }
+        const output = JSON.stringify(payloadResult);
         forward(openai
           ? { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.call_id, output } }
           : { type: 'conversation.item.create', items: [
               { role: 'tool', call_id: call.call_id, content: [{ type: 'input_text', text: output }] },
             ] });
+        if (frameUrl && openai && config?.supportsVisionFrames) {
+          forward({
+            type: 'conversation.item.create',
+            item: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: frameUrl }] },
+          });
+        }
       };
       if (payload && !checkpoint) {
         const execution = call.name === 'lookup_graph_or_fts' && !controlPlane.getSession(sessionId)

@@ -78,15 +78,22 @@ test('weekly TV export and today use elapsed hours and active interventions with
   assert.equal(q.taskTier, 'primary');
   assert.equal(q.interactionFormId, 'single_choice');
   assert.equal(q.verificationAspect, 'meaning');
+  writeFileSync(join(practiceBanksDir, 'weekly-2026-W49.json'), JSON.stringify({
+    bankId: 'weekly-2026-W49', title: '上周旧题包', version: '2026-12-01T00:00:00.000Z',
+    meta: { curriculumId, planId: 'old-week' },
+    questions: [{ ...q, id: 'stale', taskTier: 'primary' }],
+  }));
   writeFileSync(join(practiceBanksDir, 'poetry.json'), JSON.stringify({
     bankId: 'poetry', title: '古诗词', version: '1', questions: [{ ...q, id: 'poem', taskTier: undefined }],
   }));
+  assert.equal(bank.meta?.planId, planId);
   const knowledge = createKnowledgeApi(deps);
   async function today(date = '') {
     const url = new URL('http://localhost/api/practice/today?curriculumId=english' + date);
     await knowledge({ method: 'GET', headers: {} } as IncomingMessage, res, url);
     const response: PracticeTodayResponse = JSON.parse(result);
     assert.ok(validateContract('practiceTodayResponse', response).ok);
+    assert.equal(response.banks.some(b => b.bankId === 'weekly-2026-W49'), false);
     assert.deepEqual(response.banks.find(b => b.bankId === 'poetry'), {
       bankId: 'poetry', version: '1', dataPath: '/api/practice/banks/poetry.json', questionCount: 1,
     });
@@ -108,4 +115,6 @@ test('weekly TV export and today use elapsed hours and active interventions with
   const active = await today();
   assert.deepEqual(active.activeQuestionIds, ['primary', 'conditional', 'reserve']);
   assert.deepEqual(active.reserveQuestionIdsByConcept, {});
+  await publish({ method: 'POST', headers: {} } as IncomingMessage, res, new URL('http://localhost/api/planner/export-practice-bank'));
+  assert.equal(JSON.parse(result).exportedPracticeBank.bankId, bankId);
 });

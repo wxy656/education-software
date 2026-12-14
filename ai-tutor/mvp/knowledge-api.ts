@@ -30,7 +30,9 @@ function isLocalOrigin(origin: string) {
     || /^(?:192\.168\.\d+|10\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+)\.\d+$/.test(host);
 }
 
-export function applyCrossOriginHeaders(req: IncomingMessage, res: ServerResponse, requestUrl: URL, methods: string) {
+export function applyCrossOriginHeaders(
+  req: IncomingMessage, res: ServerResponse, requestUrl: URL, methods: string, allowHeaders = 'Content-Type',
+) {
   res.setHeader('Vary', 'Origin');
   const origin = req.headers.origin;
   if (origin) {
@@ -44,7 +46,7 @@ export function applyCrossOriginHeaders(req: IncomingMessage, res: ServerRespons
   if (req.method !== 'OPTIONS') return true;
   res.writeHead(204, {
     'Access-Control-Allow-Methods': methods,
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': allowHeaders,
   });
   res.end();
   return false;
@@ -182,6 +184,11 @@ export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient,
           throw requestError('Invalid practice date');
         }
         const { plan, delivery } = await getLearningPlan(learnerState, learnerId, curriculumId);
+        const activeWeeklyBankId = delivery ? `weekly-${delivery.plan.weekLabel.replace(/[^a-zA-Z0-9_-]+/g, '-')}` : undefined;
+        const isWeeklyBank = (bank: BankData) => Boolean(bank.meta?.planId || bank.bankId.startsWith('weekly-'));
+        const matchesActiveDelivery = (bank: BankData) => Boolean(delivery && (
+          bank.meta?.planId ? bank.meta.planId === delivery.plan.planId : bank.bankId === activeWeeklyBankId
+        ));
         let queueHints: ((bank: BankData) => Partial<PracticeTodayResponse['banks'][number]> | undefined) | undefined;
         if (delivery) {
           const nowIso = query.date ? asOfIso : new Date().toISOString();
@@ -192,7 +199,9 @@ export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient,
           const unlocked = new Set(evaluateStageUnlocks({ delivery, snapshot, nowIso }).unlockedAssessmentItemIds);
           const activated = new Set(interventions.flatMap(row => row.activatedItemIds ?? []));
           const items = new Set(delivery.assessmentSet.items.map(item => item.itemId));
-          queueHints = ({ questions }) => {
+          queueHints = (bank) => {
+            if (isWeeklyBank(bank) && !matchesActiveDelivery(bank)) return;
+            const { questions } = bank;
             if (!questions.some(q => q.taskTier || items.has(q.id))) return;
             const activeQuestionIds: string[] = [];
             const reserveQuestionIdsByConcept: Record<string, string[]> = Object.create(null);
@@ -215,13 +224,16 @@ export function createKnowledgeApi({ diagnosisDispatcher, getStore, graphClient,
           return matchesUnit(unit, { curriculumId }) ? unit?.unitKey ?? unitKey : undefined;
         }));
         const dueReviewUnitKeys = unique(due.filter(isText));
-        const banks = (await loadBanks(practiceBanksDir)).flatMap(({ file, bank, zipFile }) =>
-          bank.meta?.curriculumId && bank.meta.curriculumId !== curriculumId ? [] : [{
+        const banks = (await loadBanks(practiceBanksDir)).flatMap(({ file, bank, zipFile }) => {
+          if (bank.meta?.curriculumId && bank.meta.curriculumId !== curriculumId) return [];
+          if (delivery && isWeeklyBank(bank) && !matchesActiveDelivery(bank)) return [];
+          return [{
             bankId: bank.bankId, version: bank.version, dataPath: banksPath + encodeURIComponent(file),
             questionCount: bank.questions.length,
             ...queueHints?.(bank),
             ...(zipFile && { zipPath: banksPath + encodeURIComponent(zipFile) }),
-          }]);
+          }];
+        });
         const response: PracticeTodayResponse = {
           learnerId, date, dueReviewUnitKeys, banks,
           ...(plan && { planId: plan.planId, activeKnowledgeWindow: plan.activeKnowledgeWindow }),

@@ -14,14 +14,21 @@ export function findDueCheckpoint(policy, shownIds, positionMs) {
 }
 
 export function buildPracticeEvidencePayload({ sessionId, item, selectedOptionIds, usedHint, submittedAt }) {
+  const ordered = item.interactionFormId === 'word_card_reorder';
   const selected = new Set(selectedOptionIds);
   const correct = new Set(item.correctOptionIds);
-  const isCorrect = selected.size === correct.size && [...correct].every(id => selected.has(id));
+  const isCorrect = ordered
+    ? selectedOptionIds.length === item.correctOptionIds.length
+      && selectedOptionIds.every((id, index) => id === item.correctOptionIds[index])
+    : selected.size === correct.size && [...correct].every(id => selected.has(id));
   const report = {
     kind: 'practice_attempt', attemptId: `companion:${sessionId}:${item.itemId}:${submittedAt}`,
     bankId: 'companion:' + sessionId, questionId: item.itemId, conceptIds: item.conceptIds,
     atomId: item.atomId, skillDimension: item.skillDimension, interactionFormId: item.interactionFormId,
     ...(item.verificationAspect && { verificationAspect: item.verificationAspect }),
+    ...(item.sourceAnchor && { sourceAnchor: item.sourceAnchor }),
+    ...(item.assessmentWeight && { assessmentWeight: item.assessmentWeight }),
+    ...(item.trapIds?.length && { trapIds: item.trapIds }),
     independence: usedHint ? 'hinted' : 'independent', isCorrect, submittedAt,
   };
   return { isCorrect, report };
@@ -85,6 +92,8 @@ export function createCompanionStageController({
   const { practiceCard, clipCard } = elements;
   let stream;
   let sessionId;
+  let practiceHintUsed = false;
+  let practicePending = false;
 
   function handleEvent(event) {
     switch (event.type) {
@@ -96,9 +105,13 @@ export function createCompanionStageController({
       case 'audio_clip': return renderClip(clipCard, event.clip);
       case 'practice_item': {
         const { item } = event;
+        practiceHintUsed = false;
+        practicePending = true;
         return renderPractice(practiceCard, item, async (selectedOptionIds, feedback) => {
+          const usedHint = practiceHintUsed;
+          practicePending = false;
           const { isCorrect, report } = buildPracticeEvidencePayload({
-            sessionId, item, selectedOptionIds, usedHint: false, submittedAt: new Date().toISOString(),
+            sessionId, item, selectedOptionIds, usedHint, submittedAt: new Date().toISOString(),
           });
           feedback.textContent = [isCorrect ? '答对啦！' : '还没答对，再想想。', item.quote].filter(Boolean).join(' ');
           onPracticeAnswered({ item, selectedOptionIds, isCorrect, report });
@@ -125,21 +138,28 @@ export function createCompanionStageController({
   }
 
   function clear() {
+    practiceHintUsed = false;
+    practicePending = false;
     for (const card of [practiceCard, clipCard]) {
       card.replaceChildren();
       card.hidden = true;
     }
   }
 
-  return { connect, disconnect, handleEvent, clear };
+  function markHintUsed() {
+    if (practicePending) practiceHintUsed = true;
+  }
+
+  return { connect, disconnect, handleEvent, clear, markHintUsed };
 }
 
 export function showPostWatchBanner(banner, session, launch) {
-  const { postVideoCheckItemIds = [], allowedClipIds = [] } = session;
+  const { postVideoCheckItemIds = [], postWatchClipIds, allowedClipIds = [] } = session;
+  const clips = postWatchClipIds ?? allowedClipIds;
   banner.replaceChildren(el('strong', '', '看完啦，一起回顾一下吧！'),
     ...postVideoCheckItemIds.map((itemId, i) =>
       button(`小练习 ${i + 1}`, () => launch('show_practice_item', { itemId }))),
-    ...allowedClipIds.map((atomId, i) =>
+    ...clips.map((atomId, i) =>
       button(`听原声 ${i + 1}`, () => launch('play_audio_clip', { atomId }))));
   banner.hidden = false;
 }

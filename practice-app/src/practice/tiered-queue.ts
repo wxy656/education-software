@@ -7,6 +7,10 @@ export interface TieredQueue {
   reserveByConcept: Map<string, number[]>;
 }
 
+export function canJumpToPosition(queue: TieredQueue | null, position: number): boolean {
+  return !queue || queue.positions.includes(position);
+}
+
 export function buildTieredQueue(bank: LoadedBank, hints?: BankQueueHints | null): TieredQueue | null {
   const { questions, positionById } = bank;
   if (!hints?.activeQuestionIds && !questions.some(q => q.taskTier)) return null;
@@ -15,7 +19,6 @@ export function buildTieredQueue(bank: LoadedBank, hints?: BankQueueHints | null
   let positions = hints ? mapIds(hints.activeQuestionIds) : [];
   if (!hints || (hints.version !== bank.version && !positions.length)) {
     positions = questions.flatMap((q, i) => !q.taskTier || q.taskTier === 'primary' ? [i] : []);
-    if (!positions.length) positions = questions.flatMap((q, i) => q.taskTier !== 'reserve' ? [i] : []);
   }
 
   const active = new Set(positions);

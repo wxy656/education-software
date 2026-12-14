@@ -5,6 +5,7 @@ import {
 import {
   activityFor, isVideo, isReady, needsReading, playbackBounds, prerequisitesFor,
 } from "./plan-solver.js";
+import { isChoiceInteractionForm } from "./tv-bank-adapter.js";
 
 import { isVerificationFormAllowed } from "@education-software/learner-engine";
 import { buildAntiSpoilerContext, isGoldenClip } from "./recall-and-briefs.js";
@@ -184,10 +185,19 @@ export async function validateWeeklyDelivery({ delivery, effectivePolicy: policy
     checkDependencies(atomId, [...new Set([...required.map(a => a.atomId), ...slot.unlockAfterAtomIds ?? []])], taskTier, slotId);
   }
 
-  const itemIds = new Set(assessmentSet.items.map(i => i.itemId));
+  const itemsById = new Map(assessmentSet.items.map(i => [i.itemId, i]));
+  const seenPostVideoChecks = new Set<string>();
   for (const brief of lessonBriefs) {
     for (const id of brief.postVideoCheckItemIds ?? []) {
-      if (!itemIds.has(id)) block("UNKNOWN_ID", `Unknown post-video check item ID: ${id}`, brief.slotId);
+      const item = itemsById.get(id);
+      if (!item) {
+        block("UNKNOWN_ID", `Unknown post-video check item ID: ${id}`, brief.slotId);
+      } else if ((item.taskTier ?? "primary") !== "primary" || !isChoiceInteractionForm(item.interactionFormId)
+        || !item.correctOptionIds?.length || seenPostVideoChecks.has(id)) {
+        block("POST_VIDEO_CHECK_POOL_VIOLATION", `Invalid or repeated post-video check item ID: ${id}`, brief.slotId);
+      } else {
+        seenPostVideoChecks.add(id);
+      }
     }
     lookupAtom(brief.atomId, brief.workId);
     const slot = slots.get(brief.slotId);

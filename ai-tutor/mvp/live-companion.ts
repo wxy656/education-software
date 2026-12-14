@@ -115,6 +115,7 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
     reply = message?.content;
     if (!plane || !sessionId || !message?.tool_calls?.length) break;
     messages.push(message);
+    const pendingFrameUrls: string[] = [];
     for (const call of message.tool_calls) {
       const { name, arguments: args } = call.function;
       let result;
@@ -125,7 +126,22 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
         result = { error: error.message };
       }
       toolCalls.push({ name, result });
-      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+      if (name === 'get_current_frame' && 'imageDataUrl' in result && typeof result.imageDataUrl === 'string') {
+        const { imageDataUrl, ...meta } = result as Record<string, unknown> & { imageDataUrl: string };
+        pendingFrameUrls.push(imageDataUrl);
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(meta) });
+      } else {
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+      }
+    }
+    if (pendingFrameUrls.length) {
+      messages.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: '以下是刚刚获取的当前画面。' },
+          ...pendingFrameUrls.map(url => ({ type: 'image_url', image_url: { url } })),
+        ],
+      });
     }
     if (toolCalls.some(call => 'silent' in call.result && call.result.silent)) {
       const speech = typeof reply === 'string' ? reply.trim() : '';

@@ -34,6 +34,9 @@ const item = {
   itemId: 'q', atomId: 'atom', conceptIds: ['c'], skillDimension: 'listening',
   interactionFormId: 'choice', verificationAspect: 'meaning', prompt: 'Which animal?', passage: 'Listen.',
   imageUrl: '/scene', audioUrl: '/story', quote: 'A cat.',
+  sourceAnchor: { assetId: 'book', unitOrBookId: 'raz_f01' },
+  assessmentWeight: 'daily_practice',
+  trapIds: ['trap:1'],
   options: [{ optionId: 'cat', text: 'Cat', imageUrl: '/cat', audioUrl: '/sound' }, { optionId: 'dog', text: 'Dog' }],
   correctOptionIds: ['cat'],
 };
@@ -47,13 +50,24 @@ test('practice evidence compares sets and preserves verification and independenc
   assert.deepEqual(wrong.report, {
     attemptId: wrong.report.attemptId, kind: 'practice_attempt', bankId: 'companion:s', questionId: 'q',
     atomId: 'atom', conceptIds: ['c'], skillDimension: 'listening', interactionFormId: 'choice',
-    verificationAspect: 'meaning', independence: 'hinted', submittedAt, isCorrect: false,
+    verificationAspect: 'meaning', sourceAnchor: item.sourceAnchor, assessmentWeight: 'daily_practice',
+    trapIds: ['trap:1'], independence: 'hinted', submittedAt, isCorrect: false,
   });
   const right = buildPracticeEvidencePayload({ ...input, usedHint: false, selectedOptionIds: ['dog', 'cat', 'dog'],
     item: { ...item, verificationAspect: undefined, correctOptionIds: ['cat', 'dog'] } });
   assert.equal(right.isCorrect, true);
   assert.equal(right.report.independence, 'independent');
   assert.equal('verificationAspect' in right.report, false);
+  const reorderWrong = buildPracticeEvidencePayload({
+    sessionId: 's', submittedAt, usedHint: false, selectedOptionIds: ['1', '2', '3'],
+    item: { ...item, interactionFormId: 'word_card_reorder', correctOptionIds: ['2', '1', '3'] },
+  });
+  assert.equal(reorderWrong.isCorrect, false);
+  const reorderRight = buildPracticeEvidencePayload({
+    sessionId: 's', submittedAt, usedHint: false, selectedOptionIds: ['2', '1', '3'],
+    item: { ...item, interactionFormId: 'word_card_reorder', correctOptionIds: ['2', '1', '3'] },
+  });
+  assert.equal(reorderRight.isCorrect, true);
 });
 
 class ElementStub extends EventTarget {
@@ -110,6 +124,7 @@ test('SSE routes stage events, grades once, replays the clip and launches review
   emit({ type: 'observation_recorded', observation: { note: 'read aloud' } });
   assert.deepEqual(calls.splice(0), [{ body: 'note' }, 'read', 'done', { summary: 'ready' }, { note: 'read aloud' }]);
   emit({ type: 'practice_item', item });
+  controller.markHintUsed();
   assert.equal(practiceCard.hidden, false);
   assert.equal(practiceCard.all('h2')[0].textContent, item.prompt);
   assert.equal(practiceCard.all('p')[0].textContent, item.passage);
@@ -124,7 +139,7 @@ test('SSE routes stage events, grades once, replays the clip and launches review
   assert.equal(calls.length, 2);
   const report = calls[1] as { submittedAt: string };
   assert.deepEqual(report, buildPracticeEvidencePayload({ sessionId: 's/1', item,
-    submittedAt: report.submittedAt, selectedOptionIds: ['cat'] }).report);
+    submittedAt: report.submittedAt, selectedOptionIds: ['cat'], usedHint: true }).report);
   assert.deepEqual(calls[0], { item, selectedOptionIds: ['cat'], isCorrect: true, report });
   emit({ type: 'audio_clip', clip: { title: 'Listen', audioUrl: '/clip', keyframeUrl: '/still',
     sceneSummary: 'Scene', listeningFocusNote: 'Focus', quote: 'Quote' } });
@@ -138,7 +153,7 @@ test('SSE routes stage events, grades once, replays the clip and launches review
   assert.equal(audio.currentTime, 0);
   assert.ok(audio.played);
   const banner = new ElementStub('section');
-  showPostWatchBanner(banner, { postVideoCheckItemIds: ['q'], allowedClipIds: ['clip'] },
+  showPostWatchBanner(banner, { postVideoCheckItemIds: ['q'], postWatchClipIds: ['clip'], allowedClipIds: ['clip', 'other'] },
     (...args: unknown[]) => calls.push(args));
   banner.all('button').forEach(control => control.click());
   assert.deepEqual(calls.slice(2), [['show_practice_item', { itemId: 'q' }], ['play_audio_clip', { atomId: 'clip' }]]);

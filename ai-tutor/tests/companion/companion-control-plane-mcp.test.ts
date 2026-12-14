@@ -37,14 +37,15 @@ const pkg: KnowledgeGraphPackage = {
   schemaVersion: '1.0.0', generatedAt: now, series, atoms, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
   works: series.map(({ seriesId, title }) => ({ seriesId, workId: seriesId, title, order: 1, themeIds: ['boots'],
     skillDimensionIds: [], strategyIds: [], discourseProfile: { kind: 'textbook_unit', topic: 'Footwear' } })),
-  concepts: [{ conceptId, prototype: 'boots', subtype: 'lexeme', language: 'en' }],
+  concepts: [{ conceptId, prototype: 'boots', subtype: 'lexeme', language: 'en', examples: ['Chapter 3 spoiler: Fly Guy wore boots!'] }],
   conceptAliases: [{ aliasKey: 'boots', canonicalKey: conceptId }], traps: [], edges: [],
   resourceAssets: [{ assetId: 'video', collection: 'PU1', localRelPath: 'video.mp4', mediaKind: 'video', trustStatus: 'human_verified' }],
   appearances: atoms.map(({ atomId }) => ({ atomId, conceptId, sourceAnchor, pedagogicalRole: 'systematic_teach', clarity: 1 })),
   textChunks: [...atoms.map(({ workId, atomId }) => ({ atomId, workId, seriesId: workId, chunkId: atomId, locator: atomId, text: 'boots ' + atomId })),
     { atomId: 'Fly-1', workId: 'Fly', seriesId: 'Fly', chunkId: 'intro', locator: 'intro', text: 'boots intro', isIntro: true }],
 };
-const question = { atomId: 'PU1-1', workId: 'PU1', conceptIds: [conceptId], interactionFormId: 'choice',
+const question = { atomId: 'PU1-1', workId: 'PU1', conceptIds: [conceptId], interactionFormId: 'single_choice',
+  options: [{ optionId: 'a', text: 'Boots' }], correctOptionIds: ['a'],
   skillDimension: 'listening' as const, prompt: 'Which?', sourceAnchor };
 const delivery: WeeklyDeliveryBundle = {
   plan: { planId: 'week', curriculumId: 'english', weekLabel: '2026-W50', generatedAt: now, status: 'active',
@@ -58,6 +59,7 @@ const delivery: WeeklyDeliveryBundle = {
     ], topologyNotes: [1, 2, 3, 4].map(i => ({ edgeType: 'extends', fromConceptId: conceptId, toConceptId: 'shoe', note: 'note' + i })) }],
   assessmentSet: { assessmentSetId: 'checks', items: [
     { ...question, itemId: 'q', options: [{ optionId: 'a', imageRelPath: 'boots 1.png' }], correctOptionIds: ['a'] },
+    { ...question, itemId: 'reorder', interactionFormId: 'word_card_reorder' },
     { ...question, itemId: 'locked', taskTier: 'conditional', unlockAfterAtomIds: ['RAZ-1'] },
     { ...question, itemId: 'conflict', conflictFlag: true },
     { ...question, itemId: 'review', workId: 'Peppa', atomId: 'Peppa-1', taskTier: 'reserve',
@@ -175,8 +177,10 @@ test('graph and real FTS exclude future chapters, intro chunks and unexposed wor
 
 test('turn-based calls share the stage, defer observations and dispatch diagnosis at wrap-up', async t => {
   const { service, controlPlane, learnerId, state, diagnosisDispatcher, errors } = await fixture(t);
-  const { alignment } = await service.align(planned);
+  const { alignment } = await service.align({ ...planned, slotId: 'RAZ' });
   const { sessionId } = alignment;
+  const pu1 = await service.align(planned);
+  await assert.rejects(controlPlane.callTool(pu1.alignment.sessionId, 'stay_silent', {}), { statusCode: 403 });
   const events: string[] = [];
   controlPlane.subscribeStage(sessionId, event => events.push(event.type));
   const observation = { polarity: 'confirmed_gap', skillDimension: 'listening', note: 'mixed boots and shoes' };
@@ -191,11 +195,9 @@ test('turn-based calls share the stage, defer observations and dispatch diagnosi
       if (round) {
         const brief = JSON.parse(messages.at(-3).content);
         assert.deepEqual(brief.lessonBrief.focusConcepts, ['boots']);
-        assert.deepEqual(brief.lessonBrief.postVideoCheckItemIds, ['q']);
-        assert.deepEqual(brief.dynamicInterventionNotes, []);
-        assert.deepEqual(brief.practiceItems, [{ itemId: 'q', prompt: 'Which?', skillDimension: 'listening', conceptIds: [conceptId] }]);
-        assert.deepEqual(brief.audioClips, [{ atomId: 'clip', workId: 'PU1', title: 'PU1', durationMs: 4500 }]);
-        assert.equal(JSON.parse(messages.at(-2).content).concept.conceptId, conceptId);
+        const lookup = JSON.parse(messages.at(-2).content);
+        assert.equal(lookup.concept.conceptId, conceptId);
+        assert.equal('examples' in lookup.concept, false);
       }
       return Response.json({ choices: [{ message: { role: 'assistant', tool_calls: calls[round++] } }] });
     },
@@ -249,14 +251,19 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     const rpc = async (method: string, params = {}) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method, params },
       { 'Mcp-Session-Id': sessionId })).json();
     const call = async (name: string, args = {}) => (await rpc('tools/call', { name, arguments: args })).result;
-    assert.equal((await (await fetch(api + '/mcp')).json()).transport, 'streamable-http');
+    const getMcp = await fetch(api + '/mcp');
+    assert.equal(getMcp.status, 405);
+    assert.match(getMcp.headers.get('allow') ?? '', /POST/);
+    const preflight = await fetch(api + '/mcp', { method: 'OPTIONS', headers: { Origin: origin } });
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /Mcp-Session-Id/);
     assert.equal((await rpc('initialize')).result.protocolVersion, '2025-03-26');
     assert.equal((await post('/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
     assert.equal((await rpc('tools/list')).result.tools.length, 10);
     assert.equal((await rpc('tools/call', { name: 'unknown' })).error.code, -32602);
     assert.equal((await rpc('missing')).error.code, -32601);
     assert.equal((await (await post('/mcp', {})).json()).error.code, -32600);
-    for (const itemId of ['other', 'locked', 'review', 'conflict']) {
+    for (const itemId of ['other', 'locked', 'review', 'conflict', 'reorder']) {
       assert.ok((await call('show_practice_item', { itemId })).isError);
     }
     assert.equal((await post('/sessions/%ZZ/frame', {})).status, 400);
@@ -274,7 +281,11 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     const imageDataUrl = 'data:image/png;base64,YQ==';
     assert.equal((await post(route + '/frame', { imageDataUrl: 'bad' })).status, 400);
     assert.equal((await post(route + '/frame', { imageDataUrl })).status, 200);
-    assert.equal(JSON.parse((await call('get_current_frame')).content[0].text).imageDataUrl, imageDataUrl);
+    const frameResult = await call('get_current_frame');
+    assert.equal(frameResult.content.length, 2);
+    assert.equal(JSON.parse(frameResult.content[0].text).available, true);
+    assert.equal('imageDataUrl' in JSON.parse(frameResult.content[0].text), false);
+    assert.deepEqual(frameResult.content[1], { type: 'image', mimeType: 'image/png', data: 'YQ==' });
     const stream = await fetch(api + route + '/events', { signal: abort.signal });
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
     async function nextEvent() {
@@ -312,4 +323,39 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     server.kill();
     await closed;
   }
+});
+
+test('get_current_frame injects multimodal image_url in turn-based loop and storyContinuity respects exposure', async t => {
+  const { service, controlPlane, state, learnerId } = await fixture(t);
+  const { alignment } = await service.align(planned);
+  const { sessionId } = alignment;
+  controlPlane.updateFrame(sessionId, { imageDataUrl: 'data:image/png;base64,YQ==', note: 'page 1' });
+  let round = 0;
+  let capturedMessages: Array<{ role: string; content: unknown }> = [];
+  const res = await explainLiveScene({ mode: 'camera', question: 'What is on this page?', sessionId }, {
+    controlPlane, apiKey: 'test', baseUrl: 'https://example.test', model: 'test',
+    fetchImpl: async (_, init) => {
+      const { messages } = JSON.parse(String(init!.body));
+      capturedMessages = messages;
+      if (round++ === 0) {
+        return Response.json({ choices: [{ message: { role: 'assistant', tool_calls: [
+          { id: 'f1', type: 'function', function: { name: 'get_current_frame', arguments: '{}' } },
+        ] } }] });
+      }
+      return Response.json({ choices: [{ message: { role: 'assistant', content: 'I see boots.' } }] });
+    },
+  });
+  assert.equal(res.reply, 'I see boots.');
+  const toolMsg = capturedMessages.find(m => m.role === 'tool');
+  assert.ok(toolMsg && typeof toolMsg.content === 'string');
+  assert.equal(toolMsg.content.includes('data:image/png'), false);
+  const lastUser = capturedMessages.at(-1);
+  assert.equal(lastUser?.role, 'user');
+  assert.ok(Array.isArray(lastUser?.content) && lastUser.content.some((p: { type?: string }) => p.type === 'image_url'));
+  // Ensure PU1 does not leak unrelated exposed works' clips into postWatchClipIds
+  await state.recordCompletion({ learnerId, workId: 'PU1', atomId: 'PU1-1', status: 'completed', updatedAt: now },
+    { learnerId, workId: 'PU1', source: 'planned_session', exposedAt: now });
+  const peppa = await service.align({ ...planned, slotId: 'Peppa' });
+  assert.deepEqual(peppa.postWatchClipIds, []);
+  assert.ok(peppa.allowedClipIds.includes('clip'));
 });

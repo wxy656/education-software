@@ -25,11 +25,18 @@ const pkg: KnowledgeGraphPackage = {
   schemaVersion: '1.0.0', generatedAt: now, series, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
   works: series.map(({ seriesId, title }) => ({ workId: seriesId, seriesId, title, order: 1,
     themeIds: [], skillDimensionIds: [], strategyIds: [] })),
-  atoms: ['RAZ', 'Fly', 'Fly'].map((workId, i) => ({
-    workId, atomId: 'a' + i, atomType: i ? 'chapter' : 'reader_text', order: i + 1,
-    origin: 'native', trustStatus: 'human_verified', sourceAnchor,
-  })),
-  concepts: ['boots', 'rain', 'coat'].map(conceptId => ({ conceptId, prototype: conceptId, subtype: 'lexeme', language: 'en' })),
+  atoms: [
+    { workId: 'RAZ', atomId: 'a0', atomType: 'reader_text', order: 1, origin: 'native', trustStatus: 'human_verified', sourceAnchor },
+    { workId: 'Fly', atomId: 'a1', atomType: 'chapter_reading', title: 'Chapter 1', order: 1, origin: 'native', trustStatus: 'human_verified', sourceAnchor },
+    { workId: 'Fly', atomId: 'a1_qa', atomType: 'chapter_qa', order: 2, origin: 'native', trustStatus: 'human_verified', sourceAnchor },
+    { workId: 'Fly', atomId: 'a1_retell', atomType: 'retell_scaffold', order: 3, origin: 'native', trustStatus: 'human_verified', sourceAnchor },
+    { workId: 'Fly', atomId: 'a2', atomType: 'chapter_reading', title: 'Chapter 2', order: 4, origin: 'native', trustStatus: 'human_verified', sourceAnchor },
+  ],
+  concepts: [
+    ...['boots', 'rain', 'coat'].map(conceptId => ({ conceptId, prototype: conceptId, subtype: 'lexeme' as const, language: 'en' })),
+    { conceptId: 'en:grammar:quotation_marks', prototype: 'quotation_marks', subtype: 'grammar' as const, language: 'en' },
+    { conceptId: 'en:phonics:vce_pattern', prototype: 'vce_pattern', subtype: 'phonics' as const, language: 'en' },
+  ],
   conceptAliases: [{ aliasKey: 'boot', canonicalKey: 'boots' }], traps: [], edges: [], textChunks: [],
   resourceAssets: [{ assetId: 'book', collection: 'RAZ', localRelPath: 'book.pdf', mediaKind: 'pdf', trustStatus: 'human_verified' }],
   appearances: [
@@ -38,6 +45,8 @@ const pkg: KnowledgeGraphPackage = {
     { atomId: 'a0', conceptId: 'boots', pedagogicalRole: 'systematic_teach', clarity: 1, sourceAnchor },
     { atomId: 'a0', conceptId: 'rain', pedagogicalRole: 'incidental', evidenceOrigin: 'official_syllabus', clarity: 1, sourceAnchor },
     { atomId: 'a0', conceptId: 'rain', pedagogicalRole: 'systematic_teach', clarity: 1, sourceAnchor },
+    { atomId: 'a0', conceptId: 'en:grammar:quotation_marks', pedagogicalRole: 'systematic_teach', evidenceOrigin: 'official_syllabus', clarity: 1, sourceAnchor },
+    { atomId: 'a0', conceptId: 'en:phonics:vce_pattern', pedagogicalRole: 'systematic_teach', evidenceOrigin: 'official_syllabus', clarity: 1, sourceAnchor },
     { atomId: 'a1', conceptId: 'rain', pedagogicalRole: 'systematic_teach', clarity: 1, sourceAnchor },
     { atomId: 'a2', conceptId: 'boots', pedagogicalRole: 'systematic_teach', clarity: 1, sourceAnchor },
   ],
@@ -99,7 +108,9 @@ test('sheet ranks unique concepts, shows mastery and links to the selected chapt
   assert.equal(url.pathname, '/companion.html');
   assert.deepEqual(Object.fromEntries(url.searchParams), { mode: 'planned', inputKind: 'camera', workId: 'RAZ',
     atomId: 'a0', slotId: 'reading', title: 'RAZ', seriesId: 'RAZ' });
-  assert.equal((await get('workId=Fly')).bubbles[0].conceptId, 'rain');
+  const flySheet = await get('workId=Fly');
+  assert.deepEqual(flySheet.atoms.map((a: { atomId: string }) => a.atomId), ['a1', 'a2']);
+  assert.equal(flySheet.bubbles[0].conceptId, 'rain');
   const chapter = await get('workId=Fly&atomId=a2');
   assert.equal(chapter.bubbles.length, 1);
   assert.equal(chapter.bubbles[0].conceptId, 'boots');
@@ -138,10 +149,12 @@ test('check-in validates before writing and dispatches only canonical stuck obse
   assert.equal(fly.completedAtomCount, 1);
 });
 
-test('camera alignment builds a planned lesson for a checked-in chapter outside the weekly plan', async t => {
+test('camera alignment builds a planned lesson and injects stuck words from paper check-in', async t => {
   const { post, db, deps, learner, state } = await fixture(t);
-  const { workId, atomId, companionQuickCheckUrl } = await post({ workId: 'Fly', atomId: 'a2' });
+  const { workId, atomId, checkinId, companionQuickCheckUrl } = await post({ workId: 'Fly', atomId: 'a2', stuckConceptIds: ['boots'] });
+  assert.ok(checkinId);
   assert.doesNotMatch(companionQuickCheckUrl, /slotId=/);
+  assert.match(companionQuickCheckUrl, /checkinId=/);
   const history = openCompanionHistory(db);
   try {
     const tutorProfile: TutorProfile = JSON.parse(await readFile('profiles/tutors/primary-math-lower-grades.v1.json', 'utf8'));
@@ -151,11 +164,12 @@ test('camera alignment builds a planned lesson for a checked-in chapter outside 
       speech: { remoteTTS: false, remoteStreamingASR: false, remoteBufferedASR: false, browserFallback: false },
       realtime: companionRealtimeReadiness({}),
     });
-    const result = await service.align({ inputKind: 'camera', mode: 'planned', scenePreset: 'watch_lesson', workId, atomId });
+    const result = await service.align({ inputKind: 'camera', mode: 'planned', scenePreset: 'watch_lesson', workId, atomId, checkinId });
     assert.equal(result.workId, 'Fly');
     assert.equal(result.atomId, 'a2');
     assert.match(result.staticPrefix, /Fly Guy/);
     assert.match(result.staticPrefix, /boots/);
+    assert.match(result.dynamicSuffix, /本次纸书刚标记卡壳词.*boots/);
   } finally {
     history.close();
   }
