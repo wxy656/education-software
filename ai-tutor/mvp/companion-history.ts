@@ -3,8 +3,21 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { CompanionAlignmentPack, CompanionWrapUpResult } from '@education-software/contracts/companion';
 
-type HistoryEntry = Omit<CompanionWrapUpResult, 'candidateEvidenceIds'> &
-  Pick<CompanionAlignmentPack, 'inputKind' | 'mode'> & { title: string; cardId?: string };
+export type CompanionHistoryRecord = Omit<CompanionWrapUpResult, 'candidateEvidenceIds'> &
+  Pick<CompanionAlignmentPack, 'inputKind' | 'mode'> & { title: string; cardId?: string; learnerId?: string; subjectId?: string };
+
+export function buildCrossLessonMemoryBrief({ learnerId, subjectId, effectiveApproaches, records }: {
+  learnerId: string;
+  subjectId: string;
+  effectiveApproaches: string[];
+  records: Pick<CompanionHistoryRecord, 'learnerId' | 'subjectId' | 'summaryForParent' | 'discussedTopics'>[];
+}) {
+  const recent = records.filter(row => row.learnerId === learnerId && row.subjectId === subjectId).slice(0, 3);
+  return [
+    ...effectiveApproaches.slice(0, 5).map(value => '有效教法：' + value),
+    ...recent.map(row => '近期课堂：' + [row.summaryForParent, ...row.discussedTopics].join(' · ')),
+  ].join('\n');
+}
 
 export function openCompanionHistory(learnerDatabaseFile: string) {
   const directory = path.dirname(learnerDatabaseFile);
@@ -17,13 +30,19 @@ export function openCompanionHistory(learnerDatabaseFile: string) {
     VALUES (?, ?, ?) ON CONFLICT(session_id) DO NOTHING`);
   const recent = db.prepare(`SELECT created_at, summary FROM companion_history
     ORDER BY created_at DESC, rowid DESC LIMIT 30`);
+  const bySubject = db.prepare(`SELECT summary FROM companion_history
+    WHERE summary ->> 'learnerId' = ? AND summary ->> 'subjectId' = ?
+    ORDER BY created_at DESC, rowid DESC LIMIT 3`);
   return {
-    save(entry: HistoryEntry) {
+    recentFor(learnerId: string, subjectId: string) {
+      return bySubject.all(learnerId, subjectId).map(row => JSON.parse(row.summary as string) as CompanionHistoryRecord);
+    },
+    save(entry: CompanionHistoryRecord) {
       insert.run(entry.sessionId, new Date().toISOString(), JSON.stringify(entry));
     },
     list() {
       return recent.all().map(row => ({
-        ...JSON.parse(row.summary as string) as HistoryEntry, createdAt: row.created_at as string,
+        ...JSON.parse(row.summary as string) as CompanionHistoryRecord, createdAt: row.created_at as string,
       }));
     },
     close: () => db.close(),

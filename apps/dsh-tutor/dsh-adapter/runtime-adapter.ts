@@ -1,18 +1,23 @@
 import type { AgentSetup } from '@deepseek-ai/dsh-agent';
-import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm';
+import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import { existsSync } from 'node:fs';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { UserQuestionError, type AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions';
 import { randomUUID } from 'node:crypto';
 import type { createEduHarness } from '../dsh-profile/harness.js';
 import { bindSkillsToAgent, type SkillFilter } from '../plugins/edu-skills.js';
 import { bindMcpToolsToAgent, type McpOptions } from '../plugins/edu-mcp-bridge.js';
-import { presets, type Preset } from '../plugins/edu-policy.js';
+import { cleanupAttachments, presets, type Preset } from '../plugins/edu-policy.js';
 
 export interface TurnOptions extends SkillFilter, Pick<McpOptions, 'mcpToken' | 'onToolCall' | 'onToolResult'> {
   runId: string;
   sessionId: string;
   preset: Preset;
   input: string;
+  imageDataUrls?: string[];
+  systemExtra?: string;
+  memoryBrief?: string;
   timeoutMs?: number;
   maxToolSteps?: number;
   onToolStep?: (step: number) => void;
@@ -34,6 +39,8 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
     let clarification: { requestId: string; questions: AskUserQuestionItem[] } | undefined;
     const setup: AgentSetup = async (agentCtx, agent) => {
       agentCtx.systemPrompt.section({ name: 'edu-persona', order: 1, text: policy.persona });
+      const context = [options.systemExtra, options.memoryBrief].filter(Boolean).join('\n');
+      if (context) agentCtx.systemPrompt.section({ name: 'edu-context', order: 50, interpolate: false, text: context });
       bindSkillsToAgent(agentCtx, { subject, audience, genre, preset });
       agentCtx.on('agent/assistant-stream', ({ frame }) => {
         if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
@@ -67,7 +74,17 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
     signal.addEventListener('abort', cancel);
     try {
       signal.throwIfAborted();
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: options.input }], source: { kind: 'user' } }));
+      const content: ContentBlock[] = [{ type: 'text', text: options.input }];
+      for (const url of options.imageDataUrls ?? []) {
+        const match = /^data:(image\/[\w.+-]+);base64,(.+)$/.exec(url);
+        if (!match) throw new Error('Invalid image data URL');
+        const attachment = await ctx.get('attachments')!.saveImage({
+          mediaType: match[1] as ImageMediaType, data: Buffer.from(match[2], 'base64'),
+        });
+        content.push({ type: 'image', attachment: { ...attachment } });
+      }
+      signal.throwIfAborted();
+      agent.followup(createUserMessage({ content, source: { kind: 'user' } }));
       await agent.whenIdle();
       await ctx.sessions.flush(agent.session);
       if (clarification) return { status: 'waiting_clarification', clarification, text };
@@ -112,6 +129,7 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
       for (const run of active) run.controller.abort('cancelled');
       await Promise.allSettled(active.map(run => run.done));
       await dispose();
+      if (existsSync(config.attachmentsDir)) await cleanupAttachments(config.attachmentsDir, 24 * 60 * 60_000);
     },
   };
 }

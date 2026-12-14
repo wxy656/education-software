@@ -12,6 +12,16 @@ interface PrewarmRequest {
   mcpToken: string;
 }
 
+const SIDE_EFFECT_TOOLS = new Set(['show_practice_item', 'play_audio_clip', 'write_blackboard', 'record_observation']);
+
+interface TurnRequest extends Pick<PrewarmRequest, 'runId' | 'sessionId' | 'target' | 'genre' | 'mcpToken'> {
+  turnId: string;
+  text: string;
+  imageDataUrls?: string[];
+  memoryBrief?: string;
+  systemExtra?: string;
+}
+
 export function createTutorServer(runtime: ReturnType<typeof createRuntimeAdapter>) {
   return createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url!, 'http://127.0.0.1');
@@ -20,6 +30,54 @@ export function createTutorServer(runtime: ReturnType<typeof createRuntimeAdapte
     if (req.method === 'GET' && pathname === '/health') return send(runtime.getHealth());
     if (req.method === 'GET' && pathname === '/v1/skills') {
       return send({ skills: runtime.listSkills(Object.fromEntries(searchParams)) });
+    }
+    if (req.method === 'POST' && pathname === '/v1/companion/turns') {
+      const body = await json(req).catch(error => {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }) as TurnRequest | null;
+      if (!body || ![body.runId, body.turnId, body.sessionId, body.text, body.mcpToken].every(v => typeof v === 'string' && v.trim())
+        || [...Object.keys(body), ...Object.keys(body.target ?? {})].some(key => /url$/i.test(key))) {
+        res.statusCode = 400;
+        return send({ error: 'invalid_turn_request' });
+      }
+      const { runId, turnId, sessionId, target, genre, mcpToken, text, imageDataUrls, memoryBrief, systemExtra } = body;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.flushHeaders();
+      const emit = (event: object) => res.write('data: ' + JSON.stringify(event) + '\n\n');
+      res.once('close', () => {
+        if (!res.writableEnded) runtime.cancelRun(runId);
+      });
+      const sideEffects: string[] = [];
+      let silent = false;
+      let reason: unknown;
+      try {
+        const result = await runtime.runTurn({
+          runId, preset: 'companion-deep', sessionId: 'companion:' + sessionId, genre, mcpToken,
+          subject: target?.subjectId ?? 'english', audience: target?.autonomyTier ?? 'guided_child',
+          input: text, imageDataUrls, memoryBrief, systemExtra,
+          onDelta: text => emit({ type: 'delta', text }),
+          onToolCall(name, args) {
+            const sideEffect = SIDE_EFFECT_TOOLS.has(name);
+            if (sideEffect) sideEffects.push(name);
+            if (name === 'stay_silent') reason = args.reason;
+            emit({ type: 'tool', name, sideEffect });
+          },
+          onToolResult(name, result) {
+            if (name !== 'stay_silent' || result.isError) return;
+            const block = result.content[0];
+            if (block.type === 'text' && JSON.parse(block.text).silent) {
+              silent = true;
+              emit({ type: 'silent', reason });
+            }
+          },
+        });
+        if (result.status !== 'completed' || !('text' in result)) throw new Error(result.status);
+        emit({ type: 'complete', runId, turnId, text: result.text, silent, sideEffects });
+      } catch (error) {
+        emit({ type: 'error', runId, turnId, message: error instanceof Error ? error.message : String(error), sideEffects });
+      }
+      return res.end();
     }
     if (req.method === 'POST' && pathname === '/v1/prewarm') {
       const body = await json(req).catch(error => {

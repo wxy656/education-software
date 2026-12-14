@@ -19,7 +19,7 @@ import type { CourseCatalog } from '../src/course-catalog/catalog.js';
 import { transcriptContext, type Transcript } from '../src/course-processing/transcript.js';
 import type { LearnerStateStore } from '../src/local-data/index.js';
 import { DeterministicSessionPlanner } from '../src/session-planner/index.js';
-import type { openCompanionHistory } from './companion-history.js';
+import { buildCrossLessonMemoryBrief, type openCompanionHistory } from './companion-history.js';
 import type { companionRealtimeReadiness } from './companion-realtime-proxy.js';
 import { isText, isTextList, requestError, requireContract } from './knowledge-api.js';
 import { createLearningView, getLearningPlan, matchesUnit, saveObservation, unique, windowKeys } from './learning-view.js';
@@ -172,7 +172,7 @@ export function createCompanionService({
       }
       const historyCard = isText(cardId) && (cardId === work?.workId || await client?.getWorkDetail(cardId)) ? cardId : undefined;
       history.save({
-        ...summary, inputKind, mode, cardId: historyCard,
+        ...summary, inputKind, mode, cardId: historyCard, learnerId, subjectId: session?.subjectId,
         title: lessonContext?.title ?? work?.title ?? (typeof title === 'string' && title.trim().slice(0, 250) || {
           web_player: '本地视频', screen_capture: '共享屏幕', camera: '摄像头',
         }[inputKind]),
@@ -193,7 +193,7 @@ export function createCompanionService({
       const learner = readLearner();
       const titles = conceptTitles(readStoredCourses());
       return {
-        records: history.list(),
+        records: history.list().map(({ learnerId, subjectId, ...record }) => record),
         conceptStates: learner.conceptStates.map(state => ({
           ...state, title: titles.get(state.conceptId) ?? '未命名概念',
         })),
@@ -308,7 +308,7 @@ export function createCompanionService({
       const resolved = profileRegistry?.resolve({ tutorProfileId, languagePolicyId, subjectId: requestedSubjectId });
       const activeProfile = resolved?.tutorProfile ?? tutorProfile;
       const { languagePolicy, subjectAdapter } = resolved ?? {};
-      const subjectId = resolved?.subjectId ?? requestedSubjectId;
+      const subjectId = resolved?.subjectId ?? requestedSubjectId ?? 'english';
       const learnerModel = readLearner();
       const course = mode === 'planned' && courseId
         ? courseCatalog.listCourses().find(item => item.courseId === courseId)
@@ -378,6 +378,10 @@ export function createCompanionService({
         lesson?.focusIds ?? activeFocusUnitKeys ?? [], postVideoCheckItemIds) : undefined;
       const title = lesson?.lessonBrief.title ?? adhoc?.work.title ?? alignment.lessonContext?.title ?? COMPANION_SCENE_PRESETS[input.scenePreset].title;
       const session = controlPlane.registerSession({
+        memoryBrief: buildCrossLessonMemoryBrief({
+          learnerId, subjectId, records: history.recentFor(learnerId, subjectId),
+          effectiveApproaches: learnerModel.effectiveTeachingApproaches.map(({ value }) => value),
+        }),
         subjectId, curriculumId: curriculumId ?? undefined, checkinId,
         ...source, sessionId: alignment.sessionId, learnerId, mode, genre: lesson?.genre, planId: delivery?.plan.planId,
         lessonBrief: lesson?.lessonBrief, dynamicInterventionNotes: lesson?.dynamicInterventionNotes,

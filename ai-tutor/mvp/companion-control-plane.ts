@@ -31,6 +31,7 @@ export interface CompanionControlSession {
   title: string;
   interactionPolicy: SessionInteractionPolicy;
   briefSummary: string;
+  memoryBrief?: string;
   lessonBrief?: AlignmentPromptOptions['lessonBrief'];
   dynamicInterventionNotes?: string[];
   subjectId?: string;

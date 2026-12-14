@@ -35,6 +35,7 @@ import { createPostSessionService } from './post-session-service.js';
 import { createPreSessionService } from './pre-session-service.js';
 import { synthesizeRemoteTTS } from './tts-provider.js';
 import { explainLiveScene, imageBytes } from './live-companion.js';
+import { formatPrewarmBriefInjection } from './prompt-templates.js';
 import { createCompanionControlPlane } from './companion-control-plane.js';
 import { handleCompanionMcpRequest } from './companion-mcp.js';
 import { AGENT_ALLOWED_SCOPES, createMcpAuthorizer, type McpAgentId } from './mcp-authorizer.js';
@@ -197,6 +198,9 @@ function getCompanionService() {
         mcpAuthorizer.revokeBySession(id);
         const runId = prewarmRuns.get(id);
         if (runId) void dshGateway.cancelRun(runId);
+        const turn = activeTurnRuns.get(id);
+        activeTurnRuns.delete(id);
+        if (turn) void cancelTurn(turn);
       },
       diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
@@ -257,6 +261,12 @@ const controlPlane = createCompanionControlPlane({ getGraph, getStore });
 const mcpAuthorizer = createMcpAuthorizer();
 const dshGateway = createDshGateway({ authorizer: mcpAuthorizer });
 const prewarmRuns = new Map<string, string>();
+const activeTurnRuns = new Map<string, string>();
+const turnControllers = new Map<string, AbortController>();
+function cancelTurn(runId: string) {
+  turnControllers.get(runId)?.abort();
+  return dshGateway.cancelRun(runId);
+}
 const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { controlPlane });
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
@@ -630,7 +640,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     }
     const cancel = requestUrl.pathname.match(/^\/api\/dsh\/runs\/([^/]+)\/cancel$/);
     if (cancel && req.method === 'POST') {
-      return send(res, 200, await dshGateway.cancelRun(decodeURIComponent(cancel[1])));
+      return send(res, 200, await cancelTurn(decodeURIComponent(cancel[1])));
     }
     if (requestUrl.pathname === '/api/companion/mcp/token' && req.method === 'POST') {
       if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) {
@@ -755,6 +765,114 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
         ttsAvailable: Boolean(process.env.OPENAI_API_KEY),
         asrAvailable: Boolean(process.env.DOUBAO_ASR_API_KEY || process.env.OPENAI_API_KEY),
       });
+    }
+    if (requestUrl.pathname === '/api/companion/turns' && req.method === 'POST') {
+      const body = await jsonBody(req, 6 * 1024 * 1024);
+      const { sessionId, imageDataUrls = [], turnId = crypto.randomUUID(), mode } = body;
+      const text = body.text ?? body.question;
+      if (typeof text !== 'string' || !text.trim() || typeof turnId !== 'string' || !turnId.trim()
+        || (sessionId !== undefined && typeof sessionId !== 'string')
+        || (mode !== 'camera' && mode !== 'screen' && mode !== 'web_player') || !Array.isArray(imageDataUrls)) {
+        throw requestError('Invalid companion turn');
+      }
+      const session = sessionId ? controlPlane.getSession(sessionId) : undefined;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const live = (disableSideEffectTools = false) => explainLiveScene({ ...body, question: text }, {
+        controlPlane: session ? controlPlane : undefined, apiKey: process.env.OPENAI_API_KEY, baseUrl, model, signal, disableSideEffectTools,
+      });
+      const runId = crypto.randomUUID();
+      let tokenId: string | undefined;
+      const emit = (event: object) => res.write('data: ' + JSON.stringify(event) + '\n\n');
+      res.once('close', () => {
+        if (res.writableEnded) return;
+        controller.abort();
+        if (sessionId && activeTurnRuns.get(sessionId) === runId) void dshGateway.cancelRun(runId);
+      });
+      try {
+        if (!sessionId || !session || !dshGateway.isConfigured()) return send(res, 200, await live());
+        if (imageDataUrls.length) {
+          imageDataUrls.forEach(imageBytes);
+          controlPlane.updateFrame(sessionId, { imageDataUrl: imageDataUrls.at(-1), note: text });
+        }
+        const previous = activeTurnRuns.get(sessionId);
+        activeTurnRuns.set(sessionId, runId);
+        turnControllers.set(runId, controller);
+        if (previous) await cancelTurn(previous);
+        signal.throwIfAborted();
+        const { learnerId, subjectId, curriculumId, genre, memoryBrief, prewarmedBrief } = session;
+        const target = { learnerId, subjectId, curriculumId, autonomyTier: 'guided_child' as const };
+        const { token, caller } = dshGateway.issueAgentToken({
+          agentId: 'companion-deep', actor: { memberId: learnerId, role: 'learner' }, target: { ...target, sessionId },
+        });
+        tokenId = caller.tokenId;
+        const systemExtra = [body.alignmentInstructions, body.sceneHint, body.lessonExcerpt,
+          prewarmedBrief && formatPrewarmBriefInjection(prewarmedBrief)].filter(Boolean).join('\n');
+        const upstream = await dshGateway.proxySse('/v1/companion/turns', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+          body: JSON.stringify({ runId, turnId, sessionId, target, genre, text, imageDataUrls, memoryBrief, systemExtra, mcpToken: token }),
+        }).catch(error => {
+          if (error instanceof TypeError || error.name === 'TimeoutError') return null;
+          throw error;
+        });
+        signal.throwIfAborted();
+        if (!upstream?.ok) {
+          await upstream?.body?.cancel();
+          return send(res, 200, { ...await live(), fallback: true });
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+        emit({ type: 'meta', runId, turnId });
+        let pending = '';
+        let hasText = false;
+        const actions: string[] = [];
+        const fallback = async (sideEffects: string[]) => {
+          const result = await live(sideEffects.length > 0);
+          emit({ type: 'complete', runId, turnId, ...result, fallback: true, sideEffects });
+        };
+        const reader = upstream.body!.pipeThrough(new TextDecoderStream()).getReader();
+        for (;;) {
+          const chunk = await reader.read().catch(error => {
+            if (error instanceof TypeError || error.name === 'TimeoutError') return null;
+            throw error;
+          });
+          signal.throwIfAborted();
+          if (!chunk || chunk.done) {
+            if (hasText) throw new Error('深度伴学连接已中断');
+            await fallback(actions);
+            return res.end();
+          }
+          const { value } = chunk;
+          const lines = (pending + value).split(/\r?\n/);
+          pending = lines.pop()!;
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const event = JSON.parse(line.slice(5));
+            if (event.type === 'delta' && event.text.trim()) hasText = true;
+            if (event.type === 'tool' && event.sideEffect) actions.push(event.name);
+            if (event.type === 'error' && !hasText && event.message !== 'cancelled') {
+              await fallback(event.sideEffects);
+            } else emit(event);
+            if (event.type === 'complete' || event.type === 'error') {
+              await reader.cancel();
+              return res.end();
+            }
+          }
+        }
+      } catch (error) {
+        if (signal.aborted) {
+          if (res.destroyed) return;
+          if (!res.headersSent) return send(res, 409, { error: 'cancelled' });
+          emit({ type: 'error', runId, turnId, message: 'cancelled' });
+          return res.end();
+        }
+        if (!res.headersSent) throw error;
+        emit({ type: 'error', runId, turnId, message: error instanceof Error ? error.message : String(error) });
+        return res.end();
+      } finally {
+        if (tokenId) mcpAuthorizer.revokeToken(tokenId);
+        turnControllers.delete(runId);
+        if (sessionId && activeTurnRuns.get(sessionId) === runId) activeTurnRuns.delete(sessionId);
+      }
     }
     if (requestUrl.pathname === '/api/live/explain' && req.method === 'POST') {
       const body = await jsonBody(req, 6 * 1024 * 1024);

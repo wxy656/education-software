@@ -3,8 +3,10 @@ import { asRecord } from '@education-software/contracts/primitives';
 import type { CompanionControlPlane } from './companion-control-plane.js';
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const readOnlyTools = new Set(['get_session_brief', 'get_current_frame', 'lookup_graph_or_fts']);
 
 type LiveCompanionConfig = {
+  disableSideEffectTools?: boolean;
   sessionId?: string;
   controlPlane?: CompanionControlPlane;
   apiKey?: string;
@@ -97,7 +99,8 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
       content: [{ type: 'text', text }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))],
     },
   ];
-  const tools = plane && sessionId ? plane.getOpenAiTools() : undefined;
+  const tools = plane && sessionId ? plane.getOpenAiTools().filter(tool =>
+    !config.disableSideEffectTools || readOnlyTools.has(tool.function.name)) : undefined;
   const toolCalls: { name: string; result: object }[] = [];
   let reply: unknown;
   for (let round = 0; round < 4; round++) {
@@ -121,6 +124,7 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
     const pendingFrameUrls: string[] = [];
     for (const call of message.tool_calls) {
       const { name, arguments: args } = call.function;
+      if (config.disableSideEffectTools && !readOnlyTools.has(name)) throw new LiveCompanionError(502, '讲解模型请求了已禁用的工具');
       let result;
       try {
         result = await plane.callTool(sessionId, name, JSON.parse(args || '{}'));

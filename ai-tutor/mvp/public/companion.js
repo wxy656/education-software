@@ -4,6 +4,8 @@ import {
 import { createVisualContextBuffer } from '/visual-buffer.js';
 import { createLiveASRController } from '/live-asr.js';
 import { createTTSController } from '/tts.js';
+import { readEvents } from './event-stream.js';
+import { createSpokenStream } from './spoken-stream.js';
 import { createRealtimeCompanionEngine, encodeFrame } from '/companion-realtime.js';
 import {
   createCompanionStageController, findDueCheckpoint, shouldEnterPostWatchWrapUp,
@@ -414,7 +416,6 @@ async function toggleRealtime() {
   }
   voice.cancel();
   abortQuestion();
-  stopSpeech();
   session.beginPlayback?.();
   const active = session;
   const url = new URL('/api/companion/realtime', window.location.href);
@@ -460,6 +461,7 @@ async function toggleRealtime() {
 }
 
 function stopSpeech() {
+  speaking?.cancel?.();
   speaking = undefined;
   tts?.cancel();
   updateTeacherStatus();
@@ -515,7 +517,6 @@ function setupSpeech() {
     duckVolume: 0,
     onListeningStarted() {
       abortQuestion();
-      stopSpeech();
       listening = true;
       updateTeacherStatus();
     },
@@ -535,11 +536,16 @@ function setupSpeech() {
 
 function addTurn(role, text, metadata = {}) {
   session.turns.push({ role, text, ...metadata });
+  showTurn(role, text);
+}
+
+function showTurn(role, text) {
   const turn = node('div', '', 'turn');
   turn.dataset.role = role;
   turn.append(node('strong', role === 'learner' ? '我' : '老师'), node('p', text));
   $('conversation').append(turn);
   $('conversation').scrollTop = $('conversation').scrollHeight;
+  return turn;
 }
 
 function clearBoard() {
@@ -1067,6 +1073,8 @@ async function ask({ text: spokenText, hint = false } = {}) {
   setQuestionBusy(true);
   let speech;
   let silent = false;
+  let bubble;
+  let stream;
   try {
     const seconds = source.playback?.getCurrentTimeMs() / 1000;
     const lessonExcerpt = excerptAt(active.transcript, seconds);
@@ -1081,7 +1089,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
       addTurn('learner', text, { questionId });
       if (current && session.currentQuestion === current) $('continueVideo').textContent = '继续看视频';
     }
-    const reply = await request('/api/live/explain', {
+    const payload = {
       sessionId: session.alignment.sessionId,
       mode: session.alignment.inputKind === 'screen_capture' ? 'screen' : session.alignment.inputKind,
       question: text,
@@ -1092,11 +1100,52 @@ async function ask({ text: spokenText, hint = false } = {}) {
       sceneHint: Number.isFinite(seconds)
         ? `${active.label}，播放至第 ${Math.floor(seconds)} 秒`
         : undefined,
-    }, controller.signal);
+    };
+    let reply;
+    if (payload.sessionId) {
+      const response = await fetch('/api/companion/turns', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+        body: JSON.stringify({ ...payload, turnId: crypto.randomUUID(), text }),
+      });
+      let accumulated = '';
+      await readEvents(response, event => {
+        if (controller.signal.aborted) return;
+        if (event.type === 'meta') active.activeTurnRunId = event.runId;
+        if (event.type === 'silent') {
+          silent = true;
+          stopSpeech();
+        }
+        if (event.type === 'delta' && !silent && (accumulated || event.text.trim())) {
+          accumulated += event.text;
+          bubble ??= showTurn('tutor', '');
+          bubble.lastChild.textContent = accumulated;
+          $('conversation').scrollTop = $('conversation').scrollHeight;
+          if (!stream && window.speechSynthesis && $('mute').getAttribute('aria-pressed') !== 'true') {
+            stream = createSpokenStream({
+              onText() {},
+              onDone() {
+                speaking = undefined;
+                updateTeacherStatus();
+                active.beginPlayback?.();
+              },
+            });
+            speaking = stream;
+          }
+          stream?.push(event.text);
+        }
+        if (event.type === 'complete') {
+          active.activeTurnRunId = undefined;
+          reply = event.state ?? { ...event, reply: event.reply ?? event.text };
+        }
+      });
+    } else reply = await request('/api/live/explain', payload, controller.signal);
     if (controller.signal.aborted) return;
     if (!hint && input.value === draft && (!spokenText || spokenText === draft)) input.value = '';
     silent = reply.silent === true;
-    if (silent) return;
+    if (silent) {
+      stopSpeech();
+      return;
+    }
     const demo = reply.mode === 'demo';
     const response = !demo ? formatContent(reply.reply, '我们再看一遍这段画面。') : hint
       ? demoHints[Math.min(current.hintsUsed, demoHints.length - 1)]
@@ -1109,21 +1158,31 @@ async function ask({ text: spokenText, hint = false } = {}) {
         $('boardHint').hidden = false;
       }
     }
-    addTurn('tutor', response, { demo, questionId, hint });
+    if (bubble) {
+      bubble.lastChild.textContent = response;
+      active.turns.push({ role: 'tutor', text: response, demo, questionId, hint });
+      bubble = undefined;
+    } else addTurn('tutor', response, { demo, questionId, hint });
     if (!demo) stageController.markHintUsed();
     if (!hint && !demo && session.alignment.mode === 'adhoc') {
       session.lastNote = response;
       $('pinNote').hidden = false;
     }
-    if (!demo) speech = response;
+    if (!demo && !stream) speech = response;
   } catch (error) {
-    if (!controller.signal.aborted) $('stageStatus').textContent = error.message;
+    if (!controller.signal.aborted) {
+      stopSpeech();
+      $('stageStatus').textContent = error.message;
+    }
   } finally {
+    bubble?.remove();
     if (questionRequest === controller) {
+      active.activeTurnRunId = undefined;
       questionRequest = undefined;
       if (session === active && !active.endedAt) {
         setQuestionBusy(false);
         if (silent) $('teacherStatus').textContent = '静等自主拼读中…';
+        else if (stream && speaking === stream) stream.finish();
         else if (speech) void speak(speech, active.beginPlayback);
         else active.beginPlayback?.();
       }
@@ -1131,8 +1190,18 @@ async function ask({ text: spokenText, hint = false } = {}) {
   }
 }
 
-function abortQuestion() {
+function cancelActiveDeepTurn() {
+  const runId = session?.activeTurnRunId;
+  if (runId) {
+    session.activeTurnRunId = undefined;
+    fetch('/api/dsh/runs/' + encodeURIComponent(runId) + '/cancel', { method: 'POST', keepalive: true }).catch(() => {});
+  }
   questionRequest?.abort();
+  stopSpeech();
+}
+
+function abortQuestion() {
+  cancelActiveDeepTurn();
   questionRequest = undefined;
   if (session && !session.endedAt) setQuestionBusy(false);
 }
@@ -1141,7 +1210,6 @@ function interrupt() {
   realtime?.interrupt();
   voice?.cancel();
   abortQuestion();
-  stopSpeech();
   session?.beginPlayback?.();
 }
 
@@ -1354,7 +1422,6 @@ window.addEventListener('pagehide', () => {
   if (realtime) detachRealtime().disconnect();
   voice?.cancel();
   abortQuestion();
-  stopSpeech();
   clearMedia();
 });
 loadAndLaunch();
