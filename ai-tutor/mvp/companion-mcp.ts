@@ -1,19 +1,24 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { asRecord } from '@education-software/contracts';
-import type { CompanionToolkit } from './companion-control-plane.js';
+import type { CompanionControlPlane } from './companion-control-plane.js';
+import { COMPANION_TOOL_POLICIES, type McpAuthorizer } from './mcp-authorizer.js';
 import { applyCrossOriginHeaders, isText } from './knowledge-api.js';
 
 const name = 'ai-tutor-companion';
 const protocolVersion = '2025-03-26';
 
 export async function handleCompanionMcpRequest(req: IncomingMessage, res: ServerResponse, url: URL,
-  toolkit: CompanionToolkit, jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>,
+  toolkit: CompanionControlPlane, authorizer: McpAuthorizer, jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>,
   send: (res: ServerResponse, status: number, body: unknown) => void) {
-  if (!applyCrossOriginHeaders(req, res, url, 'POST, OPTIONS', 'Content-Type, Mcp-Session-Id')) return;
-  const tools = toolkit.listToolDefinitions();
+  if (!applyCrossOriginHeaders(req, res, url, 'POST, OPTIONS', 'Content-Type, Authorization, Mcp-Session-Id')) return;
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST, OPTIONS');
     return send(res, 405, { error: 'Method not allowed' });
+  }
+  const caller = authorizer.resolveBearer(req.headers.authorization);
+  if (!caller) {
+    res.setHeader('WWW-Authenticate', 'Bearer error="invalid_token"');
+    return send(res, 401, { error: 'Unauthorized' });
   }
   let body;
   try {
@@ -34,17 +39,30 @@ export async function handleCompanionMcpRequest(req: IncomingMessage, res: Serve
   }
   const params = body.params === undefined ? {} : asRecord(body.params);
   if (!params) return fail(-32602, 'Invalid params');
+  const { sessionId, learnerId } = caller.target;
+  const session = sessionId ? toolkit.getSession(sessionId) : undefined;
+  const tools = toolkit.listToolDefinitions();
+  const allowed = (name: string) => authorizer.isToolAllowed(caller, COMPANION_TOOL_POLICIES[name],
+    name !== 'stay_silent' || (session?.interactionPolicy.allowStaySilent ?? false));
   switch (method) {
     case 'initialize':
       return reply({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: '1.0.0' } });
     case 'ping': return reply({});
-    case 'tools/list': return reply({ tools });
+    case 'tools/list': return reply({ tools: tools.filter(tool => allowed(tool.name)) });
     case 'tools/call': {
       const args = params.arguments === undefined ? {} : asRecord(params.arguments);
       const toolName = params.name;
       if (!args || !isText(toolName) || !tools.some(tool => tool.name === toolName)) return fail(-32602, 'Invalid tool or arguments');
-      const sessionId = req.headers['mcp-session-id'] ?? url.searchParams.get('sessionId') ?? args.sessionId;
-      if (!isText(sessionId)) return fail(-32602, 'Missing sessionId');
+      if (!allowed(toolName)) {
+        const missingScopes = authorizer.missingScopes(caller, COMPANION_TOOL_POLICIES[toolName]);
+        if (missingScopes.length) res.setHeader('WWW-Authenticate',
+          `Bearer error="insufficient_scope", scope="${missingScopes.join(' ')}"`);
+        return send(res, 403, { error: 'insufficient_scope', missingScopes });
+      }
+      const supplied = [req.headers['mcp-session-id'], ...url.searchParams.getAll('sessionId'), body.sessionId, params.sessionId, args.sessionId];
+      if (!sessionId || supplied.some(id => id !== undefined && id !== sessionId) || (session && session.learnerId !== learnerId)) {
+        return send(res, 403, { error: 'session_scope_mismatch' });
+      }
       delete args.sessionId;
       try {
         const result = await toolkit.callTool(sessionId, toolName, args);

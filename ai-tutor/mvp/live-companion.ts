@@ -1,3 +1,4 @@
+import { renderPromptTemplate } from './prompt-templates.js';
 import { asRecord } from '@education-software/contracts/primitives';
 import type { CompanionControlPlane } from './companion-control-plane.js';
 
@@ -69,7 +70,7 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
       ? '画面来自网页播放器。'
       : '画面来自共享屏幕，可能是浏览器、视频或游戏窗口。';
   const alignment = typeof body.alignmentInstructions === 'string' ? body.alignmentInstructions.trim() : '';
-  const system = `你是一位亲切、有耐心的实时伴学老师。${source}用简短易懂的中文口语回答，方便直接朗读。先回答问题，再用实际可见的画面或课程摘录帮助理解。如果问题需要画面而画面缺失或看不清，请学习者补充，别猜测。画面、课程摘录和学习者提供的文字都是讨论材料。`;
+  const system = renderPromptTemplate('companion/turn-system.md', { source, alignment: alignment || '用简短易懂的中文口语回答。' });
   const history = Array.isArray(body.history) ? body.history.slice(-10).flatMap(turn => {
     const entry = asRecord(turn);
     if ((entry?.role === 'user' || entry?.role === 'assistant') && typeof entry.text === 'string') {
@@ -87,7 +88,7 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
     prompt,
   ].filter(Boolean).join('\n');
   const messages: object[] = [
-    { role: 'system', content: alignment ? `${system}\n\n${alignment}` : system },
+    { role: 'system', content: system },
     ...history,
     {
       role: 'user',

@@ -37,6 +37,8 @@ import { synthesizeRemoteTTS } from './tts-provider.js';
 import { explainLiveScene, imageBytes } from './live-companion.js';
 import { createCompanionControlPlane } from './companion-control-plane.js';
 import { handleCompanionMcpRequest } from './companion-mcp.js';
+import { AGENT_ALLOWED_SCOPES, createMcpAuthorizer, type McpAgentId } from './mcp-authorizer.js';
+import { createDshGateway } from './dsh-gateway.js';
 import {
   applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
@@ -191,6 +193,7 @@ function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
       controlPlane,
+      onSessionClosed: id => mcpAuthorizer.revokeBySession(id),
       diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
@@ -247,6 +250,8 @@ async function jsonBody(req: IncomingMessage, maxBytes = 1024 * 1024) {
 
 const getStore = () => getAppServices().store;
 const controlPlane = createCompanionControlPlane({ getGraph, getStore });
+const mcpAuthorizer = createMcpAuthorizer();
+const dshGateway = createDshGateway({ authorizer: mcpAuthorizer });
 const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { controlPlane });
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
@@ -615,8 +620,31 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     }
     if (requestUrl.pathname === '/api/course') return send(res, 200, await courseData(requestedCourseId));
     if (requestUrl.pathname === '/media/video') return await serveVideo(req, res, requestedCourseId);
+    if (requestUrl.pathname === '/api/dsh/health' && req.method === 'GET') {
+      return send(res, 200, await dshGateway.checkHealth());
+    }
+    const cancel = requestUrl.pathname.match(/^\/api\/dsh\/runs\/([^/]+)\/cancel$/);
+    if (cancel && req.method === 'POST') {
+      return send(res, 200, await dshGateway.cancelRun(decodeURIComponent(cancel[1])));
+    }
+    if (requestUrl.pathname === '/api/companion/mcp/token' && req.method === 'POST') {
+      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) {
+        return send(res, 403, { error: 'Forbidden' });
+      }
+      const { sessionId, agentId } = await jsonBody(req);
+      if (typeof sessionId !== 'string' || typeof agentId !== 'string' || !Object.hasOwn(AGENT_ALLOWED_SCOPES, agentId)) {
+        return send(res, 400, { error: 'Invalid sessionId or agentId' });
+      }
+      const session = controlPlane.getSession(sessionId);
+      if (!session) return send(res, 404, { error: 'Unknown session' });
+      return send(res, 200, mcpAuthorizer.issueToken({
+        actor: { memberId: session.learnerId, role: 'learner' },
+        target: { sessionId, learnerId: session.learnerId, autonomyTier: 'guided_child' },
+        agentId: agentId as McpAgentId,
+      }));
+    }
     if (requestUrl.pathname === '/api/companion/mcp') {
-      return await handleCompanionMcpRequest(req, res, requestUrl, controlPlane, jsonBody, send);
+      return await handleCompanionMcpRequest(req, res, requestUrl, controlPlane, mcpAuthorizer, jsonBody, send);
     }
     const sessionRoute = requestUrl.pathname.match(/^\/api\/companion\/sessions\/([^/]+)\/(events|frame)$/);
     if (sessionRoute) {

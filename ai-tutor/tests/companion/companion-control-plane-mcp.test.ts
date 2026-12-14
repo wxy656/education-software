@@ -248,8 +248,11 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     assert.deepEqual(allowedClipIds, ['clip']);
     assert.deepEqual(allowedPracticeItemIds, ['q']);
     const { sessionId } = alignment;
+    const issue = async (sessionId: string) => (await (await post('/mcp/token', { sessionId, agentId: 'local-cli' })).json()).token;
+    const token = await issue(sessionId);
+    const auth = { Authorization: `Bearer ${token}` };
     const rpc = async (method: string, params = {}) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method, params },
-      { 'Mcp-Session-Id': sessionId })).json();
+      { ...auth, 'Mcp-Session-Id': sessionId })).json();
     const call = async (name: string, args = {}) => (await rpc('tools/call', { name, arguments: args })).result;
     const getMcp = await fetch(api + '/mcp');
     assert.equal(getMcp.status, 405);
@@ -258,18 +261,20 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     assert.equal(preflight.status, 204);
     assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /Mcp-Session-Id/);
     assert.equal((await rpc('initialize')).result.protocolVersion, '2025-03-26');
-    assert.equal((await post('/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
-    assert.equal((await rpc('tools/list')).result.tools.length, 10);
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /Authorization/);
+    assert.equal((await post('/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }, auth)).status, 202);
+    assert.equal((await rpc('tools/list')).result.tools.length, 9);
     assert.equal((await rpc('tools/call', { name: 'unknown' })).error.code, -32602);
     assert.equal((await rpc('missing')).error.code, -32601);
-    assert.equal((await (await post('/mcp', {})).json()).error.code, -32600);
+    assert.equal((await (await post('/mcp', {}, auth)).json()).error.code, -32600);
     for (const itemId of ['other', 'locked', 'review', 'conflict', 'reorder']) {
       assert.ok((await call('show_practice_item', { itemId })).isError);
     }
     assert.equal((await post('/sessions/%ZZ/frame', {})).status, 400);
     const peppa = await (await post('/align', { ...planned, slotId: 'Peppa' })).json();
     const review = await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call',
-      params: { name: 'show_practice_item', arguments: { itemId: 'review' } } }, { 'Mcp-Session-Id': peppa.alignment.sessionId })).json();
+      params: { name: 'show_practice_item', arguments: { itemId: 'review' } } },
+      { Authorization: `Bearer ${await issue(peppa.alignment.sessionId)}` })).json();
     const { item } = JSON.parse(review.result.content[0].text);
     assert.equal(item.audioUrl, '/api/companion/prepared-media/review.mp3');
     assert.equal(item.imageUrl, '/api/companion/prepared-media/frame.webp');
@@ -304,7 +309,7 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     assert.equal(file.headers.get('content-type'), 'audio/mpeg');
     assert.equal(await file.text(), 'offline audio');
     const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/companion-mcp-cli.ts', '--stdio',
-      '--url', api + '/mcp', '--session-id', sessionId]);
+      '--url', api + '/mcp', '--token', token, '--session-id', sessionId]);
     const exited = once(child, 'close');
     let stdout = '';
     child.stdout.on('data', chunk => { stdout += chunk; });

@@ -1,3 +1,4 @@
+import { loadPromptTemplate } from './prompt-templates.js';
 import { existsSync } from 'node:fs';
 import { buildAntiSpoilerContext, evaluateStageUnlocks, isChoiceInteractionForm, isGoldenClip, type MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
 import { observationKey, type CompanionControlPlane, type CompanionControlSession, type CompanionObservationDraft } from './companion-control-plane.js';
@@ -75,9 +76,10 @@ function interactionPolicy(input: AlignRequest, questions: PreparedQuestion[], g
 
 export function createCompanionService({
   diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, graphClient, getGraph, learnerState, readLearner, readStoredCourses, speech,
-  realtime, history, controlPlane,
+  realtime, history, controlPlane, onSessionClosed,
 }: {
   controlPlane: CompanionControlPlane;
+  onSessionClosed?: (sessionId: string) => void;
   courseCatalog: CourseCatalog;
   tutorProfile: TutorProfile;
   profileRegistry?: ProfileRegistry;
@@ -176,6 +178,7 @@ export function createCompanionService({
         }[inputKind]),
       });
       controlPlane.closeSession(summary.sessionId);
+      onSessionClosed?.(summary.sessionId);
       return { ...summary, candidateEvidenceIds };
     },
 
@@ -362,6 +365,10 @@ export function createCompanionService({
       const policy = interactionPolicy(input, preparedQuestions, lesson?.genre);
       const postVideoCheckItemIds = lesson?.lessonBrief.postVideoCheckItemIds ?? [];
       const { fullInstructions, staticPrefix, dynamicSuffix } = buildCompanionSystemPrompt(alignment, {
+        promptTemplates: {
+          zh: loadPromptTemplate('companion/alignment-zh.md'),
+          en: loadPromptTemplate('companion/alignment-en.md'),
+        },
         subjectId, languagePolicy, subjectAdapter, ...context, adhocWorkContext,
         lessonBrief: lesson && { ...lesson.lessonBrief, interactionPolicy: policy },
         dynamicInterventionNotes: lesson?.dynamicInterventionNotes,
