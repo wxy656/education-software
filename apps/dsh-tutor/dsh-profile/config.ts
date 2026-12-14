@@ -17,8 +17,8 @@ export function loadDshTutorConfig(env = process.env) {
     credentialsPath: join(dataDir, 'credentials.json'),
     skillsDir: join(root, 'skills'),
     overrideSkillsDir: env.EDU_SKILLS_DIR,
-    companionMcpUrl: env.COMPANION_MCP_URL ?? 'http://127.0.0.1:3000/api/companion/mcp',
-    plannerMcpUrl: env.PLANNER_MCP_URL ?? 'http://127.0.0.1:3000/api/planner/mcp',
+    companionMcpUrl: env.COMPANION_MCP_URL ?? 'http://127.0.0.1:4173/api/companion/mcp',
+    plannerMcpUrl: env.PLANNER_MCP_URL ?? 'http://127.0.0.1:4173/api/planner/mcp',
     llm: {
       baseUrl: env.LLM_BASE_URL ?? env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
       apiKeyEnv: env.LLM_API_KEY_ENV ?? (env.LLM_API_KEY ? 'LLM_API_KEY' : 'OPENAI_API_KEY'),

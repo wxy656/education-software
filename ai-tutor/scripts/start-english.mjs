@@ -1,10 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { constants } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const serverFile = path.join(repoRoot, 'ai-tutor/dist/mvp/server.js');
+const dshRoot = path.join(repoRoot, 'apps/dsh-tutor');
+const dshFile = path.join(dshRoot, 'dist/src/index.js');
+const dshPort = process.env.DSH_TUTOR_PORT || process.env.DSH_PORT || '3100';
+const startDsh = process.env.START_DSH !== '0';
 const v6Runtime = path.join(repoRoot, 'runtime-data/english-v6');
 const runtime = existsSync(path.join(v6Runtime, 'knowledge-graph.sqlite'))
   ? v6Runtime : path.join(repoRoot, 'runtime-data/m2-unit7-unit8');
@@ -23,26 +28,53 @@ const env = {
   ...(existsSync(localMedia) && { LOCAL_MEDIA_ROOT: localMedia }),
   PORT: '4173',
   HOST: '127.0.0.1',
+  ...(startDsh && { DSH_TUTOR_URL: `http://127.0.0.1:${dshPort}` }),
   ...process.env,
 };
 
+function build(script, cwd = repoRoot) {
+  const result = spawnSync('npm', ['run', script], {
+    cwd, env, stdio: 'inherit', shell: process.platform === 'win32',
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
 if (!existsSync(serverFile)) {
-  for (const script of ['build:packages', 'build:tutor']) {
-    const result = spawnSync('npm', ['run', script], {
-      cwd: repoRoot, env, stdio: 'inherit', shell: process.platform === 'win32',
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
+  build('build:packages');
+  build('build:tutor');
+}
+
+const children = [];
+if (startDsh) {
+  if (!existsSync(dshFile)) build('build', dshRoot);
+  if (!existsSync(path.join(repoRoot, 'practice-app/dist/index.html'))) build('build:practice');
+  const dshEnv = {
+    COMPANION_MCP_URL: `http://127.0.0.1:${env.PORT}/api/companion/mcp`,
+    PLANNER_MCP_URL: `http://127.0.0.1:${env.PORT}/api/planner/mcp`,
+    ...process.env,
+    DSH_TUTOR_PORT: dshPort,
+  };
+  children.push(spawn(process.execPath, [dshFile], { cwd: dshRoot, env: dshEnv, stdio: 'inherit' }));
+}
+children.push(spawn(process.execPath, [serverFile], { cwd: repoRoot, env, stdio: 'inherit' }));
+
+function stop(signal) {
+  for (const child of children) {
+    if (!child.killed) child.kill(signal);
   }
 }
 
-const server = spawn(process.execPath, [serverFile], { cwd: repoRoot, env, stdio: 'inherit' });
-process.on('SIGINT', () => server.kill('SIGINT'));
-process.on('SIGTERM', () => server.kill('SIGTERM'));
-server.on('error', error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
-server.on('exit', (code, signal) => {
-  process.exitCode = code ?? (signal === 'SIGINT' ? 130 : 143);
-});
+process.on('SIGINT', () => stop('SIGINT'));
+process.on('SIGTERM', () => stop('SIGTERM'));
+for (const child of children) {
+  child.on('error', error => {
+    console.error(error.message);
+    process.exitCode ??= 1;
+    stop('SIGTERM');
+  });
+  child.on('exit', (code, signal) => {
+    process.exitCode ??= code ?? (128 + constants.signals[signal]);
+    stop('SIGTERM');
+  });
+}
