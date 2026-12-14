@@ -125,7 +125,7 @@ test('one policy covers PU1, Peppa, RAZ, Fly Guy, math checkpoints and adhoc pla
     const reading = slotId === 'RAZ' || slotId === 'Fly';
     assert.deepEqual((await service.align({ ...planned, slotId })).interactionPolicy, {
       midVideoCheckpoints: [], micModeDuringPlayback: reading ? 'open' : 'muted', postWatchWrapUp: true,
-      readingPatienceMs: reading ? 1800 : 800, allowStaySilent: reading, prewarmPolicy: reading ? 'none' : 'on_playback_start',
+      readingPatienceMs: reading ? 1800 : 800, allowStaySilent: reading, prewarmPolicy: reading ? 'on_entry' : 'on_playback_start',
     });
   }
   const adhoc = await service.align({ mode: 'adhoc', inputKind: 'camera', workId: 'PU1', activeFocusUnitKeys: [conceptId] });
@@ -293,12 +293,16 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     assert.deepEqual(frameResult.content[1], { type: 'image', mimeType: 'image/png', data: 'YQ==' });
     const stream = await fetch(api + route + '/events', { signal: abort.signal });
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let data = '';
     async function nextEvent() {
-      let data = '';
       while (!data.includes('\n\n')) data += (await reader.read()).value;
-      return JSON.parse(data.slice(6));
+      const end = data.indexOf('\n\n');
+      const event = JSON.parse(data.slice(6, end));
+      data = data.slice(end + 2);
+      return event;
     }
     await call('save_prewarm_brief', { prioritizedCheckItemIds: ['q'], prioritizedClipAtomIds: ['clip'] });
+    assert.equal((await nextEvent()).type, 'prewarm_progress');
     assert.equal((await nextEvent()).type, 'prewarm_ready');
     await call('show_practice_item', { itemId: 'q' });
     assert.equal((await nextEvent()).item.options[0].imageUrl, '/api/companion/prepared-media/boots%201.png');

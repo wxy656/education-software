@@ -38,7 +38,7 @@ import { explainLiveScene, imageBytes } from './live-companion.js';
 import { createCompanionControlPlane } from './companion-control-plane.js';
 import { handleCompanionMcpRequest } from './companion-mcp.js';
 import { AGENT_ALLOWED_SCOPES, createMcpAuthorizer, type McpAgentId } from './mcp-authorizer.js';
-import { createDshGateway } from './dsh-gateway.js';
+import { createDshGateway, readPrewarmStream } from './dsh-gateway.js';
 import {
   applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
@@ -193,7 +193,11 @@ function getCompanionService() {
   return companionService ??= import('./companion-service.js').then(({ createCompanionService }) =>
     createCompanionService({
       controlPlane,
-      onSessionClosed: id => mcpAuthorizer.revokeBySession(id),
+      onSessionClosed(id) {
+        mcpAuthorizer.revokeBySession(id);
+        const runId = prewarmRuns.get(id);
+        if (runId) void dshGateway.cancelRun(runId);
+      },
       diagnosisDispatcher, courseCatalog, tutorProfile, profileRegistry, getGraph, learnerState: getAppServices().store.learnerState,
       readLearner: () => getAppServices().store.readLearner()!,
       readStoredCourses: () => {
@@ -252,6 +256,7 @@ const getStore = () => getAppServices().store;
 const controlPlane = createCompanionControlPlane({ getGraph, getStore });
 const mcpAuthorizer = createMcpAuthorizer();
 const dshGateway = createDshGateway({ authorizer: mcpAuthorizer });
+const prewarmRuns = new Map<string, string>();
 const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { controlPlane });
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
@@ -646,17 +651,63 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     if (requestUrl.pathname === '/api/companion/mcp') {
       return await handleCompanionMcpRequest(req, res, requestUrl, controlPlane, mcpAuthorizer, jsonBody, send);
     }
-    const sessionRoute = requestUrl.pathname.match(/^\/api\/companion\/sessions\/([^/]+)\/(events|frame)$/);
+    const sessionRoute = requestUrl.pathname.match(/^\/api\/companion\/sessions\/([^/]+)\/(events|frame|prewarm)$/);
     if (sessionRoute) {
       let id: string;
       try { id = decodeURIComponent(sessionRoute[1]); }
       catch { throw requestError('Invalid sessionId'); }
+      if (sessionRoute[2] === 'prewarm' && (req.method === 'GET' || req.method === 'POST')) {
+        const session = controlPlane.getSession(id);
+        if (!session) return send(res, 404, { error: 'Unknown session' });
+        const { prewarmedBrief: brief, prewarmState: progress, sessionVersion, learnerId, subjectId, curriculumId, genre, checkinId } = session;
+        const active = prewarmRuns.get(id);
+        if (req.method === 'GET') {
+          const status = brief || progress?.stage === 'ready' ? 'ready' : progress?.stage === 'failed' ? 'failed' : active ? 'running' : 'idle';
+          return send(res, 200, { status, progress, brief });
+        }
+        if (brief) return send(res, 200, { status: 'ready', brief });
+        if (active) return send(res, 202, { status: 'running', runId: active, progress });
+        if (!dshGateway.isConfigured()) return send(res, 200, { status: 'unavailable' });
+        const target = { learnerId, subjectId, curriculumId, autonomyTier: 'guided_child' as const };
+        const { token } = dshGateway.issueAgentToken({
+          agentId: 'companion-prewarm', actor: { memberId: learnerId, role: 'learner' }, target: { ...target, sessionId: id },
+        });
+        const runId = crypto.randomUUID();
+        const queued = { runId, sessionVersion, stage: 'queued' as const, label: '老师正在为你备课中…', percent: 0 };
+        prewarmRuns.set(id, runId);
+        controlPlane.emitPrewarmProgress(id, queued);
+        const response = await dshGateway.proxySse('/v1/prewarm', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ runId, sessionId: id, sessionVersion, target, genre, checkinId, mcpToken: token }),
+        }).catch(error => {
+          prewarmRuns.delete(id);
+          session.prewarmState = undefined;
+          if (error instanceof TypeError) return null;
+          throw error;
+        });
+        if (!response) return send(res, 200, { status: 'unavailable' });
+        const fail = (error: Error) => controlPlane.emitPrewarmProgress(id, {
+          ...queued, stage: 'failed', label: '备课失败', error: error.message,
+        });
+        if (!response.ok) {
+          prewarmRuns.delete(id);
+          fail(new Error(`DSH HTTP ${response.status}`));
+          return send(res, 502, { error: session.prewarmState?.error });
+        }
+        void readPrewarmStream(response, event => controlPlane.emitPrewarmProgress(id, event))
+          .catch(fail).finally(() => prewarmRuns.delete(id));
+        return send(res, 202, { status: 'started', runId, sessionVersion, progress: session.prewarmState });
+      }
       if (sessionRoute[2] === 'events' && req.method === 'GET') {
         const unsubscribe = controlPlane.subscribeStage(id, event => res.write('data: ' + JSON.stringify(event) + '\n\n'));
         req.once('close', unsubscribe);
         res.once('close', unsubscribe);
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-        return res.flushHeaders();
+        res.flushHeaders();
+        const session = controlPlane.getSession(id)!;
+        if (session.prewarmedBrief) res.write('data: ' + JSON.stringify({ type: 'prewarm_ready', brief: session.prewarmedBrief }) + '\n\n');
+        else if (session.prewarmState) res.write('data: ' + JSON.stringify({ type: 'prewarm_progress', progress: session.prewarmState }) + '\n\n');
+        return;
       }
       if (sessionRoute[2] === 'frame' && req.method === 'POST') {
         const { imageDataUrl, note } = await jsonBody(req, 6 * 1024 * 1024);

@@ -7,7 +7,7 @@ import {
   type NeutralAssessmentItem, type TeachingObservation,
 } from '@education-software/contracts';
 import type {
-  CompanionPrewarmBrief, CompanionStageEvent, SessionInteractionPolicy,
+  CompanionPrewarmBrief, CompanionPrewarmProgress, CompanionStageEvent, SessionInteractionPolicy,
 } from '@education-software/contracts/companion';
 import { buildAntiSpoilerContext } from '@education-software/curriculum-planner';
 import type { LearnerStateStore } from '../src/local-data/index.js';
@@ -33,6 +33,11 @@ export interface CompanionControlSession {
   briefSummary: string;
   lessonBrief?: AlignmentPromptOptions['lessonBrief'];
   dynamicInterventionNotes?: string[];
+  subjectId?: string;
+  curriculumId?: string;
+  checkinId?: string;
+  sessionVersion: number;
+  prewarmState?: CompanionPrewarmProgress;
   prewarmedBrief?: CompanionPrewarmBrief;
   allowedPracticeItems: Map<string, NeutralAssessmentItem>;
   allowedAudioClips: Map<string, { atom: LearningAtom; workTitle: string }>;
@@ -155,10 +160,18 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
     tool('save_prewarm_brief', 'Prepare the opening and prioritize available materials.', {
       summary: optional, openingLine: optional, blackboardNotes: Type.Optional(Type.Array(Type.Object(board, { additionalProperties: false }))),
       prioritizedCheckItemIds: list, prioritizedClipAtomIds: list, backupTactics: list,
+      sessionVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     }, (session, args) => {
+      if (args.sessionVersion !== undefined && args.sessionVersion < session.sessionVersion) {
+        return { ignored: true, stale: true, currentVersion: session.sessionVersion };
+      }
       if (args.prioritizedCheckItemIds?.some(id => !session.allowedPracticeItems.has(id))
         || args.prioritizedClipAtomIds?.some(id => !session.allowedAudioClips.has(id))) throw requestError('Unknown prewarm material');
-      const brief = session.prewarmedBrief = { ...args, updatedAt: new Date().toISOString() };
+      const { sessionVersion } = session;
+      const brief = session.prewarmedBrief = { ...args, sessionVersion, updatedAt: new Date().toISOString() };
+      emitPrewarmProgress(session.sessionId, {
+        runId: session.prewarmState?.runId ?? randomUUID(), sessionVersion, stage: 'ready', label: '备课完成', percent: 100, etaSec: 0,
+      });
       emit(session, { type: 'prewarm_ready', brief });
       return brief;
     }),
@@ -221,9 +234,16 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
       return { silent: true };
     }),
   ];
+  function emitPrewarmProgress(id: string, progress: CompanionPrewarmProgress) {
+    const session = sessions.get(id);
+    if (!session || progress.sessionVersion < session.sessionVersion) return;
+    session.prewarmState = progress;
+    emit(session, { type: 'prewarm_progress', progress });
+  }
   return {
-    registerSession(input: Omit<CompanionControlSession, 'observationDrafts' | 'stageSubscribers'>) {
-      const session: CompanionControlSession = { ...input, observationDrafts: [], stageSubscribers: new Set() };
+    emitPrewarmProgress,
+    registerSession(input: Omit<CompanionControlSession, 'observationDrafts' | 'stageSubscribers' | 'sessionVersion'> & { sessionVersion?: number }) {
+      const session: CompanionControlSession = { sessionVersion: 1, ...input, observationDrafts: [], stageSubscribers: new Set() };
       sessions.set(input.sessionId, session);
       if (sessions.size > 64) sessions.delete(sessions.keys().next().value!);
       return session;

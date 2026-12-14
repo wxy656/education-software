@@ -1,4 +1,4 @@
-import { renderPromptTemplate } from './prompt-templates.js';
+import { formatPrewarmBriefInjection, renderPromptTemplate } from './prompt-templates.js';
 import { asRecord } from '@education-software/contracts/primitives';
 import type { CompanionControlPlane } from './companion-control-plane.js';
 
@@ -70,7 +70,9 @@ export async function explainLiveScene(input: unknown, config: LiveCompanionConf
       ? '画面来自网页播放器。'
       : '画面来自共享屏幕，可能是浏览器、视频或游戏窗口。';
   const alignment = typeof body.alignmentInstructions === 'string' ? body.alignmentInstructions.trim() : '';
-  const system = renderPromptTemplate('companion/turn-system.md', { source, alignment: alignment || '用简短易懂的中文口语回答。' });
+  const brief = plane && sessionId ? plane.getSession(sessionId)?.prewarmedBrief : undefined;
+  let system = renderPromptTemplate('companion/turn-system.md', { source, alignment: alignment || '用简短易懂的中文口语回答。' });
+  if (brief) system += '\n' + formatPrewarmBriefInjection(brief);
   const history = Array.isArray(body.history) ? body.history.slice(-10).flatMap(turn => {
     const entry = asRecord(turn);
     if ((entry?.role === 'user' || entry?.role === 'assistant') && typeof entry.text === 'string') {

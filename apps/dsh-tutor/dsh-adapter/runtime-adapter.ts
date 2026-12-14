@@ -15,6 +15,7 @@ export interface TurnOptions extends SkillFilter, Pick<McpOptions, 'mcpToken' | 
   input: string;
   timeoutMs?: number;
   maxToolSteps?: number;
+  onToolStep?: (step: number) => void;
   onDelta?: (text: string) => void;
 }
 
@@ -42,7 +43,10 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
       });
       agentCtx.on('agent/error', event => { error = event.error; });
       agentCtx.on('tools/pre-execute', async (_, next) => {
-        if (++steps <= (options.maxToolSteps ?? policy.maxToolSteps)) return next();
+        if (++steps <= (options.maxToolSteps ?? policy.maxToolSteps)) {
+          options.onToolStep?.(steps);
+          return next();
+        }
         controller.abort('tool_limit');
         return { kind: 'cancel' };
       });

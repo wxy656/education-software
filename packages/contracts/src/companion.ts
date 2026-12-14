@@ -125,10 +125,21 @@ export interface SessionInteractionPolicy {
   postWatchWrapUp: boolean;
   readingPatienceMs: number;
   allowStaySilent: boolean;
-  prewarmPolicy: "none" | "on_playback_start";
+  prewarmPolicy: "none" | "on_playback_start" | "on_entry";
+}
+
+export interface CompanionPrewarmProgress {
+  runId: string;
+  sessionVersion: number;
+  stage: "queued" | "reading_context" | "analyzing" | "drafting" | "ready" | "failed";
+  label: string;
+  percent: number;
+  etaSec?: number;
+  error?: string;
 }
 
 export interface CompanionPrewarmBrief {
+  sessionVersion?: number;
   summary?: string;
   openingLine?: string;
   blackboardNotes?: Array<{ title?: string; body: string }>;
@@ -176,6 +187,7 @@ export type CompanionStageEvent =
   | { type: "audio_clip"; clip: CompanionStageAudioClip }
   | { type: "suggest_resume"; reason?: string }
   | { type: "stay_silent"; reason?: string }
+  | { type: "prewarm_progress"; progress: CompanionPrewarmProgress }
   | { type: "prewarm_ready"; brief: CompanionPrewarmBrief }
   | { type: "observation_recorded"; observation: { conceptId: string; skillDimension?: string; polarity: string; note: string } };
 

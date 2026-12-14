@@ -1,4 +1,23 @@
+import type { CompanionPrewarmProgress } from '@education-software/contracts/companion';
 import type { McpAuthorizer, McpTokenParams } from './mcp-authorizer.js';
+
+export async function readPrewarmStream(response: Response, emit: (progress: CompanionPrewarmProgress) => void) {
+  let pending = '';
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { done, value: chunk } = await reader.read();
+    if (done) throw new Error('DSH prewarm stream ended before completion');
+    const events = (pending + chunk).split(/\r?\n\r?\n/);
+    pending = events.pop()!;
+    for (const event of events) {
+      const lines = event.split(/\r?\n/);
+      if (!lines.includes('event: progress')) continue;
+      const progress = JSON.parse(lines.find(line => line.startsWith('data:'))!.slice(5));
+      emit(progress);
+      if (progress.stage === 'ready' || progress.stage === 'failed') return reader.cancel();
+    }
+  }
+}
 
 export function createDshGateway({ authorizer, dshTutorUrl = process.env.DSH_TUTOR_URL, fetchImpl = fetch }: {
   authorizer: McpAuthorizer;

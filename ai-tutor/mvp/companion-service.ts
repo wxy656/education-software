@@ -70,7 +70,7 @@ function interactionPolicy(input: AlignRequest, questions: PreparedQuestion[], g
     })),
     micModeDuringPlayback: reading || (adhoc && input.inputKind !== 'web_player') ? 'open' : 'muted',
     postWatchWrapUp: video || reading, readingPatienceMs: adhoc ? 1000 : reading ? 1800 : 800,
-    allowStaySilent: reading, prewarmPolicy: video ? 'on_playback_start' : 'none',
+    allowStaySilent: reading, prewarmPolicy: video ? 'on_playback_start' : reading ? 'on_entry' : 'none',
   };
 }
 
@@ -378,6 +378,7 @@ export function createCompanionService({
         lesson?.focusIds ?? activeFocusUnitKeys ?? [], postVideoCheckItemIds) : undefined;
       const title = lesson?.lessonBrief.title ?? adhoc?.work.title ?? alignment.lessonContext?.title ?? COMPANION_SCENE_PRESETS[input.scenePreset].title;
       const session = controlPlane.registerSession({
+        subjectId, curriculumId: curriculumId ?? undefined, checkinId,
         ...source, sessionId: alignment.sessionId, learnerId, mode, genre: lesson?.genre, planId: delivery?.plan.planId,
         lessonBrief: lesson?.lessonBrief, dynamicInterventionNotes: lesson?.dynamicInterventionNotes,
         title, interactionPolicy: policy, briefSummary: lesson

@@ -86,7 +86,7 @@ function renderClip(card, clip) {
 }
 
 export function createCompanionStageController({
-  elements, onBlackboard, onSuggestResume, onStaySilent, onPrewarmReady, onObservationRecorded,
+  elements, onBlackboard, onSuggestResume, onStaySilent, onPrewarmReady, onPrewarmProgress, onObservationRecorded,
   onPracticeAnswered, submitEvidence, EventSourceImpl = globalThis.EventSource,
 }) {
   const { practiceCard, clipCard } = elements;
@@ -100,6 +100,7 @@ export function createCompanionStageController({
       case 'blackboard': return onBlackboard(event.card);
       case 'suggest_resume': return onSuggestResume(event.reason);
       case 'stay_silent': return onStaySilent(event.reason);
+      case 'prewarm_progress': return onPrewarmProgress?.(event.progress);
       case 'prewarm_ready': return onPrewarmReady(event.brief);
       case 'observation_recorded': return onObservationRecorded(event.observation);
       case 'audio_clip': return renderClip(clipCard, event.clip);
@@ -155,9 +156,11 @@ export function createCompanionStageController({
 
 export function showPostWatchBanner(banner, session, launch) {
   const { postVideoCheckItemIds = [], postWatchClipIds, allowedClipIds = [] } = session;
-  const clips = postWatchClipIds ?? allowedClipIds;
-  banner.replaceChildren(el('strong', '', '看完啦，一起回顾一下吧！'),
-    ...postVideoCheckItemIds.map((itemId, i) =>
+  const { prioritizedCheckItemIds, prioritizedClipAtomIds, openingLine } = session.prewarmedBrief ?? {};
+  const items = prioritizedCheckItemIds?.length ? prioritizedCheckItemIds : postVideoCheckItemIds;
+  const clips = prioritizedClipAtomIds?.length ? prioritizedClipAtomIds : postWatchClipIds ?? allowedClipIds;
+  banner.replaceChildren(el('strong', '', openingLine || '看完啦，一起回顾一下吧！'),
+    ...items.map((itemId, i) =>
       button(`小练习 ${i + 1}`, () => launch('show_practice_item', { itemId }))),
     ...clips.map((atomId, i) =>
       button(`听原声 ${i + 1}`, () => launch('play_audio_clip', { atomId }))));

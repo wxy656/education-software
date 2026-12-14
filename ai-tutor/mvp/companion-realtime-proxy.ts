@@ -4,6 +4,7 @@ import { formatAlignmentInstructions } from '@education-software/ai-core';
 import { asRecord } from '@education-software/contracts';
 import type { CompanionControlPlane } from './companion-control-plane.js';
 import { imageBytes } from './live-companion.js';
+import { formatPrewarmBriefInjection } from './prompt-templates.js';
 import type {
   CompanionAlignmentPack, DirectorDirective, EngineEvent, ProactiveSpeakingMode,
 } from '@education-software/contracts/companion';
@@ -399,6 +400,21 @@ export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPl
         '导演指令中的判定要点只供内部参考。作答和提示报告由导演处理，舞台工具会直接展示内容。',
         '主动开口以导演最新模式为准，画面和播放位置更新只作为对话背景。',
       ].join('\n');
+      const session = controlPlane.getSession(sessionId);
+      if (session) {
+        const base = prompt;
+        if (session.prewarmedBrief) prompt = base + '\n' + formatPrewarmBriefInjection(session.prewarmedBrief);
+        const unsubscribe = controlPlane.subscribeStage(sessionId, event => {
+          if (event.type !== 'prewarm_ready') return;
+          const next = base + '\n' + formatPrewarmBriefInjection(event.brief);
+          if (prompt === next) return;
+          prompt = next;
+          if (openai && upstream?.readyState === WebSocket.OPEN) {
+            forward({ type: 'session.update', session: { type: 'realtime', instructions: prompt } });
+          }
+        });
+        client.once('close', unsubscribe);
+      }
       upstream = new WebSocket(config.url, { headers: config.headers, perMessageDeflate: false, handshakeTimeout: 10_000 });
       upstream.on('open', () => {
         if (!openai) {

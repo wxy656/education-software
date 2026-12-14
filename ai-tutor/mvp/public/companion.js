@@ -61,10 +61,8 @@ const stageController = createCompanionStageController({
   onBlackboard: showCard,
   onSuggestResume: reason => { $('stageStatus').textContent = reason || '想好了，可以继续看视频。'; },
   onStaySilent: () => { $('teacherStatus').textContent = '静等自主拼读中…'; },
-  onPrewarmReady: brief => {
-    if (session) session.prewarmedBrief = brief;
-    $('stageStatus').textContent = brief.openingLine || '老师已备好互动内容。';
-  },
+  onPrewarmProgress: updatePrewarm,
+  onPrewarmReady: acceptPrewarm,
   onObservationRecorded: () => { $('stageStatus').textContent = '老师已记下学习观察。'; },
   onPracticeAnswered: ({ item, isCorrect }) => {
     session.turns.push({ role: 'director', event: 'attempt', questionId: item.itemId,
@@ -365,6 +363,7 @@ function handleRealtimeEvent(event) {
     return;
   }
   if (event.type === 'transcript') {
+    if (event.role === 'learner') showPendingPrewarm();
     const text = formatContent(event.text);
     const caption = $('realtimeCaption');
     caption.textContent = text;
@@ -615,7 +614,52 @@ function checkPosition(position) {
   if (realtime?.capabilities) presentRealtimeQuestion(question);
 }
 
+function showPendingPrewarm() {
+  if (session.prewarming && !session.prewarmSkipped) $('prewarmCard').hidden = false;
+}
+
+function updatePrewarm(progress) {
+  $('prewarmLabel').textContent = progress.label;
+  $('prewarmBar').value = progress.percent;
+  $('prewarmEta').textContent = progress.etaSec ? `预计还需约 ${progress.etaSec} 秒` : '';
+  if (progress.stage === 'failed' || progress.stage === 'ready') {
+    session.prewarming = false;
+    $('prewarmCard').hidden = true;
+    if (progress.stage === 'failed') $('stageStatus').textContent = progress.label;
+  }
+}
+
+function acceptPrewarm(brief) {
+  session.prewarmedBrief = brief;
+  session.prewarming = false;
+  $('prewarmCard').hidden = true;
+  if (!$('postWatchBanner').hidden) showPostWatchBanner($('postWatchBanner'), session, launchStageTool);
+}
+
+async function startPrewarm(active) {
+  active.prewarming = true;
+  updatePrewarm({ label: '老师正在为你备课中…', percent: 0 });
+  if (active.interactionPolicy.prewarmPolicy === 'on_entry') showPendingPrewarm();
+  try {
+    const result = await request(`/api/companion/sessions/${encodeURIComponent(active.alignment.sessionId)}/prewarm`, {});
+    if (session !== active || !active.prewarming) return;
+    if (result.status === 'ready') return acceptPrewarm(result.brief);
+    if (result.status === 'unavailable') {
+      active.prewarming = false;
+      $('prewarmCard').hidden = true;
+    } else if (result.progress.percent >= $('prewarmBar').value) updatePrewarm(result.progress);
+  } catch (error) {
+    if (session === active) updatePrewarm({ stage: 'failed', label: error.message, percent: 0 });
+  }
+}
+
+$('skipPrewarm').addEventListener('click', () => {
+  session.prewarmSkipped = true;
+  $('prewarmCard').hidden = true;
+});
+
 function clearMedia() {
+  $('prewarmCard').hidden = true;
   $('markCompleteWrap').hidden = true;
   stageController.disconnect();
   stageController.clear();
@@ -681,6 +725,7 @@ function openStage(data, label, card) {
   clearBoard();
   setupSpeech();
   stageController.connect(session.alignment.sessionId);
+  if (session.interactionPolicy.prewarmPolicy === 'on_entry') void startPrewarm(session);
   $('captureFrameBtn').disabled = Boolean(session.noVisualSource);
   if (session.slotAudioUrl) {
     const audioCard = el('section', 'ws-card ws-stack stage-card',
@@ -722,6 +767,7 @@ function openStage(data, label, card) {
     const removeEnded = source.playback.onEnded(() => {
       active.videoEnded = true;
       if (shouldEnterPostWatchWrapUp(active.interactionPolicy)) {
+        showPendingPrewarm();
         showPostWatchBanner($('postWatchBanner'), active, launchStageTool);
         syncPlaybackMic();
         $('teacherStatus').textContent = '视频看完啦，开始收口互动';
@@ -737,6 +783,8 @@ function openStage(data, label, card) {
       checkPosition(source.playback.getCurrentTimeMs());
     };
     video.addEventListener('seeking', clearFrames);
+    const prewarm = () => void startPrewarm(active);
+    if (active.interactionPolicy.prewarmPolicy === 'on_playback_start') video.addEventListener('play', prewarm, { once: true });
     video.addEventListener('play', syncPlaybackMic);
     video.addEventListener('pause', syncPlaybackMic);
     video.addEventListener('playing', onPlaying);
@@ -744,6 +792,7 @@ function openStage(data, label, card) {
       removeTime();
       removeEnded();
       video.removeEventListener('seeking', clearFrames);
+      video.removeEventListener('play', prewarm);
       video.removeEventListener('play', syncPlaybackMic);
       video.removeEventListener('pause', syncPlaybackMic);
       video.removeEventListener('playing', onPlaying);
@@ -979,6 +1028,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
   const active = session;
   const input = $('question');
   const draft = input.value;
+  showPendingPrewarm();
   const current = session.currentQuestion;
   const text = hint ? '给我一个提示。' : (spokenText ?? draft).trim();
   if (!text) {
