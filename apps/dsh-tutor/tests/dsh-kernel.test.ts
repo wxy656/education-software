@@ -34,7 +34,7 @@ async function listen(t: TestContext, server: Server) {
   return 'http://127.0.0.1:' + address.port;
 }
 
-test('concurrent session histories survive WAL restart', async t => {
+test('concurrent JSONL histories survive restart and are searchable in SQLite', async t => {
   const config = await temporaryConfig(t);
   const ids = [SessionId('companion:a'), SessionId('prewarm:b')];
   const first = await createEduHarness(config);
@@ -52,7 +52,7 @@ test('concurrent session histories survive WAL restart', async t => {
     return events;
   }));
   await first.dispose();
-  const db = new DatabaseSync(config.sqlitePath);
+  const db = new DatabaseSync(config.sqlitePath, { readOnly: true });
   assert.equal(db.prepare('PRAGMA journal_mode').get()!.journal_mode, 'wal');
   db.close();
   const second = await createEduHarness(config);
@@ -63,6 +63,8 @@ test('concurrent session histories survive WAL restart', async t => {
     await reader.close();
     assert.equal(events.length, 2);
     assert.deepEqual(events, histories[i]);
+    const hits = await second.ctx.sessionQuery.searchEvents({ sessionId: id, query: id.split(':')[0] });
+    assert.equal(hits.items.length, 2);
   }
 });
 
@@ -124,7 +126,7 @@ test('loopback HTTP health, filtered skills and cancellation', async t => {
     assert.equal(response.status, 200);
     return response.json();
   };
-  assert.deepEqual(await get('/health'), { ok: true, service: 'dsh-tutor', dshVersion: '0.2.2-rc.5', sqlite: 'wal',
+  assert.deepEqual(await get('/health'), { ok: true, service: 'dsh-tutor', dshVersion: '0.3.0-rc.1', persistence: 'jsonl+sqlite', sqlite: 'wal',
     presets: ['companion-prewarm', 'companion-deep', 'learning-advisor'], skillCount: 5 });
   const { skills } = await get('/v1/skills?genre=graded_reader&preset=companion-deep');
   assert.deepEqual(skills.map((s: { name: string }) => s.name), ['raz-paper-recall']);

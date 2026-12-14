@@ -1,6 +1,7 @@
 import { boot } from '@deepseek-ai/dsh-app-boot';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-session-persistence';
+import type {} from '@deepseek-ai/dsh-session-query';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,7 @@ export async function createEduHarness(config = loadDshTutorConfig()) {
   const dispose = () => ctx.fiber.dispose();
   try {
     await ctx.sessionPersistence.stat(SessionId('edu-readiness'));
+    if (!ctx.sessionQuery) throw new Error('Session query index unavailable');
     return { ctx, config, dispose };
   } catch (error) {
     await dispose();

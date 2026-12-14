@@ -79,6 +79,7 @@ export async function bindMcpToolsToAgent(ctx: Context, options: McpOptions) {
   const { endpointUrl, mcpToken } = options;
   const tools = await mcpListTools(endpointUrl, mcpToken, options.signal);
   for (const { name, description, inputSchema } of tools) {
+    if (name === 'ask_user_question') continue;
     const tool = defineTool({
       name, description, parameters: {},
       output: { schema: { type: 'array' }, render: (_, blocks) => blocks as unknown as ContentBlock[] },

@@ -16,9 +16,9 @@ export function loadEduProfile(config: DshTutorConfig) {
       models: [{ id: model, contextWindow, maxTokens, input: ['text', 'image'] }],
     } } } },
     { id: 'attachment-local', config: { dshHome: dirname(config.attachmentsDir) } },
-    { id: 'session-rdb', config: {
-      type: 'sqlite', path: config.sqlitePath, journalMode: 'wal', busyTimeout: 5000, preparedSessionCacheSize: 1,
-    } },
+    { id: 'storage-json', config: { root: config.storageDir } },
+    { id: 'session-persistence-jsonl', config: { root: config.sessionsDir, compression: 'none' } },
+    { id: 'session-query-sqlite', config: { path: config.sqlitePath, journalMode: 'wal' } },
     { id: 'edu-skills',
       config: { skillsDir: config.skillsDir, overrideSkillsDir: config.overrideSkillsDir } },
   ];

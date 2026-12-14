@@ -37,8 +37,10 @@ test('212 works: advisor suspends, resumes and previews without publishing', { t
     delete process.env.ADVISOR_TEST_KEY;
   });
   const requests: string[] = [];
+  const toolNames: string[][] = [];
   const model = await listen(createServer(async (req, res) => {
-    const { messages } = await json(req) as { messages: unknown[] };
+    const { messages, tools } = await json(req) as { messages: unknown[], tools: { function: { name: string } }[] };
+    toolNames.push(tools.map(tool => tool.function.name));
     const history = JSON.stringify(messages);
     const step = requests.push(history);
     const draftId = history.match(/draftId[^a-f0-9]+([a-f0-9-]{36})/)?.[1];
@@ -99,5 +101,6 @@ test('212 works: advisor suspends, resumes and previews without publishing', { t
   const record = await get('planner/drafts/' + draftId);
   assert.equal(record.externalCompletions[0].atomId, atomId);
   assert.equal(record.preview.validation.valid, true);
+  assert.ok(toolNames.every(names => names.includes('ask_user_question')));
   assert.deepEqual(await state(), before);
 });

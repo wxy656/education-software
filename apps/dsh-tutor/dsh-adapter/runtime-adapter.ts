@@ -1,3 +1,6 @@
+import * as askUser from '@deepseek-ai/dsh-tool-ask-user';
+import { createRequire } from 'node:module';
+import { root } from '../dsh-profile/config.js';
 import type { AgentSetup } from '@deepseek-ai/dsh-agent';
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm';
 import type { ImageMediaType } from '@deepseek-ai/dsh-attachment';
@@ -9,6 +12,8 @@ import type { createEduHarness } from '../dsh-profile/harness.js';
 import { bindSkillsToAgent, type SkillFilter } from '../plugins/edu-skills.js';
 import { bindMcpToolsToAgent, type McpOptions } from '../plugins/edu-mcp-bridge.js';
 import { cleanupAttachments, presets, type Preset } from '../plugins/edu-policy.js';
+
+const dshVersion = createRequire(import.meta.url)(root + '/package.json').dependencies['@deepseek-ai/dsh-agent'];
 
 export interface TurnOptions extends SkillFilter, Pick<McpOptions, 'mcpToken' | 'onToolCall' | 'onToolResult'> {
   runId: string;
@@ -57,12 +62,15 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
         controller.abort('tool_limit');
         return { kind: 'cancel' };
       });
-      agentCtx.on('user-questions/request', async request => {
-        onToolCall?.('ask_user_question', { questions: request.questions });
-        clarification = { requestId: request.wait?.callId ?? randomUUID(), questions: request.questions };
-        agent.cancel({ kind: 'hook', reason: 'clarification-required' });
-        throw new UserQuestionError('Awaiting clarification', 'TASK_CLARIFICATION_PENDING');
-      });
+      if (preset === 'learning-advisor') {
+        agentCtx.plugin(askUser);
+        agentCtx.on('user-questions/request', async request => {
+          onToolCall?.('ask_user_question', { questions: request.questions });
+          clarification = { requestId: request.wait?.callId ?? randomUUID(), questions: request.questions };
+          agent.cancel({ kind: 'hook', reason: 'clarification-required' });
+          throw new UserQuestionError('Awaiting clarification', 'TASK_CLARIFICATION_PENDING');
+        });
+      }
       const endpointUrl = preset === 'learning-advisor' ? config.plannerMcpUrl : config.companionMcpUrl;
       await bindMcpToolsToAgent(agentCtx, { endpointUrl, mcpToken, onToolCall, onToolResult, signal });
     };
@@ -100,7 +108,7 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
 
   return {
     getHealth() {
-      return { ok: true, service: 'dsh-tutor', dshVersion: '0.2.2-rc.5', sqlite: 'wal',
+      return { ok: true, service: 'dsh-tutor', dshVersion, persistence: 'jsonl+sqlite', sqlite: 'wal',
         presets: Object.keys(presets), skillCount: ctx.eduSkills.filterSkills().length };
     },
     listSkills: ctx.eduSkills.filterSkills,

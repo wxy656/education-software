@@ -105,4 +105,7 @@ test('deep turns stream images and actions, isolate lesson context and support c
   assert.deepEqual(await cancel.json(), { cancelled: true });
   assert.equal((await events(pending)).at(-1).message, 'cancelled');
   assert.ok(Date.now() - started < 5000);
+  for (const { tools } of requests) {
+    assert.ok(!tools.some((tool: any) => tool.function.name === 'ask_user_question'));
+  }
 });

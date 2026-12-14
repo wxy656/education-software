@@ -51,9 +51,11 @@ test('prewarm streams estimates and saves only the current version over bearer M
       return body;
     }, (response, status, body) => response.writeHead(status).end(JSON.stringify(body)));
   }));
+  const toolNames: string[] = [];
   let step = 0;
   const model = await listen(createServer(async (req, res) => {
-    await json(req);
+    const { tools } = await json(req) as { tools: { function: { name: string } }[] };
+    toolNames.push(...tools.map(tool => tool.function.name));
     const index = step++ % 3;
     const name = ['get_session_brief', 'save_prewarm_brief'][index];
     const args = index === 1 ? { openingLine: step === 2 ? '读封面' : '旧教案', sessionVersion: step === 2 ? 1 : 2 } : {};
@@ -91,4 +93,5 @@ test('prewarm streams estimates and saves only the current version over bearer M
   await (await post('stale')).text();
   assert.deepEqual(calls.slice(2), calls.slice(0, 2));
   assert.equal(session.prewarmedBrief, original);
+  assert.ok(!toolNames.includes('ask_user_question'));
 });
