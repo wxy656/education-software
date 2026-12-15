@@ -368,6 +368,7 @@ export const MaterialPreferenceSchema = Type.Partial(Type.Object({
   autoPlayAudio: Type.Boolean(),
   showChineseGloss: Type.Boolean(),
   videoPlaybackMode: Type.Union([Type.Literal("continuous_manual_stop"), Type.Literal("episode_intensive")]),
+  readerPlaybackMode: Type.Union([Type.Literal("auto_turn"), Type.Literal("repeat_page"), Type.Literal("manual")]),
   trackCoreObjectives: Type.Boolean(),
   trackFormalErrors: Type.Boolean(),
   trackExplicitStuckMarks: Type.Boolean(),

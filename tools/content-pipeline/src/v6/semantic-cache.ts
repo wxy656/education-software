@@ -44,9 +44,9 @@ export function validateSemanticJson<S extends TSchema>(schema: S, value: unknow
 }
 
 export async function cachedTask<T>(
-  options: SemanticStageOptions, stage: "step1" | "step2" | "step3" | "v23-digitize", scopeId: string, taskId: string,
+  options: SemanticStageOptions, stage: "step1" | "step2" | "step3" | "v23-digitize" | "enrich-readers", scopeId: string, taskId: string,
   promptVersion: string, taxonomyVersions: Record<string, string>, input: unknown,
-  validate: (value: unknown) => T, build: () => Promise<T>,
+  validate: (value: unknown) => T | undefined, build: () => Promise<T>,
 ): Promise<T> {
   const { cacheDir, llmConfig, readonlyRoots } = options;
   const hash = semanticHash([stage, taskId, llmConfig?.baseUrl, llmConfig?.model, promptVersion, taxonomyVersions, input]);
@@ -55,7 +55,10 @@ export async function cachedTask<T>(
   );
   if (path) {
     const existing = optionalJson<unknown>(path);
-    if (existing !== undefined) return validate(existing);
+    if (existing !== undefined) {
+      const cached = validate(existing);
+      if (cached !== undefined) return cached;
+    }
   }
   const result = await build();
   if (path) writeJson(path, result, readonlyRoots);

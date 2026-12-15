@@ -9,10 +9,13 @@ export interface OpenAiJsonRequest {
   images?: readonly string[];
   schemaName: string;
   schema: object;
+  jsonObject?: boolean;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
 export type OpenAiJsonRequester = (request: OpenAiJsonRequest) => Promise<unknown>;
+
+export class TransientOpenAiError extends SemanticConfigError {}
 
 async function fetchJson(
   config: ResolvedOpenAiConfig, endpoint: string, fetchImpl: typeof fetch, init: RequestInit,
@@ -26,14 +29,16 @@ async function fetchJson(
     });
     if (!response.ok) {
       const body = (await response.text()).trim().slice(0, 300);
-      throw new SemanticConfigError(`${context} returned HTTP ${response.status}.${body ? " " + body : ""} ${advice}`, 503);
+      const RequestError = [408, 429].includes(response.status) || response.status >= 500 ? TransientOpenAiError : SemanticConfigError;
+      throw new RequestError(`${context} returned HTTP ${response.status}.${body ? " " + body : ""} ${advice}`, 503);
     }
     return await response.json();
   } catch (cause) {
     if (cause instanceof SemanticConfigError) throw cause;
     const detail = init.signal?.aborted ? `was aborted (${init.signal.reason?.name ?? "AbortError"})`
       : cause instanceof SyntaxError ? "returned invalid JSON" : "is unreachable";
-    throw new SemanticConfigError(`${context} ${detail}. ${advice}`, 503, { cause });
+    const RequestError = cause instanceof SyntaxError ? SemanticConfigError : TransientOpenAiError;
+    throw new RequestError(`${context} ${detail}. ${advice}`, 503, { cause });
   }
 }
 
@@ -53,7 +58,7 @@ const imageTypes: Record<string, string> = {
 };
 
 export async function requestOpenAiJson<T>({
-  config, systemPrompt, userPrompt, images = [], schemaName, schema, signal, fetchImpl = fetch,
+  config, systemPrompt, userPrompt, images = [], schemaName, schema, jsonObject, signal, fetchImpl = fetch,
 }: OpenAiJsonRequest): Promise<T> {
   const content = images.length ? [
     { type: "text", text: userPrompt },
@@ -72,7 +77,7 @@ export async function requestOpenAiJson<T>({
     body: JSON.stringify({
       model: config.model,
       messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
-      response_format: { type: "json_schema", json_schema: { name: schemaName, strict: true, schema } },
+      response_format: jsonObject ? { type: "json_object" } : { type: "json_schema", json_schema: { name: schemaName, strict: true, schema } },
     }),
   }) as { choices?: Array<{ message?: { content?: unknown; refusal?: string } }> } | null;
   const message = result?.choices?.[0]?.message;

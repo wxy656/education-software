@@ -49,11 +49,13 @@ export const StructuredReaderTokenSchema = Type.Object({
 export type StructuredReaderToken = Static<typeof StructuredReaderTokenSchema>;
 
 export const StructuredReaderSentenceSchema = Type.Object({
+  translationZh: Type.Optional(Text),
   sentenceIndex: Count, text: Text, startMs: Type.Optional(Count), endMs: Type.Optional(Count),
 }, Closed);
 export type StructuredReaderSentence = Static<typeof StructuredReaderSentenceSchema>;
 
 export const StructuredReaderPageSchema = Type.Object({
+  wordGlosses: Type.Optional(Type.Record(Text, Text)), phraseGlosses: Type.Optional(Type.Record(Text, Text)),
   pageNumber: Limit, pdfPage: Limit, half: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right")])),
   imageRelPath: Type.Optional(RelativePosixPathSchema), text: Type.String(),
   audioStartMs: Type.Optional(Count), audioEndMs: Type.Optional(Count),

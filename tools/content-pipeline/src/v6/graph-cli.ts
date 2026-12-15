@@ -16,6 +16,7 @@ import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
 import { buildStructuredReaderPack } from "./extract-readers.js";
+import { enrichReaderPacks } from "./enrich-readers.js";
 import { digitizeV23Graph } from "./digitize-v23.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
@@ -31,6 +32,7 @@ const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
     "tts-provider", "tts-voice", "concurrency"],
+  "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force"],
   "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "concurrency"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
@@ -47,6 +49,7 @@ const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <c
 
   digitize-v23 --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--llm-base-url <url> --llm-model <model>]
                [--llm-api-key <key>] [--llm-cache-dir <dir>] [--tts-provider doubao|openai|none] [--tts-voice <voice>] [--concurrency <n>]
+  enrich-readers --reader-packs <dir> --cache-dir <dir> [--llm-base-url <url> --llm-model <model> --llm-api-key <key>] [--concurrency <n>] [--force]
   extract-readers --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--work-ids <ids>] [--concurrency <n>]
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
@@ -133,7 +136,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   }
   if (!Object.hasOwn(commands, command)) throw new Error(`Unknown graph command: ${command}\n${usage}`);
   const { values } = parseArgs({
-    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: "string" }])),
+    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: key === "force" ? "boolean" : "string" }])),
   });
   const value = (key: string) => typeof values[key] === "string" ? values[key] : undefined;
   const requireArg = (key: string) => {
@@ -141,12 +144,18 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
-  if (command === "digitize-v23") {
+  if (command === "digitize-v23" || command === "enrich-readers") {
+    const enrich = command === "enrich-readers";
+    const baseUrl = value("llm-base-url"), model = value("llm-model"), apiKey = value("llm-api-key");
+    const { llm: llmConfig, concurrency } = resolvePipelineConfig({ defaultMode: enrich || baseUrl || model || apiKey ? "llm" : "rule",
+      concurrencyOverride: value("concurrency") ?? (enrich ? 6 : undefined), llmOverride: { baseUrl, model, apiKey } });
+    if (enrich) {
+      console.log(JSON.stringify(await enrichReaderPacks({ readerPacksDir: requireArg("reader-packs"),
+        cacheDir: requireArg("cache-dir"), llmConfig, concurrency, force: values.force === true })));
+      return;
+    }
     const ttsProvider = value("tts-provider") ?? "none";
     if (ttsProvider !== "none" && ttsProvider !== "doubao" && ttsProvider !== "openai") throw new Error("Invalid --tts-provider");
-    const baseUrl = value("llm-base-url"), model = value("llm-model"), apiKey = value("llm-api-key");
-    const { llm: llmConfig, concurrency } = resolvePipelineConfig({ defaultMode: baseUrl || model || apiKey ? "llm" : "rule",
-      concurrencyOverride: value("concurrency"), llmOverride: { baseUrl, model, apiKey } });
     console.log(JSON.stringify(await digitizeV23Graph({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
       outDir: requireArg("out-dir"), llmConfig, llmCacheDir: value("llm-cache-dir"), ttsProvider,
       ttsVoice: value("tts-voice"), concurrency })));

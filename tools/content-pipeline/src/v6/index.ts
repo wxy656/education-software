@@ -1,5 +1,6 @@
 export * from "./canonical-key.js";
 export * from "./digitize-v23.js";
+export * from "./enrich-readers.js";
 export * from "./duration-probe.js";
 export * from "./offline-media-prep.js";
 export * from "./step0-clean.js";
