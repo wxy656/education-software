@@ -1,6 +1,6 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
-import { byId, btn, esc, check, options, tabs, toast } from './dom.js'
+import { byId, btn, esc, check, options, tabs, toast, zoomableImg } from './dom.js'
 
 import { modalities } from './views-papers.js'
 
@@ -23,13 +23,13 @@ function pipeline({ importableSeries, jobs }) {
 }
 
 function bankView(bank) {
-  const media = path => esc(bank.reviewMediaPrefix + path.split('/').map(encodeURIComponent).join('/'))
+  const media = path => bank.reviewMediaPrefix + path.split('/').map(encodeURIComponent).join('/')
   return `<section class="card stack"><h2>${esc(bank.title)}</h2>${bank.questions.map((q,i) =>
     `<article class="card stack">${check('keep',q.id,'保留第 '+(i+1)+' 题',true)}<strong>${esc(q.stem)}</strong>
-      ${q.stemImage ? `<img src="${media(q.stemImage)}" alt="题目配图">` : ''}
-      ${q.stemAudio ? `<audio controls src="${media(q.stemAudio)}"></audio>` : ''}
-      ${q.options.map(o => `<div>${q.correctOptionIds.includes(o.id) ? '✓ ' : ''}${esc(o.text)}
-        ${o.image ? `<img src="${media(o.image)}" alt="选项">` : ''}${o.audio ? `<audio controls src="${media(o.audio)}"></audio>` : ''}</div>`).join('')}</article>`).join('')}
+      ${q.stemImage ? zoomableImg(media(q.stemImage),'题目配图') : ''}
+      ${q.stemAudio ? `<audio controls src="${esc(media(q.stemAudio))}"></audio>` : ''}
+      ${q.options.map(o => `<div class="row">${q.correctOptionIds.includes(o.id) ? '✓ ' : ''}${esc(o.text)}
+        ${o.image ? zoomableImg(media(o.image),'选项图') : ''}${o.audio ? `<audio controls src="${esc(media(o.audio))}"></audio>` : ''}</div>`).join('')}</article>`).join('')}
     ${btn('publish','发布保留的题目',bank.bankId,'primary')}</section>`
 }
 
@@ -59,11 +59,21 @@ function debugView() {
 }
 
 function papersPreview(data) {
-  const papers = data.papers?.series.flatMap(c => c.units.flatMap(u => u.papers)) ?? []
-  return papers.map(p => `<article class="card stack"><div class="row-between"><strong>${esc(p.title)} · ${esc(p.itemCount)} 题</strong>
-    ${btn('previewSet','预览分节',p.setId)}</div><div class="row">${modalities(p.modalityCounts)}</div>
-    ${data.preview?.setId === p.setId ? data.preview.sections.map(section =>
-      `<div class="row">${esc(section.title)} · ${esc(section.items.length)} 题 ${modalities(Object.fromEntries(section.items.map(i => [i.modality,1])))}</div>`).join('') : ''}</article>`).join('')
+  const series = data.papers?.series ?? []
+  if (!series.length) return ''
+  return series.map(c => `<section class="stack"><h2>${esc(c.title)} · 电子试卷审校</h2>
+    ${c.units.map(u => {
+      const totalItems = u.papers.reduce((n,p) => n+p.itemCount,0)
+      const open = u.papers.some(p => p.setId === data.preview?.setId)
+      return `<details class="catalog-group"${open ? ' open' : ''}><summary class="row-between"><strong>${esc(u.unitTitle)}</strong>
+        <span class="badge">${esc(u.papers.length)} 套 · ${esc(totalItems)} 题</span></summary>
+        <div class="queue-list">${u.papers.map(p => `<div class="stack queue-item"><div class="row-between">
+          <div><strong>${esc(p.title)}</strong> <span class="muted">${esc(p.itemCount)} 题</span></div>
+          <div class="row">${modalities(p.modalityCounts)}${btn('previewSet','预览分节',p.setId,'outline btn-sm')}</div></div>
+          ${data.preview?.setId === p.setId ? `<div class="stack preview-sections">${data.preview.sections.map(section =>
+            `<div class="row-between"><span>${esc(section.title)} · ${esc(section.items.length)} 题</span>
+            <div class="row">${modalities(Object.fromEntries(section.items.map(i => [i.modality,1])))}</div></div>`).join('')}</div>` : ''}</div>`).join('')}</div></details>`
+    }).join('')}</section>`).join('')
 }
 
 export function settingsView() {

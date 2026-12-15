@@ -69,21 +69,88 @@ export function subjectHome() {
 }
 
 export function explore({ active, paused, available }) {
-  return [...available,...active,...paused].map(c => `<section class="card stack">
-    <strong>${esc(c.title)} · ${esc(statusLabel(c.status))}</strong><div class="row">
-    ${btn('catalog','浏览目录',c.seriesId)}${c.cursorWorkId ? btn(c.currentLesson ? 'launchLesson' : 'launch',c.currentLesson?.title ?? c.currentWork?.title ?? c.cursorWorkId,c.currentLesson?.lessonId ?? c.cursorWorkId,'primary') : ''}</div></section>`).join('') || '暂无可用资料'
+  const sections = [['可加入的新资料',available],['当前在学',active],['暂停挂起',paused]].filter(([,list]) => list?.length)
+  if (!sections.length) return '<p class="muted">暂无可用资料</p>'
+  return sections.map(([label,list]) => `<section class="stack"><h3>${esc(label)} (${esc(list.length)})</h3>
+    ${list.map(c => `<article class="card stack"><div class="row-between"><strong>${esc(c.title)}</strong>
+      <span class="badge badge-blue">${esc(genreLabel(c.genre))}</span></div>
+      <div class="muted">${esc(c.currentLesson?.title ?? c.currentWork?.title ?? '待学 '+c.remainingCount+' 项')}</div>
+      <div class="row">${btn('catalog','浏览目录',c.seriesId,'outline btn-sm')}
+      ${c.cursorWorkId ? btn(c.currentLesson ? 'launchLesson' : 'launch','直接打开',c.currentLesson?.lessonId ?? c.cursorWorkId,'primary btn-sm') : ''}</div></article>`).join('')}</section>`).join('')
 }
 
-export function catalog({ catalogWorks, catalogLessons }) {
-  if (catalogLessons?.length) return catalogLessons.map(l => btn('launchLesson',l.unitTitle+' · '+l.title,l.lessonId)).join('')
-  return catalogWorks.map(w => btn('launch', w.title + ' · ' + statusLabel(w.status), w.workId)).join('') || '暂无作品'
+function isDone(status) { return status === 'completed' || status === 'external_completed' }
+
+export function catalogList(data, { query = '', status = 'all' } = {}) {
+  const { catalogWorks = [], catalogLessons = [], playlist } = data
+  const cursor = playlist?.cursorAtomId ?? playlist?.cursorWorkId
+  const q = query.trim().toLowerCase()
+  const match = item => {
+    if (status === 'pending' && isDone(item.status)) return false
+    if (status === 'done' && !isDone(item.status)) return false
+    if (q && !`${item.title ?? ''} ${item.unitTitle ?? ''}`.toLowerCase().includes(q)) return false
+    return true
+  }
+  if (catalogLessons.length) {
+    const byUnit = new Map()
+    for (const l of catalogLessons.filter(match)) {
+      const k = l.unitId || 'unit'
+      if (!byUnit.has(k)) byUnit.set(k,{ title:l.unitTitle || k, items:[] })
+      byUnit.get(k).items.push(l)
+    }
+    if (!byUnit.size) return '<p class="muted">没有匹配的课节。</p>'
+    let opened = false
+    return [...byUnit.values()].map((group,idx) => {
+      const done = group.items.filter(i => isDone(i.status)).length
+      const hasCursor = group.items.some(i => i.atomId === cursor || i.lessonId === cursor)
+      const open = !!q || hasCursor || (!opened && idx === 0 && !cursor)
+      if (open) opened = true
+      return `<details class="catalog-group"${open ? ' open' : ''}><summary class="row-between"><strong>${esc(group.title)}</strong>
+        <span class="badge">${esc(done)} / ${esc(group.items.length)} 课</span></summary>
+        <div class="queue-list">${group.items.map(l => `<div class="queue-row${l.atomId === cursor ? ' is-current' : ''}">
+          <div class="queue-title"><strong>${esc(l.title)}</strong>
+            <div class="row"><span class="badge badge-blue">${l.lessonRole === 'ab_walkthrough' ? 'AB 讲评' : '正文主课'}</span>
+            <span class="badge">${esc(statusLabel(l.status))}</span></div></div>
+          ${btn('launchLesson','打开',l.lessonId,l.atomId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div></details>`
+    }).join('')
+  }
+  const items = catalogWorks.filter(match)
+  if (!items.length) return '<p class="muted">暂无作品</p>'
+  if (items.length <= 16 || q) {
+    return `<div class="queue-list">${items.map(w => `<div class="queue-row${w.workId === cursor ? ' is-current' : ''}">
+      <div class="queue-title"><strong>${esc(w.title)}</strong><span class="badge">${esc(statusLabel(w.status))}</span></div>
+      ${btn('launch','打开',w.workId,w.workId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div>`
+  }
+  const chunks = []
+  for (let i = 0; i < items.length; i += 20) chunks.push(items.slice(i,i+20))
+  return chunks.map((chunk,idx) => {
+    const done = chunk.filter(w => isDone(w.status)).length
+    const open = chunk.some(w => w.workId === cursor) || (idx === 0 && !cursor)
+    return `<details class="catalog-group"${open ? ' open' : ''}><summary class="row-between"><strong>第 ${esc(idx*20+1)}–${esc(idx*20+chunk.length)} 项</strong>
+      <span class="badge">${esc(done)} / ${esc(chunk.length)}</span></summary>
+      <div class="queue-list">${chunk.map(w => `<div class="queue-row${w.workId === cursor ? ' is-current' : ''}">
+        <div class="queue-title"><strong>${esc(w.title)}</strong><span class="badge">${esc(statusLabel(w.status))}</span></div>
+        ${btn('launch','打开',w.workId,w.workId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div></details>`
+  }).join('')
+}
+
+export function catalog(data, opts = {}) {
+  const { query = '', status = 'all' } = opts
+  return `<div class="drawer-head stack">
+    <input id="catalogSearch" type="search" placeholder="搜索课名 / 书名…" value="${esc(query)}" aria-label="搜索目录">
+    <div id="catalogFilters" class="row">${[['all','全部'],['pending','未学'],['done','已学']].map(([k,label]) =>
+      btn('catalogFilter',label,k,k === status ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div></div>
+    <div id="catalogList" class="stack">${catalogList(data,opts)}</div>`
 }
 
 export function paperDrawerView({ work, concepts }) {
+  const first = concepts.slice(0,12), rest = concepts.slice(12)
+  const chip = c => btn('stuckWord',c.displayText,c.conceptId,'outline btn-sm')
   return `<h3>${esc(work.title)}</h3><p>没读顺的词（可选 0–3 个）</p>
-    <div class="row">${concepts.map(c => btn('stuckWord',c.displayText,c.conceptId)).join('')}</div>
+    <div class="row">${first.map(chip).join('')}</div>
+    ${rest.length ? `<details class="parent-note"><summary>展开更多词汇（+${esc(rest.length)}）</summary><div class="row">${rest.map(chip).join('')}</div></details>` : ''}
     <label>备注（选填） <input id="paperNote" data-focus-id="paperNote"></label>
-    ${btn('savePaper','保存记录','','primary')}`
+    <footer class="drawer-foot">${btn('savePaper','保存记录','','primary')}</footer>`
 }
 
 export function bookActions({ openDrawer,ask,subject }) {

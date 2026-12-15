@@ -12,7 +12,8 @@ const pills = (action,labels,current) => `<div class="row">${Object.entries(labe
 export async function loadManage(view) {
   if (view === 'V09') return api.analytics('7d')
   const lists = await api.playlists()
-  return { lists, track:'', tracks:[...new Set(cards(lists).map(c => c.genre))] }
+  const group = lists.active.length ? 'active' : lists.paused.length ? 'paused' : 'available'
+  return { lists, group, track:'', tracks:[...new Set(cards(lists).map(c => c.genre))] }
 }
 
 export function manageView() {
@@ -21,16 +22,22 @@ export function manageView() {
     ({ V08:libraryView, V09:analyticsView })[s.view](s.manage)
 }
 
-export function libraryView({ lists, tracks, track }) {
+export function libraryView({ lists, tracks, track, group = 'active' }) {
+  const activeGroup = groups[group] ? group : 'active'
+  const groupLabels = Object.fromEntries(Object.entries(groups).map(([k,label]) => [k,`${label} (${lists[k].length})`]))
+  const items = lists[activeGroup] ?? []
   return `<div class="row-between">${pills('track',Object.fromEntries([['','全部'],...tracks.map(t => [t,genreLabel(t)])]),track)}
-    ${btn('advisor','AI 规划顾问','','accent','spark')}</div>` + Object.entries(groups).map(([group,label]) =>
-    `<h2>${esc(label)} · ${esc(lists[group].length)}</h2><section class="grid-3">${lists[group].map(c =>
-    `<article class="card stack"><div class="row-between"><span class="badge badge-blue">${esc(genreLabel(c.genre))}</span>
-    <span class="muted">待学 ${esc(c.remainingCount)}</span></div><h2>${esc(c.title)}</h2>
-    <div>${esc(c.currentLesson?.title ?? c.currentWork?.title)}</div><div class="row card-foot">${btn('editList','调整待学队列',c.seriesId,'primary')}
-    ${group === 'active' ? btn('priority',c.nextPriority ? '取消优先' : '设为下次优先',c.seriesId) : ''}
-    ${btn('lifecycle',group === 'active' ? '挂起' : group === 'paused' ? '恢复在学' : '加入在学',c.seriesId)}
-    ${c.extensionSuggestion ? btn('appendBatch','顺延追加下一批',c.seriesId) : ''}</div></article>`).join('')}</section>`).join('')
+    ${btn('advisor','AI 规划顾问','','accent','spark')}</div>
+    ${tabs('manageGroup',groupLabels,activeGroup)}
+    ${items.length ? `<section class="grid-3">${items.map(c =>
+      `<article class="card stack"><div class="row-between"><div class="row"><span class="badge badge-blue">${esc(genreLabel(c.genre))}</span>
+      ${c.nextPriority ? '<span class="badge badge-amber">下次优先</span>' : ''}</div>
+      <span class="muted">待学 ${esc(c.remainingCount)}</span></div><h2>${esc(c.title)}</h2>
+      <div class="muted">${esc(c.currentLesson?.title ?? c.currentWork?.title ?? '暂无待学项')}</div><div class="row card-foot">${btn('editList','调整待学队列',c.seriesId,'primary')}
+      ${activeGroup === 'active' ? btn('priority',c.nextPriority ? '取消优先' : '设为下次优先',c.seriesId) : ''}
+      ${btn('lifecycle',activeGroup === 'active' ? '挂起' : activeGroup === 'paused' ? '恢复在学' : '加入在学',c.seriesId)}
+      ${c.extensionSuggestion ? btn('appendBatch','顺延追加下一批',c.seriesId) : ''}</div></article>`).join('')}</section>`
+    : `<div class="card muted">当前「${esc(groups[activeGroup])}」分组暂无资料。</div>`}`
 }
 
 const key = row => row.atomId ?? row.workId
@@ -42,28 +49,59 @@ function prepare(d) {
   d.rows = new Map(catalog(d).map(w => [key(w),w]))
   d.ids = !p.version && p.status === 'active' ? pending(catalog(d)).map(key) : p.items.map(key)
   d.cursor = p.cursorAtomId ?? p.cursorWorkId
+  d.tab = 'queued'
+  d.unit = ''
+  d.query = ''
+  d.dirty = false
   return d
 }
 
+function unitsOf(d) {
+  const map = new Map()
+  for (const row of d.rows.values()) {
+    if (row.unitId && !map.has(row.unitId)) map.set(row.unitId, row.unitTitle || row.unitId)
+  }
+  return [...map]
+}
+
+function filterRow(d, id) {
+  const w = d.rows.get(id)
+  if (!w) return !d.unit && !d.query
+  if (d.unit && w.unitId !== d.unit) return false
+  if (d.query) {
+    const q = d.query.toLowerCase()
+    const hay = `${w.title ?? ''} ${w.unitTitle ?? ''} ${id}`.toLowerCase()
+    if (!hay.includes(q)) return false
+  }
+  return true
+}
+
 function queueView(d) {
-  const { rows,ids,cursor } = d
+  const { rows,ids,cursor,tab } = d
   const queued = new Set(ids)
   const remaining = [...rows.keys()].filter(id => !queued.has(id))
-  let unit
-  return [...ids,...remaining].map((id,i) => {
-    const w = rows.get(id), active = i < ids.length
-    const header = w?.atomId && (unit !== w.unitId || i === ids.length)
-    unit = w?.unitId
-    return `${i === ids.length ? '<h3>可添加的课节</h3>' : ''}
-      ${header ? `<div class="row-between"><h3>${esc(w.unitTitle)}</h3>${btn('unitLibrary','查看本单元试卷',unit,'ghost btn-sm')}</div>` : ''}
-      <article class="card stack"><strong>${esc(w?.title ?? id)}</strong><div class="row">
-      ${w?.atomId ? `<span class="badge badge-blue">${w.lessonRole === 'ab_walkthrough' ? 'AB 讲评' : '正文主课'}</span>` : ''}
-      ${esc(statusLabel(w?.status))}
-      ${active ? (i ? btn('up','上移',id) : '')+(i+1 < ids.length ? btn('down','下移',id) : '')+
-        btn('jump',id === cursor ? '当前起点' : '跳至此处',id,id === cursor ? 'primary' : 'outline')+
-        btn('removeWork','移除',id,'ghost') : btn('addWork','加入待学队列',id)}
-      ${w && w.status !== 'external_completed' ? btn('external','校外已学',id) : ''}</div></article>`
-  }).join('')
+  const list = (tab === 'catalog' ? remaining : ids).filter(id => filterRow(d,id))
+  if (!list.length) return `<p class="muted">${tab === 'catalog' ? '当前筛选下没有可添加课节。' : '当前筛选下没有待学课节。'}</p>`
+  let lastUnit
+  return `<div class="queue-list">${list.map(id => {
+    const w = rows.get(id), active = tab !== 'catalog', i = active ? ids.indexOf(id) : -1
+    const showHead = w?.atomId && w.unitId && w.unitId !== lastUnit
+    if (w?.unitId) lastUnit = w.unitId
+    return `${showHead ? `<div class="queue-unit-head row-between"><strong>${esc(w.unitTitle || w.unitId)}</strong>
+      ${btn('unitLibrary','查看本单元试卷',w.unitId,'ghost btn-sm')}</div>` : ''}
+      <div class="queue-row${id === cursor ? ' is-current' : ''}">
+      <div class="queue-meta">${active ? `<span class="queue-num">${esc(i+1)}</span>` : ''}
+        <div class="queue-title"><strong>${esc(w?.title ?? id)}</strong>
+          <div class="row">${w?.atomId ? `<span class="badge badge-blue">${w.lessonRole === 'ab_walkthrough' ? 'AB 讲评' : '正文主课'}</span>` : ''}
+          <span class="badge">${esc(statusLabel(w?.status))}</span>
+          ${id === cursor ? '<span class="badge badge-amber">当前起点</span>' : ''}</div></div></div>
+      <div class="row queue-ops">
+      ${active ? (i > 0 ? btn('top','置顶',id,'outline btn-sm','arrowUp') + btn('up','上移',id,'ghost btn-sm') : '') +
+        (i + 1 < ids.length ? btn('down','下移',id,'ghost btn-sm') : '') +
+        btn('jump',id === cursor ? '当前起点' : '设起点',id,id === cursor ? 'primary btn-sm' : 'outline btn-sm') +
+        btn('removeWork','移除',id,'ghost btn-sm') : btn('addWork','加入队列',id,'primary btn-sm')}
+      ${w && w.status !== 'external_completed' ? btn('external','校外已学',id,'ghost btn-sm') : ''}</div></div>`
+  }).join('')}</div>`
 }
 
 export function queuePatch(d) {
@@ -80,19 +118,32 @@ export function queuePatch(d) {
 export function editorView(d) {
   if (!d.rows) prepare(d)
   const p = d.playlist.preferences ?? {}
-  return `<div class="row">${check('prefs','autoPlayAudio','自动朗读',p.autoPlayAudio)}${check('prefs','showChineseGloss','中文释义',p.showChineseGloss)}
-    <select id="playback" aria-label="播放模式">${options([['continuous_manual_stop','连续播放 · 手动停止'],['episode_intensive','单集精学']],p.videoPlaybackMode ?? playbackDefault(d.series))}</select></div>
-    <p class="muted">跳转只调整学习起点，之前未学的课节仍会保留。</p>
-    <div class="stack" id="queue">${queueView(d)}</div>${btn('saveList','保存待学队列','','primary')}`
+  const units = unitsOf(d)
+  const remainingCount = d.rows.size - d.ids.length
+  return `<div class="drawer-head stack">
+      <div class="row">${check('prefs','autoPlayAudio','自动朗读',p.autoPlayAudio)}${check('prefs','showChineseGloss','中文释义',p.showChineseGloss)}
+      <select id="playback" aria-label="播放模式">${options([['continuous_manual_stop','连续播放 · 手动停止'],['episode_intensive','单集精学']],p.videoPlaybackMode ?? playbackDefault(d.series))}</select></div>
+      <div id="queueTabs">${tabs('queueTab',{ queued:`当前待学队列 (${d.ids.length})`, catalog:`资料目录 · 可添加 (${Math.max(0,remainingCount)})` },d.tab)}</div>
+      <div class="row">${units.length > 1 ? `<select id="queueUnit" aria-label="按单元筛选">${options([['','全部单元'],...units],d.unit)}</select>
+        ${d.unit ? btn('unitLibrary','查看本单元试卷',d.unit,'outline btn-sm') : ''}` : ''}
+        <input id="queueSearch" type="search" placeholder="筛选课名 / 书名…" value="${esc(d.query)}" aria-label="筛选课节"></div>
+      <p class="muted">跳转只调整学习起点，之前未学的课节仍会保留。</p>
+    </div>
+    <div class="stack queue-body" id="queue">${queueView(d)}</div>
+    <footer class="drawer-foot row-between"><span id="queueDirty" class="muted">${d.dirty ? '队列有未保存修改' : '共 '+esc(d.ids.length)+' 项在队列中'}</span>
+      <div class="row">${btn('close','取消','','ghost')}${btn('saveList','保存待学队列','','primary')}</div></footer>`
 }
 
 export function analyticsView({ window, decisionCards, seriesSummary }) {
+  const gapBtn = c => btn('node',c.displayText+' · '+statusLabel(c.strongStatus)+' / '+statusLabel(c.weakStatus),c.conceptId)
+  const topGaps = decisionCards.items.slice(0,8), moreGaps = decisionCards.items.slice(8)
   return `${pills('period',{'7d':'近 7 天','30d':'近 30 天',all:'全部'},window)}
     <section class="review-card stack"><div class="row-between"><h2>跨资料掌握差距 · ${esc(decisionCards.gapCount)}</h2>
-    ${decisionCards.items.length ? btn('targeted','一键生成专项练习','','accent') : '暂无薄弱项'}</div>
-    <div class="row">${decisionCards.items.map(c => btn('node',c.displayText+' · '+statusLabel(c.strongStatus)+' / '+statusLabel(c.weakStatus),c.conceptId)).join('')}</div></section>
-    <div class="table-wrap"><table><thead><tr><th>资料</th><th>学习起点</th><th>期间完成</th><th>小测覆盖</th><th>独立正确率</th><th>已完成试卷</th><th>试卷正确率</th><th>薄弱项</th></tr></thead>
-    <tbody>${seriesSummary.map(c => `<tr>${[c.title,c.cursorWorkId,c.periodCompletions,fmtPct(c.quizCoverage),fmtPct(c.independentAccuracy),c.completedPaperCount,fmtPct(c.paperAccuracy),c.activeGapCount]
+    ${decisionCards.items.length ? btn('targeted','一键生成专项练习','','accent') : '<span class="muted">暂无薄弱项</span>'}</div>
+    ${topGaps.length ? `<div class="row">${topGaps.map(gapBtn).join('')}</div>` : ''}
+    ${moreGaps.length ? `<details class="parent-note"><summary>展开其余 ${esc(moreGaps.length)} 项薄弱点</summary><div class="row">${moreGaps.map(gapBtn).join('')}</div></details>` : ''}</section>
+    <div class="table-wrap"><table><thead><tr><th>资料</th><th>当前进度</th><th>期间完成</th><th>小测覆盖</th><th>独立正确率</th><th>已完成试卷</th><th>试卷正确率</th><th>薄弱项</th></tr></thead>
+    <tbody>${seriesSummary.map(c => `<tr>${[c.title,c.cursorTitle ?? c.cursorWorkId,c.periodCompletions,fmtPct(c.quizCoverage),fmtPct(c.independentAccuracy),c.completedPaperCount,fmtPct(c.paperAccuracy),c.activeGapCount]
       .map(v => `<td>${esc(v ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
 }
 
@@ -144,19 +195,28 @@ export function manageActions({ render, openDrawer, ask }) {
     draft = prepare(await api.playlist(id))
     openDrawer('course_editor','调整待学队列 · '+draft.series.title,editorView(draft))
   }
+  function syncDrawer(focusId) {
+    const rem = Math.max(0, draft.rows.size - draft.ids.length)
+    const tabsEl = byId('queueTabs')
+    if (tabsEl) tabsEl.innerHTML = tabs('queueTab',{ queued:`当前待学队列 (${draft.ids.length})`, catalog:`资料目录 · 可添加 (${rem})` },draft.tab)
+    const dirtyEl = byId('queueDirty')
+    if (dirtyEl) dirtyEl.textContent = draft.dirty ? '队列有未保存修改' : '共 '+draft.ids.length+' 项在队列中'
+    byId('queue').innerHTML = queueView(draft)
+    if (focusId) Array.from(byId('queue').querySelectorAll('button')).find(b => b.dataset.value === focusId)?.focus()
+  }
   function changeQueue(id,action) {
     const ids = draft.ids, index = ids.indexOf(id)
     if (action === 'addWork') ids.push(id)
     else if (action === 'jump') draft.cursor = id
-    else if (action === 'removeWork') {
+    else if (action === 'top' && index > 0) {
+      ids.unshift(...ids.splice(index,1))
+      draft.cursor = id
+    } else if (action === 'removeWork' && index >= 0) {
       ids.splice(index,1)
-      if (draft.cursor === id) draft.cursor = undefined
-    } else ids.splice(index + (action === 'up' ? -1 : 1),0,...ids.splice(index,1))
-    redraw(id)
-  }
-  function redraw(id) {
-    byId('queue').innerHTML = queueView(draft)
-    Array.from(byId('queue').querySelectorAll('button')).find(b => b.dataset.value === id)?.focus()
+      if (draft.cursor === id) draft.cursor = ids[0]
+    } else if (index >= 0) ids.splice(index + (action === 'up' ? -1 : 1),0,...ids.splice(index,1))
+    draft.dirty = true
+    syncDrawer(id)
   }
   async function showNode(id) {
     node = await api.tristate(id)
@@ -165,9 +225,28 @@ export function manageActions({ render, openDrawer, ask }) {
   return {
     ...advisorActions(openDrawer,refresh),
     ...Object.fromEntries(['priority','appendBatch','lifecycle'].map(k => [k,id => mutate(id,k)])),
-    ...Object.fromEntries(['addWork','removeWork','jump','up','down'].map(k => [k,id => changeQueue(id,k)])),
+    ...Object.fromEntries(['addWork','removeWork','jump','up','down','top'].map(k => [k,id => changeQueue(id,k)])),
+    manageGroup(group) { s.manage.group = group; render() },
     track(id) { s.manage.track = id; return refresh() },
     editList,
+    queueTab(tab) {
+      if (!draft) return
+      draft.tab = tab
+      syncDrawer()
+    },
+    queueFilter(unit, query) {
+      if (!draft) return
+      if (unit !== undefined) {
+        draft.unit = unit
+        openDrawer('course_editor','调整待学队列 · '+draft.series.title,editorView(draft))
+        byId('queueUnit')?.focus()
+        return
+      }
+      if (query !== undefined) {
+        draft.query = query
+        syncDrawer()
+      }
+    },
     async saveList() {
       const { playlist:p, series } = draft
       const prefs = checked('prefs')
@@ -175,6 +254,7 @@ export function manageActions({ render, openDrawer, ask }) {
         await api.patch(series.seriesId,{ expectedVersion:p.version, status:p.status,
           ...queuePatch(draft),
           preferences:{ autoPlayAudio:prefs.includes('autoPlayAudio'), showChineseGloss:prefs.includes('showChineseGloss'), videoPlaybackMode:byId('playback').value } })
+        toast('待学队列已保存')
       } catch (error) {
         if (error.status !== 409) throw error
         await editList(series.seriesId)
@@ -195,7 +275,7 @@ export function manageActions({ render, openDrawer, ask }) {
       draft.playlist = data.playlist
       row.status = 'external_completed'
       if (!data.playlist.version) draft.ids = draft.ids.filter(x => x !== id)
-      redraw(id)
+      syncDrawer(id)
       s.manage.lists = await api.playlists({ track:s.manage.track })
       toast('已记录校外学习')
     },

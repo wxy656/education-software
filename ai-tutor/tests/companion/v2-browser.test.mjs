@@ -135,7 +135,7 @@ test('API omits empty query values and empty member IDs but preserves false and 
     ['/api/v2/home',undefined],['/api/v2/offline/paper-checkin','{"workId":"a"}']])
 })
 
-import { topbar, subjectHome, paperDrawerView } from '../../mvp/public/v2/views-home.js'
+import { topbar, subjectHome, paperDrawerView, catalog } from '../../mvp/public/v2/views-home.js'
 import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
 import { loadSet } from '../../mvp/public/v2/exercises.js'
 import { quizView, readerView } from '../../mvp/public/v2/views-stages.js'
@@ -292,4 +292,37 @@ test('V05 renders sentence translations, playback modes and contextual phrase ac
   t.preferences.readerPlaybackMode = 'manual'
   delete page.sentences[0].translationZh
   assert.match(readerView(t),/manual" aria-pressed="true"[\s\S]*猫咪/)
+})
+
+test('V08 tabs, dual-tab queue drawer, V02 catalog accordion and V09 cursorTitle avoid flat lists', () => {
+  const lists = {
+    active: [{ seriesId:'pu1', title:'Power Up 1', genre:'structured_textbook', remainingCount:62, currentLesson:{ title:'42--p82.mp4' } }],
+    paused: [{ seriesId:'p1', title:'Paused Course', genre:'authentic_video', remainingCount:5 }],
+    available: [{ seriesId:'a1', title:'Available Course', genre:'graded_reader', remainingCount:10 }]
+  }
+  const activeHtml = libraryView({ lists, tracks:['structured_textbook'], track:'', group:'active' })
+  assert.match(activeHtml,/在学 \(1\)[\s\S]*暂停挂起 \(1\)[\s\S]*可用资料库 \(1\)/)
+  assert.match(activeHtml,/Power Up 1/)
+  assert.doesNotMatch(activeHtml,/Paused Course|Available Course/)
+
+  const draft = {
+    series:{ seriesId:'pu1', title:'Power Up 1', genre:'structured_textbook' },
+    playlist:{ items:[{ workId:'u7', atomId:'a1' }], status:'active', version:1, cursorAtomId:'a1' },
+    catalogLessons:[
+      { atomId:'a1', lessonId:'a1', workId:'u7', unitId:'u7', unitTitle:'Unit 7', title:'42--p82.mp4', status:'pending' },
+      { atomId:'a2', lessonId:'a2', workId:'u8', unitId:'u8', unitTitle:'Unit 8', title:'48--p94.mp4', status:'pending' }
+    ]
+  }
+  const ed = editorView(draft)
+  assert.match(ed,/当前待学队列 \(1\)[\s\S]*资料目录 · 可添加 \(1\)/)
+  assert.match(ed,/queueUnit[\s\S]*drawer-foot[\s\S]*保存待学队列/)
+  assert.doesNotMatch(ed,/48--p94\.mp4/)
+
+  const catHtml = catalog(draft)
+  assert.match(catHtml,/<details class="catalog-group" open>[\s\S]*Unit 7[\s\S]*<details class="catalog-group">[\s\S]*Unit 8/)
+
+  const anHtml = analyticsView({ window:'7d', decisionCards:{ gapCount:0, items:[] },
+    seriesSummary:[{ title:'Power Up 1', cursorWorkId:'pu1_u7', cursorTitle:'42--p82.mp4', periodCompletions:2, completedPaperCount:1, paperAccuracy:0.8, activeGapCount:0 }] })
+  assert.match(anHtml,/42--p82\.mp4/)
+  assert.doesNotMatch(anHtml,/pu1_u7/)
 })

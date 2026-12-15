@@ -2,7 +2,7 @@ import { state as s, persist } from './state.js'
 import { api } from './api.js'
 import { esc, btn, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
-import { topbar, members, familyHome, subjectHome, explore, catalog, bookActions } from './views-home.js'
+import { topbar, members, familyHome, subjectHome, explore, catalog, catalogList, bookActions } from './views-home.js'
 import { loadReview, reviewView, advanceReview } from './views-review.js'
 import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, mathView } from './views-stages.js'
 import { selectOption, answer, scorable } from './questions.js'
@@ -310,7 +310,18 @@ async function act(action,value,el) {
     case 'explore': return openDrawer('free_explore','自由探索',explore(await api.playlists()))
     case 'catalog': {
       const data = await api.playlist(value)
-      return openDrawer('catalog',data.series.title,catalog(data))
+      s.catalogState = { data, query:'', status:'all' }
+      return openDrawer('catalog',data.series.title,catalog(data,s.catalogState))
+    }
+    case 'catalogFilter': {
+      if (!s.catalogState) return
+      s.catalogState.status = value
+      const listEl = document.querySelector('#catalogList')
+      if (listEl) listEl.innerHTML = catalogList(s.catalogState.data,s.catalogState)
+      for (const b of document.querySelectorAll('#catalogFilters button')) {
+        b.className = 'btn btn-' + (b.dataset.value === value ? 'primary btn-sm' : 'outline btn-sm')
+      }
+      return
     }
     case 'extend': {
       const { playlist,catalogLessons } = await api.extend(value)
@@ -469,6 +480,12 @@ async function dispatch(action,value,el) {
 }
 document.addEventListener('input',e => {
   if (e.target.id === 'response') s.stage.drafts[s.stage.questionIndex].text = e.target.value
+  if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
+  if (e.target.id === 'catalogSearch' && s.catalogState) {
+    s.catalogState.query = e.target.value
+    const listEl = document.querySelector('#catalogList')
+    if (listEl) listEl.innerHTML = catalogList(s.catalogState.data,s.catalogState)
+  }
 })
 document.addEventListener('pointerdown',e => {
   const button = e.target.closest('[data-action=voiceAnswer]')
@@ -520,6 +537,7 @@ document.addEventListener('submit',e => {
   tutor.sendTurn(document.querySelector('#message').value.trim())
 })
 document.addEventListener('change',e => {
+  if (e.target.id === 'queueUnit') actions.queueFilter(e.target.value,undefined)
   if (e.target.matches('[data-photo-index]')) actions.photoStatus(e.target)
   if (e.target.id === 'handwriting' && e.target.files.length) dispatch('checkWriting','',e.target)
   if (e.target.id === 'file' && e.target.files.length) tutor.upload(e.target.files[0]).catch(error => toast(error.message))
