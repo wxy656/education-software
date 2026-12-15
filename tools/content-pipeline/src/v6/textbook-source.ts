@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { CleanSourceBundle } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset, SourceAnchor } from "@education-software/contracts/resource-index";
 import { optionalJson, readJson } from "./io.js";
-import { lockAnchor, type RawAnchor, type SourceRef, type TextbookItem, type TextbookSource } from "./source-data.js";
+import { lockAnchor, textbookGuideIds, type RawAnchor, type SourceRef, type TextbookItem, type TextbookSource } from "./source-data.js";
 
 type Video = TextbookSource["videos"][number] & { unitId?: string; duplicateOfAssetId?: string };
 type Document = Pick<TextbookSource["documents"][number], "learningObjectives" | "homeworkTasks" | "commonTrapsAndNotes"> & {
@@ -129,14 +129,15 @@ export function loadTextbookBundles(
     const videos = catalog.ajLessonVideos.filter(video => videoUnit(video) === workId && video.lessonRole !== "non_teaching")
       .sort((a, b) => a.ajIndex - b.ajIndex);
     const documents: TextbookSource["documents"] = [];
-    const ids = new Set([...books.map(book => book.sourceAnchor.assetId), ...videos.map(video => video.assetId)]);
+    const studentBooks = books.filter(book => book.role !== "teacher_book");
+    const ids = new Set([...studentBooks.map(book => book.sourceAnchor.assetId), ...videos.map(video => video.assetId)]);
     const knownItems = new Map<string, TextbookItem>();
     const addDocument = (source: Document, kind: TextbookSource["documents"][number]["kind"]) => {
       const anchor = lockAnchor(source.sourceAnchor, workId);
       const ref = anchor.localRelPath ?? source.assetId;
       if (source.bodyUnitConflict?.resolution && !resolutions.has(ref)) record(ref, source.bodyUnitConflict.resolution);
       if (quarantined.has(source.assetId)) return;
-      for (const id of [source.assetId, ...(source.linkedAssetIds ?? []), source.answerAssetId]) if (id) ids.add(id);
+      if (kind !== "guide") for (const id of [source.assetId, ...(source.linkedAssetIds ?? []), source.answerAssetId]) if (id) ids.add(id);
       documents.push({
         assetId: source.assetId, title: source.originalFileTitle ?? source.documentTitle ?? source.lessonCode ?? source.assetId,
         kind, sourceAnchor: anchor, vocabulary: source.coreVocabulary, grammar: source.keySentencesAndGrammar,
@@ -233,16 +234,20 @@ export function loadTextbookBundles(
     items.push(...knownItems.values());
     // Some conflict lists use the short worksheet reference, while the clean index includes the asset ID.
     for (const item of items) {
+      ids.add(item.sourceAnchor.assetId);
       const short = item.itemRef.replace(/:asset_[^:]+:/, ":");
       if (conflictNotes[short]) conflictNotes[item.itemRef] = conflictNotes[short];
     }
-    if (useCurated) for (const knowledge of unit.tier1KnowledgeUnits) for (const anchor of knowledge.sourceAnchors) ids.add(anchor.assetId);
-    const sourceAnchors: SourceAnchor[] = [
-      ...books.map(book => book.sourceAnchor), ...documents.map(doc => doc.sourceAnchor),
-      ...videos.map(video => lockAnchor(video, workId, { printedPage: video.pageMarker?.toString() })),
-    ];
     const metadata: TextbookSource = { videos, books, documents, items,
       ...(useCurated && { legacyKnowledge: unit.tier1KnowledgeUnits, legacyTraps: unit.knownTraps }), conflicts: conflictNotes };
+    const offline = textbookGuideIds(metadata);
+    for (const knowledge of metadata.legacyKnowledge ?? []) {
+      for (const anchor of knowledge.sourceAnchors) if (!offline.has(anchor.assetId)) ids.add(anchor.assetId);
+    }
+    const sourceAnchors: SourceAnchor[] = [
+      ...studentBooks.map(book => book.sourceAnchor), ...documents.filter(doc => doc.kind !== "guide").map(doc => doc.sourceAnchor),
+      ...videos.map(video => lockAnchor(video, workId, { printedPage: video.pageMarker?.toString() })),
+    ];
     return {
       work: { workId, seriesId: "series:pu1", title: unit.unitTitle, order,
         errata: conflicts.map(conflict => ({

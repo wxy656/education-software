@@ -1,10 +1,12 @@
+import { aggregateTextbookWorksheets } from "../src/v6/textbook-items.js";
+import { alignReaderAudioTimings, loadStructuredReaderPack, renderReaderPages, tokenizeReaderPage } from "../src/v6/index.js";
 import { extractPdfTexts, uniqueStoryPages } from "../src/v6/pdf-text-extract.js";
 import { quoteKey } from "../src/v6/profile.js";
 import { checkPage } from "../src/v6/step1-validator.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,7 +16,7 @@ import type { EvidenceProtocolClient, LearnerSnapshot, NeutralAssessmentItem } f
 import type { GraphConcept, GraphEdge, GraphSeries } from "@education-software/contracts/graph-protocol";
 import type { WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { MediaKind, ResourceAsset } from "@education-software/contracts/resource-index";
-import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, SqliteKnowledgeGraphClient } from "@education-software/knowledge-graph";
+import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, writeKnowledgeGraphSqlite, SqliteKnowledgeGraphClient } from "@education-software/knowledge-graph";
 import { DefaultPlanSolver } from "../../../packages/curriculum-planner/src/plan-solver.js";
 import { DEFAULT_PU1_CURRICULUM_PROFILE, synthesizeEffectivePolicy } from "../../../packages/curriculum-planner/src/policy.js";
 import { runGraphCli } from "../src/v6/graph-cli.js";
@@ -42,6 +44,7 @@ function fixtures(root: string) {
   const sb = asset("student", "pdf"), ab = asset("activity", "pdf"), tb = asset("teacher", "pdf");
   const aj = asset("lecture", "video", 12500), aj2 = asset("walkthrough", "video", 7500);
   const guide = asset("guide", "docx"), companion = asset("companion", "docx"), empty = asset("empty", "docx");
+  const offline = asset("指引单", "docx");
   const unitId = "pu1_u7";
   const itemAnchor = { ...guide, unitOrBookId: unitId, originalItemNo: "1", quote: "What are you doing?" };
   json(join(prepared, "02-powerup/pu1-catalog.json"), {
@@ -76,7 +79,7 @@ function fixtures(root: string) {
       curatedQuestionPool: {
         readyForTvPractice: [{ itemRef: "w:guide:1:1", originalInteractionType: "multiple_choice", sourceAnchor: itemAnchor,
           promptText: "What are you doing?", options: [{ id: "A", text: "I am playing." }, { id: "B", text: "I playing." }],
-          answerKey: "A", readyForTvPractice: true }],
+          answerKey: "A", linkedUnitKeys: ["en.chunk.watch_television"], readyForTvPractice: true }],
         recommendedControlledAdaptations: [{ itemRef: "w:guide:1:2", originalInteractionType: "picture_true_false",
           sourceAnchor: { ...itemAnchor, originalItemNo: "2" }, promptText: "Does this match the picture?",
           answerKey: "true", passageOrStimulus: "I am watching television.", adaptationDesign: { verificationZh: "Match the original picture." },
@@ -101,6 +104,8 @@ function fixtures(root: string) {
       findingZh: "原题配图提供人物和位置。", handlingZh: "只允许保留原图和原选项的改编。" }],
   });
   json(join(prepared, "02-powerup/u7-u8-guides-v2.json"), { documents: [{
+    ...offline, unitId, sourceAnchor: offline, originalFileTitle: "指引单",
+  }, {
     ...guide, unitId, lessonCode: "U7_guide", originalFileTitle: "U7 guide", sourceAnchor: itemAnchor,
     learningObjectives: ["Talk about sports"], homeworkTasks: ["Read page 82"], commonTrapsAndNotes: ["Check spelling"],
     coreVocabulary: [...Array.from({ length: 30 }, (_, i) => ({ term: `term ${i}`, meaning: "word" })),
@@ -154,7 +159,7 @@ function fixtures(root: string) {
   json(join(prepared, "04-raz-f/lesson-plans.json"), { plans: [{ bookId, sourceAnchor: { ...lesson, pdfPage: 1 },
     wordCount: 100, aboutTheBook: "Jupe and Zog cook chicken for dinner.",
     readingStrategy: "Make, revise, and confirm predictions", comprehensionSkill: "Cause and effect",
-    phonicsOrWordWork: ["Phonics: Long vowel i", "Grammar and Mechanics: Past tense verbs"],
+    phonicsOrWordWork: ["Phonics: Phoneme blending", "Phonics: Long vowel i", "Grammar and Mechanics: Past tense verbs"],
     vocabulary: { highFrequencyWords: ["they", "we"], contentVocabulary: ["chicken"], storyWords: ["dinner"] },
   }] });
   json(join(prepared, "04-raz-f/quizzes.json"), { quizzes: [{ bookId, sourceAnchor: quizAnchor,
@@ -206,6 +211,29 @@ function fixtures(root: string) {
   return { prepared, media, narration: audio.localRelPath, cues };
 }
 
+test("teacher inputs stay offline and RAZ syllabus terms use matching student pages", t => {
+  const root = mkdtempSync(join(tmpdir(), "v6-teacher-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prepared, media } = fixtures(root);
+  const bundles = cleanSourceBundles({ preparedDir: prepared, mediaRoot: media, outDir: root, slice: "full" });
+  const raz = bundles.find(b => b.genre === "graded_reader")!;
+  assert.ok(raz.metadata!.lessonPlan);
+  const pu = bundles.find(b => b.genre === "structured_textbook")!;
+  assert.match(JSON.stringify(pu.metadata!.books), /teacher_book/);
+  assert.match(JSON.stringify(pu.metadata!.documents), /指引单/);
+  for (const bundle of [pu, raz]) {
+    assert.ok(![...bundle.resourceAssets, ...bundle.sourceAnchors].some(a =>
+      ["teacher", "指引单", "raz_lesson"].includes(a.assetId)));
+  }
+  raz.metadata!.uniqueStoryPages = [{ pdfPage: 3, text: "They cook." }, { pdfPage: 6, text: "Chicken for dinner!" }];
+  const profile = extractWorkProfile(raz);
+  assert.ok(!profile.concepts.some(c => c.prototype === "phoneme_blending"));
+  const uses = profile.appearances.filter(a => a.pedagogicalRole === "systematic_teach");
+  assert.ok(uses.every(a => a.sourceAnchor.assetId === "raz_book" && a.evidenceOrigin === "official_syllabus"));
+  assert.equal(uses.find(a => a.surfaceForm === "chicken")?.sourceAnchor.pdfPage, 6);
+  assert.equal(uses.find(a => a.surfaceForm === "we")?.sourceAnchor.pdfPage, 3);
+});
+
 test("v6 CLI builds independent stage files, prepares media and packs both shelf and one series", async t => {
   const root = mkdtempSync(join(tmpdir(), "v6-pipeline-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -229,8 +257,10 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.ok(pu1.appearances.some(a => a.evidenceOrigin === "legacy_curated"));
   assert.ok(pu1.appearances.some(a => a.evidenceOrigin === "institution_guide"));
   assert.equal(pu1.work.primaryThemeId, pu1.work.themeIds[0]);
-  for (const value of ["Talk about sports", "Read page 82", "Check spelling", "I am watching television."]) {
-    assert.ok(pu1.textChunks?.some(chunk => chunk.text.includes(value)));
+  assert.ok(pu1.textChunks?.some(chunk => chunk.text.includes("I am watching television.")));
+  for (const value of ["Talk about sports", "Read page 82", "Check spelling"]) {
+    assert.ok(JSON.stringify(raw.metadata!.documents).includes(value));
+    assert.ok(!pu1.textChunks?.some(chunk => chunk.text.includes(value)));
   }
   const bodyWords = cues.map(cue => cue.text.split(" ").length).reduce((a, b) => a + b);
   assert.equal(bundles[1].metadata!.wordsPerMinute, Math.round(bodyWords * 60000 / (cues.at(-1)!.endMs - cues[0].startMs)));
@@ -239,7 +269,7 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   assert.equal(pu1.work.durationMs, 20000);
   assert.equal(pu1.work.errata?.length, 2);
   assert.equal(pu1.work.synopsis, 'Cross-curricular lesson "Shapes around us"');
-  assert.ok(pu1.atoms.some(atom => atom.passage?.includes("Shapes around us")));
+  assert.ok(!pu1.atoms.some(atom => atom.passage?.includes("Shapes around us")));
   const ids = new Set(pu1.concepts.map(concept => concept.conceptId));
   for (const term of ["plane", "bus", "motorbike", "lorry", "dad", "father", "arm", "foot", "big", "small",
     "camera", "pencil_case", "ice_cream", "sock", "shoe", "boot", "eye"]) assert.ok(ids.has(`en:lexeme:${term}`), term);
@@ -290,6 +320,13 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   const dbPath = join(stage("shelf"), "knowledge-graph.sqlite");
   const shelf = exportKnowledgeGraphPackage(dbPath);
   assert.equal(shelf.works.length, 5);
+  assert.ok(!shelf.resourceAssets.some(a => ["teacher", "指引单", "raz_lesson"].includes(a.assetId)));
+  assert.ok(shelf.resourceAssets.some(a => a.assetId === "guide"));
+  assert.ok(!shelf.atoms.some(a => a.atomType === "guide"));
+  assert.ok(!shelf.concepts.some(c => c.prototype === "phoneme_blending"));
+  const syllabus = shelf.appearances.filter(a => a.pedagogicalRole === "systematic_teach");
+  assert.ok(syllabus.some(a => a.evidenceOrigin === "institution_guide" && a.sourceAnchor.assetId === "student"));
+  assert.ok(syllabus.some(a => a.evidenceOrigin === "official_syllabus" && a.sourceAnchor.assetId === "raz_book"));
   assert.ok(shelf.textChunks?.some(chunk => chunk.startMs === cues[0].startMs && chunk.text === cues[0].text));
   assert.ok(!shelf.conceptAliases.some(alias => alias.aliasKey === "en:chunk:watch_television" && alias.canonicalKey === "en:chunk:watch_tv"));
   for (const bundle of bundles.filter(b => b.genre === "authentic_video")) {
@@ -495,10 +532,32 @@ function graph(id: string, concepts: GraphConcept[], edges: GraphEdge[] = []) {
   const series: GraphSeries = { seriesId: `series:${id}`, title: id, genre: "structured_textbook", subjectId: "english" };
   const profile: WorkProfile = { work: { workId: id, seriesId: series.seriesId, title: id, order: 1,
     themeIds: ["food_drinks"], skillDimensionIds: [], strategyIds: [] }, concepts,
-    atoms: [], appearances: [], resourceAssets: [], traps: [] };
+    atoms: [{ atomId: id, workId: id, order: 1, atomType: "textbook_pages", origin: "native",
+      sourceAnchor: { assetId: id }, trustStatus: "human_verified" }],
+    appearances: concepts.map(({ conceptId }) => ({ conceptId, atomId: id, sourceAnchor: { assetId: id },
+      pedagogicalRole: "systematic_teach", clarity: 1 })),
+    resourceAssets: [{ assetId: id, localRelPath: id + ".pdf", mediaKind: "pdf", collection: "test",
+      trustStatus: "human_verified" }], traps: [] };
   return buildSeriesGraph(series, [profile], DEFAULT_ENGLISH_TAXONOMIES,
     { generatedAt: "2026-01-01T00:00:00.000Z", refineSeriesGraph: graph => ({ ...graph, edges: [...graph.edges, ...edges] }) });
 }
+
+test("sanitize CLI migrates a legacy SQLite file and leaves the input intact", async t => {
+  const root = mkdtempSync(join(tmpdir(), "v6-migrate-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const input = join(root, "old.sqlite"), output = join(root, "new.sqlite");
+  const pkg = assembleKnowledgeGraphPackage({ taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
+    seriesGraphs: [graph("unit", [concept("lexeme", "pen")])] });
+  pkg.resourceAssets.push({ assetId: "plan", collection: "raz", localRelPath: "lesson_plan.pdf",
+    mediaKind: "pdf", trustStatus: "human_verified" });
+  pkg.appearances[0].sourceAnchor = { assetId: "plan", pdfPage: 8 };
+  writeKnowledgeGraphSqlite(input, pkg);
+  await runGraphCli(["sanitize", "--in", input, "--out", output]);
+  assert.equal(exportKnowledgeGraphPackage(input).resourceAssets.length, 2);
+  const migrated = exportKnowledgeGraphPackage(output);
+  assert.deepEqual(migrated.resourceAssets.map(a => a.assetId), ["unit"]);
+  assert.deepEqual(migrated.appearances[0].sourceAnchor, { assetId: "unit" });
+});
 
 test("L3 preserves senses and pragmatic functions, merges aliases and downgrades a cross-series cycle", () => {
   const farm = concept("lexeme", "Chicken", { evidence: "The hen lives on a farm." });
@@ -896,4 +955,139 @@ Image.effect_noise((1200, 1200), 100).convert("RGB").save(root / "oversize.webp"
     const converted = Buffer.from(adapted.mediaFiles.get(image)!);
     assert.ok(isWebp(converted) && converted.length <= MAX_WEBP_BYTES);
   }
+});
+
+test("reader tokens preserve typography and match words, inflections and whole chunks", () => {
+  const text = "“Don’t pick up cats!”  Pick, up.";
+  const { tokens, sentences } = tokenizeReaderPage(text, new Map([
+    ["dont", "negation"], ["pick_up", "chunk"], ["cat", "animal"], ["pick", "verb"],
+  ]));
+  assert.equal(tokens.map(t => t.text).join(""), text);
+  assert.deepEqual(sentences.map(s => s.text), ["“Don’t pick up cats!”", "Pick, up."]);
+  assert.deepEqual(tokens.filter(t => t.isWord).map(t => [t.normalized, t.conceptId, t.sentenceIndex]), [
+    ["dont", "negation", 0], ["pick", "chunk", 0], ["up", undefined, 0], ["cats", "animal", 0],
+    ["pick", "verb", 1], ["up", undefined, 1],
+  ]);
+  assert.ok(tokens.every((t, i) => t.tokenIndex === i));
+});
+
+function timingPages() {
+  return ["Go. Come back!", "One two three."].map((text, i) => ({
+    text, pageNumber: i + 1, pdfPage: i + 3, ...tokenizeReaderPage(text),
+  }));
+}
+
+test("reader timings fall back to word counts across pages and sentences", async () => {
+  const pages = await alignReaderAudioTimings({ pages: timingPages(), durationMs: 6000 });
+  assert.deepEqual(pages.map(p => [p.audioStartMs, p.audioEndMs]), [[0, 3000], [3000, 6000]]);
+  assert.deepEqual(pages.flatMap(p => p.sentences.map(s => [s.startMs, s.endMs])), [[0, 1000], [1000, 3000], [3000, 6000]]);
+});
+
+test("reader timings snap to a detected pause and keep sentence endpoints contiguous", async t => {
+  const ffmpeg = resolveFfmpegBinary();
+  if (!ffmpeg) return t.skip("Requires ffmpeg");
+  const root = mkdtempSync(join(tmpdir(), "reader-pause-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const audioPath = join(root, "speech.wav");
+  execFileSync(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=6",
+    "-af", "volume=enable='between(t,3,4)':volume=0", audioPath]);
+  const [a, b] = await alignReaderAudioTimings({ pages: timingPages(), audioPath });
+  assert.ok(Math.abs(a.audioEndMs! - 3500) < 40);
+  assert.equal(a.sentences.at(-1)?.endMs, b.audioStartMs);
+  assert.equal(b.audioEndMs, 6000);
+});
+
+test("extract-readers writes and caches cropped spreads and portrait pages with graph concepts", async t => {
+  if (spawnSync("python3", ["-c", "import pypdfium2, PIL"]).status !== 0) return t.skip("Requires PDFium and Pillow");
+  const root = mkdtempSync(join(tmpdir(), "reader-pack-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { prepared, media } = fixtures(root);
+  const outDir = join(root, "packs"), workId = "raz_f21", pdfPath = join(media, "raz_book.pdf");
+  execFileSync("python3", ["-c", String.raw`
+import ctypes, sys, pypdfium2 as pdfium
+from pypdfium2 import raw
+def label(page, x, y, value):
+    obj = raw.FPDFPageObj_NewTextObj(pdf, b"Helvetica", 12)
+    buf = ctypes.create_string_buffer(value.encode("utf-16-le") + b"\0\0")
+    raw.FPDFText_SetText(obj, ctypes.cast(buf, ctypes.POINTER(ctypes.c_ushort)))
+    raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
+    raw.FPDFPage_InsertObject(page, obj)
+with pdfium.PdfDocument.new() as pdf:
+    for rotation in [0, 180]:
+        page = pdf.new_page(612, 792)
+        page.set_cropbox(0, 396, 612, 792)
+        page.set_rotation(rotation)
+        label(page, 25, 600, "They cook.")
+        label(page, 330, 600, "Chicken for dinner!")
+        label(page, 25, 200, "Outside the crop.")
+        page.gen_content()
+        page.close()
+    page = pdf.new_page(396, 612)
+    label(page, 30, 200, "We eat.")
+    label(page, 30, 50, "Dinner • Level F")
+    label(page, 350, 30, "5")
+    page.gen_content()
+    page.close()
+    page = pdf.new_page(612, 792)
+    page.set_cropbox(0, 0, 612, 396)
+    page.set_rotation(180)
+    label(page, 260, 120, "A single wide page.")
+    page.gen_content()
+    page.close()
+    page = pdf.new_page(396, 612)
+    label(page, 30, 50, "www.readinga-z.com")
+    page.gen_content()
+    page.close()
+    pdf.save(sys.argv[1])
+`, pdfPath]);
+  await runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media, "--out-dir", root,
+    "--series", "raz_f", "--slice", "full", "--media-mode", "synthetic"]);
+  await runGraphCli(["extract-readers", "--graph-db", join(root, "knowledge-graph.sqlite"), "--media-root", media,
+    "--out-dir", outDir, "--work-ids", workId, "--concurrency", "1"]);
+  assert.equal(loadStructuredReaderPack(outDir, "missing"), null);
+  const pack = loadStructuredReaderPack(outDir, workId)!;
+  assert.deepEqual(pack.pages.map(p => [p.pageNumber, p.pdfPage, p.half, p.text]), [
+    [1, 1, "left", "They cook."], [2, 1, "right", "Chicken for dinner!"], [3, 3, undefined, "We eat."],
+    [4, 4, undefined, "A single wide page."],
+  ]);
+  assert.ok(pack.pages[1].tokens[0].conceptId);
+  assert.equal(pack.audioAssetId, "raz_narration");
+  assert.equal(pack.pages[3].audioEndMs, 1000);
+  assert.equal(JSON.parse(readFileSync(join(outDir, "index.json"), "utf8")).packs[0].pageCount, 4);
+  const cached = await renderReaderPages({ pdfPath, outDir, workId });
+  assert.deepEqual(cached.map(p => p.imageRelPath), pack.pages.map(p => p.imageRelPath));
+  execFileSync("python3", ["-c", "import sys; from PIL import Image; assert [Image.open(p).height > 1280 for p in sys.argv[1:]] == [True, True, True, False]",
+    ...cached.map(p => join(outDir, p.imageRelPath))]);
+});
+
+test("textbook worksheets map composite test numbers and keep document-only sheets", () => {
+  const work = { workId: "u1", seriesId: "pu1", title: "Unit 1", order: 1, themeIds: [], skillDimensionIds: [], strategyIds: [] };
+  const atom = { workId: "u1", order: 1, origin: "native", trustStatus: "inferred" } as const;
+  const bundles = aggregateTextbookWorksheets({ works: [work], assets: [], appearances: [], atoms: [
+    { ...atom, atomId: "u1:t:test:part2_q4", atomType: "paper_or_oral_item",
+      sourceAnchor: { assetId: "test", localRelPath: "Unit Test.pdf", originalItemNo: "Part2_Q4" } },
+    { ...atom, atomId: "u1:sheet", atomType: "worksheet",
+      sourceAnchor: { assetId: "sheet", localRelPath: "unit/语法1.png" } },
+  ] });
+  assert.equal(bundles[0].worksheetKind, "unit_test");
+  assert.equal(bundles[0].items[0].itemKey, "2.4");
+  assert.equal(bundles[1].lessonLabel, "语法1");
+  assert.equal(bundles[1].thumbnailRelPath, "unit/语法1.png");
+  assert.equal(bundles[1].itemCount, 0);
+});
+
+const pu1Database = join(import.meta.dirname, "../../../runtime-data/english-v6/knowledge-graph.sqlite");
+test("PU1 collapses 2,241 paper atoms into 139 item-bearing files", { skip: !existsSync(pu1Database) }, async t => {
+  const client = SqliteKnowledgeGraphClient.open(pu1Database);
+  t.after(() => client.close());
+  const bundles = await client.listWorksheets({ seriesId: "series:pu1" });
+  assert.equal(bundles.reduce((sum, bundle) => sum + bundle.itemCount, 0), 2241);
+  assert.equal(bundles.filter(bundle => bundle.itemCount).length, 139);
+  assert.ok(bundles.length < 200);
+  const counts = new Map<string, number>();
+  for (const bundle of bundles) {
+    counts.set(bundle.workId, (counts.get(bundle.workId) ?? 0) + 1);
+    assert.equal(new Set(bundle.items.map(item => item.itemKey)).size, bundle.itemCount, bundle.title);
+  }
+  assert.ok(Math.max(...counts.values()) <= 25);
 });

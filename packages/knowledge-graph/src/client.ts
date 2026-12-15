@@ -23,9 +23,13 @@ import type {
   GraphWork,
   GraphWorkDetail,
   LearningAtom,
+  ListWorksheetsQuery,
+  WorksheetBundle,
   SearchConceptsQuery,
 } from "@education-software/contracts/graph-protocol";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
+import { aggregateWorksheets } from "./worksheets.js";
+import { isTeacherOnlyAsset } from "./sanitize.js";
 import { linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns } from "./schema.js";
 
 function parseData<T>(data: SQLOutputValue): T {
@@ -77,7 +81,24 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return readTaxonomies(this.db);
   }
 
+  private hiddenAssets?: Set<string>;
+
+  private teacherAssets() {
+    return this.hiddenAssets ??= new Set(this.statement("SELECT asset_id, local_rel_path FROM resource_assets").all()
+      .filter(row => isTeacherOnlyAsset({ localRelPath: row.local_rel_path as string }))
+      .map(row => row.asset_id as string));
+  }
+
+  private studentAtomFilter() {
+    const ids = this.teacherAssets();
+    const clauses = ["a.atom_type <> 'guide'"];
+    if (ids.size) clauses.push("a.data ->> '$.sourceAnchor.assetId' NOT IN (SELECT value FROM json_each(?))");
+    const parameters: SQLInputValue[] = ids.size ? [JSON.stringify([...ids])] : [];
+    return { clauses, parameters };
+  }
+
   readCatalogSnapshot() {
+    const { clauses, parameters } = this.studentAtomFilter();
     const trapsByConcept = new Map<string, GraphTrap[]>();
     for (const row of this.statement(`
       SELECT tc.concept_id, t.data FROM trap_concepts tc JOIN traps t ON t.trap_id = tc.trap_id
@@ -85,7 +106,9 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     `).iterate()) {
       const id = row.concept_id as string;
       const traps = trapsByConcept.get(id) ?? [];
-      traps.push(parseData<GraphTrap>(row.data));
+      const trap = parseData<GraphTrap>(row.data);
+      trap.evidenceAnchors = trap.evidenceAnchors.filter(a => !this.teacherAssets().has(a.assetId));
+      if (trap.evidenceAnchors.length) traps.push(trap);
       trapsByConcept.set(id, traps);
     }
     const aliases = new Map<string, string>();
@@ -95,15 +118,18 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return {
       series: this.readData<GraphSeries>("SELECT data FROM series ORDER BY series_id"),
       works: this.readData<GraphWork>("SELECT data FROM works ORDER BY series_id, work_order, work_id"),
-      atoms: this.readData<LearningAtom>("SELECT data FROM learning_atoms ORDER BY work_id, atom_order, atom_id"),
+      atoms: this.readData<LearningAtom>(`
+        SELECT a.data FROM learning_atoms a WHERE ${clauses.join(" AND ")} ORDER BY work_id, atom_order, atom_id
+      `, ...parameters),
       concepts: this.readData<GraphConcept>("SELECT data FROM concepts"),
       appearances: this.readData<ConceptAtomAppearance>(`
         SELECT ca.data FROM concept_atoms ca JOIN works w ON w.work_id = ca.work_id
         JOIN learning_atoms a ON a.atom_id = ca.atom_id
+        WHERE ${clauses.join(" AND ")}
         ORDER BY ca.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id, ca.appearance_id
-      `),
+      `, ...parameters).filter(a => !this.teacherAssets().has(a.sourceAnchor.assetId)),
       trapsByConcept, aliases,
-      assets: this.readData<ResourceAsset>("SELECT data FROM resource_assets ORDER BY asset_id"),
+      assets: this.readData<ResourceAsset>("SELECT data FROM resource_assets ORDER BY asset_id").filter(a => !isTeacherOnlyAsset(a)),
     };
   }
 
@@ -124,18 +150,50 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     `, ...parameters, limit ?? -1);
   }
 
+  async listWorksheets({ workId, seriesId, worksheetKind }: ListWorksheetsQuery = {}): Promise<WorksheetBundle[]> {
+    const works = this.readData<GraphWork>(`
+      SELECT data FROM works WHERE (? IS NULL OR work_id = ?) AND (? IS NULL OR series_id = ?)
+      ORDER BY series_id, work_order, work_id
+    `, workId ?? null, workId ?? null, seriesId ?? null, seriesId ?? null);
+    const { clauses, parameters } = this.studentAtomFilter();
+    const atoms = this.readData<LearningAtom>(`
+      SELECT a.data FROM learning_atoms a WHERE ${inList("a.work_id")} AND ${clauses.join(" AND ")}
+      AND a.atom_type IN ('paper_or_oral_item','worksheet','feedback','unit_assessment','lecture_segment','workbook_walkthrough')
+      ORDER BY a.work_id, a.atom_order, a.atom_id
+    `, JSON.stringify(works.map(work => work.workId)), ...parameters);
+    const appearances = this.readData<ConceptAtomAppearance>(`
+      SELECT data FROM concept_atoms WHERE ${inList("atom_id")} ORDER BY appearance_id
+    `, JSON.stringify(atoms.map(atom => atom.atomId))).filter(a => !this.teacherAssets().has(a.sourceAnchor.assetId));
+    const assets = this.readData<ResourceAsset>(`
+      SELECT data FROM resource_assets WHERE ${inList("asset_id")}
+    `, JSON.stringify([...new Set(atoms.map(atom => atom.sourceAnchor.assetId))]));
+    const bundles = aggregateWorksheets({ works, atoms, appearances, assets });
+    return worksheetKind ? bundles.filter(bundle => bundle.worksheetKind === worksheetKind) : bundles;
+  }
+
+  async getWorksheet(worksheetId: string): Promise<WorksheetBundle | null> {
+    const row = this.statement(`
+      SELECT work_id FROM works WHERE substr(?, 1, length(work_id) + 1) = work_id || ':'
+      ORDER BY length(work_id) DESC LIMIT 1
+    `).get(worksheetId);
+    if (!row) return null;
+    const bundles = await this.listWorksheets({ workId: row.work_id as string });
+    return bundles.find(bundle => bundle.worksheetId === worksheetId) ?? null;
+  }
+
   async getWorkDetail(workId: string): Promise<GraphWorkDetail | null> {
     const work = this.lookupWork(workId);
     if (!work) return null;
 
+    const { clauses, parameters } = this.studentAtomFilter();
     const atoms = this.readData<LearningAtom>(`
-      SELECT data FROM learning_atoms WHERE work_id = ? ORDER BY atom_order, atom_id
-    `, workId);
+      SELECT a.data FROM learning_atoms a WHERE work_id = ? AND ${clauses.join(" AND ")} ORDER BY atom_order, atom_id
+    `, workId, ...parameters);
     const appearances = this.readData<ConceptAtomAppearance>(`
       SELECT ca.data FROM learning_atoms a JOIN concept_atoms ca ON ca.atom_id = a.atom_id
-      WHERE a.work_id = ?
+      WHERE a.work_id = ? AND ${clauses.join(" AND ")}
       ORDER BY a.atom_order, a.atom_id, ca.appearance_id
-    `, workId);
+    `, workId, ...parameters).filter(a => !this.teacherAssets().has(a.sourceAnchor.assetId));
     const storyContinuations = this.readData<GraphEdge>(`
       SELECT data FROM graph_edges
       WHERE edge_type = 'continues_story' AND (from_id = ? OR to_id = ?)
@@ -260,8 +318,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
   }
 
   async findAtoms(query: FindAtomsQuery): Promise<FindAtomsResponse> {
-    const clauses: string[] = [];
-    const parameters: SQLInputValue[] = [];
+    const { clauses, parameters } = this.studentAtomFilter();
     const appearanceClauses: string[] = [];
     const appearanceParameters: SQLInputValue[] = [];
     for (const [column, values] of [
@@ -326,10 +383,9 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
       parameters.push(...appearanceParameters);
     }
 
-    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const atoms = this.readData<LearningAtom>(`
       SELECT a.data FROM learning_atoms a JOIN works w ON w.work_id = a.work_id
-      ${where}
+      WHERE ${clauses.join(" AND ")}
       ORDER BY a.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id
       LIMIT ?
     `, ...parameters, query.limit ?? -1);
@@ -342,7 +398,9 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
       SELECT ca.data FROM concept_atoms ca WHERE ${inList("ca.atom_id")} ${appearanceFilter}
       ORDER BY ca.appearance_id
     `, JSON.stringify([...matches.keys()]), ...appearanceParameters);
-    for (const appearance of appearances) matches.get(appearance.atomId)!.appearances.push(appearance);
+    for (const appearance of appearances) {
+      if (!this.teacherAssets().has(appearance.sourceAnchor.assetId)) matches.get(appearance.atomId)!.appearances.push(appearance);
+    }
     return [...matches.values()];
   }
 
@@ -362,15 +420,16 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
 
   async getResourceAsset(assetId: string): Promise<ResourceAsset | null> {
     const row = this.statement("SELECT data FROM resource_assets WHERE asset_id = ?").get(assetId);
-    return row ? parseData<ResourceAsset>(row.data) : null;
+    const asset = row && parseData<ResourceAsset>(row.data);
+    return asset && !isTeacherOnlyAsset(asset) ? asset : null;
   }
 
   async listResourceAssets({ collection, mediaKind }: ResourceAssetFilter = {}): Promise<ResourceAsset[]> {
-    return this.readData(`
+    return this.readData<ResourceAsset>(`
       SELECT data FROM resource_assets
       WHERE (? IS NULL OR collection = ?) AND (? IS NULL OR media_kind = ?)
       ORDER BY asset_id
-    `, collection ?? null, collection ?? null, mediaKind ?? null, mediaKind ?? null);
+    `, collection ?? null, collection ?? null, mediaKind ?? null, mediaKind ?? null).filter(a => !isTeacherOnlyAsset(a));
   }
 
   private resolveConceptIds(ids: readonly string[]): string[] {

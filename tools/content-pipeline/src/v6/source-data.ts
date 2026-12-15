@@ -1,3 +1,4 @@
+import { isTeacherOnlyAsset } from "@education-software/knowledge-graph";
 import type { PdfTextPage } from "./pdf-text-extract.js";
 import type { SourceAnchor, VerificationStatus } from "@education-software/contracts/resource-index";
 
@@ -160,4 +161,14 @@ export interface TextbookSource {
     evidenceWorksheetRefs?: Array<{ documentId: string; sectionNo: number; itemNo: string }>;
   }>;
   conflicts: Record<string, string>;
+}
+
+export function textbookGuideIds({ books, documents, legacyKnowledge = [] }:
+  Pick<TextbookSource, "books" | "documents" | "legacyKnowledge">) {
+  return new Set([
+    ...books.filter(b => b.role === "teacher_book").map(b => b.sourceAnchor.assetId),
+    ...documents.filter(d => d.kind === "guide").map(d => d.assetId),
+    // Curated knowledge may cite another unit's guide.
+    ...legacyKnowledge.flatMap(row => row.sourceAnchors.filter(isTeacherOnlyAsset).map(a => a.assetId)),
+  ]);
 }

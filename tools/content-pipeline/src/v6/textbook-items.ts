@@ -3,6 +3,7 @@ import type { SourceAnchor } from "@education-software/contracts/resource-index"
 import { baseLexeme, normalizePrototype } from "./canonical-key.js";
 import { normalizeOptions, quoteKey, unique, wordsIn } from "./profile.js";
 import { lockAnchor, type TextbookItem } from "./source-data.js";
+export { aggregateWorksheets as aggregateTextbookWorksheets } from "@education-software/knowledge-graph";
 
 type Options = PreparedAdaptationDraft["options"];
 

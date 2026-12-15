@@ -2,7 +2,7 @@ import type { LearningAtom } from "@education-software/contracts/graph-protocol"
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
 import { concept, grammarRuleId, grammarSubtype, normalizePrototype, taxonomyIds, themesFor } from "./canonical-key.js";
 import { detectNames, type ProfileBuilder, unique, wordsIn } from "./profile.js";
-import { lockAnchor, type RawAnchor, type TextbookItem, type TextbookSource } from "./source-data.js";
+import { lockAnchor, textbookGuideIds, type RawAnchor, type TextbookItem, type TextbookSource } from "./source-data.js";
 import { adaptationDraft, answerKeyText, intrinsicForm, itemPassage, itemPrompt, objectiveOptions } from "./textbook-items.js";
 
 const farmNames = ["Jenny", "Jim", "Mr Friendly", "Mrs Friendly", "Harry", "Gracie", "Shelly", "Tom", "Eva", "Ben",
@@ -96,6 +96,14 @@ function textbookItem(
   return builder.atom(item.itemRef, direct ? "objective_item" : "paper_or_oral_item", form, sourceAnchor, { ...base, ...objective });
 }
 
+export function primaryTextbookAtom(atoms: LearningAtom[]) {
+  return atoms.find(a => a.atomId.endsWith(":student_book"))
+    ?? atoms.find(a => a.atomType === "home_booklet")
+    ?? atoms.find(a => a.atomType === "textbook_pages")
+    ?? atoms.find(a => a.atomType === "lecture_segment")
+    ?? atoms[0];
+}
+
 export function extractTextbook(builder: ProfileBuilder, source: TextbookSource, rule = true): void {
   const { profile, atom, asset, learn } = builder;
   const { work } = profile;
@@ -125,7 +133,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
   if (home) byAsset.set(home.sourceAnchor.assetId, atom("home_booklet", "home_booklet", undefined, home.sourceAnchor));
   const addDocuments = (assessment: boolean) => {
     for (const doc of source.documents) {
-      if ((doc.kind === "unit_assessment") !== assessment || byAsset.has(doc.assetId)) continue;
+      if (doc.kind === "guide" || (doc.kind === "unit_assessment") !== assessment || byAsset.has(doc.assetId)) continue;
       byAsset.set(doc.assetId, atom(`${doc.kind}:${doc.assetId}`, doc.kind, undefined, doc.sourceAnchor,
         { title: doc.title, passage: [...(doc.learningObjectives ?? []), ...(doc.homeworkTasks ?? []),
           ...(doc.commonTrapsAndNotes ?? []), ...(doc.context ?? []),
@@ -157,32 +165,36 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
   work.conflictFlag = profile.atoms.some(atom => atom.conflictFlag) || undefined;
   work.mediaStatus = source.videos.length ? source.videos.every(video => Boolean(asset(video.assetId).durationMs)) ? "ready" : "missing" : undefined;
   if (!rule) return;
+  const primary = primaryTextbookAtom(profile.atoms);
+  const guides = textbookGuideIds(source);
   for (const row of legacy) {
     const concepts = knowledgeFrom(row);
     conceptsByKey.set(row.unitKey, unique(concepts.map(knowledge => knowledge.conceptId)));
     for (const raw of row.sourceAnchors) {
-      const anchor = anchorFor(raw);
-      let sourceAtom = byAsset.get(anchor.assetId);
+      const guide = guides.has(raw.assetId);
+      if (guide && !primary) continue;
+      const anchor = guide ? primary.sourceAnchor : anchorFor(raw);
+      let sourceAtom = guide ? primary : byAsset.get(anchor.assetId);
       if (!sourceAtom) {
         sourceAtom = atom(`reference:${anchor.assetId}`, "source_reference", undefined, anchor);
         byAsset.set(anchor.assetId, sourceAtom);
       }
       for (const knowledge of concepts) {
-        const id = learn(knowledge, sourceAtom, anchor, role, 0.9, { evidenceOrigin: "legacy_curated" });
+        const id = learn(knowledge, sourceAtom, anchor, role, 0.9, { evidenceOrigin: guide ? "institution_guide" : "legacy_curated" });
         if (!anchorForConcept.has(id)) anchorForConcept.set(id, anchor);
       }
     }
   }
 
   for (const doc of source.documents) {
-    const sourceAtom = byAsset.get(doc.assetId);
+    const sourceAtom = doc.kind === "guide" ? primary : byAsset.get(doc.assetId);
     if (!sourceAtom) continue;
     for (const { term, displayText, meaning, category } of doc.vocabulary ?? []) {
       const display = (term ?? displayText)?.trim();
       if (!display) continue;
       const concepts = vocabularyConcepts(display, meaning, [category, work.title, ...(syllabusThemes[work.order] ?? [])]
         .join(" ").replaceAll("_", " "), undefined, category);
-      for (const knowledge of concepts) learn(knowledge, sourceAtom, doc.sourceAnchor, role);
+      for (const knowledge of concepts) learn(knowledge, sourceAtom, sourceAtom.sourceAnchor, role);
     }
     for (const { pattern, examples, note } of doc.grammar ?? []) {
       if (!pattern || !normalizePrototype(pattern)) continue;
@@ -191,7 +203,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
         : /requests?.*can i have/i.test(pattern) ? "can_i_have"
         : /^let['’]s/i.test(pattern) ? "lets_suggestion" : pattern;
       learn(concept(grammarSubtype(prototype), pattern,
-        { prototype, ruleId, examples, meaningBrief: note }), sourceAtom, doc.sourceAnchor, role);
+        { prototype, ruleId, examples, meaningBrief: note }), sourceAtom, sourceAtom.sourceAnchor, role);
       for (const example of examples ?? []) {
         if (ruleId === "present_continuous") {
           const rules = [
@@ -201,13 +213,13 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
           ] as const;
           const match = rules.find(([regex]) => regex.test(example));
           if (match) learn(concept("grammar", match[1].replaceAll("_", " "), { prototype: match[1],
-            examples: [example] }), sourceAtom, doc.sourceAnchor, role);
+            examples: [example] }), sourceAtom, sourceAtom.sourceAnchor, role);
         }
       }
     }
     for (const { spelling, sound, examples } of doc.phonics ?? []) {
       const form = spelling || sound;
-      if (form && normalizePrototype(form)) learn(concept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, doc.sourceAnchor, role);
+      if (form && normalizePrototype(form)) learn(concept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, sourceAtom.sourceAnchor, role);
     }
 
   }

@@ -679,6 +679,13 @@ test("shelf arbitrates only cross-series chunks, merges controlled rules and pro
   const food = knowledge("lexeme", "chicken", "food"), animal = knowledge("lexeme", "chicken", "animal");
   const graphs = await Promise.all([[...bases, chunk, food], [...variants, other, animal]].map(async (concepts, i) => {
     const { series, profiles } = graphInput("structured_textbook", concepts, String(i));
+    const profile = profiles[0];
+    const atomId = profile.work.workId + ":student_book";
+    profile.resourceAssets = [resource("book")];
+    profile.atoms = [{ atomId, workId: profile.work.workId, order: 1, origin: "native",
+      atomType: "textbook_pages", sourceAnchor: anchor("book"), trustStatus: "human_verified" }];
+    profile.appearances = concepts.map(({ conceptId }) => ({ conceptId, atomId, sourceAnchor: anchor("book"),
+      pedagogicalRole: "systematic_teach", clarity: 1 }));
     const graph = await buildSeriesGraphAsync(series, profiles);
     for (const type of ["requires", "extends"] as const) graph.edges.push({ type,
       ...pair(concepts[i].conceptId, concepts[1-i].conceptId) });

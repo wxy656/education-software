@@ -1,7 +1,7 @@
 import { Type } from "@sinclair/typebox";
-import { extractTextbook } from "./extract-textbook.js";
+import { extractTextbook, primaryTextbookAtom } from "./extract-textbook.js";
 import { unique, type ProfileBuilder } from "./profile.js";
-import type { TextbookSource } from "./source-data.js";
+import { textbookGuideIds, type TextbookSource } from "./source-data.js";
 import { closed, node, nullable, setStory, story, term, text, texts, type Pipeline } from "./step1-pipeline.js";
 import { checkIds, checkTerms, checkThemes, requireValid } from "./step1-validator.js";
 
@@ -32,8 +32,11 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
   extractTextbook(builder, source, false);
   const { work, atoms, concepts, traps } = builder.profile;
   const guides = source.documents.filter(d => d.kind === "guide" || d.kind === "feedback");
-  const sources = new Map(atoms.filter(a => ["guide", "feedback", "home_booklet"].includes(a.atomType)
+  const sources = new Map(atoms.filter(a => ["feedback", "home_booklet"].includes(a.atomType)
     || a.atomId === work.workId + ":student_book").map(a => [a.sourceAnchor.assetId, a]));
+  const primary = primaryTextbookAtom(atoms);
+  const guideIds = textbookGuideIds(source);
+  if (primary) for (const id of guideIds) sources.set(id, primary);
   const sb = source.books.find(book => book.role === "student_book")?.sourceAnchor;
   const plan = await task("pu1_t1_requirements",
     "合并同单元官方教材与机构指引/反馈，提炼单元故事线。将 guides[].vocabulary 和 homePages 图解词典中的每个核心词或词块各列为一个目标，"
@@ -59,7 +62,7 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { tas
     const target = plan.targets[c.targetIndex];
     const atom = sources.get(target.assetId)!;
     builder.learn({ ...node(c), examples: target.examples }, atom, atom.sourceAnchor, "systematic_teach", 1,
-      { evidenceOrigin: atom.atomType === "guide" || atom.atomType === "feedback" ? "institution_guide" : "official_syllabus" });
+      { evidenceOrigin: guideIds.has(target.assetId) || atom.atomType === "feedback" ? "institution_guide" : "official_syllabus" });
   }
   const byId = new Map(concepts.map(c => [c.conceptId, c]));
   const byAtom = new Map(atoms.map(a => [a.atomId, a]));

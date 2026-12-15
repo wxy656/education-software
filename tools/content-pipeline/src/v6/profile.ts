@@ -82,13 +82,13 @@ export function profileBuilder(bundle: CleanSourceBundle): {
         existing.meaningBrief ??= concept.meaningBrief;
         if (concept.examples?.length) existing.examples = unique([...(existing.examples ?? []), ...concept.examples]);
       }
-      const key = JSON.stringify([id, atom.atomId, sourceAnchor, pedagogicalRole, instance.surfaceForm ?? concept.displayText]);
+      const evidenceOrigin = instance.evidenceOrigin ?? (pedagogicalRole === "systematic_teach"
+        ? bundle.genre === "graded_reader" ? "official_syllabus" : "institution_guide" : "source_text");
+      const key = JSON.stringify([id, atom.atomId, sourceAnchor, pedagogicalRole, evidenceOrigin, instance.surfaceForm ?? concept.displayText]);
       if (!seen.has(key)) {
         seen.add(key);
         profile.appearances.push({ conceptId: id, atomId: atom.atomId, sourceAnchor, pedagogicalRole, clarity,
-          surfaceForm: concept.displayText, evidenceOrigin: pedagogicalRole === "systematic_teach"
-            ? bundle.genre === "graded_reader" ? "official_syllabus" : "institution_guide" : "source_text",
-          ...instance });
+          surfaceForm: concept.displayText, ...instance, evidenceOrigin });
       }
       return id;
     },

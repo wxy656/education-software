@@ -42,6 +42,32 @@ export const ContentGenreSchema = Type.Union([
 ]);
 export type ContentGenre = Static<typeof ContentGenreSchema>;
 
+export const StructuredReaderTokenSchema = Type.Object({
+  tokenIndex: Count, text: Text, normalized: Type.Optional(Text), isWord: Type.Boolean(),
+  sentenceIndex: Count, conceptId: Type.Optional(Text),
+}, Closed);
+export type StructuredReaderToken = Static<typeof StructuredReaderTokenSchema>;
+
+export const StructuredReaderSentenceSchema = Type.Object({
+  sentenceIndex: Count, text: Text, startMs: Type.Optional(Count), endMs: Type.Optional(Count),
+}, Closed);
+export type StructuredReaderSentence = Static<typeof StructuredReaderSentenceSchema>;
+
+export const StructuredReaderPageSchema = Type.Object({
+  pageNumber: Limit, pdfPage: Limit, half: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right")])),
+  imageRelPath: Type.Optional(RelativePosixPathSchema), text: Type.String(),
+  audioStartMs: Type.Optional(Count), audioEndMs: Type.Optional(Count),
+  sentences: Type.Array(StructuredReaderSentenceSchema), tokens: Type.Array(StructuredReaderTokenSchema),
+}, Closed);
+export type StructuredReaderPage = Static<typeof StructuredReaderPageSchema>;
+
+export const StructuredReaderPackSchema = Type.Object({
+  workId: Text, seriesId: Text, title: Text, audioAssetId: Type.Optional(Text),
+  audioRelPath: Type.Optional(RelativePosixPathSchema), durationMs: Type.Optional(Count),
+  pageCount: Count, pages: Type.Array(StructuredReaderPageSchema), generatedAt: Text,
+}, Closed);
+export type StructuredReaderPack = Static<typeof StructuredReaderPackSchema>;
+
 export const AtomOriginSchema = Type.Union([
   Type.Literal("native"),
   Type.Literal("ai_derived"),
@@ -154,6 +180,49 @@ export const GraphWorkSchema = Type.Object({
   }, Closed))),
 }, Closed);
 export type GraphWork = Static<typeof GraphWorkSchema>;
+
+export const WorksheetKindSchema = Type.Union([
+  Type.Literal("worksheet"), Type.Literal("homework_feedback"), Type.Literal("unit_test"), Type.Literal("dictation"),
+]);
+export type WorksheetKind = Static<typeof WorksheetKindSchema>;
+
+export const WorksheetItemMappingSchema = Type.Object({
+  itemKey: Text,
+  atomId: Text,
+  sectionNo: Type.Optional(Text),
+  itemNo: Type.Optional(Text),
+  pdfPage: Type.Optional(Limit),
+  printedPage: Type.Optional(Text),
+  prompt: Type.Optional(Text),
+  skillDimensionIds: Ids,
+  conceptIds: Ids,
+}, Closed);
+export type WorksheetItemMapping = Static<typeof WorksheetItemMappingSchema>;
+
+export const WorksheetBundleSchema = Type.Object({
+  worksheetId: Text,
+  workId: Text,
+  seriesId: Text,
+  assetId: Text,
+  title: Text,
+  worksheetKind: WorksheetKindSchema,
+  lessonLabel: Type.Optional(Text),
+  lessonAtomId: Type.Optional(Text),
+  localRelPath: Type.Optional(RelativePosixPathSchema),
+  thumbnailRelPath: Type.Optional(RelativePosixPathSchema),
+  itemCount: Count,
+  conceptIds: Ids,
+  skillDimensionIds: Ids,
+  items: Type.Array(WorksheetItemMappingSchema),
+}, Closed);
+export type WorksheetBundle = Static<typeof WorksheetBundleSchema>;
+
+export const ListWorksheetsQuerySchema = Type.Object({
+  workId: Type.Optional(Text),
+  seriesId: Type.Optional(Text),
+  worksheetKind: Type.Optional(WorksheetKindSchema),
+}, Closed);
+export type ListWorksheetsQuery = Static<typeof ListWorksheetsQuerySchema>;
 
 export const LearningAtomSchema = Type.Object({
   atomId: Text,
@@ -405,6 +474,8 @@ export interface GraphProtocolClient {
   getTaxonomies(): Promise<GraphTaxonomies>;
   listSeries(): Promise<GraphSeries[]>;
   getProgression(query: GraphProgressionQuery): Promise<GraphWork[]>;
+  listWorksheets?(query?: ListWorksheetsQuery): Promise<WorksheetBundle[]>;
+  getWorksheet?(worksheetId: string): Promise<WorksheetBundle | null>;
   getWorkDetail(workId: string): Promise<GraphWorkDetail | null>;
   // Concept inputs accept canonical IDs and aliases. Results use canonical IDs.
   getConceptNeighborhood(conceptId: string): Promise<GraphConceptNeighborhood | null>;

@@ -1,5 +1,6 @@
+import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { Type } from "@sinclair/typebox";
-import { extractReader, planVocabulary } from "./extract-readers.js";
+import { extractReader, planVocabulary, storyAnchor } from "./extract-readers.js";
 import { quoteKey, type ProfileBuilder } from "./profile.js";
 import { lockAnchor, type ReaderSource } from "./source-data.js";
 import { closed, narrative, node, occurrence, pageInstance, setStory, story, term, text, texts, type Pipeline } from "./step1-pipeline.js";
@@ -52,10 +53,10 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
   for (const target of plan.targets) {
     const heading = vocabWords.has(quoteKey(target.sourceText)) || ["lexeme", "sight_word"].includes(target.subtype)
       ? "Vocabulary" : "Build Skills";
-    const section = lessonPlan.rawSectionsSummary?.find(s => s.heading === heading);
-    builder.learn(node(target), reading, lockAnchor(lessonPlan.sourceAnchor, work.workId,
-      { originalItemNo: heading, quote: target.sourceText, pdfPage: section?.pdfPage ?? lessonPlan.sourceAnchor.pdfPage ?? undefined }),
-    "systematic_teach", 1, { surfaceForm: target.sourceText });
+    const concept = node(target);
+    if (isTeacherMetaConcept(concept)) continue;
+    builder.learn(concept, reading, storyAnchor(source, work.workId, target.sourceText, target.sourceText, heading),
+      "systematic_teach", 1, { surfaceForm: target.sourceText, evidenceOrigin: "official_syllabus" });
   }
   const byId = new Map(concepts.map(c => [c.conceptId, c]));
   const result = await task("raz_t2_context",
@@ -79,6 +80,7 @@ export async function raz(builder: ProfileBuilder, source: ReaderSource, { task,
   work.discourseProfile = d.kind === "story" ? { ...d, problem: d.problem ?? undefined, resolution: d.resolution ?? undefined } : d;
   for (const use of [...result.instances, ...result.chunks]) {
     const concept = "conceptId" in use ? byId.get(use.conceptId)! : node(use, use.quote);
+    if (isTeacherMetaConcept(concept)) continue;
     builder.learn(concept, reading, lockAnchor(book, work.workId, { pdfPage: use.pdfPage, quote: use.quote }),
       "clear_authentic_context", 0.9, occurrence(use));
   }

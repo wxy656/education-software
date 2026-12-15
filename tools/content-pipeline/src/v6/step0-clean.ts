@@ -118,13 +118,14 @@ function readerBundles(read: Read, maybe: MaybeRead, getAssets: GetAssets, selec
         uniqueStoryPages: [], book: slots.bookPdf, audio: slots.audioMp3, lessonPlan, quiz, worksheet,
         quizFlags: Object.fromEntries((audits.get(bookId)?.objectiveItems ?? []).map(item => [item.itemNo, item.flags])),
       };
-      const sourceAnchors = [slots.bookPdf, slots.audioMp3, lessonPlan.sourceAnchor, quiz?.sourceAnchor, worksheet?.sourceAnchor]
+      const sourceAnchors = [slots.bookPdf, slots.audioMp3, quiz?.sourceAnchor, worksheet?.sourceAnchor]
         .filter(ref => ref !== undefined).map(ref => lockAnchor(ref, bookId));
       return {
         work: { workId: bookId, seriesId: seriesId("raz_f"), title, order: orderOf(bookId),
           errata: quiz ? undefined : [{ note: "The source quiz is missing.", sourceAnchor: lockAnchor(slots.bookPdf, bookId) }] },
         genre: "graded_reader", resourceAssets: getAssets([
-          ...Object.values(slots).flatMap(slot => slot ? [slot.assetId] : []), ...sourceAnchors.map(a => a.assetId),
+          ...Object.entries(slots).flatMap(([key, slot]) => key !== "lessonPlanPdf" && slot ? [slot.assetId] : []),
+          ...sourceAnchors.map(a => a.assetId),
         ]), sourceAnchors, metadata: { ...metadata },
       };
     });

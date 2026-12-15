@@ -16,11 +16,13 @@ import type {
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import {
+  aggregateWorksheets,
   assembleKnowledgeGraphPackage,
   assertAcyclicRequires,
   DEFAULT_ENGLISH_TAXONOMIES,
   exportKnowledgeGraphPackage,
   importKnowledgeGraphPackage,
+  isTeacherOnlyAsset, isTeacherMetaConcept, sanitizeKnowledgeGraphPackage,
   SqliteKnowledgeGraphClient,
   writeKnowledgeGraphSqlite,
 } from "../src/index.js";
@@ -164,7 +166,8 @@ const trail: SeriesGraph = {
   ],
   atoms: [quiz, lateRead, lesson],
   concepts: [ride, balance, pedal, lantern],
-  appearances: [rideLateRead, rideQuiz, rideLesson, balanceLesson],
+  appearances: [rideLateRead, rideQuiz, rideLesson, balanceLesson,
+    appearance(pedal, lateRead, "incidental", 0.5), appearance(lantern, lateRead, "incidental", 0.5)],
   traps: [trap],
   edges: [storyOut, prerequisite, storyIn, incoming, { type: "precedes", fromId: "trail-2", toId: "trail-3" }],
 };
@@ -344,6 +347,7 @@ test("FTS handles punctuation and operator text safely and keeps terms synchroni
   db.prepare("UPDATE concepts SET prototype = ?, data = ? WHERE concept_id = ?")
     .run(flashlight.prototype, JSON.stringify(flashlight), lantern.conceptId);
   assert.deepEqual(await client.searchConcepts({ text: "flashlight" }), [flashlight]);
+  db.prepare("DELETE FROM concept_atoms WHERE concept_id = ?").run(lantern.conceptId);
   db.prepare("DELETE FROM concepts WHERE concept_id = ?").run(lantern.conceptId);
   assert.deepEqual(await client.searchConcepts({ text: "flashlight" }), []);
   assert.deepEqual(await client.searchConcepts({ text: "lantern" }), []);
@@ -415,7 +419,8 @@ test("single series supports lemma links, primary themes and same-appearance fil
   const sight = { ...balance, subtype: "sight_word", conceptId: "sight:balance", lemma: " Balance " };
   const audio = { ...lesson, listeningSkillId: "weak_forms" };
   const pkg = singlePackage({
-    ...trail, concepts: [...trail.concepts, sight], atoms: [audio, quiz, lateRead],
+    ...trail, concepts: [...trail.concepts, sight],
+    appearances: [...trail.appearances, appearance(sight, lateRead, "incidental", 0.5)], atoms: [audio, quiz, lateRead],
     works: trail.works.map(w => w.workId === lesson.workId ? { ...w, primaryThemeId: sports } : w),
     conceptAliases: [{ aliasKey: "legacy", canonicalKey: balance.conceptId }],
   });
@@ -435,6 +440,7 @@ test("direct SQLite writes compute omitted concept stats and lemma links", async
   const sight = { ...balance, subtype: "sight_word", conceptId: "sight:balance" };
   const { conceptStats, crossSubtypeLemmaLinks, ...pkg } = singlePackage({
     ...trail, concepts: [...trail.concepts, sight],
+    appearances: [...trail.appearances, appearance(sight, lateRead, "incidental", 0.5)],
   });
   const client = memoryClient(t, pkg);
   assert.deepEqual(await client.getConceptStats(), conceptStats);
@@ -582,4 +588,110 @@ test("invalid imports and failed SQLite transactions preserve the published file
   assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema").all(), []);
   writeKnowledgeGraphSqlite(db, pkg);
   assert.equal(db.prepare("SELECT count(*) AS count FROM works").get()?.count, pkg.works.length);
+});
+
+test("teacher filters distinguish lesson instructions from student targets", () => {
+  for (const name of ["教案", "Lesson Plan", "lesson_plan", "指引单", "teacher_book", "Teacher’s Book", "teachers book", "PU 1 TB"]) {
+    assert.ok(isTeacherOnlyAsset({ localRelPath: `books/${name}.pdf` }), name);
+  }
+  assert.ok(!isTeacherOnlyAsset({ localRelPath: "guide.docx" }));
+  for (const prototype of ["phoneme_blending", "phoneme_segmentation", "blend_and_segment_phonemes", "alphabetical_order",
+    "meaning_of_chinese_characters", "reading_strategy", "comprehension_skill", "Have students reread the story."]) {
+    assert.ok(isTeacherMetaConcept({ prototype }), prototype);
+  }
+  for (const prototype of ["short_vowel_a", "can_permission", "please help me", "teacher"]) {
+    assert.ok(!isTeacherMetaConcept({ prototype }));
+  }
+});
+
+test("assembly sanitizes guide evidence and legacy client queries hide teacher material", async t => {
+  const guideAsset = { ...readerPdf, assetId: "guide", localRelPath: "PU1/指引单.pdf" };
+  const plan = { ...readerPdf, assetId: "plan", localRelPath: "RAZ/lesson_plan.pdf" };
+  const anchor = { assetId: "guide", pdfPage: 17, quote: "look at me", originalItemNo: "A" };
+  const guide = { ...readerRead, atomId: "guide", atomType: "guide", sourceAnchor: anchor, order: 0 };
+  const book = { ...readerRead, atomType: "reader_text" };
+  const meta = { ...pedal, prototype: "phoneme_blending" };
+  const graph: SeriesGraph = {
+    ...reader, resourceAssets: [readerPdf, guideAsset, plan], atoms: [guide, book],
+    concepts: [{ ...ride, displayText: "look at me：看着我。例句：无。" },
+      { ...balance, displayText: "their new school｜他们的新学校；例：...来源：单元指引词汇。" }, meta, lantern],
+    appearances: [appearance(ride, guide, "systematic_teach", 1), appearance(meta, guide, "systematic_teach", 1),
+      { ...appearance(balance, book, "systematic_teach", 1), sourceAnchor: { assetId: "plan" } }],
+    traps: [{ ...trap, conceptIds: [ride.conceptId, meta.conceptId], evidenceAnchors: [anchor] },
+      { ...trap, trapId: "removed", conceptIds: [meta.conceptId] }],
+    textChunks: [{ atomId: guide.atomId, workId: guide.workId, seriesId: "reader", chunkId: "g", locator: "page 17", text: "Guide" }],
+    edges: [incoming, prerequisite], conceptAliases: [{ aliasKey: "old", canonicalKey: meta.conceptId }],
+  };
+  const original = structuredClone(graph);
+  const clean = singlePackage(graph);
+  assert.deepEqual(graph, original);
+  assert.deepEqual(sanitizeKnowledgeGraphPackage(clean), clean);
+  assert.deepEqual(clean.resourceAssets, [readerPdf]);
+  assert.deepEqual(clean.atoms, [book]);
+  assert.deepEqual(clean.concepts.map(c => c.displayText), ["look at me", "their new school"]);
+  assert.deepEqual(clean.appearances.map(a => a.atomId), [book.atomId, book.atomId]);
+  assert.deepEqual(clean.appearances[0].sourceAnchor, { ...book.sourceAnchor, quote: anchor.quote, originalItemNo: "A" });
+  assert.deepEqual(clean.appearances[1].sourceAnchor, book.sourceAnchor);
+  assert.deepEqual(clean.traps, [{ ...trap, conceptIds: [ride.conceptId], evidenceAnchors: [clean.appearances[0].sourceAnchor] }]);
+  assert.deepEqual(clean.edges, [{ ...prerequisite, sourceSeriesIds: ["reader"] }]);
+  assert.deepEqual(clean.conceptAliases, []);
+  assert.deepEqual(clean.textChunks, []);
+  assert.deepEqual(clean.conceptStats?.map(s => s.contextCount), [1, 1]);
+  const file = join(testDirectory(t), "clean.sqlite");
+  writeKnowledgeGraphSqlite(file, clean);
+  assert.deepEqual(exportKnowledgeGraphPackage(file), clean);
+
+  const legacy = memoryClient(t, { ...clean, resourceAssets: graph.resourceAssets, atoms: graph.atoms,
+    appearances: [graph.appearances[0], graph.appearances[2]] });
+  assert.deepEqual(await legacy.listResourceAssets(), [readerPdf]);
+  assert.equal(await legacy.getResourceAsset("plan"), null);
+  const snapshot = legacy.readCatalogSnapshot();
+  assert.deepEqual(snapshot.assets, [readerPdf]);
+  assert.deepEqual(snapshot.atoms, [book]);
+  assert.deepEqual(snapshot.appearances, []);
+  const detail = await legacy.getWorkDetail(book.workId);
+  assert.deepEqual(detail?.atoms, [book]);
+  assert.deepEqual(detail?.appearances, []);
+  assert.deepEqual(await legacy.findAtoms({ limit: 1 }), [{ atom: book, appearances: [] }]);
+});
+
+test("physical worksheets retain page, section, lesson and concept mappings across 128 fragments", async t => {
+  const assets = ["L1 词汇1.pdf", "L1-2 听写.pdf", "teacher book.pdf"].map((name, i) => ({
+    ...readerPdf, assetId: "sheet:" + i, localRelPath: "unit/" + name,
+  }));
+  const lessons = ["lecture_segment", "workbook_walkthrough"].map((atomType, i) => ({
+    ...lesson, atomType, atomId: "lesson:" + i, title: i ? "L1-2" : "L1",
+  }));
+  const doc = { ...quiz, atomId: "feedback", atomType: "feedback", title: "L1 课后反馈.pdf",
+    sourceAnchor: { assetId: assets[0].assetId } };
+  const fragments = Array.from({ length: 128 }, (_, i): LearningAtom => ({
+    ...quiz, order: i + 3, atomId: `trail-2:w:sheet:${Math.floor(i / 64)}:${1 + Math.floor(i % 64 / 8)}:${i % 8 + 1}`,
+    atomType: "paper_or_oral_item", skillDimensionIds: ["decoding_reading"], prompt: "Read",
+    sourceAnchor: { assetId: assets[Math.floor(i / 64)].assetId, pdfPage: 1 + Math.floor(i % 64 / 32),
+      printedPage: "iv", originalItemNo: String(i % 8 + 1) },
+  }));
+  const atoms = [...lessons, doc, ...fragments,
+    { ...doc, atomId: "teacher", sourceAnchor: { assetId: assets[2].assetId } },
+    { ...doc, atomId: "guide", atomType: "guide", sourceAnchor: audioAnchor }];
+  const appearances = fragments.map((atom, i) => appearance(i < 64 ? ride : pedal, atom, "deliberate_practice", 1));
+  const bundles = aggregateWorksheets({ works: trail.works, atoms, appearances, assets: [...assets, trailAudio] });
+  assert.deepEqual(bundles.map(b => [b.worksheetId, b.lessonLabel, b.lessonAtomId, b.itemCount, b.worksheetKind]), [
+    ["trail-2:sheet:0", "L1", "lesson:0", 64, "homework_feedback"],
+    ["trail-2:sheet:1", "L1-2", "lesson:1", 64, "dictation"],
+  ]);
+  assert.deepEqual(bundles[0].items[33], {
+    atomId: fragments[33].atomId, itemKey: "p2#5.2", sectionNo: "5", itemNo: "2", pdfPage: 2,
+    printedPage: "iv", prompt: "Read", conceptIds: [ride.conceptId], skillDimensionIds: ["decoding_reading"],
+  });
+  assert.deepEqual(bundles[1].conceptIds, [pedal.conceptId]);
+  assert.equal(bundles[0].title, "L1 课后反馈");
+  assert.equal(bundles[0].thumbnailRelPath, undefined);
+  assert.deepEqual(validateContract("worksheetBundle", bundles[0]), { ok: true, errors: [] });
+
+  const client = memoryClient(t, singlePackage({ ...trail, resourceAssets: [...trail.resourceAssets, ...assets],
+    atoms: [...trail.atoms, ...atoms], appearances: [...trail.appearances, ...appearances] }));
+  assert.deepEqual(await client.listWorksheets({ seriesId: "trail", worksheetKind: "dictation" }), [bundles[1]]);
+  assert.deepEqual(await client.getWorksheet(bundles[0].worksheetId), bundles[0]);
+  assert.equal(await client.getWorksheet("trail-2:missing"), null);
+  assert.deepEqual(await client.listWorksheets({ workId: "trail-4" }), []);
 });

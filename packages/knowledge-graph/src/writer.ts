@@ -14,8 +14,10 @@ import {
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import {
-  KNOWLEDGE_GRAPH_SCHEMA, linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
+  KNOWLEDGE_GRAPH_SCHEMA, linkColumns, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
 } from "./schema.js";
+import { computeStats, lemmaLinks } from "./derived.js";
+import { sanitizeKnowledgeGraphPackage } from "./sanitize.js";
 
 export function assertAcyclicRequires(edges: readonly GraphEdge[]): void {
   assertAcyclic(edges, "requires");
@@ -87,51 +89,6 @@ function projectAliases(aliases: readonly ConceptAlias[]): Map<string, ConceptAl
     }
   }
   return projected;
-}
-
-function computeStats({ works, atoms, appearances, concepts }: Pick<KnowledgeGraphPackage,
-  "works" | "atoms" | "appearances" | "concepts">) {
-  const workByAtom = new Map(atoms.map(atom => [atom.atomId, atom.workId]));
-  const seriesByWork = new Map(works.map(work => [work.workId, work.seriesId]));
-  const counts = new Map(concepts.map(({ conceptId }) => [conceptId, {
-    corpus: new Set<string>(), focus: new Set<string>(), contextCount: 0,
-  }]));
-  for (const { conceptId, atomId, pedagogicalRole } of appearances) {
-    const count = counts.get(conceptId)!;
-    const workId = workByAtom.get(atomId)!;
-    count.contextCount++;
-    count.corpus.add(workId);
-    if (pedagogicalRole !== "incidental") count.focus.add(workId);
-  }
-  const idf = (df: number) => Math.round((Math.log((works.length + 1) / (df + 1)) + 1) * 10000) / 10000;
-  return [...counts].map(([conceptId, { corpus, focus, contextCount }]) => {
-    const series = new Map<string, number>();
-    for (const workId of corpus) {
-      const id = seriesByWork.get(workId)!;
-      series.set(id, (series.get(id) ?? 0) + 1);
-    }
-    return {
-      conceptId, corpusWorkDf: corpus.size, focusWorkDf: focus.size, seriesCount: series.size,
-      perSeriesWorkCount: Object.fromEntries(series), contextCount, corpusIdf: idf(corpus.size), focusIdf: idf(focus.size),
-    };
-  });
-}
-
-function lemmaLinks(concepts: GraphConcept[]) {
-  const lexemes = new Map<string, string[]>();
-  for (const concept of concepts) {
-    if (concept.subtype !== "lexeme") continue;
-    const lemma = normalizeLemma(concept.lemma ?? concept.prototype);
-    const ids = lexemes.get(lemma) ?? [];
-    ids.push(concept.conceptId);
-    lexemes.set(lemma, ids);
-  }
-  return concepts.filter(c => c.subtype === "sight_word").flatMap(concept => {
-    const lemma = normalizeLemma(concept.lemma ?? concept.prototype);
-    return (lexemes.get(lemma) ?? []).map(lexemeConceptId => ({
-      lemma, sightWordConceptId: concept.conceptId, lexemeConceptId,
-    }));
-  });
 }
 
 export function assembleKnowledgeGraphPackage({
@@ -242,7 +199,7 @@ export function assembleKnowledgeGraphPackage({
   const works = graphs.flatMap(graph => graph.works);
   const atoms = graphs.flatMap(graph => graph.atoms);
   const canonicalConcepts = [...concepts.values()];
-  return {
+  return sanitizeKnowledgeGraphPackage({
     schemaVersion: KnowledgeGraphPackageSchema.properties.schemaVersion.const,
     generatedAt,
     taxonomies,
@@ -252,13 +209,11 @@ export function assembleKnowledgeGraphPackage({
     atoms,
     concepts: canonicalConcepts,
     textChunks: graphs.flatMap(graph => graph.textChunks ?? []),
-    conceptStats: computeStats({ works, atoms, appearances, concepts: canonicalConcepts }),
-    crossSubtypeLemmaLinks: lemmaLinks(canonicalConcepts),
     conceptAliases: [...aliases.values()],
     appearances,
     traps: [...traps.values()],
     edges: assembledEdges,
-  };
+  });
 }
 
 function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {

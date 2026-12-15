@@ -1,3 +1,13 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { GraphConcept, StructuredReaderPack, StructuredReaderPage, StructuredReaderToken } from "@education-software/contracts";
+import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
+import { checkContract } from "../contract.js";
+import { optionalJson, writeJson } from "./io.js";
+import { renderReaderPages } from "./media-render.js";
+import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { baseLexeme, concept, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
 import { detectNames, normalizeOptions, type ProfileBuilder, unique, wordsIn } from "./profile.js";
 import { lockAnchor, type ChapterSource, type ReaderSource } from "./source-data.js";
@@ -12,6 +22,14 @@ export function planVocabulary(vocab: ReaderSource["lessonPlan"]["vocabulary"]) 
   const contentWords = normalize([...(vocab.storyWords ?? []), ...(vocab.contentWords ?? []), ...(vocab.contentVocabulary ?? []),
     ...(vocab.storyWordsStructured ?? []).map(word => word.word), ...(vocab.contentVocabularyStructured ?? []).map(word => word.word)]);
   return [[normalize(vocab.highFrequencyWords ?? []), "sight_word"], [contentWords, "lexeme"]] as const;
+}
+
+export function storyAnchor(source: ReaderSource, workId: string, term: string, quote: string, originalItemNo: string) {
+  const words = (text: string) => " " + wordsIn(text).join(" ").toLowerCase() + " ";
+  const key = words(term);
+  const pages = source.uniqueStoryPages ?? [];
+  const page = pages.find(p => words(p.text).includes(key)) ?? pages[0];
+  return lockAnchor(source.book, workId, { pdfPage: page?.pdfPage ?? 1, quote, originalItemNo });
 }
 
 export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, source: ReaderSource, rule = true): void {
@@ -40,19 +58,15 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
     title: work.title, wordCount: work.wordCount, durationMs: audio.durationMs, mediaStatus: work.mediaStatus, strategyIds: work.strategyIds,
   });
   if (rule) {
-    const sections = plan.rawSectionsSummary ?? [];
-    const planAnchor = (heading: string, quote: string, item?: string) => lockAnchor(plan.sourceAnchor, work.workId, {
-      quote, pdfPage: sections.find(section => section.heading === heading)?.pdfPage ?? plan.sourceAnchor.pdfPage ?? undefined,
-      originalItemNo: item ?? heading,
-    });
     for (const raw of plan.phonicsOrWordWork ?? []) {
       if (!raw.trim()) continue;
-      const [heading, ...rest] = raw.split(":");
+      const [heading, ...rest] = raw.split("•", 1)[0].split(":");
       const form = rest.length ? rest.join(":").trim() : raw;
       const subtype = /grammar|mechanics/.test(heading.toLowerCase()) ? "grammar" : "phonics";
       if (!normalizePrototype(form)) continue;
-      learn(concept(subtype, form),
-        reading, planAnchor("Build Skills", raw, heading), "systematic_teach");
+      const target = concept(subtype, form);
+      if (!isTeacherMetaConcept(target)) learn(target, reading,
+        storyAnchor(source, work.workId, form, raw, heading), "systematic_teach");
     }
     const vocab = plan.vocabulary;
     const partsOfSpeech = new Map([...(vocab.storyWordsStructured ?? []), ...(vocab.contentVocabularyStructured ?? [])]
@@ -61,8 +75,10 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
       for (const raw of list) {
         const word = raw.trim();
         if (!normalizePrototype(word)) continue;
-        learn(concept(subtype, word, { prototype: baseLexeme(normalizePrototype(word)),
-          evidence: `${partsOfSpeech.get(raw) ?? ""} ${text ?? ""}` }), reading, planAnchor("Vocabulary", word), "systematic_teach");
+        const target = concept(subtype, word, { prototype: baseLexeme(normalizePrototype(word)),
+          evidence: `${partsOfSpeech.get(raw) ?? ""} ${text ?? ""}` });
+        if (!isTeacherMetaConcept(target)) learn(target, reading,
+          storyAnchor(source, work.workId, word, word, "Vocabulary"), "systematic_teach");
       }
     }
   }
@@ -161,4 +177,117 @@ export function extractChapters({ profile, atom, asset, learn }: ProfileBuilder,
     learn(concept(subtype, display, { prototype, ruleId, examples: [page.text] }), chapter,
       lockAnchor(source.book, work.workId, { pdfPage: page.pdfPage, quote: page.text }), "clear_authentic_context");
   }
+}
+
+const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+
+export function tokenizeReaderPage(text: string, conceptIndex: ReadonlyMap<string, string> = new Map()) {
+  const tokens: StructuredReaderToken[] = [];
+  const sentences: StructuredReaderPage["sentences"] = [];
+  const chunks = [...conceptIndex.keys()].filter(key => /[ _]/.test(key))
+    .map(key => ({ words: key.split(/[ _]+/), key })).sort((a, b) => b.words.length - a.words.length);
+  for (const { segment } of sentenceSegmenter.segment(text)) {
+    const sentenceIndex = sentences.length;
+    if (!segment.trim()) continue;
+    sentences.push({ sentenceIndex, text: segment.trim() });
+    const start = tokens.length;
+    for (const piece of segment.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|\s+|./gu) ?? []) {
+      const normalized = normalizePrototype(piece);
+      tokens.push({ tokenIndex: tokens.length, text: piece, sentenceIndex, isWord: !!normalized,
+        ...(normalized && { normalized }) });
+    }
+    for (let i = start; i < tokens.length; i++) {
+      const word = tokens[i].normalized;
+      if (!word) continue;
+      const chunk = chunks.find(({ words }) => words.every((part, j) => tokens[i + j * 2]?.normalized === part
+        && (!j || !tokens[i + j * 2 - 1].text.trim())));
+      const id = conceptIndex.get(chunk?.key ?? word) ?? conceptIndex.get(baseLexeme(word));
+      if (id) tokens[i].conceptId = id;
+    }
+  }
+  return { sentences, tokens };
+}
+
+async function narration(audioPath?: string) {
+  if (!audioPath || !existsSync(audioPath)) return { pauses: [] };
+  const ffmpeg = resolveFfmpegBinary();
+  if (!ffmpeg) return { pauses: [] };
+  const { stderr } = await promisify(execFile)(ffmpeg, ["-nostdin", "-hide_banner", "-i", audioPath,
+    "-af", "silencedetect=noise=-35dB:d=0.45", "-f", "null", "-"], { timeout: 120_000 })
+    .catch(() => ({ stderr: "" }));
+  const time = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/);
+  const durationMs = time ? Math.round((+time[1] * 3600 + +time[2] * 60 + +time[3]) * 1000) : undefined;
+  const pauses = Array.from(stderr.matchAll(/silence_end: ([\d.]+) \| silence_duration: ([\d.]+)/g),
+    ([, end, length]) => Math.round((+end - +length / 2) * 1000));
+  return { pauses, durationMs };
+}
+
+export async function alignReaderAudioTimings({ pages, durationMs, audioPath }: {
+  pages: StructuredReaderPage[]; durationMs?: number; audioPath?: string;
+}) {
+  const audio = await narration(audioPath);
+  const duration = durationMs || audio.durationMs;
+  if (!duration) return pages;
+  const weights = pages.map(page => {
+    const counts = page.sentences.map(() => 0);
+    for (const token of page.tokens) if (token.isWord) counts[token.sentenceIndex]++;
+    return counts.map(count => Math.max(1, count));
+  });
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+  const sizes = weights.map(counts => sum(counts) || 1);
+  const unit = duration / sum(sizes);
+  let consumed = 0;
+  let start = 0;
+  for (const [i, page] of pages.entries()) {
+    consumed += sizes[i];
+    const target = Math.round(consumed * unit);
+    // Disjoint windows keep adjacent boundaries ordered even for very short pages.
+    const window = Math.min(3000, 0.45 * unit * Math.min(sizes[i], sizes[i + 1] ?? 0));
+    let end = target;
+    let distance = window;
+    for (const pause of audio.pauses) {
+      if (Math.abs(pause - target) < distance) {
+        end = pause;
+        distance = Math.abs(pause - target);
+      }
+    }
+    page.audioStartMs = start;
+    page.audioEndMs = end;
+    let words = 0;
+    for (const [j, sentence] of page.sentences.entries()) {
+      sentence.startMs = page.sentences[j - 1]?.endMs ?? start;
+      words += weights[i][j];
+      sentence.endMs = start + Math.round((end - start) * words / sizes[i]);
+    }
+    start = end;
+  }
+  return pages;
+}
+
+export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPath, audioAssetId, audioRelPath,
+  audioPath, durationMs, concepts = [], outDir, readonlyRoots = [] }: Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & {
+    pdfPath: string; audioPath?: string; outDir: string; readonlyRoots?: readonly string[];
+    concepts?: readonly Pick<GraphConcept, "conceptId" | "prototype" | "displayText" | "lemma">[];
+  }): Promise<StructuredReaderPack> {
+  const index = new Map<string, string>();
+  for (const c of concepts) {
+    for (const form of [c.prototype, c.displayText, c.lemma]) if (form) index.set(normalizePrototype(form), c.conceptId);
+  }
+  const images = await renderReaderPages({ pdfPath, workId, outDir, readonlyRoots });
+  if (!images.length) throw new Error(`No story pages found in ${pdfPath}`);
+  const pages = await alignReaderAudioTimings({ durationMs, audioPath,
+    pages: images.map(page => ({ ...page, ...tokenizeReaderPage(page.text, index) })) });
+  durationMs = pages.at(-1)?.audioEndMs;
+  const pack: StructuredReaderPack = { workId, seriesId, title, pages, pageCount: pages.length,
+    ...(audioAssetId && { audioAssetId }), ...(audioRelPath && { audioRelPath }),
+    ...(durationMs && { durationMs }), generatedAt: new Date().toISOString() };
+  checkContract("structuredReaderPack", pack, workId);
+  writeJson(join(outDir, workId + ".json"), pack, readonlyRoots);
+  return pack;
+}
+
+export function loadStructuredReaderPack(readerPacksDir: string, workId: string): StructuredReaderPack | null {
+  if (/[/\\]/.test(workId)) return null;
+  const pack = optionalJson<StructuredReaderPack>(join(readerPacksDir, workId + ".json"));
+  return pack?.workId === workId ? pack : null;
 }

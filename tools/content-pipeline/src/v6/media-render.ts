@@ -1,7 +1,10 @@
+import type { StructuredReaderPage } from "@education-software/contracts";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { optionalJson, writeJson } from "./io.js";
 import { outputPath } from "../output-path.js";
 import { semanticHash } from "./semantic-cache.js";
 import type { Cue } from "./source-data.js";
@@ -115,6 +118,103 @@ with pypdfium2.PdfDocument(pdf_path) as pdf:
 print(json.dumps(outputs))
 `;
 
+const readerScript = pythonBase + String.raw`
+import re
+import pypdfium2
+
+pdf_path, out_dir, folder, key, width, quality = json.loads(sys.argv[1])
+
+def clean(raw):
+    if re.search(r"readinga-z\.com|©|all rights reserved|leveled book|written by|illustrated by|table of contents", raw, re.I):
+        return None
+    lines = [line.strip() for line in raw.splitlines()
+             if line.strip() and not re.search(r"•\s*Level\b|^\s*\d+\s*$", line, re.I)]
+    if lines and lines[0].lower() in ("glossary", "index", "cover", "title", "back cover"):
+        return None
+    return " ".join(" ".join(lines).split())
+
+def parts(page, text):
+    x0, y0, x1, y1 = page.get_cropbox()
+    full = [(None, clean(text.get_text_bounded(x0, y0, x1, y1)))]
+    if page.get_width() <= page.get_height() * 1.2:
+        return full
+    # Opposite CropBoxes on the same sheet can each contain one wide story page.
+    mid = (x0 + x1) / 2
+    sides = [[], []]
+    for i in range(text.count_rects()):
+        l, b, r, t = text.get_rect(i)
+        cx, cy = (l+r)/2, (b+t)/2
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
+            continue
+        if l < mid < r:
+            return full
+        sides[int(cx >= mid)].append(text.get_text_bounded(l, b, r, t))
+    # A continuous illustration with captions on either side is not a spread.
+    bitmap = page.render(scale=320 / page.get_width())
+    preview = bitmap.to_pil().convert("L")
+    bitmap.close()
+    if preview.crop((159, 0, 161, preview.height)).getextrema()[0] < 235:
+        return full
+    if any(preview.crop((x, 0, x+160, preview.height)).getextrema()[0] > 235 for x in (0, 160)):
+        return full
+    if page.get_rotation() == 180:
+        sides.reverse()
+    return [(half, clean("\n".join(lines))) for half, lines in zip(("left", "right"), sides)]
+
+def letters(value):
+    return sorted(c for c in value.lower() if c.isalnum())
+
+outputs = []
+previous = ""
+with pypdfium2.PdfDocument(pdf_path) as pdf:
+    for n, page in enumerate(pdf, 1):
+        text = page.get_textpage()
+        pieces = parts(page, text)
+        text.close()
+        content = " ".join(value for _, value in pieces if value)
+        duplicate = content == previous or (page.get_rotation() == 180 and letters(content) == letters(previous))
+        previous = content
+        image = None
+        if not content or not duplicate:
+            for i, (half, value) in enumerate(pieces):
+                if value is None or (not value and not any(page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_IMAGE]))):
+                    continue
+                number = len(outputs) + 1
+                name = f"p{number:02}-{key}.jpg"
+                path = os.path.join(out_dir, name)
+                if not cached(path):
+                    if image is None:
+                        bitmap = page.render(scale=width * len(pieces) / page.get_width())
+                        image = bitmap.to_pil().convert("RGB")
+                        bitmap.close()
+                    save(image.crop((i*width, 0, (i+1)*width, image.height)), path, quality)
+                record = dict(pageNumber=number, pdfPage=n, text=value, imageRelPath=folder+"/"+name)
+                if half:
+                    record["half"] = half
+                outputs.append(record)
+        page.close()
+print(json.dumps(outputs))
+`;
+
+type ReaderImage = Pick<StructuredReaderPage, "pdfPage" | "pageNumber" | "text" | "half"> & { imageRelPath: string };
+
+export async function renderReaderPages({ pdfPath, outDir, workId, maxWidth = 1280, quality = 82, readonlyRoots = [] }:
+  Pick<PdfRenderOptions, "pdfPath" | "outDir" | "maxWidth" | "quality" | "readonlyRoots"> & { workId: string }): Promise<ReaderImage[]> {
+  if (!workId || /[/\\]/.test(workId) || /^\.{1,2}$/.test(workId)) throw new Error(`Invalid reader ID: ${workId}`);
+  const fingerprint = await mediaFingerprint(pdfPath);
+  if (!fingerprint) throw new Error(`Reader PDF missing: ${pdfPath}`);
+  const folder = `images/${workId}`;
+  const directory = outputPath(join(outDir, folder), readonlyRoots);
+  const key = semanticHash([readerScript, fingerprint, maxWidth, quality]).slice(0, 16);
+  const cache = join(directory, "pages.json");
+  const saved = optionalJson<{ key: string; pages: ReaderImage[] }>(cache);
+  if (saved?.key === key && saved.pages.every(page => existsSync(join(outDir, page.imageRelPath)))) return saved.pages;
+  await mkdir(directory, { recursive: true });
+  const pages = await render<ReaderImage>(readerScript, [resolve(pdfPath), directory, folder, key, maxWidth, quality], pdfPath);
+  writeJson(cache, { key, pages }, readonlyRoots);
+  return pages;
+}
+
 const videoScript = pythonBase + String.raw`
 import io
 import subprocess
@@ -146,10 +246,10 @@ for group, path in enumerate(paths):
 print(json.dumps(paths))
 `;
 
-async function render(script: string, args: unknown[], source: string): Promise<string[]> {
+async function render<T = string>(script: string, args: unknown[], source: string): Promise<T[]> {
   try {
     const { stdout } = await run("python3", ["-c", script, JSON.stringify(args)], { timeout: 240_000 });
-    return JSON.parse(stdout) as string[];
+    return JSON.parse(stdout) as T[];
   } catch (cause) {
     const detail = cause instanceof Error && "stderr" in cause ? String(cause.stderr).trim() : String(cause);
     throw new Error(`Cannot render visual evidence from ${source}. ${detail}`, { cause });

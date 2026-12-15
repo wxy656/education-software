@@ -2,16 +2,20 @@ import { createTaskScheduler, estimateSeriesWeight, estimateWorkWeight, runWeigh
 import { QualityReportCollector } from "./step1-validator.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { WeeklyDeliveryBundle } from "@education-software/contracts";
 import type { LearningAtom } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, SeriesGraph, ShelfBridge, WorkProfile } from "@education-software/contracts/pipeline-protocols";
-import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, writeKnowledgeGraphSqlite } from "@education-software/knowledge-graph";
+import {
+  assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage,
+  sanitizeKnowledgeGraphPackage, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
+} from "@education-software/knowledge-graph";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
+import { buildStructuredReaderPack } from "./extract-readers.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
 import { extractWorkProfileAsync } from "./step1-extract.js";
@@ -24,24 +28,28 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "concurrency"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
   "prep-media": ["concurrency", "in-dir", "media-root", "out-dir", "media-mode", "errata"],
   step2: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
   step3: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
   "check-llm": semanticArgs,
+  sanitize: ["in", "out"],
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
   "run-all": ["prepared-dir", "media-root", "out-dir", "media-mode", "errata", "concurrency", ...selectionArgs, ...semanticArgs],
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
+  extract-readers --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--work-ids <ids>] [--concurrency <n>]
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [--media-mode real|synthetic] [--errata <path>]
   step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [--concurrency <n>] [semantic options]
   step3 --in-dir <step2Dir> --out-dir <dir> [--concurrency <n>] [semantic options]
   check-llm [semantic options]
+  sanitize --in <sqlite> --out <sqlite>
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
   run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [selection options]
           [--media-mode real|synthetic] [--errata <path>] [semantic options]
@@ -128,6 +136,12 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
+  if (command === "sanitize") {
+    const input = requireArg("in");
+    const output = outputPath(requireArg("out"), [input]);
+    writeKnowledgeGraphSqlite(output, sanitizeKnowledgeGraphPackage(exportKnowledgeGraphPackage(input)));
+    return;
+  }
   const semantic = resolvePipelineConfig({
     configPath: value("config"), modeOverride: command === "step0" ? undefined : value("semantic-mode"),
     concurrencyOverride: value("concurrency"),
@@ -267,6 +281,45 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       const bridge = bridgePath ? readJson<ShelfBridge>(bridgePath) : undefined;
       if (bridge) checkContract("shelfBridge", bridge, bridgePath!);
       pack(selected, input, outDir, bridge, bridgePath ? stageMeta(dirname(bridgePath)) : undefined);
+      break;
+    }
+    case "extract-readers": {
+      const root = requireArg("media-root");
+      const client = SqliteKnowledgeGraphClient.open(requireArg("graph-db"));
+      try {
+        const { works, series, atoms, appearances, concepts, assets } = client.readCatalogSnapshot();
+        const readers = new Set(series.filter(s => s.genre === "graded_reader").map(s => s.seriesId));
+        const selected = works.filter(w => readers.has(w.seriesId) && (!workIds || workIds.includes(w.workId)));
+        for (const id of workIds ?? []) {
+          if (!selected.some(w => w.workId === id)) throw new Error(`Graded reader not found: ${id}`);
+        }
+        const books = new Map(atoms.filter(a => a.atomType === "reader_text").map(a => [a.workId, a.sourceAnchor.assetId]));
+        const atomWorks = new Map(atoms.map(a => [a.atomId, a.workId]));
+        const byId = new Map(assets.map(a => [a.assetId, a]));
+        const byConcept = new Map(concepts.map(c => [c.conceptId, c]));
+        // RAZ pairs PDF and narration by filename, with minor punctuation/spacing differences.
+        const stem = (path: string) => basename(path, extname(path)).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        const packs = await runWeightedPool(selected, {
+          concurrency: scheduler.concurrency, weight: work => work.wordCount ?? 1,
+          worker: async ({ workId, seriesId, title, durationMs }) => {
+            const book = byId.get(books.get(workId)!);
+            if (!book) throw new Error(`Book PDF missing for ${workId}`);
+            const candidates = assets.filter(a => a.collection === book.collection && a.mediaKind === "audio");
+            const audio = candidates.find(a => stem(a.localRelPath) === stem(book.localRelPath))
+              ?? (candidates.length === 1 ? candidates[0] : undefined);
+            if (!audio) throw new Error(`Narration missing for ${workId}`);
+            const ids = new Set(appearances.filter(a => atomWorks.get(a.atomId) === workId).map(a => a.conceptId));
+            const pack = await buildStructuredReaderPack({ workId, seriesId, title, outDir, readonlyRoots,
+              pdfPath: join(root, book.localRelPath), audioPath: join(root, audio.localRelPath),
+              audioAssetId: audio.assetId, audioRelPath: audio.localRelPath, durationMs: audio.durationMs || durationMs,
+              concepts: [...ids].map(id => byConcept.get(id)!) });
+            return { workId, seriesId, title, pageCount: pack.pageCount, relPath: workId + ".json" };
+          },
+        });
+        write(outDir, "index.json", { generatedAt: new Date().toISOString(), packs });
+      } finally {
+        client.close();
+      }
       break;
     }
     case "adapt-tv-bank": {
