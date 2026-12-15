@@ -43,7 +43,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
   let stderr = '';
   let origin: string | undefined;
   server.stderr.on('data', chunk => { stderr += chunk; });
-  for await (const [chunk] of on(server.stdout, 'data', { close: ['end'], signal: AbortSignal.timeout(12000) })) {
+  for await (const [chunk] of on(server.stdout, 'data', { close: ['end'], signal: context.signal })) {
     stdout += chunk;
     origin = stdout.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     if (origin) break;
@@ -54,8 +54,8 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
 
   const topbarLinks = ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html'];
   const routes = [
-    ['/', 'text/html', [/id="dayTabs"/, /今日学习/], topbarLinks],
-    ['/home', 'text/html', [/id="dayCards"/], topbarLinks],
+    ['/', 'text/html', [/id="packTabs"/, /id="taskCards"/, /当前阶段学习包/, /今日学习/], topbarLinks],
+    ['/home', 'text/html', [/id="packTabs"/, /id="taskCards"/, /当前阶段学习包/], topbarLinks],
     ['/parent', 'text/html', [/id="parentTabs"/, /id="bank-review"/, /id="logForms"/], topbarLinks],
     ['/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], topbarLinks],
     ['/classroom', 'text/html', [/id="player"/], topbarLinks],
@@ -73,6 +73,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.ok(response.headers.get('content-type')?.startsWith(type), route);
     const body = await response.text();
     for (const hook of hooks) assert.match(body, hook, route);
+    if (route === '/' || route === '/home') assert.doesNotMatch(body, /本周 7 天一览/);
     if (type === 'text/html') assert.doesNotMatch(body, /name="(?:unitKey|curriculumId|trapId)"/, route);
     for (const href of links) assert.ok(body.includes(`href="${href}"`), `${route}: ${href}`);
   }));

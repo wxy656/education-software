@@ -28,7 +28,7 @@ function logForm(title, action, submit) {
 function bookLog(overview, onSaved) {
   const quick = el('div', 'ws-stack ws-stack-sm');
   const track = selectField('系列', 'seriesId', [], '全部系列');
-  const search = inputField('找一本书', 'q', { type: 'search', placeholder: '输入书名或编号' });
+  const search = inputField('找一本书', 'bookFilter', { type: 'search', placeholder: '输入书名或编号', autocomplete: 'off', spellcheck: false });
   const book = selectField('读物', 'workId', [], '请选择读物');
   const content = el('div', 'ws-stack');
   const check = el('a', 'ws-btn', '直连 AI 3 分钟精准抽查');
@@ -49,7 +49,7 @@ function bookLog(overview, onSaved) {
   });
   fields.append(quick, track, search, book, content);
   save.after(check);
-  const { seriesId, q, workId } = form.elements;
+  const { seriesId, bookFilter, workId } = form.elements;
   workId.required = true;
   const stuck = new Set();
   let sheet;
@@ -131,9 +131,9 @@ function bookLog(overview, onSaved) {
       if (!data.works.length) status.textContent = '没有找到纸书，请切换系列或清空搜索。';
     }, delay);
   }
-  const filter = delay => load({ seriesId: seriesId.value, q: q.value.trim() }, delay);
+  const filter = delay => load({ seriesId: seriesId.value, q: bookFilter.value.trim() }, delay);
   seriesId.onchange = () => filter();
-  q.oninput = () => filter(220);
+  bookFilter.oninput = () => filter(220);
   workId.onchange = () => workId.value ? load({ workId: workId.value }) : load();
   load({});
   return form;

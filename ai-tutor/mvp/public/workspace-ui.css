@@ -94,10 +94,10 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.ws-pine, .ws-track[data-track="backbone_pu1"] { background: var(--sage); color: #1b5e47; }
-.ws-track[data-track="peppa_video"] { background: #fbefe6; color: #9c4b1e; }
-.ws-track[data-track="raz_reading"] { background: #f2edf7; color: #5d3e7c; }
-.ws-track[data-track="flyguy_chapter"] { background: #e8f1f5; color: #1f5870; }
+.ws-pine, .ws-track[data-track="backbone_pu1"], .ws-track[data-track="series:pu1"] { background: var(--sage); color: #1b5e47; }
+.ws-track[data-track="peppa_video"], .ws-track[data-track="series:peppa_s1"], .ws-track[data-track="series:peppa_s2"] { background: #fbefe6; color: #9c4b1e; }
+.ws-track[data-track="raz_reading"], .ws-track[data-track="series:raz_f"] { background: #f2edf7; color: #5d3e7c; }
+.ws-track[data-track="flyguy_chapter"], .ws-track[data-track="series:flyguy"] { background: #e8f1f5; color: #1f5870; }
 .ws-track[data-track="practice"] { background: #f8f1df; color: #855712; }
 .ws-warn, .ws-callout { background: var(--cream); color: var(--amber); }
 .ws-callout { padding: 12px 14px; border-radius: 8px; }

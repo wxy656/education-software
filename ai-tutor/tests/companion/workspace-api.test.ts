@@ -1,3 +1,6 @@
+import { createServer } from 'node:http';
+import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
+import { createWorkspaceApi } from '../../mvp/workspace-api.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
@@ -21,7 +24,8 @@ const makeUnit = (unitKey: string, displayText: string, fields: Partial<Canonica
 const units = [
   makeUnit('known', 'Find it', { unitId: 'read-book', meaningBrief: 'Locate an object', sourceAnchors: [bookAnchor, bookAnchor, bookAnchor, { assetId: 'missing' }] }),
   makeUnit('weak', 'Try again', { meaningBrief: 'Repeat' }),
-  makeUnit('untested', 'On the shelf', { unitId: 'unit-2' }),
+  makeUnit('untested', 'On the shelf', { unitId: 'unit-2',
+    sourceAnchors: [{ assetId: 'shelf-book' }, { assetId: 'lesson' }, { assetId: 'episode' }, { assetId: 'teacher' }] }),
   makeUnit('fresh', 'Look around', { unitId: 'read-book', tier: 'tier2_receptive', meaningBrief: 'Search nearby', sourceAnchors: [bookAnchor] }),
   makeUnit('window-extra', 'Open the box', { tier: 'tier2_receptive' }),
 ];
@@ -34,6 +38,9 @@ const assets = [
   makeAsset('wrong-caption', 'captions/Show.S01E09.Other.Title.srt', 'subtitle', 'video-series'),
   makeAsset('caption', 'captions/Show.S01E15.The.Box.srt', 'subtitle', 'video-series'),
   makeAsset('missing', 'missing.mp4', 'video', 'fixtures'),
+  makeAsset('lesson', 'RAZ/Lesson Plan.pdf', 'pdf', 'fixtures'),
+  makeAsset('teacher', 'RAZ/教案.pdf', 'pdf', 'fixtures'),
+  makeAsset('shelf-book', 'books/F26 - Shelf.pdf', 'pdf', 'book-series'),
   makeAsset('linked-outside', 'outside.mp3', 'audio', 'fixtures'),
 ];
 const works = [
@@ -132,7 +139,7 @@ test('workspace routes serve local learning data, media and practice on one orig
     channel: 'paper_homework', polarity: 'confirmed_gap', note: 'Needed a hint', createdAt: date,
   });
   store.learnerState.recordMisconception({
-    misconceptionId: 'wrong-word', learnerId, unitKey: 'weak', patternSummary: 'Needed a hint', sourceAnchors: [bookAnchor],
+    misconceptionId: 'wrong-word', learnerId, unitKey: 'weak', patternSummary: 'Needed a hint', sourceAnchors: [bookAnchor, { assetId: 'teacher' }],
     lastOccurredAt: date,
   });
   store.close();
@@ -143,9 +150,18 @@ test('workspace routes serve local learning data, media and practice on one orig
   });
   history.close();
 
+  const ffmpeg = path.join(directory, 'ffmpeg');
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+    const fs = require('node:fs');
+    fs.appendFileSync(__filename + '.calls', '1');
+    fs.writeFileSync(process.argv.at(-1), 'avc1 video');
+  `, { mode: 0o755 });
   const child = spawn(process.execPath, ['dist/mvp/server.js'], {
     env: {
       ...process.env, PORT: '0', HOST: '127.0.0.1', KNOWLEDGE_GRAPH_DB_PATH: '', LEARNER_DB_PATH: database, LOCAL_LEARNER_ID: learnerId,
+      PIPELINE_CONFIG_PATH: path.join(directory, 'pipeline-config.json'), FFMPEG_PATH: ffmpeg,
+      TTS_PROVIDER: 'auto', DOUBAO_ASR_API_KEY: 'synthetic-asr', DOUBAO_TTS_API_KEY: '',
+      OPENAI_TTS_BASE_URL: '', OPENAI_TTS_API_KEY: '',
       LOCAL_MEDIA_ROOT: mediaRoot, PRACTICE_BANKS_DIR: banks, PAPER_TASKS_FILE: paperTasksFile, REVIEW_MEDIA_DIR: reviewMediaDir,
       PRACTICE_APP_DIST: practiceDist, COURSE_LIBRARY_ROOT: directory, COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'),
       COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'), COURSE_INDEX_FILE: path.join(directory, 'index.json'),
@@ -172,6 +188,37 @@ test('workspace routes serve local learning data, media and practice on one orig
     assert.equal(response.status, status, JSON.stringify(data));
     return data;
   };
+
+  await t.test('TTS provider and mode changes reach capabilities and companion bootstrap without restarting', async () => {
+    const route = '/api/pipeline/config';
+    await json(route, 400, { tts: { mode: 'invalid' } });
+    await json(route, 400, { tts: { provider: 'invalid' } });
+    const initial = (await json(route)).tts;
+    assert.equal(initial.provider, 'auto');
+    assert.equal(initial.resolvedProvider, 'doubao');
+    assert.equal(initial.hasEnvApiKey, true);
+    assert.ok(!JSON.stringify(initial).includes('synthetic-asr'));
+    await json(route, 400, { tts: { baseUrl: 'file:///tmp' } });
+    const saved = await json(route, 200, { tts: { mode: 'browser', apiKey: 'secret-tts', baseUrl: 'https://tts.example/v1/' } });
+    assert.equal(saved.tts.resolvedProvider, 'openai');
+    assert.equal(saved.tts.hasInlineApiKey, true);
+    assert.ok(!JSON.stringify(saved).includes('secret-tts'));
+    for (const [provider, mode] of [['openai', 'browser'], ['doubao', 'remote'], ['openai', 'browser']]) {
+      await json(route, 200, { tts: { provider, mode } });
+      await json(route, 200, { semanticMode: 'rule' });
+      const { tts } = await json(route);
+      assert.equal(tts.mode, mode);
+      assert.equal(tts.provider, provider);
+      assert.equal(tts.resolvedProvider, provider);
+      assert.equal(tts.apiKeyEnv, provider === 'doubao' ? 'DOUBAO_TTS_API_KEY' : 'OPENAI_TTS_API_KEY');
+      assert.equal(tts.baseUrl, 'https://tts.example/v1');
+      const speech = await json('/api/speech/capabilities');
+      assert.equal(speech.ttsProvider, provider);
+      assert.equal(speech.remoteTTS, mode === 'remote');
+      assert.equal((await json('/api/live/capabilities')).ttsAvailable, mode === 'remote');
+      assert.equal((await json('/api/companion/bootstrap')).speech.remoteTTS, mode === 'remote');
+    }
+  });
 
   await t.test('overview and materials enrich the plan, resources, focus units and paper tasks', async () => {
     const overview = await json(workspace + 'overview');
@@ -234,6 +281,9 @@ test('workspace routes serve local learning data, media and practice on one orig
     const needsReview = await json(workspace + 'ledger?scope=needs_review&unitId=unit-1&skillDimension=listening&status=unstable&q=repeat');
     assert.equal(needsReview.total, 1);
     assert.equal(needsReview.items[0].misconceptions[0].sourceAnchors[0].mediaUrl, media + 'book%20pdf/media');
+    assert.equal(needsReview.items[0].misconceptions[0].sourceAnchors.length, 1);
+    const shelf = await json(workspace + 'ledger?scope=all&unitId=unit-2');
+    assert.deepEqual(shelf.items[0].sourceAnchors.map((anchor: ResourceAsset) => anchor.assetId), ['shelf-book', 'episode']);
     const mastered = await json(workspace + 'ledger?scope=all&status=mastered');
     assert.deepEqual(mastered.items[0].sourceAnchors, [{ ...bookAnchor, localRelPath: assets[0].localRelPath, mediaKind: 'pdf', mediaUrl: media + 'book%20pdf/media' }, { assetId: 'missing', localRelPath: 'missing.mp4', mediaKind: 'video' }]);
     const expansion = await json(workspace + 'ledger?scope=expansion&limit=1000');
@@ -267,6 +317,21 @@ test('workspace routes serve local learning data, media and practice on one orig
     await json(media + 'missing/media', 404);
     await json(media + 'outside/media', 404);
     await json(media + 'linked-outside/media', 403);
+  });
+
+  await t.test('video conversion detects trailing mp4v, shares the cache and preserves the original', async () => {
+    const source = path.join(mediaRoot, assets[2].localRelPath);
+    const route = media + 'episode/media';
+    await writeFile(source, 'avc1 mp4v');
+    assert.equal(await (await request(route)).text(), 'avc1 mp4v');
+    const original = 'x'.repeat(600_000) + 'mp4v';
+    await writeFile(source, original);
+    const replies = await Promise.all([request(route), request(route)]);
+    for (const reply of replies) assert.equal(await reply.text(), 'avc1 video');
+    const partial = await request(route, { headers: { Range: 'bytes=0-3' } });
+    assert.equal(await partial.text(), 'avc1');
+    assert.equal(await readFile(ffmpeg + '.calls', 'utf8'), '1');
+    assert.equal(await readFile(source, 'utf8'), original);
   });
 
   await t.test('subtitle media converts multi-line SRT to WebVTT and numeric transcript segments', async () => {
@@ -341,6 +406,16 @@ test('workspace routes serve local learning data, media and practice on one orig
       assert.equal(snapshot.atomProgress.find(row => row.atomId === 'read-book:material')?.status, 'external_completed');
       assert.equal(snapshot.exposedWorks.find(row => row.workId === 'read-book')?.source, 'offline_checkin');
     } finally { reloaded.close(); }
+
+    await json(complete, 201, { kind: 'paper_task', taskId: 'paper-5', status: 'not_started' });
+    const undonePaper = await json(workspace + 'overview');
+    assert.equal(undonePaper.paperTasks[0].completed, false);
+    assert.equal(undonePaper.summary.completedScheduled, 2);
+    await json(complete, 201, { ...checkIn, status: 'not_started' });
+    const undoneCard = await json(workspace + 'overview');
+    assert.equal(undoneCard.plan.scheduledItems[1].completed, false);
+    assert.equal(undoneCard.summary.completedScheduled, 1);
+    assert.equal(undoneCard.summary.observationCount, 1);
   });
 
   await t.test('practice redirects and serves same-origin static files while keeping the classroom alias', async () => {
@@ -364,4 +439,99 @@ test('workspace routes serve local learning data, media and practice on one orig
     await rename(practiceDist, practiceDist + '-moved');
     assert.match((await json('/practice/', 404)).error, /npm run build:practice/);
   });
+});
+
+test('v6 stage pack groups exercises under study atoms and refreshes unlocks', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'stage-pack-'));
+  const graphPath = path.join(dir, 'graph.sqlite');
+  const store = LocalDataStore.open(path.join(dir, 'state.sqlite'));
+  const { learnerId } = store.getOrCreateLocalLearner();
+  const entries = [
+    ['raz', 'book', 'reader_text', 'read'], ['raz', 'q1', 'quiz', 'quiz'], ['raz', 'q2', 'quiz', 'quiz'],
+    ['raz', 'paper', 'worksheet', 'offline_task'], ['fly', 'chapter', 'chapter_reading', 'read'],
+    ['fly', 'qa', 'chapter_qa', 'quiz'], ['fly', 'clip', 'review_clip', 'review_clip'],
+  ] as const;
+  writeKnowledgeGraphSqlite(graphPath, {
+    schemaVersion: '1.0.0', generatedAt: date, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
+    resourceAssets: assets.slice(0, 1), conceptAliases: [], traps: [], edges: [],
+    series: [{ seriesId: curricula, subjectId: 'english', title: 'Books', genre: 'graded_reader' }],
+    works: ['raz', 'fly'].map((workId, order) => ({
+      workId, order, seriesId: curricula, title: order ? 'Hi, Fly Guy!' : 'RAZ', themeIds: [], skillDimensionIds: [], strategyIds: [],
+    })),
+    atoms: entries.map(([workId, atomId, atomType], order) => ({
+      workId, atomId, atomType, order, title: atomId === 'chapter' ? 'Chapter 1' : undefined,
+      origin: 'native', sourceAnchor: bookAnchor, trustStatus: 'human_verified',
+    })),
+    concepts: [{ conceptId: 'known', language: 'en', subtype: 'phrase', prototype: 'Find it' }],
+    appearances: [{ conceptId: 'known', atomId: 'book', sourceAnchor: bookAnchor, clarity: 1, pedagogicalRole: 'systematic_teach' }],
+  });
+  const graphClient = SqliteKnowledgeGraphClient.open(graphPath);
+  t.after(async () => { graphClient.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  await store.learnerState.saveWeeklyDelivery(learnerId, {
+    plan: {
+      planId: 'stage', weekLabel: plan.weekLabel, curriculumId: curricula, status: 'active', generatedAt: date,
+      slots: entries.map(([workId, atomId, , activityKind]) => ({
+        slotId: 'slot-' + atomId, workId, atomId, activityKind, seriesId: curricula, estimatedMinutes: 5, rationale: 'Study',
+        ...(atomId === 'clip' && { taskTier: 'conditional' as const, unlockAfterAtomIds: ['chapter'] }),
+      })),
+    },
+    lessonBriefs: [],
+    assessmentSet: {
+      assessmentSetId: 'set', items: ['q1', 'q2', 'qa'].map(atomId => ({
+        itemId: atomId, atomId, workId: atomId === 'qa' ? 'fly' : 'raz', conceptIds: ['known'],
+        unlockAfterAtomIds: atomId === 'qa' ? ['chapter'] : undefined, skillDimension: 'listening',
+        interactionFormId: 'quiz', prompt: 'Find it', sourceAnchor: bookAnchor,
+      })),
+    },
+    offlineTaskCards: [{ taskId: 'worksheet', kind: 'paper', slotId: 'slot-paper', conceptIds: ['known'],
+      instructions: 'Write', sourceAnchors: [bookAnchor] }],
+  });
+  let checkIn: Record<string, unknown> = { kind: 'atom', atomId: 'chapter' };
+  const api = createWorkspaceApi({
+    getStore: () => store, graphClient, practiceBanksDir: dir, reviewMediaDir: dir, paperTasksFile: path.join(dir, 'paper.json'),
+    companionHistory: { list: () => [] }, jsonBody: async () => checkIn,
+    send: (res, status, body) => res.writeHead(status).end(JSON.stringify(body)),
+  });
+  const server = createServer((req, res) => {
+    api(req, res, new URL(req.url!, 'http://localhost')).catch(error => res.writeHead(500).end(String(error)));
+  }).listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const get = async (route: string, method = 'GET') => {
+    const res = await fetch(`http://127.0.0.1:${address.port}${workspace}${route}`, { method });
+    const body = await res.text();
+    assert.equal(res.status, method === 'GET' ? 200 : 201, body);
+    return JSON.parse(body);
+  };
+  const overview = await get('overview');
+  const { primary, conditional } = overview.stagePack;
+  for (const group of overview.stagePack.groups) {
+    assert.ok(!('items' in group));
+    assert.deepEqual(group.itemTitles, primary.filter((item: { trackId: string }) => item.trackId === group.seriesId)
+      .map((item: { title: string }) => item.title));
+  }
+  assert.deepEqual(primary.map((i: { title: string }) => i.title), ['RAZ', 'Hi, Fly Guy! · Chapter 1']);
+  assert.deepEqual(primary.map(({ companion }: { companion: { quizCount: number; offlineCount: number } }) =>
+    [companion.quizCount, companion.offlineCount]), [[2, 1], [1, 0]]);
+  assert.equal(overview.plan.scheduledItems.length, 3);
+  assert.equal(conditional[0].unlocked, false);
+  assert.equal(conditional[0].companion.quizCount, 0);
+  assert.ok(!('sourceAnchors' in overview.focusUnits[0]));
+  assert.equal((await get('ledger')).items[0].sourceAnchors[0].assetId, bookAnchor.assetId);
+  const nav = await get('nav');
+  assert.deepEqual(Object.keys(nav).sort(), ['curriculumId', 'focusUnits', 'learnerId', 'plan', 'unitIds']);
+  assert.deepEqual(nav.focusUnits, [{ unitKey: 'known', unitId: 'raz' }]);
+  await get('tasks/complete', 'POST');
+  assert.equal((await get('overview')).stagePack.conditional[0].unlocked, true);
+
+  const card = { kind: 'card', cardId: 'raz', workId: 'raz' };
+  checkIn = { ...card, atomId: 'book' };
+  const { observation } = await get('tasks/complete', 'POST');
+  checkIn = { ...card, atomId: 'q1' };
+  await get('tasks/complete', 'POST');
+  checkIn = { ...checkIn, status: 'not_started' };
+  await get('tasks/complete', 'POST');
+  assert.deepEqual(store.learnerState.listObservations(learnerId).map(row => row.observationId), [observation.observationId]);
 });

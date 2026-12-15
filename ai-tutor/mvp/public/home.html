@@ -37,27 +37,39 @@
     <section class="ws-card ws-card-lg ws-week" aria-labelledby="todayTitle">
       <div class="ws-intro">
         <p class="ws-muted ws-small" id="weekHeading">家庭学习</p>
-        <h1 id="todayTitle">今日学习</h1>
+        <div id="stageBadges" class="ws-pills" hidden></div>
+        <h1 id="todayTitle">当前阶段学习包</h1>
       </div>
       <div id="weekProgress" class="ws-stack ws-stack-sm" hidden></div>
-      <nav id="dayTabs" class="ws-tabs ws-tabs-days" aria-label="选择学习日" hidden></nav>
+      <nav id="packTabs" class="ws-tabs ws-tabs-days" aria-label="按内容筛选学习包" hidden></nav>
     </section>
     <div id="homeContent" class="ws-split" hidden>
       <div class="ws-stack ws-stack-lg">
-        <section class="ws-stack" aria-labelledby="dayTitle">
-          <div class="ws-heading"><h2 id="dayTitle"></h2><span id="dayCount" class="ws-meta"></span></div>
-          <div id="dayCards" class="ws-stack"></div>
+        <section class="ws-stack" aria-labelledby="packSectionTitle">
+          <div class="ws-heading"><h2 id="packSectionTitle"></h2><span id="packSectionCount" class="ws-meta"></span></div>
+          <div id="taskCards" class="ws-stack"></div>
+        </section>
+        <section id="conditionalSection" class="ws-stack" hidden>
+          <h2>条件解锁</h2>
+          <div id="conditionalCards" class="ws-stack"></div>
         </section>
         <section id="practiceCard" class="ws-card ws-card-lg ws-stack" hidden></section>
         <details id="paperTasks" class="ws-card" hidden>
-          <summary>纸笔与口语陪练</summary>
+          <summary id="paperSummary">纸笔与口语陪练</summary>
           <div id="paperCards" class="ws-stack"></div>
+          <a href="/parent?tab=plan#paperTitle">查看全部纸笔与口语任务 →</a>
+        </details>
+        <details id="reserveTasks" class="ws-card" hidden>
+          <summary>备用教研资源（按需补充）</summary>
+          <p class="ws-meta">孩子主任务与复测均顺畅时无需刷完；有薄弱点时按需取用。</p>
+          <div id="reserveCards" class="ws-stack"></div>
         </details>
       </div>
       <aside class="ws-stack">
-        <section class="ws-card ws-stack" aria-labelledby="itineraryTitle">
-          <h2 id="itineraryTitle">本周 7 天一览</h2>
-          <ol id="itinerary" class="ws-list ws-stack ws-stack-sm ws-itinerary"></ol>
+        <section class="ws-card ws-stack" aria-labelledby="packOverviewTitle">
+          <h2 id="packOverviewTitle">阶段学习包一览</h2>
+          <ol id="packOverview" class="ws-list ws-stack ws-stack-sm ws-itinerary"></ol>
+          <p id="coverage" class="ws-meta" hidden></p>
         </section>
         <section class="ws-card ws-stack" aria-labelledby="focusTitle">
           <div class="ws-heading"><h2 id="focusTitle">本周核心词句</h2><span id="focusCount" class="ws-meta"></span></div>
@@ -68,14 +80,14 @@
         <section class="ws-card ws-stack" aria-labelledby="shortcutsTitle">
           <h2 id="shortcutsTitle">快捷记录</h2>
           <div class="ws-actions">
-            <a class="ws-btn" href="/parent?tab=log">10 秒读物/生词打卡</a>
-            <a class="ws-btn" href="/parent?tab=plan">查看完整周课表</a>
+            <a class="ws-btn" href="/parent?tab=log">10 秒纸书/生词打卡</a>
+            <a class="ws-btn" href="/parent?tab=plan">查看完整阶段包与审校</a>
           </div>
         </section>
       </aside>
     </div>
     <section id="homeEmpty" class="ws-card ws-stack">
-      <p id="homeStatus" class="ws-status" role="status">正在加载本周安排…</p>
+      <p id="homeStatus" class="ws-status" role="status">正在加载阶段学习包…</p>
       <div id="homeFallback" class="ws-actions" hidden>
         <a class="ws-btn ws-primary" href="/companion.html">打开 AI 伴学</a>
         <a class="ws-btn" href="/library.html">浏览本地课程库</a>

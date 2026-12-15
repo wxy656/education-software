@@ -25,9 +25,30 @@ export async function setupImports(refreshOverview) {
     start.disabled = importBusy || !hasSources;
   }
 
-  function renderConfig({ semanticMode, llm, concurrency }) {
+  const ttsDefaults = {
+    ttsBaseUrl: { doubao: 'https://voice.cn-beijing.volces.com/api/v3', openai: 'https://api.openai.com/v1' },
+    ttsModel: { doubao: 'doubao-seed-tts-3.0', openai: 'gpt-4o-mini-tts' },
+    ttsVoice: { doubao: 'multi_female_tuanzi_v3_uranus_bigtts', openai: 'alloy' },
+  };
+  $('ttsProvider').addEventListener('change', ({ target }) => {
+    for (const [id, defaults] of Object.entries(ttsDefaults)) {
+      const field = $(id);
+      const value = field.value.trim();
+      if (!value || Object.values(defaults).includes(value)) field.value = defaults[target.value] ?? '';
+    }
+  });
+
+  function renderConfig({ semanticMode, llm, tts, concurrency }) {
     $('pipelineConcurrency').value = $('importConcurrency').value = concurrency;
     $('semanticMode').value = semanticMode;
+    $('ttsMode').value = tts.mode;
+    $('ttsProvider').value = tts.provider;
+    $('ttsBaseUrl').value = tts.baseUrl;
+    $('ttsModel').value = tts.model;
+    $('ttsVoice').value = tts.voice;
+    $('ttsApiKey').value = '';
+    $('ttsApiKeyStatus').textContent = tts.hasInlineApiKey ? '已保存 TTS API Key'
+      : tts.hasEnvApiKey ? '已从环境变量读取 TTS API Key' : '尚未配置 TTS API Key，将使用浏览器朗读';
     $('llmBaseUrl').value = llm.baseUrl;
     $('llmModel').value = llm.model;
     $('llmApiKey').value = '';
@@ -39,10 +60,17 @@ export async function setupImports(refreshOverview) {
 
   function configInput() {
     const key = $('llmApiKey').value.trim();
+    const ttsKey = $('ttsApiKey').value.trim();
     const timeout = $('llmTimeoutMs').valueAsNumber;
     return {
       semanticMode: $('semanticMode').value,
       concurrency: $('pipelineConcurrency').valueAsNumber || undefined,
+      tts: {
+        mode: $('ttsMode').value, provider: $('ttsProvider').value,
+        baseUrl: $('ttsBaseUrl').value.trim(),
+        model: $('ttsModel').value.trim(), voice: $('ttsVoice').value.trim(),
+        ...(ttsKey && { apiKey: ttsKey }),
+      },
       llm: {
         baseUrl: $('llmBaseUrl').value.trim(), model: $('llmModel').value.trim(),
         apiKeyEnv: $('llmApiKeyEnv').value.trim(),
@@ -132,9 +160,7 @@ export async function setupImports(refreshOverview) {
     event.preventDefault();
     const body = configInput();
     void configAction('正在保存设置…', async () => {
-      const result = await get(api + '/config', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      });
+      const result = await post(api + '/config', body);
       renderConfig(result);
       return `已保存设置。当前使用${modeNames[result.semanticMode]}。`;
     });

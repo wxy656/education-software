@@ -38,7 +38,7 @@ export function createSpokenStream({
     const offset = queued;
     const sentence = pending.slice(0, length);
     const utterance = new Utterance(sentence);
-    utterance.lang = 'zh-CN';
+    utterance.lang = /[\u3400-\u9fff]/.test(sentence) ? 'zh-CN' : 'en-GB';
     current = utterance;
     queued += length;
     let revealed = 0;
@@ -60,7 +60,7 @@ export function createSpokenStream({
       clearTimeout(startTimer);
       onStatus('正在朗读');
       const started = performance.now();
-      const charsPerSecond = /[\u3400-\u9fff]/.test(sentence) ? 5 : 12;
+      const charsPerSecond = utterance.lang === 'zh-CN' ? 5 : 12;
       timer = setInterval(() => reveal(Math.min(sentence.length - 1, 1 + Math.floor((performance.now() - started) / 1000 * charsPerSecond))), 60);
     };
     utterance.onboundary = event => {

@@ -7,7 +7,7 @@ export function updateWorkspaceNav(overview) {
 }
 
 if (document.querySelector('script[src="/workspace-nav.js"]')) {
-  fetch('/api/workspace/overview')
+  fetch('/api/workspace/nav')
     .then(response => response.ok ? response.json() : null)
     .then(updateWorkspaceNav)
     .catch(() => {});

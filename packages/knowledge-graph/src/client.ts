@@ -77,6 +77,36 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return readTaxonomies(this.db);
   }
 
+  readCatalogSnapshot() {
+    const trapsByConcept = new Map<string, GraphTrap[]>();
+    for (const row of this.statement(`
+      SELECT tc.concept_id, t.data FROM trap_concepts tc JOIN traps t ON t.trap_id = tc.trap_id
+      ORDER BY tc.concept_id, t.trap_id
+    `).iterate()) {
+      const id = row.concept_id as string;
+      const traps = trapsByConcept.get(id) ?? [];
+      traps.push(parseData<GraphTrap>(row.data));
+      trapsByConcept.set(id, traps);
+    }
+    const aliases = new Map<string, string>();
+    for (const row of this.statement("SELECT alias_key, canonical_key FROM concept_aliases").iterate()) {
+      aliases.set(row.alias_key as string, row.canonical_key as string);
+    }
+    return {
+      series: this.readData<GraphSeries>("SELECT data FROM series ORDER BY series_id"),
+      works: this.readData<GraphWork>("SELECT data FROM works ORDER BY series_id, work_order, work_id"),
+      atoms: this.readData<LearningAtom>("SELECT data FROM learning_atoms ORDER BY work_id, atom_order, atom_id"),
+      concepts: this.readData<GraphConcept>("SELECT data FROM concepts"),
+      appearances: this.readData<ConceptAtomAppearance>(`
+        SELECT ca.data FROM concept_atoms ca JOIN works w ON w.work_id = ca.work_id
+        JOIN learning_atoms a ON a.atom_id = ca.atom_id
+        ORDER BY ca.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id, ca.appearance_id
+      `),
+      trapsByConcept, aliases,
+      assets: this.readData<ResourceAsset>("SELECT data FROM resource_assets ORDER BY asset_id"),
+    };
+  }
+
   async listSeries(): Promise<GraphSeries[]> {
     return this.readData("SELECT data FROM series ORDER BY series_id");
   }

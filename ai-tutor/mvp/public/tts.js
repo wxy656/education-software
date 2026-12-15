@@ -52,7 +52,7 @@ export function createTTSController({
     const response = await fetchImpl('/api/speak', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: run.text, language: 'zh-CN' }),
+      body: JSON.stringify({ text: run.text, language: run.language }),
       signal: run.controller.signal,
     });
     if (!response.ok) {
@@ -91,7 +91,7 @@ export function createTTSController({
       throw new Error('Browser speech synthesis unavailable');
     }
     const utterance = new SpeechSynthesisUtteranceType(run.text);
-    utterance.lang = 'zh-CN';
+    utterance.lang = run.language;
     run.provider = 'browser_tts';
     state = { phase: 'playing', text: run.text, provider: run.provider };
     updateControl(
@@ -133,6 +133,7 @@ export function createTTSController({
     const run = {
       token,
       text: normalizedText,
+      language: /[\u3400-\u9fff]/.test(normalizedText) ? 'zh-CN' : 'en-GB',
       button: controls.button,
       status: controls.status,
       controller: new AbortController(),

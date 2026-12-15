@@ -6,10 +6,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asRecord, type GraphProtocolClient } from '@education-software/contracts';
 import { isText, requestError } from './knowledge-api.js';
+import { DOUBAO_TTS_DEFAULT_BASE_URL, DOUBAO_TTS_DEFAULT_MODEL, DOUBAO_TTS_DEFAULT_VOICE } from './tts-provider.js';
 
 type SemanticMode = 'llm' | 'rule';
 type LlmSettings = { baseUrl: string; model: string; apiKey?: string; apiKeyEnv?: string; timeoutMs?: number };
-type PipelineConfig = { concurrency?: number; semanticMode: SemanticMode; llm?: LlmSettings };
+type TtsSettings = {
+  provider?: 'auto' | 'doubao' | 'openai';
+  mode?: 'auto' | 'remote' | 'browser';
+  baseUrl?: string; model?: string; voice?: string; apiKey?: string; apiKeyEnv?: string;
+};
+type PipelineConfig = { concurrency?: number; semanticMode: SemanticMode; llm?: LlmSettings; tts?: TtsSettings };
 type ImportJob = {
   jobId: string;
   status: 'running' | 'completed' | 'failed';
@@ -47,12 +53,38 @@ function parseConcurrency(value: unknown) {
   return value;
 }
 
+const isTtsProvider = (value: unknown) => value === 'auto' || value === 'doubao' || value === 'openai';
+const isTtsMode = (value: unknown) => value === 'auto' || value === 'remote' || value === 'browser';
+
+function parseTts(value: unknown, previous?: TtsSettings): TtsSettings {
+  const patch = asRecord(value);
+  if (!patch) throw requestError('请检查 TTS 配置格式。');
+  const tts = { ...previous };
+  if (patch.provider !== undefined) {
+    if (!isTtsProvider(patch.provider)) throw requestError('TTS 服务必须为 auto、doubao 或 openai。');
+    tts.provider = patch.provider;
+  }
+  if (patch.mode !== undefined) {
+    if (!isTtsMode(patch.mode)) throw requestError('TTS 模式必须为 auto、remote 或 browser。');
+    tts.mode = patch.mode;
+  }
+  for (const field of ['baseUrl', 'model', 'voice', 'apiKey', 'apiKeyEnv'] as const) {
+    if (patch[field] === undefined) continue;
+    if (typeof patch[field] !== 'string') throw requestError('请检查 TTS 配置字段的格式。');
+    tts[field] = patch[field].trim();
+  }
+  if (tts.baseUrl && !isApiRoot(tts.baseUrl)) throw requestError('TTS Base URL 必须是有效的 HTTP 或 HTTPS API 地址。');
+  if (patch.clearApiKey === true || !tts.apiKey) delete tts.apiKey;
+  return tts;
+}
+
 function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig {
   const input = asRecord(value);
   const semanticMode = input?.semanticMode ?? previous?.semanticMode;
   if (!input || !isMode(semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
   const concurrency = input.concurrency === undefined ? previous?.concurrency : parseConcurrency(input.concurrency);
-  const config = { semanticMode, ...(concurrency !== undefined && { concurrency }) };
+  const tts = input.tts === undefined ? previous?.tts : parseTts(input.tts, previous?.tts);
+  const config = { semanticMode, ...(tts && { tts }), ...(concurrency !== undefined && { concurrency }) };
   if (input.llm === undefined) return { ...config, ...(previous?.llm && { llm: previous.llm }) };
 
   const patch = asRecord(input.llm);
@@ -199,11 +231,44 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
     }
   }
 
+  function getTtsConfig({ tts: saved } = semanticState()) {
+    const env = process.env;
+    const mode = saved?.mode ?? (isTtsMode(env.TTS_MODE) ? env.TTS_MODE : 'auto');
+    const provider = saved?.provider ?? (isTtsProvider(env.TTS_PROVIDER) ? env.TTS_PROVIDER : 'auto');
+    let resolvedProvider: 'doubao' | 'openai';
+    if (provider !== 'auto') resolvedProvider = provider;
+    else {
+      const volcUrl = !saved?.baseUrl || /(^|\.)(volces|bytedance)\.com$/i.test(new URL(saved.baseUrl).hostname);
+      resolvedProvider = volcUrl && (env.DOUBAO_TTS_API_KEY || env.DOUBAO_ASR_API_KEY)
+        && !env.OPENAI_TTS_BASE_URL && !env.OPENAI_TTS_API_KEY ? 'doubao' : 'openai';
+    }
+    const doubao = resolvedProvider === 'doubao';
+    const apiKeyEnv = saved?.apiKeyEnv || (doubao ? 'DOUBAO_TTS_API_KEY' : 'OPENAI_TTS_API_KEY');
+    const envApiKey = stringValue(env[apiKeyEnv]) || stringValue(doubao ? env.DOUBAO_ASR_API_KEY : env.OPENAI_API_KEY);
+    const apiKey = saved?.apiKey || envApiKey;
+    const baseUrl = saved?.baseUrl || (doubao
+      ? env.DOUBAO_TTS_BASE_URL || DOUBAO_TTS_DEFAULT_BASE_URL
+      : env.OPENAI_TTS_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
+    return {
+      mode, provider, resolvedProvider, apiKeyEnv, apiKey, hasEnvApiKey: Boolean(envApiKey),
+      remoteTTS: mode !== 'browser' && Boolean(apiKey),
+      baseUrl: baseUrl.replace(/\/$/, ''),
+      model: saved?.model || (doubao ? env.DOUBAO_TTS_MODEL || DOUBAO_TTS_DEFAULT_MODEL : env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts'),
+      voice: saved?.voice || (doubao ? env.DOUBAO_TTS_VOICE || DOUBAO_TTS_DEFAULT_VOICE : env.OPENAI_TTS_VOICE || 'alloy'),
+    };
+  }
+
   function publicConfigView() {
-    const { semanticMode, llm, concurrency = defaultConcurrency } = semanticState();
+    const config = semanticState();
+    const { semanticMode, llm, concurrency = defaultConcurrency } = config;
+    const { apiKey, ...tts } = getTtsConfig(config);
     const { baseUrl = '', model = '', apiKeyEnv = defaultKeyEnv, timeoutMs = defaultTimeoutMs } = llm ?? {};
     return {
-      configPath, semanticMode, concurrency, maxConcurrency, llm: {
+      configPath, semanticMode, concurrency, maxConcurrency,
+      tts: {
+        ...tts, hasApiKey: Boolean(apiKey), hasInlineApiKey: Boolean(config.tts?.apiKey),
+      },
+      llm: {
         baseUrl, model, apiKeyEnv: apiKeyEnv || defaultKeyEnv, timeoutMs, hasApiKey: Boolean(effectiveKey(llm)),
         hasInlineApiKey: Boolean(llm?.apiKey), hasEnvApiKey: Boolean(stringValue(process.env[apiKeyEnv || defaultKeyEnv])),
       },
@@ -294,10 +359,10 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
       if (req.method === 'GET') return respond({
         ...publicConfigView(), preparedDir: preparedDir() ?? null, mediaRoot, graphDbPath, buildMeta: buildMeta(),
       });
-      if (req.method === 'PUT') {
+      if (req.method === 'PUT' || req.method === 'POST') {
         const body = await jsonBody(req);
         if (importBusy()) throw requestError('请在图谱导入完成后保存语义配置。', 409);
-        if (!isMode(body.semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
+        if (req.method === 'PUT' && !isMode(body.semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
         writeConfig(parseConfig(body, readConfig(configPath)));
         return respond(publicConfigView());
       }
@@ -324,7 +389,7 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
   }
 
   return {
-    handle, getSemanticMode: () => semanticState().semanticMode,
+    handle, getTtsConfig, getSemanticMode: () => semanticState().semanticMode,
     getLlm: () => resolveStrictOpenAiConfig(semanticState().llm),
   };
 }

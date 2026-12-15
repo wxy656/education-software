@@ -94,3 +94,13 @@ test('colon-style engineering IDs stay out of workspace display text', () => {
     assert.equal(labels.formatPhrase({ displayText: id }), '', id);
   }
 });
+
+test('stage focus and activity instructions reflect the task', () => {
+  assert.equal(labels.formatStageFocus('regular'), '常规推进');
+  assert.equal(labels.formatStageFocus('unit_assessment_sprint'), '单元验收冲刺');
+  assert.equal(labels.formatStageFocus('remediation_focus'), '薄弱专项补救');
+  assert.equal(labels.formatStageFocus('unknown'), '常规推进');
+  assert.match(labels.formatScheduleReason({ activityKind: 'review_clip' }), /黄金听力片段/);
+  assert.match(labels.formatScheduleReason({ activityKind: 'quiz' }), /理解小测/);
+  assert.match(labels.formatScheduleReason({ activityKind: 'offline_task' }), /纸笔或口语/);
+});

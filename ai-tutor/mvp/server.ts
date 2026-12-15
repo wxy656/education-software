@@ -94,8 +94,6 @@ const host = process.env.HOST || '127.0.0.1';
 const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
-const ttsModel = process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts';
-const ttsVoice = process.env.OPENAI_TTS_VOICE || 'alloy';
 const doubaoASRProxy = createDoubaoASRProxy({
   apiKey: process.env.DOUBAO_ASR_API_KEY,
   url: process.env.DOUBAO_ASR_WS_URL,
@@ -211,7 +209,7 @@ function getCompanionService() {
         return store.listCoursePackages().map(({ courseId }) => store.readCoursePackage(courseId)!);
       },
       speech: {
-        remoteTTS: Boolean(process.env.OPENAI_API_KEY),
+        get remoteTTS() { return pipelineApi.getTtsConfig().remoteTTS; },
         remoteStreamingASR: Boolean(process.env.DOUBAO_ASR_API_KEY),
         remoteBufferedASR: Boolean(process.env.OPENAI_API_KEY),
         browserFallback: true,
@@ -290,6 +288,7 @@ let workspaceApi: Promise<WorkspaceHandler> | undefined;
 function getWorkspaceApi() {
   return workspaceApi ??= import('./workspace-api.js').then(({ createWorkspaceApi }) => createWorkspaceApi({
     getStore, getGraph, practiceBanksDir, mediaRoot, paperTasksFile, reviewMediaDir, jsonBody, send,
+    videoCacheDir: path.join(learnerDataDir, 'video-cache'),
     companionHistory: { list: () => getCompanionHistory().list() },
   }));
 }
@@ -518,13 +517,14 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       }));
     }
     if (requestUrl.pathname === '/api/speech/capabilities') {
+      const tts = pipelineApi.getTtsConfig();
       return send(res, 200, {
         remoteBuffered: Boolean(process.env.OPENAI_API_KEY),
         remoteStreaming: Boolean(process.env.DOUBAO_ASR_API_KEY),
         voiceInteractionMode: process.env.VOICE_INTERACTION_MODE || 'asr_llm_browser_tts',
         realtimeDialog: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
-        // 暂时停用远程 TTS，语音输出直接使用浏览器 SpeechSynthesis。
-        remoteTTS: false,
+        remoteTTS: tts.remoteTTS,
+        ttsProvider: tts.resolvedProvider,
         highWeightEvidenceEnabled: false,
       });
     }
@@ -829,7 +829,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
         visionAvailable: Boolean(process.env.OPENAI_API_KEY),
         model,
         realtimeVoiceAvailable: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
-        ttsAvailable: Boolean(process.env.OPENAI_API_KEY),
+        ttsAvailable: pipelineApi.getTtsConfig().remoteTTS,
         asrAvailable: Boolean(process.env.DOUBAO_ASR_API_KEY || process.env.OPENAI_API_KEY),
       });
     }
@@ -994,11 +994,9 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       req.once('aborted', abortProvider);
       res.once('close', abortProvider);
       try {
+        const { resolvedProvider, apiKey, baseUrl, model, voice } = pipelineApi.getTtsConfig();
         const speech = await synthesizeRemoteTTS(body, {
-          apiKey: process.env.OPENAI_API_KEY,
-          baseUrl,
-          model: ttsModel,
-          voice: ttsVoice,
+          provider: resolvedProvider, apiKey, baseUrl, model, voice,
           fetchImpl: fetch,
           signal: controller.signal,
         });
@@ -1075,6 +1073,10 @@ export async function startServer({ processCourses = processCloudCourses } = {})
     appServices = companionService = companionHistory = undefined;
   });
   return server.listen(port, host, () => {
+    if (fs.existsSync(graphDbPath)) setImmediate(() => {
+      const graph = getGraph();
+      if (graph) createLearningView(graph);
+    });
     const address = server.address();
     const actualPort = address && typeof address !== 'string' ? address.port : port;
     const protocol = tls ? 'https' : 'http';

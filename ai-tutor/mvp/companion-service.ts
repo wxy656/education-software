@@ -213,6 +213,7 @@ export function createCompanionService({
         const works = new Map<string, GraphWorkDetail | null>();
         const assets = new Map<string, ResourceAsset[]>();
         for (const { slotId, workId, atomId, activityKind, taskTier = 'primary' } of delivery.plan.slots) {
+          if (activityKind && !['teach', 'read', 'review_clip'].includes(activityKind)) continue;
           if (taskTier !== 'primary' && !unlockedSlotIds.includes(slotId)) continue;
           if (!works.has(workId)) works.set(workId, await client.getWorkDetail(workId));
           const detail = works.get(workId);
@@ -239,8 +240,9 @@ export function createCompanionService({
               subtitleUrl: subtitle && assetUrl(subtitle.assetId, 'subtitles.vtt') }) });
         }
       }
+      const capabilities = { ...speech };
       const engines = {
-        structured_harness: speech.remoteTTS
+        structured_harness: capabilities.remoteTTS
           ? { readiness: 'ready' }
           : { readiness: 'experimental', readinessNote: '当前为演示模式，配置视觉模型后即可获得讲解。' },
         realtime_multimodal: realtime,
@@ -283,7 +285,7 @@ export function createCompanionService({
         scenePresets: COMPANION_SCENE_PRESETS,
         inputSources: DEFAULT_INPUT_CAPABILITIES,
         engines,
-        speech,
+        speech: capabilities,
       };
     },
 

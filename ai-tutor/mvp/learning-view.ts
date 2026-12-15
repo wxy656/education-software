@@ -1,5 +1,6 @@
+import type { SqliteKnowledgeGraphClient } from '@education-software/knowledge-graph';
 import type {
-  CanonicalKnowledgeUnit, GraphProtocolClient, GraphWorkDetail, LearnerCustomConcept, LearnerLedgerQuery, LearnerLedgerResponse,
+  CanonicalKnowledgeUnit, ResourceAsset, GraphWork, LearningAtom, GraphProtocolClient, GraphWorkDetail, LearnerCustomConcept, LearnerLedgerQuery, LearnerLedgerResponse,
   LearnerSnapshot, TeachingObservation, WeeklyDeliveryBundle, WeeklyPlan,
 } from '@education-software/contracts';
 import type { LearnerStateStore } from '../src/local-data/index.js';
@@ -49,21 +50,48 @@ export async function getLearningPlan(state: LearnerStateStore, learnerId: strin
 
 type Filters = Partial<Pick<LearnerLedgerQuery, 'subjectId' | 'curriculumId' | 'unitId'>>;
 
-export function createLearningView(
-  graph?: GraphProtocolClient, customConcepts: LearnerCustomConcept[] = [],
-  plan?: { curriculumId: string; activeKnowledgeWindow: WeeklyPlan['activeKnowledgeWindow'] },
-) {
-  const custom = new Map(customConcepts.map(concept => [concept.conceptId, concept]));
-  const windowIds = new Set(plan && windowKeys(plan.activeKnowledgeWindow));
+export function groupBy<Key, Value>(values: Value[], getKey: (value: Value) => Key) {
+  const groups = new Map<Key, Value[]>();
+  for (const value of values) {
+    const key = getKey(value);
+    const group = groups.get(key);
+    if (group) group.push(value);
+    else groups.set(key, [value]);
+  }
+  return groups;
+}
+
+type StaticGraphCache = ReturnType<typeof buildGraphCache>;
+const graphCaches = new WeakMap<GraphProtocolClient, StaticGraphCache>();
+
+function buildGraphCache(graph?: GraphProtocolClient) {
+  const catalog: ReturnType<SqliteKnowledgeGraphClient['readCatalogSnapshot']> | undefined =
+    graph && 'readCatalogSnapshot' in graph && typeof graph.readCatalogSnapshot === 'function'
+      ? graph.readCatalogSnapshot() : undefined;
+  const assets = new Map<string, Promise<ResourceAsset | null>>();
+  const collections = new Map<string, Promise<ResourceAsset[]>>();
+  const assetKey = ({ collection, mediaKind }: Partial<ResourceAsset>) => JSON.stringify([collection, mediaKind]);
+  function getResourceAsset(id: string) {
+    let asset = assets.get(id);
+    if (!asset) assets.set(id, asset = !catalog && graph ? graph.getResourceAsset(id) : Promise.resolve(null));
+    return asset;
+  }
+  function listResourceAssets(filter: Partial<Pick<ResourceAsset, 'collection' | 'mediaKind'>> = {}) {
+    const key = assetKey(filter);
+    let result = collections.get(key);
+    if (!result) collections.set(key, result = catalog ? Promise.resolve(catalog.assets.filter(asset =>
+      (!filter.collection || asset.collection === filter.collection) && (!filter.mediaKind || asset.mediaKind === filter.mediaKind)))
+      : graph?.listResourceAssets?.(filter) ?? Promise.resolve([]));
+    return result;
+  }
   const neighborhoods = new Map<string, ReturnType<GraphProtocolClient['getConceptNeighborhood']>>();
   const workDetails = new Map<string, ReturnType<GraphProtocolClient['getWorkDetail']>>();
-  const workByAtom = new Map<string, GraphWorkDetail>();
-  const units = new Map<string, Promise<CanonicalKnowledgeUnit | undefined>>();
+  const units = new Map<string, CanonicalKnowledgeUnit | Promise<CanonicalKnowledgeUnit | undefined>>();
   let series: ReturnType<GraphProtocolClient['listSeries']> | undefined;
   const listSeries = () => series ??= graph?.listSeries() ?? Promise.resolve([]);
   function workDetail(id: string) {
     let detail = workDetails.get(id);
-    if (!detail) workDetails.set(id, detail = graph?.getWorkDetail(id) ?? Promise.resolve(null));
+    if (!detail) workDetails.set(id, detail = !catalog && graph ? graph.getWorkDetail(id) : Promise.resolve(null));
     return detail;
   }
   let works: ReturnType<typeof loadWorks> | undefined;
@@ -71,7 +99,7 @@ export function createLearningView(
     const groups = await Promise.all((await listSeries()).map(entry => graph!.getProgression({ seriesId: entry.seriesId })));
     const details = await Promise.all(groups.flat().map(({ workId }) => workDetail(workId)));
     const loaded = details.flatMap(detail => detail ?? []);
-    for (const detail of loaded) for (const atom of detail.atoms) workByAtom.set(atom.atomId, detail);
+    loaded.forEach(indexAtoms);
     return loaded;
   }
   const listWorks = () => works ??= loadWorks();
@@ -80,48 +108,111 @@ export function createLearningView(
     if (!result) neighborhoods.set(id, result = graph?.getConceptNeighborhood(id) ?? Promise.resolve(null));
     return result;
   }
-  async function canonicalId(id: string) {
-    const mapped = custom.get(id)?.mappedCanonicalId;
-    return (await neighborhood(id))?.concept.conceptId
-      ?? (mapped ? (await neighborhood(mapped))?.concept.conceptId : undefined) ?? id;
+  type UnitData = Pick<NonNullable<Awaited<ReturnType<typeof neighborhood>>>, 'concept' | 'appearances' | 'traps'>;
+  const atomById = new Map<string, { atom: LearningAtom; work: GraphWork }>();
+  const seriesById = new Map(catalog?.series.map(s => [s.seriesId, s]));
+  function indexAtoms({ atoms, work }: GraphWorkDetail) {
+    for (const atom of atoms) atomById.set(atom.atomId, { atom, work });
+  }
+  async function loadUnit(data: UnitData) {
+    if (works) await works;
+    else {
+      const matches = await graph!.findAtoms({
+        conceptIds: [data.concept.conceptId], includeConflicts: true, includeUnreadyMedia: true,
+      });
+      for (const detail of await Promise.all(unique(matches.map(({ atom }) => atom.workId)).map(workDetail))) {
+        if (detail) indexAtoms(detail);
+      }
+    }
+    for (const entry of await listSeries()) seriesById.set(entry.seriesId, entry);
+    return hydrate(data);
+  }
+  function hydrate({ concept, appearances, traps }: UnitData): CanonicalKnowledgeUnit {
+    const primary = appearances.find(row => row.pedagogicalRole === 'systematic_teach'
+      || row.pedagogicalRole === 'deliberate_practice' || row.pedagogicalRole === 'unit_assessment');
+    const work = atomById.get((primary ?? appearances[0])?.atomId)?.work;
+    const owner = work && seriesById.get(work.seriesId);
+    const sourceAnchors = [...new Map(appearances.map(({ sourceAnchor }) => [JSON.stringify(sourceAnchor), sourceAnchor])).values()];
+    return {
+      unitKey: concept.conceptId, displayText: concept.displayText ?? concept.prototype, unitType: concept.subtype,
+      subjectId: owner?.subjectId ?? concept.language, unitId: work?.workId,
+      curriculumId: work?.seriesId,
+      tier: primary ? 'tier1_productive' : appearances.some(row => row.pedagogicalRole === 'clear_authentic_context')
+        ? 'tier2_receptive' : 'tier3_exposure',
+      expectedSkills: unique(appearances.flatMap(({ atomId }) => {
+        const match = atomById.get(atomId);
+        return match ? match.atom.skillDimensionIds ?? match.work.skillDimensionIds : [];
+      })),
+      meaningBrief: concept.meaningBrief, canonicalExamples: concept.examples, sourceAnchors, knownTraps: traps,
+    };
   }
 
-  async function hydrate(id: string): Promise<CanonicalKnowledgeUnit | undefined> {
-    const entry = custom.get(id);
-    const result = await neighborhood(id) ?? (entry?.mappedCanonicalId ? await neighborhood(entry.mappedCanonicalId) : null);
-    if (!result) {
+  let cachedBaseUnits: CanonicalKnowledgeUnit[] | undefined;
+  if (catalog) {
+    const workByAtom = new Map<string, GraphWorkDetail>();
+    series = Promise.resolve(catalog.series);
+    const atoms = groupBy(catalog.atoms, atom => atom.workId);
+    const details: GraphWorkDetail[] = catalog.works.map(work => ({
+      work, atoms: atoms.get(work.workId) ?? [], appearances: [],
+      storyContinuations: [], themePredecessors: [], themeSuccessors: [],
+    }));
+    works = Promise.resolve(details);
+    for (const detail of details) {
+      indexAtoms(detail);
+      workDetails.set(detail.work.workId, Promise.resolve(detail));
+      for (const atom of detail.atoms) workByAtom.set(atom.atomId, detail);
+    }
+    for (const row of catalog.appearances) workByAtom.get(row.atomId)?.appearances.push(row);
+    const byConcept = groupBy(catalog.appearances, row => row.conceptId);
+    cachedBaseUnits = [];
+    for (const concept of catalog.concepts) {
+      const id = concept.conceptId;
+      const unit = hydrate({ concept, appearances: byConcept.get(id) ?? [], traps: catalog.trapsByConcept.get(id) ?? [] });
+      units.set(id, unit);
+      if (byConcept.has(id)) cachedBaseUnits.push(unit);
+    }
+    for (const asset of catalog.assets) assets.set(asset.assetId, Promise.resolve(asset));
+    for (const [key, group] of groupBy(catalog.assets, assetKey)) collections.set(key, Promise.resolve(group));
+  }
+  async function resolveId(id: string) {
+    if (catalog) return units.has(id) ? id : catalog.aliases.get(id);
+    return (await neighborhood(id))?.concept.conceptId;
+  }
+  function baseUnit(id: string) {
+    let unit = units.get(id);
+    if (!unit && !catalog) units.set(id, unit = neighborhood(id).then(result => result ? loadUnit(result) : undefined));
+    return unit;
+  }
+  return { cachedBaseUnits, resolveId, baseUnit, listSeries, listWorks, workDetail, neighborhood, getResourceAsset, listResourceAssets };
+}
+
+export function createLearningView(
+  graph?: GraphProtocolClient, customConcepts: LearnerCustomConcept[] = [],
+  plan?: { curriculumId: string; activeKnowledgeWindow: WeeklyPlan['activeKnowledgeWindow'] },
+) {
+  const custom = new Map(customConcepts.map(concept => [concept.conceptId, concept]));
+  const windowIds = new Set(plan && windowKeys(plan.activeKnowledgeWindow));
+  let cache = graph && graphCaches.get(graph);
+  if (!cache) {
+    cache = buildGraphCache(graph);
+    if (graph) graphCaches.set(graph, cache);
+  }
+  const { cachedBaseUnits, resolveId, baseUnit, listWorks, ...shared } = cache;
+  async function canonicalId(id: string) {
+    const mapped = custom.get(id)?.mappedCanonicalId;
+    return await resolveId(id) ?? (mapped ? await resolveId(mapped) : undefined) ?? id;
+  }
+  async function getUnit(id: string): Promise<CanonicalKnowledgeUnit | undefined> {
+    const unit = await baseUnit(await canonicalId(id));
+    if (!unit) {
+      const entry = custom.get(id);
       return entry && {
         unitKey: id, displayText: entry.displayText, meaningBrief: entry.meaningBrief, subjectId: entry.subjectId ?? 'general',
         unitType: 'concept', tier: 'tier2_receptive', expectedSkills: [], knownTraps: [],
         sourceAnchors: entry.sourceAnchor ? [entry.sourceAnchor] : undefined,
       };
     }
-    const { concept, appearances, traps } = result;
-    const atomIds = new Set(appearances.map(appearance => appearance.atomId));
-    const relevantWorks = works ? await works.then(() => unique([...atomIds].flatMap(id => workByAtom.get(id) ?? [])))
-      : await Promise.all(unique((await graph!.findAtoms({
-        conceptIds: [concept.conceptId], includeConflicts: true, includeUnreadyMedia: true,
-      })).map(({ atom }) => atom.workId)).map(workDetail));
-    const primary = appearances.find(row => row.pedagogicalRole === 'systematic_teach'
-      || row.pedagogicalRole === 'deliberate_practice' || row.pedagogicalRole === 'unit_assessment');
-    const work = relevantWorks.find(detail => detail?.atoms.some(atom => atom.atomId === (primary ?? appearances[0])?.atomId))?.work;
-    const owner = (await listSeries()).find(entry => entry.seriesId === work?.seriesId);
-    const sourceAnchors = [...new Map(appearances.map(({ sourceAnchor }) => [JSON.stringify(sourceAnchor), sourceAnchor])).values()];
-    return {
-      unitKey: concept.conceptId, displayText: concept.displayText ?? concept.prototype, unitType: concept.subtype,
-      subjectId: owner?.subjectId ?? concept.language, unitId: work?.workId,
-      curriculumId: windowIds.has(concept.conceptId) || windowIds.has(id) ? plan?.curriculumId : work?.seriesId,
-      tier: primary ? 'tier1_productive' : appearances.some(row => row.pedagogicalRole === 'clear_authentic_context')
-        ? 'tier2_receptive' : 'tier3_exposure',
-      expectedSkills: unique(relevantWorks.flatMap(detail => detail?.atoms
-        .filter(atom => atomIds.has(atom.atomId)).flatMap(atom => atom.skillDimensionIds ?? detail.work.skillDimensionIds) ?? [])),
-      meaningBrief: concept.meaningBrief, canonicalExamples: concept.examples, sourceAnchors, knownTraps: traps,
-    };
-  }
-  function getUnit(id: string) {
-    let unit = units.get(id);
-    if (!unit) units.set(id, unit = hydrate(id));
-    return unit;
+    return windowIds.has(unit.unitKey) || windowIds.has(id) ? { ...unit, curriculumId: plan?.curriculumId } : unit;
   }
   async function unitsForKeys(keys: Iterable<string>) {
     const resolved = await Promise.all(unique(keys).map(getUnit));
@@ -129,18 +220,21 @@ export function createLearningView(
   }
   async function listUnits(filters: Filters = {}, q?: string) {
     const found = q && graph ? await graph.searchConcepts({ text: q }) : [];
-    const ids = [
-      ...(await listWorks()).flatMap(detail => detail.appearances.map(row => row.conceptId)),
-      ...custom.keys(), ...(found || []).map(concept => concept.conceptId),
-    ];
     const foundIds = new Set((found || []).map(concept => concept.conceptId));
+    const extras = [...custom.keys(), ...foundIds];
+    const base = cachedBaseUnits
+      ? cachedBaseUnits.map(unit => windowIds.has(unit.unitKey) ? { ...unit, curriculumId: plan?.curriculumId } : unit)
+      : await unitsForKeys((await listWorks()).flatMap(detail => detail.appearances.map(row => row.conceptId)));
+    const all = extras.length
+      ? [...new Map([...base, ...await unitsForKeys(extras)].map(unit => [unit.unitKey, unit])).values()]
+      : base;
     const text = q?.toLowerCase();
-    return (await unitsForKeys(ids)).filter(unit => matchesUnit(unit, filters)
+    return all.filter(unit => matchesUnit(unit, filters)
       && (!text || foundIds.has(unit.unitKey) || [unit.displayText, unit.meaningBrief, unit.unitKey, ...unit.canonicalExamples ?? []]
         .some(value => value?.toLowerCase().includes(text))))
       .sort((a, b) => a.unitKey.localeCompare(b.unitKey));
   }
-  return { canonicalId, getUnit, unitsForKeys, listUnits, listWorks, workDetail, neighborhood };
+  return { canonicalId, getUnit, unitsForKeys, listUnits, listWorks, ...shared };
 }
 
 export function windowKeys(window: WeeklyPlan['activeKnowledgeWindow']) {

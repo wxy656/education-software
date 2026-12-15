@@ -1,11 +1,11 @@
 import {
-  formatCardTitle, formatContent, formatPhrase, formatPracticeTitle, formatWeekHeading,
+  formatCoverage, formatStageFocus, formatTrack, formatContent, formatPhrase, formatPracticeTitle, formatWeekHeading,
 } from './workspace-labels.js';
 import { updateWorkspaceNav } from './workspace-nav.js';
-import { byId as $, button, el, learnerDays, link, overviewRequest, paperCard, taskCard, trackPill } from './workspace-ui.js';
+import { byId as $, button, el, pill, link, overviewRequest, paperCard, taskCard, trackPill } from './workspace-ui.js';
 
 let overview;
-let selectedDay;
+let selected = 'all';
 
 function showEmpty(message) {
   $('homeStatus').textContent = message;
@@ -16,30 +16,57 @@ function showEmpty(message) {
 async function load() {
   overview = await overviewRequest();
   updateWorkspaceNav(overview);
-  if (!overview.plan) {
-    showEmpty('这周还没有学习安排。可以先和 AI 老师看一段视频，或者从课程库挑一课。');
+  if (!overview.stagePack) {
+    showEmpty('还没有发布阶段学习包。可以先和 AI 老师看一段视频，或者从课程库挑一课。');
     return;
   }
   $('homeEmpty').hidden = true;
-  $('homeContent').hidden = $('weekProgress').hidden = $('dayTabs').hidden = false;
+  $('homeContent').hidden = $('weekProgress').hidden = $('packTabs').hidden = false;
   $('weekHeading').textContent = `欢迎回来 · ${formatWeekHeading(overview.plan)}`;
-  const { completedScheduled, totalScheduled, masteredCount, tier1Total } = overview.summary;
-  const progress = Object.assign(el('progress', 'ws-progress'), { max: totalScheduled || 1, value: completedScheduled });
-  progress.setAttribute('aria-label', '本周学习任务完成进度');
+  const { masteredCount, tier1Total } = overview.summary;
+  const { stageProgressLabel, stageFocus, counts, groups, unitCoverageSummary, reserve } = overview.stagePack;
+  const { primaryTotal, primaryCompleted, conditionalTotal, offlineTaskCount, offlineTaskCompleted } = counts;
+  const badges = [stageProgressLabel, stageFocus && formatStageFocus(stageFocus)].filter(Boolean);
+  $('stageBadges').hidden = !badges.length;
+  $('stageBadges').replaceChildren(...badges.map(text => pill(text, 'ws-pine')));
+  const progress = Object.assign(el('progress', 'ws-progress'), { max: primaryTotal || 1, value: primaryCompleted });
+  progress.setAttribute('aria-label', '本阶段主任务完成进度');
   $('weekProgress').replaceChildren(
-    el('div', 'ws-row ws-between ws-small ws-number', el('strong', '', `本周已完成 ${completedScheduled} / ${totalScheduled} 项`),
+    el('div', 'ws-row ws-between ws-small ws-number', el('strong', '', `本阶段主任务已完成 ${primaryCompleted} / ${primaryTotal} 项`),
       el('span', 'ws-muted', `核心词句掌握 ${masteredCount} / ${tier1Total}`)),
     progress,
   );
-  selectedDay ??= overview.days.find(day => day.items.some(item => !item.completed))?.dayIndex ?? 1;
-  renderDay();
+  const filters = [['all', `全部主任务 (${primaryTotal})`],
+    ...groups.map(g => [g.seriesId, `${formatTrack(g.seriesId)} (${g.completed}/${g.total})`])];
+  if (conditionalTotal) filters.push(['conditional', `条件解锁 (${conditionalTotal})`]);
+  if (!filters.some(([id]) => id === selected)) selected = 'all';
+  $('packTabs').replaceChildren(...filters.map(([id, text]) => {
+    const tab = button(text, () => selectPack(id));
+    tab.dataset.filter = id;
+    return tab;
+  }));
+  $('packOverview').replaceChildren(...groups.map(({ seriesId, itemTitles, completed, total }) => {
+    const control = button('', () => {
+      selectPack(seriesId);
+      $('packTabs').querySelector('[aria-pressed="true"]').focus();
+    }, 'ws-plain');
+    control.append(el('span', 'ws-day-info', el('strong', '', formatTrack(seriesId)), el('span', 'ws-meta', itemTitles.join('、'))),
+      el('span', 'ws-row ws-meta ws-day-count', el('span', completed === total ? 'ws-dot ws-done' : 'ws-dot'), `${completed} / ${total} 项`));
+    return el('li', '', control);
+  }));
+  $('coverage').hidden = !unitCoverageSummary;
+  if (unitCoverageSummary) $('coverage').textContent = formatCoverage(unitCoverageSummary);
+  $('paperSummary').textContent = `纸笔与口语陪练（已完成 ${offlineTaskCompleted} / ${offlineTaskCount} 项）`;
+  $('reserveTasks').hidden = !reserve.length;
+  $('reserveCards').replaceChildren(...reserve.map(homeCard));
+  selectPack(selected);
 
   const { practice } = overview;
   $('practiceCard').hidden = !practice;
   if (practice) $('practiceCard').replaceChildren(
     el('div', 'ws-row', trackPill('practice')),
     el('h2', '', formatPracticeTitle(practice)),
-    el('p', 'ws-muted ws-small', `共 ${practice.questionCount} 题 · ${overview.summary.dueReviewCount} 项待复习`),
+    el('p', 'ws-muted ws-small', `共 ${practice.questionCount} 题 · 含本阶段 Quiz 与巩固练习`),
     el('div', 'ws-actions', link('开始互动练习', '/practice/', 'ws-btn ws-primary', 'play'),
       link('审核或调整题目', '/parent?tab=plan#bank-review', 'ws-btn')),
   );
@@ -74,41 +101,30 @@ function focusRow(unit) {
     el('div', 'ws-day-info', el('strong', '', text), ...(meaning ? [el('span', 'ws-meta', meaning)] : [])), play);
 }
 
-function dayButton(day, label, className, ...details) {
-  const control = button(label, event => {
-    const index = [...event.currentTarget.parentElement.children].indexOf(event.currentTarget);
-    const parent = event.currentTarget.closest('#itinerary') ? $('itinerary') : $('dayTabs');
-    selectedDay = day;
-    renderDay();
-    if (parent === $('dayTabs')) parent.children[index].focus();
-    else parent.children[day - 1].firstElementChild.focus();
-  }, className);
-  if (details.length) control.replaceChildren(...details);
-  control.setAttribute('aria-pressed', String(selectedDay === day));
-  return control;
+function homeCard(item) {
+  return taskCard(item, { curriculumId: overview.curriculumId, refresh: load, status: $('homeFeedback') });
 }
 
-function renderDay() {
-  const days = learnerDays(overview);
-  const items = selectedDay === 0 ? days.flatMap(day => day.items) : days[selectedDay - 1].items;
-  $('dayTabs').replaceChildren(...days.map(({ dayIndex }) => dayButton(dayIndex, `Day ${dayIndex}`)), dayButton(0, '全部'));
-  $('itinerary').replaceChildren(...days.map(({ dayIndex, items }) => {
-    const done = items.filter(item => item.completed).length;
-    const titles = items.map(formatCardTitle).join('、');
-    return el('li', '', dayButton(dayIndex, '', 'ws-plain',
-      el('span', 'ws-day-info', el('strong', '', `Day ${dayIndex}`), el('span', 'ws-meta', titles || '自由复习')),
-      el('span', 'ws-row ws-meta ws-day-count', el('span', done && done === items.length ? 'ws-dot ws-done' : 'ws-dot'),
-        items.length ? `${done} / ${items.length} 项` : '无安排')));
-  }));
-  $('dayTitle').textContent = selectedDay ? `Day ${selectedDay} · 学习任务` : '全周学习任务';
-  $('dayCount').textContent = items.length ? `共 ${items.length} 项` : '';
-  const options = { curriculumId: overview.curriculumId, refresh: load, status: $('homeFeedback') };
-  $('dayCards').replaceChildren(...(items.length ? items.map(item => taskCard(item, options))
-    : [el('p', 'ws-card ws-muted', '这一天可以自由复习，或者从本周其他安排里挑一项。')]));
-  const matched = overview.paperTasks.filter(task => items.some(item => item.cardId === task.cardId));
-  const tasks = matched.length ? matched : overview.paperTasks.filter(task => !task.completed).slice(0, 4);
-  $('paperTasks').hidden = !tasks.length;
+function selectPack(id) {
+  selected = id;
+  for (const tab of $('packTabs').children) tab.setAttribute('aria-pressed', String(tab.dataset.filter === id));
+  const { primary, conditional } = overview.stagePack;
+  const all = id === 'all';
+  const gated = id === 'conditional';
+  const items = all ? primary : gated ? conditional : primary.filter(item => item.trackId === id);
+  $('packSectionTitle').textContent = all ? '全部主任务' : gated ? '条件解锁' : formatTrack(id);
+  $('packSectionCount').textContent = `共 ${items.length} 项`;
+  const hint = el('p', 'ws-meta', '已解锁的任务可以立即开始。其余任务将在完成前置学习或达到复测间隔后解锁。');
+  $('taskCards').replaceChildren(...(items.length ? items.map(homeCard) : [el('p', 'ws-card ws-muted', '当前分类暂无待学任务。')]));
+  if (gated) $('taskCards').prepend(hint);
+  $('conditionalSection').hidden = !all || !conditional.length;
+  $('conditionalCards').replaceChildren(...(all && conditional.length ? [hint, ...conditional.map(homeCard)] : []));
+  const visible = new Set((all ? [...primary, ...conditional] : items).map(item => item.cardId));
+  const matched = overview.paperTasks.filter(task => visible.has(task.cardId));
+  const pool = matched.length ? matched : overview.paperTasks;
+  const tasks = [...pool.filter(task => !task.completed), ...pool.filter(task => task.completed)].slice(0, 8);
+  $('paperTasks').hidden = !overview.paperTasks.length;
   $('paperCards').replaceChildren(...tasks.map(task => paperCard(task, { refresh: load, compact: true })));
 }
 
-load().catch(() => showEmpty('暂时无法加载本周安排，请刷新页面重试。'));
+load().catch(() => showEmpty('暂时无法加载阶段学习包，请刷新页面重试。'));

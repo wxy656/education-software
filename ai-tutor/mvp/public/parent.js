@@ -1,10 +1,10 @@
 import {
-  formatContent, formatMastery, formatPracticeTitle, formatQuestionMode, formatSkill,
+  formatCoverage, formatStageFocus, formatContent, formatMastery, formatPracticeTitle, formatQuestionMode, formatSkill,
   formatTier, formatTopic, formatTrack, formatUnit, formatUnitType, formatWeekHeading,
 } from './workspace-labels.js';
 import { updateWorkspaceNav } from './workspace-nav.js';
 import {
-  anchorLink, byId as $, button, el, get, learnerDays, openObservation, overviewRequest,
+  anchorLink, byId as $, button, el, get, openObservation, overviewRequest,
   paperCard, phrases, pill, post, runAction, setOptions, taskCard,
 } from './workspace-ui.js';
 import { renderRecent, setupLogs } from './parent-log.js';
@@ -167,14 +167,30 @@ function knowledgeCard(unit) {
 
 function renderPlan() {
   const opts = { curriculumId: overview.curriculumId, refresh: loadOverview, compact: true };
-  $('schedule').replaceChildren(...(overview.plan ? learnerDays(overview).map(({ dayIndex, items }) =>
-    el('section', 'ws-card ws-stack', el('h3', '', `Day ${dayIndex}`), items.length
-      ? el('div', 'ws-grid', ...items.map(item => taskCard(item, opts)))
-      : el('p', 'ws-muted ws-small', '自由复习'))) : [el('p', 'ws-card ws-muted', '这周还没有安排课表。')]));
+  const pack = overview.stagePack;
+  const schedule = $('schedule');
+  schedule.replaceChildren();
+  if (pack) {
+    const { counts, groups, primary, conditional, reserve, stageProgressLabel, stageFocus, unitCoverageSummary } = pack;
+    const summary = el('section', 'ws-card ws-stack ws-stack-sm',
+      el('h3', '', [stageProgressLabel, formatStageFocus(stageFocus)].filter(Boolean).join(' · ')),
+      el('p', '', `主任务 ${counts.primaryCompleted}/${counts.primaryTotal} · 条件任务 ${conditional.length} · 备用资源 ${reserve.length}`));
+    if (unitCoverageSummary) summary.append(el('p', 'ws-meta', formatCoverage(unitCoverageSummary)));
+    schedule.append(summary);
+    const grid = items => el('div', 'ws-grid', ...items.map(item => taskCard(item, opts)));
+    for (const group of groups) {
+      schedule.append(el('section', 'ws-card ws-stack',
+        el('div', 'ws-heading', el('h3', '', group.title), el('span', 'ws-meta', `已完成 ${group.completed} / ${group.total}`)),
+        grid(primary.filter(item => item.trackId === group.seriesId))));
+    }
+    for (const [title, items] of [['条件任务', conditional], ['备用教研资源', reserve]]) {
+      if (items.length) schedule.append(el('details', 'ws-card', el('summary', '', `${title}（${items.length} 项）`), grid(items)));
+    }
+  } else schedule.append(el('p', 'ws-card ws-muted', '还没有发布阶段学习包。'));
   const bank = overview.practice;
   const assessment = $('plannerAssessment');
   assessment.hidden = !overview.delivery;
-  assessment.textContent = overview.delivery ? `已发布周计划包含 ${overview.delivery.assessmentSet.items.length} 道测评题。` : '';
+  assessment.textContent = overview.delivery ? `已发布周计划包含 ${pack?.counts.assessmentCount ?? overview.delivery?.assessmentSet?.itemCount ?? 0} 道测评题。` : '';
   if (bank && (bank.bankId !== bankShown?.bankId || bank.questionCount !== bankShown?.questionCount || bank.version !== bankShown?.version)) {
     bankShown = bank;
     renderBank(bank);
@@ -393,9 +409,7 @@ function renderPolicyDiff() {
     if (!title) return [];
     const valueText = value => {
       if (value === undefined) return '未设置';
-      if (field === 'stageFocus') return ({
-        regular: '常规推进', unit_assessment_sprint: '单元验收冲刺', remediation_focus: '薄弱专项补救',
-      })[value];
+      if (field === 'stageFocus') return formatStageFocus(value);
       if (field === 'seriesTargets') return value ? `每周 ${value} 项` : '暂停';
       if (typeof value === 'boolean') return value ? '补做' : '跳过';
       if (Array.isArray(value)) return value.map(key => entities.get(key) || '已选内容').join('、') || '无';

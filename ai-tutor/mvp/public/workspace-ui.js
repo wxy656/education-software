@@ -53,9 +53,6 @@ export const completePill = () => el('span', 'ws-pill ws-pine', icon('check'), '
 export const minutesLabel = minutes => el('span', 'ws-row ws-meta', icon('clock'), `约 ${Math.max(1, Math.round(minutes))} 分钟`);
 export const topics = card => el('div', 'ws-pills', ...card.topics.map(formatTopic).filter(Boolean).map(text => pill(text)));
 export const phrases = (units, limit) => el('div', 'ws-pills', ...units.map(formatPhrase).filter(Boolean).slice(0, limit).map(text => pill(text)));
-export const learnerDays = overview => Array.from({ length: 7 }, (_, index) =>
-  overview.days.find(day => day.dayIndex === index + 1) ?? { dayIndex: index + 1, items: [] });
-
 export function setOptions(select, entries, empty) {
   const previous = select.value;
   select.replaceChildren(...(empty ? [new Option(empty, '')] : []), ...entries.map(([value, title]) => new Option(title, value)));
@@ -97,6 +94,9 @@ export const completeCard = (card, curriculumId, fields = {}) => post('/api/work
 });
 export const completePaper = task => post('/api/workspace/tasks/complete', {
   kind: 'paper_task', taskId: task.id, displayText: formatInteractionType(task.interactionType), note: '完成了纸笔或口语陪练',
+});
+export const uncompletePaper = task => post('/api/workspace/tasks/complete', {
+  kind: 'paper_task', taskId: task.id, status: 'not_started',
 });
 export const companionUrl = (cardId, curriculumId, slotId) => '/companion.html?' + new URLSearchParams({
   cardId, ...(curriculumId && { curriculumId }), ...(slotId && { slotId }),
@@ -186,7 +186,7 @@ export function openReader(card, { onCheckIn } = {}) {
       other.disabled = false;
     };
     const checkIns = [
-      button('读得很顺 · 完成打卡', event => checkIn(event.currentTarget, 'positive_signal'), 'ws-primary', 'check'),
+      button('读得很顺 · 标记已完成', event => checkIn(event.currentTarget, 'positive_signal'), 'ws-primary'),
       button('有卡壳 · 顺手记一下', event => checkIn(event.currentTarget, 'hesitation_or_hint')),
     ];
     details.append(...checkIns);
@@ -247,18 +247,29 @@ export function openObservation(units, { channel = 'paper_homework', anchor, onS
 export function taskCard(item, { curriculumId, status, refresh, compact = false } = {}) {
   const meta = el('div', 'ws-row', trackPill(item.trackId));
   if (item.estimatedMinutes) meta.append(minutesLabel(item.estimatedMinutes));
-  meta.append(item.completed ? completePill() : pill('待完成'));
+  meta.append(item.completed ? completePill()
+    : item.unlocked === false ? pill(item.unlockHint || '待解锁', 'ws-warn')
+    : item.taskTier === 'conditional' ? pill('条件已解锁', 'ws-pine')
+    : item.taskTier === 'reserve' ? pill('按需备用') : pill('待完成'));
   const title = el(compact ? 'h4' : 'h3', compact ? '' : 'ws-task-title', formatCardTitle(item));
   const card = el('article', compact ? 'ws-stack ws-stack-sm' : 'ws-card ws-card-lg ws-stack ws-stack-sm', meta, title);
   if (item.topics.length) card.append(topics(item));
   card.append(el('p', 'ws-muted ws-small', formatScheduleReason(item)));
   if (!compact && item.focusUnits.length) card.append(phrases(item.focusUnits, 5));
+  if (!compact && item.companion) {
+    const { postVideoCheckCount, quizCount, offlineCount } = item.companion;
+    const badges = el('div', 'ws-pills');
+    if (postVideoCheckCount > 0) badges.append(pill(`播完 ${postVideoCheckCount} 题考点收口`));
+    if (quizCount > 0) badges.append(pill(`配套 ${quizCount} 道 Quiz${item.completed ? '' : '（读完解锁）'}`));
+    if (offlineCount > 0) badges.append(pill(`配套 ${offlineCount} 项纸笔/口语`));
+    if (badges.childElementCount) card.append(badges);
+  }
   const feedback = el('p', 'ws-status ws-small ws-muted');
   feedback.setAttribute('role', 'status');
   const report = status ?? feedback;
   const save = async (polarity, note, status = 'completed') => {
     await completeCard(item, curriculumId, { polarity, status, ...(note && { note }) });
-    report.textContent = '已记录本项学习。';
+    report.textContent = status === 'not_started' ? '已撤销完成状态。' : '已记录本项学习。';
     await refresh?.();
   };
   const { mediaKind } = item.asset ?? {};
@@ -269,17 +280,23 @@ export function taskCard(item, { curriculumId, status, refresh, compact = false 
     void runAction(event.currentTarget, report, () => save('positive_signal', note, status))
       .finally(() => controls.forEach(control => { control.disabled = false; }));
   };
+  const isPractice = ['quiz', 'practice', 'assessment'].includes(item.activityKind) || item.activityType === 'planned_practice';
+  if (item.unlocked === false) return card;
   if (mediaKind === 'video') {
     actions.append(link('开始看课（AI 伴学）', companionUrl(item.cardId, curriculumId, item.slotId), 'ws-btn ws-primary', 'play'));
-  } else if (mediaKind === 'pdf') {
+  } else if (mediaKind === 'audio') {
+    actions.append(link('去 AI 伴学听辨', companionUrl(item.cardId, curriculumId, item.slotId), 'ws-btn ws-primary', 'sound'));
+  } else if (isPractice) {
+    actions.append(link('开始互动练习', '/practice/', 'ws-btn ws-primary', 'play'));
+  } else if (mediaKind === 'pdf' && item.activityKind !== 'offline_task') {
     actions.append(button('打开绘本与音频', () => openReader(item, { onCheckIn: save }), 'ws-primary', 'book'));
-  } else if (item.activityType === 'planned_practice') {
-    actions.append(link('开始互动练习', '/practice/', 'ws-btn ws-primary'));
   }
-  if (!item.completed && item.asset) actions.append(button(mediaKind === 'pdf' ? '已完成打卡' : '标记已完成',
-    checkIn(), '', 'check'));
+  if (item.asset) actions.append(item.completed
+    ? button('撤销完成', checkIn('', 'not_started'))
+    : button('标记已完成', checkIn()));
   if (!item.completed && mediaKind === 'video') actions.append(button('线下已学（保留练测）',
     checkIn('线下机构或外部已学完', 'external_completed')));
+  if (!compact && mediaKind === 'pdf' && !isPractice) actions.append(link('10 秒纸书卡点打卡', '/parent?tab=log', 'ws-btn'));
   if (actions.childElementCount) card.append(actions, feedback);
   else if (!item.asset) card.append(el('p', 'ws-meta', `${formatActivity(item.activityType)}素材暂未就绪。`));
   return card;
@@ -292,11 +309,12 @@ export function paperCard(task, { refresh, compact = false } = {}) {
   const feedback = el('p', 'ws-status ws-small ws-muted');
   feedback.setAttribute('role', 'status');
   const actions = el('div', 'ws-actions');
-  if (!task.completed) actions.append(button(compact ? '已完成' : '标记已完成',
+  actions.append(button(task.completed ? '撤销完成' : '标记已完成',
     event => void runAction(event.currentTarget, feedback, async () => {
-      await completePaper(task);
+      if (task.completed) await uncompletePaper(task);
+      else await completePaper(task);
       await refresh?.();
-    }), '', 'check'));
+    })));
   if (task.unitLabels.length) actions.append(button('记一道错题',
     () => openObservation(task.unitLabels, { anchor: task.sourceAnchor, onSaved: refresh, gap: true })));
   return el('article', 'ws-card ws-stack ws-stack-sm', meta,

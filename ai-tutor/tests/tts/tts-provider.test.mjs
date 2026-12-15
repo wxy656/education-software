@@ -131,3 +131,48 @@ test('remote TTS hides upstream bodies and forwards cancellation', async () => {
   );
   assert.equal(receivedSignal, controller.signal);
 });
+
+const doubaoOptions = { ...baseOptions, provider: 'doubao', voice: 'voice/1' };
+const audioLine = '{"event":"audio","audio":"YWJj"}';
+
+test('Doubao sends the voice and API key and decodes NDJSON across stream boundaries', async () => {
+  let request;
+  const signal = new AbortController().signal;
+  const result = await synthesizeRemoteTTS({ text: ' 合成 ' }, {
+    ...doubaoOptions, signal, maxAudioBytes: 5,
+    fetchImpl: async (url, init) => {
+      request = { url, ...init };
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from(`\n${audioLine}\n{"event":"au`));
+          controller.enqueue(Buffer.from('dio","audio":"ZGU="}'));
+          controller.close();
+        },
+      }));
+    },
+  });
+  assert.equal(request.url, 'https://provider.invalid/v1/text-to-speech/voice%2F1/streaming');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.signal, signal);
+  assert.deepEqual(request.headers, { 'Content-Type': 'application/json', 'X-Api-Key': baseOptions.apiKey });
+  assert.deepEqual(JSON.parse(request.body), { text: '合成', model_id: baseOptions.model, enable_subtitle: false });
+  assert.equal(result.bytes.toString(), 'abcde');
+  assert.equal(result.contentType, 'audio/mpeg');
+  assert.deepEqual(result.provider, {
+    kind: 'remote_tts', provider: 'doubao', modelRef: baseOptions.model, supportsCancellation: true,
+  });
+});
+
+test('Doubao rejects malformed events, provider errors, cumulative overflow and empty audio', async () => {
+  for (const [body, code] of [
+    ['invalid', 'invalid_audio_type'],
+    [`${audioLine}\n{"event":"error","message":"sensitive"}`, 'provider_http_error'],
+    [`${audioLine}\n${audioLine}`, 'audio_too_large'],
+    ['{"event":"audio","audio":""}\n{"event":"done"}', 'empty_audio'],
+  ]) {
+    await assert.rejects(synthesizeRemoteTTS({ text: '合成' }, {
+      ...doubaoOptions, maxAudioBytes: 5, fetchImpl: async () => new Response(body),
+    }), error => error instanceof TTSHTTPError && error.statusCode === 502
+      && error.code === code && !error.message.includes('sensitive'));
+  }
+});

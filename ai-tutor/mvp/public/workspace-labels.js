@@ -81,7 +81,19 @@ const topicLabel = label({
 });
 export const formatTopic = topic => topicLabel(topic) ?? formatContent(topic);
 
+export const formatStageFocus = label({
+  regular: '常规推进', unit_assessment_sprint: '单元验收冲刺', remediation_focus: '薄弱专项补救',
+}, '常规推进');
+
+export function formatCoverage({ verified, scheduledForCheck, taught }) {
+  return `单元覆盖：已过关 ${verified} · 已排验证 ${scheduledForCheck} · 待验证 ${taught}`;
+}
+
 export function formatScheduleReason(item) {
+  if (item.activityKind === 'review_clip') return '重听熟知动画里的黄金听力片段，练连读和关键信息辨听。';
+  if (item.activityKind === 'quiz') return '读完读本后完成理解小测，巩固故事和词句。';
+  if (item.activityKind === 'offline_task') return '跟着纸笔或口语任务练习，把学到的表达说出来、写出来。';
+  if (item.activityKind === 'practice' && item.asset?.mediaKind !== 'video') return '做几道配套巩固题，检验本课重点掌握情况。';
   const reason = label({
     backbone_pu1: '跟着本周课本的顺序学习。',
     peppa_video: '在动画情景里再听一遍学过的表达。',

@@ -1,13 +1,17 @@
 import {
   existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type {
   AtomProgressRecord, BankData, CanonicalKnowledgeUnit, GraphProtocolClient, GraphWorkDetail, LearnerSnapshot,
   MediaKind, QuickLogObservationRequest, ResourceAsset, SourceAnchor, TeachingObservation, WeeklyDeliveryBundle,
 } from '@education-software/contracts';
+import { buildAntiSpoilerContext, evaluateStageUnlocks } from '@education-software/curriculum-planner';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { LearnerStateStore, LocalDataStore } from '../src/local-data/index.js';
 import { mediaContentType, resolveLocalFile, serveLibraryMedia } from './course-library/http.js';
@@ -15,14 +19,14 @@ import {
   applyCrossOriginHeaders, banksPath, isText, isTextList, loadBanks, requestError, requireContract,
 } from './knowledge-api.js';
 
-import { createLearningView, getLearningPlan, matchesUnit, saveObservation, unique, unknownUnit, withUnitKey } from './learning-view.js';
+import { createLearningView, groupBy, getLearningPlan, matchesUnit, saveObservation, unique, unknownUnit, withUnitKey } from './learning-view.js';
 
 type LearningView = ReturnType<typeof createLearningView>;
 type LearningPlan = Awaited<ReturnType<typeof getLearningPlan>>;
 
 const workspace = '/api/workspace/';
 const reviewMediaPrefix = workspace + 'review-media/';
-const readRoutes = new Set(['overview', 'materials', 'ledger'].map(name => workspace + name));
+const readRoutes = new Set(['nav', 'overview', 'materials', 'ledger'].map(name => workspace + name));
 const writeRoutes = new Set(['review/publish-bank', 'tasks/complete'].map(name => workspace + name));
 const checkInPrefix = 'workspace:';
 export const assetUrl = (id: string, endpoint = 'media') => `/api/assets/${encodeURIComponent(id)}/${endpoint}`;
@@ -34,16 +38,7 @@ const leadingCode = /^([a-z]{0,3}\d+)(?=[\W_]|$)/i;
 const sortedIds = (values: (string | undefined)[]) => [...new Set(values.filter(isText))].sort();
 const unitLabel = ({ unitKey, displayText, meaningBrief }: CanonicalKnowledgeUnit) => ({ unitKey, displayText, meaningBrief });
 
-function groupBy<Key, Value>(values: Value[], getKey: (value: Value) => Key) {
-  const groups = new Map<Key, Value[]>();
-  for (const value of values) {
-    const key = getKey(value);
-    const group = groups.get(key);
-    if (group) group.push(value);
-    else groups.set(key, [value]);
-  }
-  return groups;
-}
+
 
 type PaperTask = {
   id: string;
@@ -130,38 +125,28 @@ function mainAtom({ atoms }: GraphWorkDetail) {
 }
 
 function enrichMaterials(
-  graph: GraphProtocolClient | undefined, view: LearningView, mediaRoot: string | undefined,
+  view: LearningView, hasLocalMedia: MediaCheck,
   observations: TeachingObservation[], snapshot: LearnerSnapshot, history: History,
 ) {
   const sessions = history.list();
-  const series = graph?.listSeries();
-  const assetsByCollection = new Map<string, Promise<ResourceAsset[]>>();
+  const series = view.listSeries();
   const progress = new Map(snapshot.atomProgress.map(row => [row.atomId, row.status]));
   const exposures = new Set(snapshot.exposedWorks.map(row => row.workId));
-  const resolvedMedia = new Map<string, boolean>();
-  const hasLocalMedia = (relPath: string) => {
-    let available = resolvedMedia.get(relPath);
-    if (available === undefined) {
-      available = Boolean(mediaRoot && resolveLocalFile(mediaRoot, relPath));
-      resolvedMedia.set(relPath, available);
-    }
-    return available;
-  };
   async function relatedAsset(asset: ResourceAsset, mediaKind: MediaKind, title: string) {
-    const key = JSON.stringify([asset.collection, mediaKind]);
-    let candidates = assetsByCollection.get(key);
-    if (!candidates) assetsByCollection.set(key, candidates = graph?.listResourceAssets?.({
-      collection: asset.collection, mediaKind,
-    }) ?? Promise.resolve([]));
-    return matchingAsset(asset, await candidates, title);
+    return matchingAsset(asset, await view.listResourceAssets({ collection: asset.collection, mediaKind }), title);
   }
   return async (detail: GraphWorkDetail, selectedAtomId?: string) => {
     const { work, atoms } = detail;
     const { workId, seriesId, title, themeIds } = work;
     const atom = selectedAtomId ? atoms.find(atom => atom.atomId === selectedAtomId) : mainAtom(detail);
+    let label = selectedAtomId && atom?.title ? atom.title.replace(/\.(mp4|mov|webm|pdf|mp3|m4a|wav)$/i, '').trim() : title;
+    if (selectedAtomId && atom) {
+      if (atom.atomType === 'chapter_reading' && label !== title) label = `${title} · ${label}`;
+      if (['golden_audio_clip', 'review_clip'].includes(atom.atomType) && (label.length > 20 || label === title)) label = `${title} · 听力切片`;
+    }
     const atomId = atom?.atomId;
     const assetId = atom?.sourceAnchor.assetId;
-    const asset = assetId ? await graph?.getResourceAsset(assetId) : undefined;
+    const asset = assetId ? await view.getResourceAsset(assetId) : undefined;
     const audio = asset?.mediaKind === 'pdf' ? await relatedAsset(asset, 'audio', title) : undefined;
     const subtitle = asset?.mediaKind === 'video' ? await relatedAsset(asset, 'subtitle', title) : undefined;
     const appearances = selectedAtomId ? detail.appearances.filter(row => row.atomId === selectedAtomId) : detail.appearances;
@@ -180,10 +165,10 @@ function enrichMaterials(
           || (channel === 'external_app_log' && (lower(note).includes(lower(title)) || note.includes(workId)))
     )) || sessions.some(session => session.cardId === workId || lower(session.title) === lower(title) || session.title === workId);
     const completed = status === 'completed' || status === 'external_completed'
-      || (!selectedAtomId && (exposures.has(workId) || legacyCompletion));
+      || (status !== 'not_started' && !selectedAtomId && (exposures.has(workId) || legacyCompletion));
     return {
       cardId: workId, workId, atomId, trackId: seriesId, subjectId: (await series)?.find(row => row.seriesId === seriesId)?.subjectId,
-      title: selectedAtomId ? atom?.title ?? title : title,
+      title: label,
       difficultyBand: work.difficultyBand, estimatedMinutes: Math.ceil((atom?.durationMs ?? work.durationMs ?? 0) / 60_000),
       topics: themeIds, focusUnits, freshPhrases, completed, status: status || undefined,
       assetId,
@@ -262,21 +247,11 @@ function paperTaskComplete(task: PaperTask, observations: TeachingObservation[])
       )));
 }
 
-function enrichAnchors(graph: GraphProtocolClient | undefined, mediaRoot: string | undefined) {
-  const assets = new Map<string, ReturnType<GraphProtocolClient['getResourceAsset']>>();
-  const resolvedMedia = new Map<string, boolean>();
-  const hasLocalMedia = (relPath: string) => {
-    let available = resolvedMedia.get(relPath);
-    if (available === undefined) {
-      available = Boolean(mediaRoot && resolveLocalFile(mediaRoot, relPath));
-      resolvedMedia.set(relPath, available);
-    }
-    return available;
-  };
+type MediaCheck = (relPath: string) => boolean;
+
+function enrichAnchors(view: LearningView, hasLocalMedia: MediaCheck) {
   return async (anchor: SourceAnchor) => {
-    let pending = assets.get(anchor.assetId);
-    if (!pending) assets.set(anchor.assetId, pending = graph?.getResourceAsset(anchor.assetId) ?? Promise.resolve(null));
-    const asset = await pending;
+    const asset = await view.getResourceAsset(anchor.assetId);
     return asset ? {
       mediaKind: asset.mediaKind, ...anchor, localRelPath: anchor.localRelPath ?? asset.localRelPath,
       ...(hasLocalMedia(asset.localRelPath) && { mediaUrl: assetUrl(asset.assetId) }),
@@ -284,33 +259,90 @@ function enrichAnchors(graph: GraphProtocolClient | undefined, mediaRoot: string
   };
 }
 
-async function workspaceOverview(
-  state: LearnerStateStore, graph: GraphProtocolClient | undefined, view: LearningView, learnerId: string,
-  curriculumId: string | undefined, { plan, delivery }: LearningPlan, enrich: ReturnType<typeof enrichMaterials>,
-  banks: BankFile[], tasks: PaperTask[], data: LearnerData, mediaRoot?: string,
-) {
-  curriculumId = plan?.curriculumId ?? curriculumId;
+async function workspaceFocus(view: LearningView, { plan }: LearningPlan, curriculumId?: string) {
   const allUnits = await view.listUnits();
   const units = allUnits.filter(unit => matchesUnit(unit, { curriculumId }));
   const windowKeys = plan?.activeKnowledgeWindow.tier1FocusKeys ?? [];
   const focus = (await view.unitsForKeys([...windowKeys,
     ...units.filter(unit => unit.tier === 'tier1_productive').map(unit => unit.unitKey),
-  ])).map(data.enrich);
+  ]));
+  return { allUnits, focus, unitIds: sortedIds(units.map(unit => unit.unitId)) };
+}
+
+async function workspaceOverview(
+  state: LearnerStateStore, snapshot: LearnerSnapshot, view: LearningView, learnerId: string,
+  curriculumId: string | undefined, planning: LearningPlan, enrich: ReturnType<typeof enrichMaterials>,
+  banks: BankFile[], tasks: PaperTask[], data: LearnerData, hasLocalMedia: MediaCheck,
+) {
+  const { plan, delivery } = planning;
+  curriculumId = plan?.curriculumId ?? curriculumId;
+  const selection = await workspaceFocus(view, planning, curriculumId);
+  const { allUnits, unitIds } = selection;
+  const focus = selection.focus.map(data.enrich);
   const slots = new Map(delivery?.plan.slots.map(slot => [slot.slotId, slot]));
-  const scheduledItems = await Promise.all((plan?.scheduledItems ?? []).map(async item => {
-    const detail = await view.workDetail(item.cardId);
+  const briefs = new Map(delivery?.lessonBriefs.map(brief => [brief.slotId, brief]));
+  const unlockedIds = new Set(delivery && evaluateStageUnlocks({
+    delivery, snapshot, nowIso: new Date().toISOString(),
+  }).unlockedSlotIds);
+  const { completedAtoms } = buildAntiSpoilerContext(snapshot);
+  const seen = new Set<string>();
+  const study = [];
+  for (const item of plan?.scheduledItems ?? []) {
     const slot = slots.get(item.slotId);
+    if (slot && !['teach', 'read', 'review_clip', 'practice'].includes(slot.activityKind ?? '')) continue;
+    const detail = await view.workDetail(item.cardId);
+    if (slot) {
+      const atom = detail?.atoms.find(a => a.atomId === slot.atomId);
+      if (atom && (['guide', 'feedback', 'home_booklet'].includes(atom.atomType)
+        || (atom.atomType === 'textbook_pages' && detail?.atoms.some(a => a.atomType === 'lecture_segment')))) continue;
+      if (slot.activityKind === 'practice' && (!atom ||
+        (await view.getResourceAsset(atom.sourceAnchor.assetId))?.mediaKind !== 'video')) continue;
+      if (seen.has(slot.atomId)) continue;
+      seen.add(slot.atomId);
+    }
+    study.push({ item, slot, detail });
+  }
+  const byWork = groupBy(study, row => row.item.cardId);
+  const scheduledItems = await Promise.all(study.map(async ({ item, slot, detail }) => {
+    const taskTier = slot?.taskTier ?? 'primary';
+    const unlocked = taskTier === 'primary' || (taskTier === 'conditional' ? unlockedIds.has(item.slotId)
+      : (slot?.unlockAfterAtomIds ?? []).every(id => completedAtoms.has(id)));
+    const gate = slot?.unlockAfterEvidence;
+    const unlockHint = unlocked ? undefined : gate ? `间隔 ${gate.minElapsedHours} 小时后自动解锁复测`
+      : slot?.unlockAfterAtomIds?.length ? '完成前置学习任务后解锁' : undefined;
+    const brief = briefs.get(item.slotId);
+    const single = byWork.get(item.cardId)!.length === 1;
+    const companion = delivery && slot && {
+      postVideoCheckCount: brief?.postVideoCheckItemIds?.length ?? 0,
+      quizCount: delivery.assessmentSet.items.filter(q => q.taskTier !== 'reserve' &&
+        (q.unlockAfterAtomIds?.includes(slot.atomId) || (single && q.workId === slot.workId))).length,
+      offlineCount: delivery.offlineTaskCards.filter(t => t.taskTier !== 'reserve' &&
+        (t.slotId === slot.slotId || t.unlockAfterAtomIds?.includes(slot.atomId)
+          || (single && t.slotId && slots.get(t.slotId)?.workId === slot.workId))).length,
+      objectives: brief?.objectives ?? [], storyContinuity: brief?.storyContinuity,
+    };
     return {
       ...(detail ? await enrich(detail, slot?.atomId) : {
         title: item.cardId, estimatedMinutes: 0, topics: [], asset: null, focusUnits: [], freshPhrases: [], completed: false,
       }),
-      ...item, ...(slot && { estimatedMinutes: slot.estimatedMinutes }),
+      ...item, ...(slot && { estimatedMinutes: slot.estimatedMinutes, trackId: detail?.work.seriesId ?? item.trackId, companion }),
+      taskTier, sequenceOrder: slot?.sequenceOrder, unlocked, unlockHint,
     };
   }));
+  scheduledItems.sort((a, b) => (a.sequenceOrder ?? Infinity) - (b.sequenceOrder ?? Infinity));
+  const primary = scheduledItems.filter(i => i.taskTier === 'primary');
+  const conditional = scheduledItems.filter(i => i.taskTier === 'conditional');
+  const reserve = scheduledItems.filter(i => i.taskTier === 'reserve');
+  const primaryCompleted = primary.filter(i => i.completed).length;
+  const series = await view.listSeries();
+  const groups = [...groupBy(primary, i => i.trackId)].map(([seriesId, items]) => ({
+    seriesId, title: series.find(s => s.seriesId === seriesId)?.title ?? seriesId,
+    total: items.length, completed: items.filter(i => i.completed).length, itemTitles: items.map(i => i.title),
+  })).sort((a, b) => Number(b.seriesId === 'series:pu1') - Number(a.seriesId === 'series:pu1'));
   const days = [...groupBy(scheduledItems, item => item.dayIndex)]
     .sort(([a], [b]) => a - b).map(([dayIndex, items]) => ({ dayIndex, items }));
   const currentBank = selectBank(banks, curriculumId, delivery);
-  const withMedia = enrichAnchors(graph, mediaRoot);
+  const withMedia = enrichAnchors(view, hasLocalMedia);
   const practice = currentBank ? {
     bankId: currentBank.bank.bankId, version: currentBank.bank.version, title: currentBank.bank.title ?? currentBank.bank.bankId,
     questionCount: currentBank.bank.questions.length, ...bankPaths(currentBank.file, currentBank.zipFile),
@@ -319,21 +351,44 @@ async function workspaceOverview(
       ...(question.sourceAnchor && { sourceAnchor: await withMedia(question.sourceAnchor) }),
     }))),
   } : null;
+  const paperTasks = await Promise.all(tasks.map(async task => ({
+    ...task, unitLabels: (await view.unitsForKeys(task.canonicalUnitKeys)).map(unitLabel),
+    ...(task.sourceAnchor && { sourceAnchor: await withMedia(task.sourceAnchor) }),
+    completed: paperTaskComplete(task, data.observations),
+  })));
+  const coverage = delivery?.unitCoverage;
   return {
     learnerId, curriculumId: curriculumId ?? null, plan: plan ? { ...plan, scheduledItems } : null,
-    ...(delivery && { delivery }), days, practice, series: await graph?.listSeries() ?? [],
-    focusUnits: focus.map(({ observations, dueReview, ...unit }) => unit),
-    paperTasks: await Promise.all(tasks.map(async task => ({
-      ...task, unitLabels: (await view.unitsForKeys(task.canonicalUnitKeys)).map(unitLabel),
-      ...(task.sourceAnchor && { sourceAnchor: await withMedia(task.sourceAnchor) }),
-      completed: paperTaskComplete(task, data.observations),
-    }))),
+    days, practice, series, paperTasks,
+    delivery: delivery && {
+      plan: {
+        planId: delivery.plan.planId, weekLabel: delivery.plan.weekLabel, curriculumId: delivery.plan.curriculumId,
+        status: delivery.plan.status, generatedAt: delivery.plan.generatedAt, publishedAt: delivery.plan.publishedAt,
+      },
+      stageFocus: delivery.stageFocus,
+      unitCoverage: coverage && { workId: coverage.workId, unitTitle: coverage.unitTitle,
+        stageProgressLabel: coverage.stageProgressLabel, summary: coverage.summary },
+      assessmentSet: { assessmentSetId: delivery.assessmentSet.assessmentSetId, itemCount: delivery.assessmentSet.items.length },
+      offlineTaskCount: delivery.offlineTaskCards.length,
+    },
+    stagePack: plan ? {
+      planId: plan.planId, weekLabel: plan.weekLabel, stageFocus: delivery?.stageFocus ?? 'regular',
+      stageProgressLabel: coverage?.stageProgressLabel ?? null, unitTitle: coverage?.unitTitle ?? null,
+      unitCoverageSummary: coverage?.summary ?? null, primary, conditional, reserve, groups,
+      counts: {
+        primaryTotal: primary.length, primaryCompleted, conditionalTotal: conditional.length,
+        conditionalUnlocked: conditional.filter(i => i.unlocked).length, reserveTotal: reserve.length,
+        assessmentCount: delivery?.assessmentSet.items.length ?? practice?.questionCount ?? 0,
+        offlineTaskCount: paperTasks.length, offlineTaskCompleted: paperTasks.filter(t => t.completed).length,
+      },
+    } : null,
+    focusUnits: focus.map(({ observations, dueReview, sourceAnchors, ...unit }) => unit),
     recentObservations: await Promise.all(data.observations.slice(0, 20).map(async row => ({
       ...row,
       unitDisplayText: (await view.getUnit(row.unitKey))?.displayText ?? row.unitKey,
     }))),
     summary: {
-      totalScheduled: scheduledItems.length, completedScheduled: scheduledItems.filter(item => item.completed).length,
+      totalScheduled: primary.length, completedScheduled: primaryCompleted,
       tier1Total: focus.length, ...summarizeUnits(focus),
       activeMisconceptions: data.misconceptions.filter(row => !row.resolvedAt).length,
       observationCount: data.observations.length, dueReviewCount: data.dueReviews.size,
@@ -343,7 +398,7 @@ async function workspaceOverview(
       ...(await state.listWeeklyDeliveries(learnerId)).map(({ plan }) => plan.curriculumId),
       ...allUnits.map(unit => unit.curriculumId),
     ]),
-    unitIds: sortedIds(units.map(unit => unit.unitId)),
+    unitIds,
   };
 }
 
@@ -354,9 +409,11 @@ function nonnegativeInteger(params: URLSearchParams, name: string, fallback: num
   return Number(value);
 }
 
+const isInternalReferencePath = (relPath?: string) => Boolean(relPath && /(?:lesson\s*plan|教案|指引单|教师用书)/i.test(relPath));
+
 async function workspaceLedger(
-  state: LearnerStateStore, snapshot: LearnerSnapshot, view: LearningView, graph: GraphProtocolClient | undefined,
-  { plan }: LearningPlan, params: URLSearchParams, mediaRoot?: string,
+  state: LearnerStateStore, snapshot: LearnerSnapshot, view: LearningView,
+  { plan }: LearningPlan, params: URLSearchParams, hasLocalMedia: MediaCheck,
 ) {
   const scope = params.get('scope') ?? 'focus';
   const status = params.get('status');
@@ -385,7 +442,9 @@ async function workspaceLedger(
       || (scope === 'needs_review' && !needsReview(unit)) || (status && unit.status !== status)) return false;
     return !q || [unit.displayText, unit.meaningBrief, unit.unitKey].some(value => value && lower(value).includes(q));
   });
-  const withMedia = enrichAnchors(graph, mediaRoot);
+  const withMedia = enrichAnchors(view, hasLocalMedia);
+  const studentAnchors = async (anchors: SourceAnchor[] = []) =>
+    (await Promise.all(anchors.map(withMedia))).filter(anchor => !isInternalReferencePath(anchor.localRelPath));
   return {
     learnerId: snapshot.learnerId,
     summary: {
@@ -398,9 +457,9 @@ async function workspaceLedger(
     total: items.length, offset, limit,
     items: await Promise.all(items.slice(offset, offset + limit).map(async unit => ({
       ...unit,
-      sourceAnchors: await Promise.all((unit.sourceAnchors ?? []).map(withMedia)),
+      sourceAnchors: await studentAnchors(unit.sourceAnchors),
       misconceptions: await Promise.all(unit.misconceptions.map(async row => ({
-        ...row, sourceAnchors: await Promise.all(row.sourceAnchors.map(withMedia)),
+        ...row, sourceAnchors: await studentAnchors(row.sourceAnchors),
       }))),
       observations: await Promise.all(unit.observations.map(async row => row.anchor ? { ...row, anchor: await withMedia(row.anchor) } : row)),
     }))),
@@ -501,7 +560,7 @@ async function completeTask(
   const id = kind === 'card' ? cardId : kind === 'atom' ? atomId : taskId;
   if (!isText(id) || [unitKey, displayText, workId, atomId, curriculumId, skillDimension, note].some(value =>
     value !== undefined && !isText(value))) throw requestError('Invalid task check-in');
-  if (status !== 'completed' && status !== 'external_completed') throw requestError('Invalid completion status');
+  if (status !== 'completed' && status !== 'external_completed' && status !== 'not_started') throw requestError('Invalid completion status');
 
   const task = kind === 'paper_task' ? tasks.find(task => task.id === id) : undefined;
   const targetWorkId = kind === 'paper_task' ? task?.cardId : workId ?? cardId;
@@ -513,7 +572,25 @@ async function completeTask(
     : detail.atoms.find(atom => atom.atomId === cardId) ?? mainAtom(detail);
   if ((!task && !atom) || (workId && detail && detail.work.workId !== workId)) throw requestError('Task not found', 404);
 
-  const sessionId = `${checkInPrefix}${kind}:${id}`;
+  const multiAtom = (detail?.atoms.length ?? 0) > 1;
+  const sessionId = kind === 'card' && atomId && atom && multiAtom
+    ? `${checkInPrefix}atom:${atom.atomId}` : `${checkInPrefix}${kind}:${id}`;
+  const progress: AtomProgressRecord | undefined = atom && detail ? {
+    learnerId, atomId: atom.atomId, workId: atom.workId, seriesId: detail.work.seriesId,
+    status, updatedAt: new Date().toISOString(),
+  } : undefined;
+  if (status === 'not_started') {
+    state.deleteObservationsBySession(learnerId, sessionId);
+    if (progress) {
+      if (kind !== 'paper_task' && !multiAtom) {
+        const sibling = kind === 'card' ? `atom:${progress.atomId}` : `card:${progress.workId}`;
+        state.deleteObservationsBySession(learnerId, checkInPrefix + sibling);
+      }
+      await state.updateProgress(progress);
+    }
+    return { ok: true, progress };
+  }
+
   const linked = detail?.appearances.find(row => row.atomId === atom?.atomId) ?? detail?.appearances[0];
   const key = await view.canonicalId((unitKey as string | undefined) ?? task?.canonicalUnitKeys[0] ?? linked?.conceptId ?? sessionId);
   const label = detail?.work.title ?? id;
@@ -526,10 +603,6 @@ async function completeTask(
   };
   requireContract('quickLogObservationRequest', fields);
 
-  const progress: AtomProgressRecord | undefined = atom && detail ? {
-    learnerId, atomId: atom.atomId, workId: atom.workId, seriesId: detail.work.seriesId,
-    status, updatedAt: new Date().toISOString(),
-  } : undefined;
   const shouldObserve = kind !== 'atom' || note !== undefined || unitKey !== undefined;
   const { learnerId: _learnerId, unitKey: conceptId, ...report } = fields as QuickLogObservationRequest;
   const observation = progress && detail
@@ -541,20 +614,90 @@ async function completeTask(
   return { ok: true, observation, progress };
 }
 
+const transcodes = new Map<string, Promise<string>>();
+const runFile = promisify(execFile);
+const bundledFfmpeg = '/opt/dev-python/lib/python3.11/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2';
+let warnedMissingFfmpeg = false;
+
+async function ensureBrowserPlayableVideo(file: string, assetId: string, videoCacheDir?: string): Promise<string> {
+  if (!videoCacheDir || !/\.mp4$/i.test(file)) return file;
+  const pending = transcodes.get(assetId);
+  if (pending) return pending;
+
+  async function prepare(cacheDir: string) {
+    const source = await open(file, 'r');
+    const chunk = 256 * 1024;
+    let mtimeMs;
+    try {
+      const info = await source.stat();
+      mtimeMs = info.mtimeMs;
+      const sample = Buffer.alloc(Math.min(info.size, 2 * chunk));
+      const head = Math.min(info.size, chunk);
+      await source.read(sample, 0, head, 0);
+      const tail = sample.length - head;
+      if (tail) await source.read(sample, head, tail, info.size - tail);
+      if (!sample.includes('mp4v') || ['avc1', 'avc3', 'hvc1', 'vp09', 'av01'].some(tag => sample.includes(tag))) return file;
+    } finally {
+      await source.close();
+    }
+
+    const cachePath = path.join(cacheDir, `${assetId.replace(/[^a-zA-Z0-9_-]+/g, '_')}.mp4`);
+    const cached = await stat(cachePath).catch(() => undefined);
+    if (cached && cached.size > 0 && cached.mtimeMs >= mtimeMs) return cachePath;
+    await mkdir(cacheDir, { recursive: true });
+    const tempPath = `${cachePath}.${randomUUID()}.mp4`;
+    try {
+      for (const ffmpeg of [process.env.FFMPEG_PATH, bundledFfmpeg, 'ffmpeg']) {
+        if (!ffmpeg) continue;
+        try {
+          await runFile(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+            '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tempPath]);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        await rename(tempPath, cachePath);
+        return cachePath;
+      }
+      if (!warnedMissingFfmpeg) console.warn('ffmpeg unavailable, serving original MP4');
+      warnedMissingFfmpeg = true;
+    } catch (error) {
+      console.warn('Video conversion failed, serving original MP4', error);
+    }
+    await rm(tempPath, { force: true });
+    return file;
+  }
+
+  const job = prepare(videoCacheDir).finally(() => transcodes.delete(assetId));
+  transcodes.set(assetId, job);
+  return job;
+}
+
 export function createWorkspaceApi({
-  getStore, graphClient, getGraph, practiceBanksDir, mediaRoot, paperTasksFile, reviewMediaDir, companionHistory, jsonBody, send,
+  getStore, graphClient, getGraph, practiceBanksDir, mediaRoot, videoCacheDir, paperTasksFile, reviewMediaDir, companionHistory, jsonBody, send,
 }: {
   getStore: () => LocalDataStore;
   graphClient?: GraphProtocolClient;
   getGraph?: () => GraphProtocolClient | undefined;
   practiceBanksDir: string;
   mediaRoot?: string;
+  videoCacheDir?: string;
   paperTasksFile: string;
   reviewMediaDir: string;
   companionHistory: History;
   jsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   send: (res: ServerResponse, status: number, body: unknown, type?: string) => void;
 }) {
+  const mediaCache = new Map<string, { value: boolean; expiresAt: number }>();
+  function hasLocalMedia(relPath: string) {
+    const key = `${mediaRoot}\0${relPath}`;
+    const now = Date.now();
+    const cached = mediaCache.get(key);
+    if (cached && cached.expiresAt > now) return cached.value;
+    const value = Boolean(mediaRoot && resolveLocalFile(mediaRoot, relPath));
+    mediaCache.set(key, { value, expiresAt: now + 300_000 });
+    return value;
+  }
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const { pathname, searchParams } = url;
     const rawPath = req.url?.startsWith('/') ? req.url.split('?')[0] : pathname;
@@ -586,7 +729,8 @@ export function createWorkspaceApi({
       if (!file) throw requestError('Media file not found', 404);
       if (endpoint === 'media') {
         const type = mediaContentType(asset.localRelPath);
-        await serveLibraryMedia(req, res, file, {
+        const served = asset.mediaKind === 'video' ? await ensureBrowserPlayableVideo(file, asset.assetId, videoCacheDir) : file;
+        await serveLibraryMedia(req, res, served, {
           'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
           ...(type === 'application/pdf' && { 'Content-Disposition': 'inline' }),
         });
@@ -644,15 +788,25 @@ export function createWorkspaceApi({
       getLearningPlan(state, learnerId, curriculumId), state.queryLearnerSnapshot({ learnerId }),
     ]);
     const view = createLearningView(graph, snapshot.customConcepts, planning.plan);
-    if (pathname.endsWith('/ledger')) {
-      send(res, 200, await workspaceLedger(state, snapshot, view, graph, planning, searchParams, mediaRoot));
+    if (pathname.endsWith('/nav')) {
+      const { plan } = planning;
+      const current = plan?.curriculumId ?? curriculumId;
+      const { focus, unitIds } = await workspaceFocus(view, planning, current);
+      send(res, 200, {
+        learnerId, curriculumId: current ?? null, unitIds,
+        plan: plan ? { planId: plan.planId, weekLabel: plan.weekLabel, curriculumId: plan.curriculumId,
+          activeKnowledgeWindow: plan.activeKnowledgeWindow } : null,
+        focusUnits: focus.map(({ unitKey, unitId }) => ({ unitKey, unitId })),
+      });
+    } else if (pathname.endsWith('/ledger')) {
+      send(res, 200, await workspaceLedger(state, snapshot, view, planning, searchParams, hasLocalMedia));
     } else {
       const data = await learnerData(state, snapshot, view);
-      const enrich = enrichMaterials(graph, view, mediaRoot, data.observations, snapshot, companionHistory);
+      const enrich = enrichMaterials(view, hasLocalMedia, data.observations, snapshot, companionHistory);
       if (pathname.endsWith('/overview')) {
         const [banks, legacyTasks] = await Promise.all([loadBanks(practiceBanksDir), loadPaperTasks(paperTasksFile)]);
         const tasks = [...new Map([...paperTasksFromDelivery(planning.delivery), ...legacyTasks].map(task => [task.id, task])).values()];
-        send(res, 200, await workspaceOverview(state, graph, view, learnerId, curriculumId, planning, enrich, banks, tasks, data, mediaRoot));
+        send(res, 200, await workspaceOverview(state, snapshot, view, learnerId, curriculumId, planning, enrich, banks, tasks, data, hasLocalMedia));
       } else {
         const trackId = optionalParam(searchParams, 'trackId');
         const cardId = optionalParam(searchParams, 'cardId');

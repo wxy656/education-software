@@ -1120,7 +1120,7 @@ async function ask({ text: spokenText, hint = false } = {}) {
           bubble ??= showTurn('tutor', '');
           bubble.lastChild.textContent = accumulated;
           $('conversation').scrollTop = $('conversation').scrollHeight;
-          if (!stream && window.speechSynthesis && $('mute').getAttribute('aria-pressed') !== 'true') {
+          if (!bootstrap.speech.remoteTTS && !stream && window.speechSynthesis && $('mute').getAttribute('aria-pressed') !== 'true') {
             stream = createSpokenStream({
               onText() {},
               onDone() {

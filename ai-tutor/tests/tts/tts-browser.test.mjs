@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { createSpokenStream } from '../../mvp/public/spoken-stream.js';
 import { createTTSController } from '../../mvp/public/tts.js';
 
 function controls(connected = true) {
@@ -199,4 +200,32 @@ test('when every speech path fails, the terminal result is text-only and control
   assert.equal(ui.button.disabled, false);
   assert.match(ui.status.textContent, /文字仍可正常使用/);
   assert.equal(ui.textElement.isConnected, true);
+});
+
+test('remote, fallback and streamed speech select English or Chinese per utterance', async () => {
+  const requests = [];
+  const spoken = [];
+  const synthesis = {
+    cancel() {},
+    speak(utterance) {
+      spoken.push(utterance.lang);
+      utterance.onend();
+    },
+  };
+  const controller = createTTSController({
+    remoteAvailable: true, AudioType: FakeAudio, speechSynthesisRef: synthesis, SpeechSynthesisUtteranceType: FakeUtterance,
+    fetchImpl: async (_, { body }) => {
+      requests.push(JSON.parse(body).language);
+      return new Response(null, { status: 503 });
+    },
+  });
+  await controller.speak('Hello!');
+  await controller.speak('你好。');
+  assert.deepEqual(requests, ['en-GB', 'zh-CN']);
+  assert.deepEqual(spoken, requests);
+  spoken.length = 0;
+  const stream = createSpokenStream({ synthesis, Utterance: FakeUtterance, onText() {} });
+  stream.push('你好。Hello!');
+  stream.finish();
+  assert.deepEqual(spoken, ['zh-CN', 'en-GB']);
 });

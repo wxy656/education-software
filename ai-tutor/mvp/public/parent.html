@@ -40,7 +40,7 @@
     </header>
     <nav id="parentTabs" class="ws-tabs" aria-label="家长中心栏目">
       <a href="/parent?tab=progress" data-tab="progress">掌握进度</a>
-      <a href="/parent?tab=plan" data-tab="plan">本周课表与题包审校</a>
+      <a href="/parent?tab=plan" data-tab="plan">阶段学习包与题包审校</a>
       <a href="/parent?tab=log" data-tab="log">10 秒随手打卡</a>
       <a href="/parent?tab=import" data-tab="import">书架导入与图谱构建</a>
     </nav>
@@ -53,14 +53,14 @@
           <label class="ws-field">单元<select name="unitId" class="ws-input"></select></label>
           <label class="ws-field">能力维度<select name="skillDimension" class="ws-input"></select></label>
           <label class="ws-field">掌握状态<select name="status" class="ws-input"></select></label>
-          <label class="ws-field">查找词句<input name="q" class="ws-input" type="search" placeholder="输入中文或英文"></label>
+          <label class="ws-field">查找词句<input name="q" class="ws-input" type="search" autocomplete="off" placeholder="输入中文或英文"></label>
         </form>
       </div>
       <p id="ledgerStatus" class="ws-status ws-muted" role="status"></p>
       <div id="ledgerCards" class="ws-grid"></div>
       <div class="ws-actions"><button id="loadMore" class="ws-btn" type="button" hidden>加载更多</button></div>
     </section>
-    <section id="plan" class="ws-stack ws-stack-lg" aria-label="本周课表与题包审校" hidden>
+    <section id="plan" class="ws-stack ws-stack-lg" aria-label="阶段学习包与题包审校" hidden>
       <section id="advisorStudio" class="ws-card ws-stack" aria-labelledby="advisorTitle">
         <h2 id="advisorTitle">学习规划顾问</h2>
         <div id="advisorLog" class="ws-stack ws-stack-sm" role="log"></div>
@@ -109,7 +109,7 @@
         <div id="plannerDraft" class="ws-stack ws-stack-sm" hidden></div>
       </section>
       <section class="ws-stack" aria-labelledby="scheduleTitle">
-        <h2 id="scheduleTitle">本周 7 天课表</h2>
+        <h2 id="scheduleTitle">当前阶段学习包</h2>
         <div id="schedule" class="ws-stack"></div>
       </section>
       <section id="bank-review" class="ws-stack" aria-labelledby="bankTitle">
@@ -166,6 +166,29 @@
           </label>
         </div>
         <p id="llmApiKeyStatus" class="ws-meta"></p>
+        <div class="ws-grid">
+          <label class="ws-field">语音朗读模式
+            <select id="ttsMode" class="ws-input">
+              <option value="auto">自动跟随配置</option>
+              <option value="remote">远端语音</option>
+              <option value="browser">浏览器朗读</option>
+            </select>
+          </label>
+          <label class="ws-field">TTS 服务
+            <select id="ttsProvider" class="ws-input">
+              <option value="auto">自动选择</option>
+              <option value="doubao">豆包 Seed-TTS 3.0</option>
+              <option value="openai">OpenAI 兼容接口</option>
+            </select>
+          </label>
+          <label class="ws-field">TTS Base URL<input id="ttsBaseUrl" class="ws-input" type="url"></label>
+          <label class="ws-field">TTS 模型<input id="ttsModel" class="ws-input"></label>
+          <label class="ws-field">TTS 音色<input id="ttsVoice" class="ws-input"></label>
+          <label class="ws-field">TTS API Key（可选，留空沿用）
+            <input id="ttsApiKey" class="ws-input" type="password" autocomplete="new-password" aria-describedby="ttsApiKeyStatus">
+          </label>
+        </div>
+        <p id="ttsApiKeyStatus" class="ws-meta"></p>
         <div class="ws-actions">
           <button id="savePipelineConfig" class="ws-btn ws-primary" type="submit" disabled>保存设置</button>
           <button id="testPipelineConfig" class="ws-btn" type="button" disabled>测试模型连接</button>

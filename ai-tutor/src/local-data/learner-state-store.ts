@@ -334,6 +334,11 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       .run(observation.observationId, JSON.stringify(observation));
   }
 
+  deleteObservationsBySession(learnerId: string, sessionId: string): void {
+    this.database.prepare("DELETE FROM teaching_observations WHERE learner_id = ? AND session_id = ?")
+      .run(learnerId, sessionId);
+  }
+
   listObservations(learnerId: string, filters: ObservationFilters = {}): TeachingObservation[] {
     const { conceptId, unitKey = conceptId, skillDimension, channel, sessionId } = filters;
     return this.#list<TeachingObservation & { conceptId?: string }>(
