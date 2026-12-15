@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { ExerciseSetKindSchema } from "./graph-protocol.js";
 
 import {
   VerificationFields,
@@ -20,6 +21,48 @@ const Ids = Type.Array(Text, { uniqueItems: true });
 const IsoDateTime = Type.String({ format: "date-time" });
 const Closed = { additionalProperties: false } as const;
 const Anchor = Type.Object(SourceAnchorSchema.properties, Closed);
+const Count = Type.Integer({ minimum: 0 });
+
+export const ExerciseItemSubmissionSourceSchema = Type.Union([Type.Literal("online_objective"),
+  Type.Literal("online_listening"),
+  Type.Literal("asr_speech"),
+  Type.Literal("ai_oral_evaluated"),
+  Type.Literal("offline_photo_graded"),
+  Type.Literal("offline_manual_graded")]);
+export type ExerciseItemSubmissionSource = Static<typeof ExerciseItemSubmissionSourceSchema>;
+
+export const ExerciseSetItemOutcomeSchema = Type.Object({
+  itemKey: Text, itemId: Text, atomId: Type.Optional(Text), isCorrect: Type.Boolean(),
+  source: ExerciseItemSubmissionSourceSchema, learnerResponse: Type.Optional(Type.String()),
+  transcript: Type.Optional(Type.String()), aiFeedback: Type.Optional(Type.String()),
+  assisted: Type.Optional(Type.Boolean()), errorKind: Type.Optional(ErrorKindSchema), conceptIds: Ids,
+  skillDimension: Text, submittedAt: IsoDateTime,
+}, Closed);
+export type ExerciseSetItemOutcome = Static<typeof ExerciseSetItemOutcomeSchema>;
+
+export const ExerciseSetAttemptSchema = Type.Object({
+  attemptId: Text, learnerId: Text, setId: Text, setKind: ExerciseSetKindSchema, seriesId: Text, workId: Text,
+  sectionGroupId: Type.Optional(Text),
+  status: Type.Union([Type.Literal("in_progress"), Type.Literal("completed")]),
+  modesUsed: Type.Array(Type.Union([Type.Literal("online"), Type.Literal("photo_grade")]), { uniqueItems: true }),
+  itemOutcomes: Type.Record(Text, ExerciseSetItemOutcomeSchema), totalItems: Count, answeredItems: Count,
+  correctItems: Count, accuracy: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+  photoRefs: Type.Optional(Type.Array(Text)), completedAt: Type.Optional(IsoDateTime), updatedAt: IsoDateTime,
+}, Closed);
+export type ExerciseSetAttempt = Static<typeof ExerciseSetAttemptSchema>;
+
+export const PhotoGradeItemDraftSchema = Type.Object({
+  itemKey: Text, status: Type.Union([Type.Literal("correct"), Type.Literal("wrong"), Type.Literal("unanswered")]),
+  detectedAnswer: Type.Optional(Type.String()), expectedAnswer: Type.Optional(Type.String()),
+  errorReasonZh: Type.Optional(Type.String()), confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1 })),
+}, Closed);
+export type PhotoGradeItemDraft = Static<typeof PhotoGradeItemDraftSchema>;
+
+export const PhotoGradeDraftSchema = Type.Object({
+  setId: Text, analyzedAt: IsoDateTime, photoRefs: Type.Array(Text), items: Type.Array(PhotoGradeItemDraftSchema),
+  summaryZh: Type.Optional(Type.String()),
+}, Closed);
+export type PhotoGradeDraft = Static<typeof PhotoGradeDraftSchema>;
 
 export const AtomProgressStatusSchema = Type.Union([
   Type.Literal("not_started"),

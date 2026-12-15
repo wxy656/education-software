@@ -16,6 +16,7 @@ import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
 import { buildStructuredReaderPack } from "./extract-readers.js";
+import { digitizeV23Graph } from "./digitize-v23.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
 import { extractWorkProfileAsync } from "./step1-extract.js";
@@ -28,6 +29,8 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
+    "tts-provider", "tts-voice", "concurrency"],
   "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "concurrency"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
@@ -42,6 +45,8 @@ const commands = {
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
+  digitize-v23 --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--llm-base-url <url> --llm-model <model>]
+               [--llm-api-key <key>] [--llm-cache-dir <dir>] [--tts-provider doubao|openai|none] [--tts-voice <voice>] [--concurrency <n>]
   extract-readers --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--work-ids <ids>] [--concurrency <n>]
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
@@ -136,6 +141,17 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
+  if (command === "digitize-v23") {
+    const ttsProvider = value("tts-provider") ?? "none";
+    if (ttsProvider !== "none" && ttsProvider !== "doubao" && ttsProvider !== "openai") throw new Error("Invalid --tts-provider");
+    const baseUrl = value("llm-base-url"), model = value("llm-model"), apiKey = value("llm-api-key");
+    const { llm: llmConfig, concurrency } = resolvePipelineConfig({ defaultMode: baseUrl || model || apiKey ? "llm" : "rule",
+      concurrencyOverride: value("concurrency"), llmOverride: { baseUrl, model, apiKey } });
+    console.log(JSON.stringify(await digitizeV23Graph({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
+      outDir: requireArg("out-dir"), llmConfig, llmCacheDir: value("llm-cache-dir"), ttsProvider,
+      ttsVoice: value("tts-voice"), concurrency })));
+    return;
+  }
   if (command === "sanitize") {
     const input = requireArg("in");
     const output = outputPath(requireArg("out"), [input]);

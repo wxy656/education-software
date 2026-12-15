@@ -44,7 +44,7 @@ function markers(text: string) {
   return labels;
 }
 
-function mapItem(atom: LearningAtom, links: ConceptAtomAppearance[]): WorksheetItemMapping {
+export function mapItem(atom: LearningAtom, links: ConceptAtomAppearance[]): WorksheetItemMapping {
   const { atomId, prompt, sourceAnchor: { pdfPage, printedPage, originalItemNo } } = atom;
   // Some tests encode only a test ID and a composite item number (Part2_Q4).
   const parts = atomId.split(/(?:^|:)[wt]:/).at(1)?.split(":");

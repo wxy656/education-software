@@ -23,12 +23,14 @@ import type {
   GraphWork,
   GraphWorkDetail,
   LearningAtom,
+  LessonNode, ListLessonsQuery, ExerciseSet, ListExerciseSetsQuery,
   ListWorksheetsQuery,
   WorksheetBundle,
   SearchConceptsQuery,
 } from "@education-software/contracts/graph-protocol";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import { aggregateWorksheets } from "./worksheets.js";
+import { buildDefaultLessonsAndExerciseSets } from "./exercise-sets.js";
 import { isTeacherOnlyAsset } from "./sanitize.js";
 import { linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns } from "./schema.js";
 
@@ -131,6 +133,47 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
       trapsByConcept, aliases,
       assets: this.readData<ResourceAsset>("SELECT data FROM resource_assets ORDER BY asset_id").filter(a => !isTeacherOnlyAsset(a)),
     };
+  }
+
+  private defaults?: ReturnType<typeof buildDefaultLessonsAndExerciseSets>;
+
+  private catalogDefaults() {
+    if (!this.defaults) {
+      const snapshot = this.readCatalogSnapshot();
+      this.defaults = buildDefaultLessonsAndExerciseSets({ ...snapshot, resourceAssets: snapshot.assets });
+    }
+    return this.defaults;
+  }
+
+  private populated(table: "lessons" | "exercise_sets") {
+    return this.statement("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)
+      && this.statement(`SELECT 1 FROM ${table} LIMIT 1`).get();
+  }
+
+  async listLessons({ seriesId, workId, sectionGroupId }: ListLessonsQuery = {}): Promise<LessonNode[]> {
+    if (!this.populated("lessons")) return this.catalogDefaults().lessons.filter(lesson =>
+      (!seriesId || seriesId === lesson.seriesId) && (!workId || workId === lesson.workId)
+      && (!sectionGroupId || sectionGroupId === lesson.sectionGroupId));
+    return this.filteredRows("lessons", { series_id: seriesId, work_id: workId, section_group_id: sectionGroupId });
+  }
+
+  async listExerciseSets({ seriesId, workId, unitId, setKind, sectionGroupId }: ListExerciseSetsQuery = {}): Promise<ExerciseSet[]> {
+    if (!this.populated("exercise_sets")) return this.catalogDefaults().exerciseSets.filter(set =>
+      (!seriesId || seriesId === set.seriesId) && (!workId || workId === set.workId) && (!unitId || unitId === set.unitId)
+      && (!setKind || setKind === set.setKind) && (!sectionGroupId || sectionGroupId === set.sectionGroupId));
+    return this.filteredRows("exercise_sets", { series_id: seriesId, work_id: workId, unit_id: unitId,
+      set_kind: setKind, section_group_id: sectionGroupId });
+  }
+
+  private filteredRows<T>(table: string, filters: Record<string, string | undefined>): T[] {
+    const columns = Object.keys(filters).filter(key => filters[key] !== undefined);
+    const where = columns.length ? " WHERE " + columns.map(key => `${key} = ?`).join(" AND ") : "";
+    return this.readData<T>(`SELECT data FROM ${table}${where} ORDER BY rowid`, ...columns.map(key => filters[key]!));
+  }
+
+  async getExerciseSet(setId: string): Promise<ExerciseSet | null> {
+    if (!this.populated("exercise_sets")) return this.catalogDefaults().exerciseSets.find(set => set.setId === setId) ?? null;
+    return this.readData<ExerciseSet>("SELECT data FROM exercise_sets WHERE set_id = ?", setId)[0] ?? null;
   }
 
   async listSeries(): Promise<GraphSeries[]> {

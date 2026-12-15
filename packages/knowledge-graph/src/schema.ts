@@ -56,6 +56,30 @@ CREATE TABLE work_themes (
 CREATE INDEX idx_work_themes_primary ON work_themes(theme_id, is_primary, work_id);
 CREATE INDEX idx_work_themes_theme ON work_themes(theme_id, work_id);
 
+CREATE TABLE lessons (
+  lesson_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL REFERENCES works(work_id),
+  series_id TEXT NOT NULL,
+  lesson_order INTEGER NOT NULL,
+  lesson_role TEXT NOT NULL,
+  section_group_id TEXT NOT NULL,
+  data TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_lessons_series_order ON lessons(series_id, work_id, lesson_order);
+CREATE INDEX idx_lessons_section_group ON lessons(section_group_id);
+
+CREATE TABLE exercise_sets (
+  set_id TEXT PRIMARY KEY,
+  set_kind TEXT NOT NULL,
+  series_id TEXT NOT NULL,
+  work_id TEXT NOT NULL REFERENCES works(work_id),
+  unit_id TEXT NOT NULL,
+  section_group_id TEXT,
+  data TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_exercise_sets_series_kind ON exercise_sets(series_id, set_kind, unit_id);
+CREATE INDEX idx_exercise_sets_section ON exercise_sets(section_group_id);
+
 CREATE TABLE learning_atoms (
   atom_id TEXT PRIMARY KEY,
   work_id TEXT NOT NULL REFERENCES works(work_id),

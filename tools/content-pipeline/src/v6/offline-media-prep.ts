@@ -136,6 +136,12 @@ if image is not None:
 `;
 const validImage = (bytes: Buffer) => bytes.length <= MAX_WEBP_BYTES && isWebp(bytes);
 
+export async function renderItemIllustration(source: string, page: number | string, query: string) {
+  const { stdout } = await run("python3", ["-c", renderIllustration, source, String(page), query],
+    { encoding: "buffer", maxBuffer: MAX_WEBP_BYTES });
+  return stdout;
+}
+
 const nonempty = async (path: string) => stat(path).then(info => info.isFile() && info.size > 0, () => false);
 
 function relativePath(root: string, path: string): string {
@@ -224,8 +230,7 @@ export async function prepareOfflineMedia(
     if (mediaMode === "real") {
       let rendering = illustrations.get(key);
       if (!rendering) {
-        rendering = run("python3", ["-c", renderIllustration, source, String(page), query],
-          { encoding: "buffer", maxBuffer: MAX_WEBP_BYTES }).then(({ stdout }) => stdout);
+        rendering = renderItemIllustration(source, page, query);
         illustrations.set(key, rendering);
       }
       bytes = await rendering;

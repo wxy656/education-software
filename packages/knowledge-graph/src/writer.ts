@@ -10,6 +10,7 @@ import {
   type GraphTaxonomies,
   type GraphTrap,
   type KnowledgeGraphPackage,
+  type LessonNode, type ExerciseSet,
 } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
@@ -259,6 +260,15 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
       }
     }
 
+    const lesson = db.prepare("INSERT INTO lessons VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const item of pkg.lessons ?? []) {
+      lesson.run(item.lessonId, item.workId, item.seriesId, item.order, item.lessonRole, item.sectionGroupId, JSON.stringify(item));
+    }
+    const exercise = db.prepare("INSERT INTO exercise_sets VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const item of pkg.exerciseSets ?? []) {
+      exercise.run(item.setId, item.setKind, item.seriesId, item.workId, item.unitId, item.sectionGroupId ?? null, JSON.stringify(item));
+    }
+
     const atom = db.prepare(`
       INSERT INTO learning_atoms (
         atom_id, work_id, series_id, atom_order, atom_type, origin,
@@ -386,6 +396,9 @@ export function exportKnowledgeGraphPackage(dbPath: string): KnowledgeGraphPacka
         .map(row => JSON.parse(row.data as string) as T);
     }
 
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
+    const lessons = tables.has("lessons") ? readData<LessonNode>("lessons") : [];
+    const exerciseSets = tables.has("exercise_sets") ? readData<ExerciseSet>("exercise_sets") : [];
     const meta = Object.fromEntries(db.prepare("SELECT key, value FROM graph_meta").all()
       .map(row => [row.key as string, row.value as string]));
     return {
@@ -395,6 +408,8 @@ export function exportKnowledgeGraphPackage(dbPath: string): KnowledgeGraphPacka
       resourceAssets: readData("resource_assets"),
       series: readData("series"),
       works: readData("works"),
+      ...(lessons.length && { lessons }),
+      ...(exerciseSets.length && { exerciseSets }),
       atoms: readData("learning_atoms"),
       concepts: readData("concepts"),
       textChunks: readChunks(db.prepare("SELECT * FROM atom_text_chunks ORDER BY rowid")),

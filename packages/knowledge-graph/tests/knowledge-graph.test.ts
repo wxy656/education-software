@@ -17,6 +17,7 @@ import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pip
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import {
   aggregateWorksheets,
+  buildDefaultLessonsAndExerciseSets, validateElectronicExerciseSets,
   assembleKnowledgeGraphPackage,
   assertAcyclicRequires,
   DEFAULT_ENGLISH_TAXONOMIES,
@@ -248,6 +249,60 @@ function testDirectory(t: TestContext): string {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test("AJ peers share practice; mixed papers stay intact in stored and legacy catalogs", async t => {
+  const pkg = multiPackage();
+  pkg.series.find(row => row.seriesId === "trail")!.genre = "structured_textbook";
+  pkg.series.push({ seriesId: "peppa", subjectId: "english", genre: "authentic_video", title: "Peppa" });
+  pkg.works.push(work("peppa", "1", 1, []));
+  const main = pkg.atoms.find(atom => atom.atomId === lesson.atomId)!;
+  main.atomType = "lecture_segment";
+  main.title = "42--p82.mp4";
+  const paper = { ...pageAnchor, localRelPath: "测试卷/PU1-UT-U7E.pdf.pdf" };
+  pkg.atoms.push({ ...main, atomId: "ab", atomType: "workbook_walkthrough", order: 2, title: "AB 83" },
+    { ...quiz, workId: "peppa-1", atomId: "episode", atomType: "episode_full", sourceAnchor: paper },
+    { ...quiz, workId: "peppa-1", atomId: "peppa-q", atomType: "objective_item", sourceAnchor: paper },
+    { ...readerRead, atomId: "blank", atomType: "worksheet", sourceAnchor: paper });
+  const forms = ["single_choice", "listen_tick_or_color", "match_pairs", "word_card_reorder", "oral_retell", "sentence_writing"];
+  for (const [index, interactionFormId] of forms.entries()) pkg.atoms.push({ ...quiz,
+    atomId: `test:${index}`, order: index + 3, atomType: index ? "paper_or_oral_item" : "objective_item", interactionFormId,
+    sourceAnchor: { ...paper, originalItemNo: `Part1_Q${index + 1}` }, prompt: `Question ${index}`,
+    answerKey: index === 2 ? "cat:猫;dog:狗" : "ride a bike" });
+  const catalog = buildDefaultLessonsAndExerciseSets(pkg);
+  const peers = catalog.lessons.filter(row => row.workId === main.workId);
+  assert.deepEqual(peers.map(row => row.sectionGroupId), ["trail-2:p82", "trail-2:p82"]);
+  assert.deepEqual(peers[0].conceptIds, peers[1].conceptIds);
+  assert.equal(peers[0].practiceSetId, peers[1].practiceSetId);
+  assert.equal(catalog.exerciseSets.length, 2);
+  const [set, practice] = catalog.exerciseSets;
+  assert.equal(practice.setId, peers[0].practiceSetId);
+  assert.equal(set.title, "PU1-UT-U7E");
+  assert.equal(set.paperTag, "extension");
+  assert.equal(set.itemCount, 6);
+  assert.deepEqual(set.modalityCounts, { objective: 1, listening: 1, matching: 1, asr_speech: 1, ai_oral_retell: 1, structured_writing: 1 });
+  assert.deepEqual(validateElectronicExerciseSets(catalog.exerciseSets), { ok: true, errors: [] });
+  const broken = structuredClone(set);
+  delete broken.sections[0].items[1].audioScript;
+  broken.modalityCounts = {};
+  broken.itemCount++;
+  assert.equal(validateElectronicExerciseSets([broken]).errors.length, 3);
+  const file = join(testDirectory(t), "catalog.sqlite");
+  writeKnowledgeGraphSqlite(file, { ...pkg, ...catalog });
+  const exported = exportKnowledgeGraphPackage(file);
+  assert.deepEqual(exported.lessons, JSON.parse(JSON.stringify(catalog.lessons)));
+  assert.deepEqual(exported.exerciseSets, JSON.parse(JSON.stringify(catalog.exerciseSets)));
+  const db = new DatabaseSync(file);
+  const client = new SqliteKnowledgeGraphClient(db);
+  t.after(() => client.close());
+  assert.deepEqual(await client.getExerciseSet(set.setId), exported.exerciseSets![0]);
+  assert.equal((await client.listLessons({ sectionGroupId: "trail-2:p82" })).length, 2);
+  assert.equal((await client.listExerciseSets({ unitId: main.workId, setKind: "unit_paper" })).length, 1);
+  db.exec("DROP TABLE lessons; DROP TABLE exercise_sets");
+  assert.equal(exportKnowledgeGraphPackage(file).lessons, undefined);
+  assert.equal((await client.listLessons({ workId: main.workId })).length, 2);
+  assert.equal((await client.getExerciseSet(set.setId))?.itemCount, 6);
+  assert.deepEqual(await client.listExerciseSets({ seriesId: "peppa" }), []);
+});
 
 test("single-series SDK provides ordered navigation and native graph facts", async t => {
   const client = memoryClient(t, singlePackage());

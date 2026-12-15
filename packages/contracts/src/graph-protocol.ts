@@ -130,6 +130,105 @@ export const PreparedAdaptationDraftSchema = Type.Object({
 }, Closed);
 export type PreparedAdaptationDraft = Static<typeof PreparedAdaptationDraftSchema>;
 
+export const LessonRoleSchema = Type.Union([Type.Literal("main_lecture"),
+  Type.Literal("ab_walkthrough"),
+  Type.Literal("reader_book"),
+  Type.Literal("video_episode"),
+  Type.Literal("paper_chapter")]);
+export type LessonRole = Static<typeof LessonRoleSchema>;
+
+export const LessonNodeSchema = Type.Object({
+  lessonId: Text, workId: Text, unitId: Text, unitTitle: Type.Optional(Text), seriesId: Text, title: Text,
+  order: Count, lessonRole: LessonRoleSchema, sectionGroupId: Text, primaryAtomId: Text,
+  mediaAssetId: Type.Optional(Text), durationMs: Type.Optional(Count), conceptIds: Ids,
+  practiceSetId: Type.Optional(Text),
+}, Closed);
+export type LessonNode = Static<typeof LessonNodeSchema>;
+
+export const ExerciseModalitySchema = Type.Union([Type.Literal("listening"),
+  Type.Literal("objective"),
+  Type.Literal("matching"),
+  Type.Literal("asr_speech"),
+  Type.Literal("ai_oral_retell"),
+  Type.Literal("structured_writing")]);
+export type ExerciseModality = Static<typeof ExerciseModalitySchema>;
+
+export const ExerciseAudioSourceSchema = Type.Union([Type.Literal("local_original"),
+  Type.Literal("synthesized_tts")]);
+export type ExerciseAudioSource = Static<typeof ExerciseAudioSourceSchema>;
+
+export const ExerciseMatchingPairSchema = Type.Object({
+  leftId: Text, leftText: Type.Optional(Text), leftImageRelPath: Type.Optional(RelativePosixPathSchema),
+  rightId: Text, rightText: Type.Optional(Text), rightImageRelPath: Type.Optional(RelativePosixPathSchema),
+}, Closed);
+export type ExerciseMatchingPair = Static<typeof ExerciseMatchingPairSchema>;
+
+export const ExerciseOralRubricSchema = Type.Object({
+  targetKeywords: Type.Array(Text), targetPatterns: Type.Array(Text),
+  referencePoints: Type.Array(Text, { minItems: 1 }), sampleResponse: Type.Optional(Text),
+}, Closed);
+export type ExerciseOralRubric = Static<typeof ExerciseOralRubricSchema>;
+
+export const ExerciseItemSchema = Type.Object({
+  itemId: Text, atomId: Text, itemKey: Text, sectionNo: Text, sectionTitle: Type.Optional(Text), itemNo: Text,
+  order: Count, modality: ExerciseModalitySchema, interactionFormId: Text, prompt: Text,
+  passage: Type.Optional(Text), instruction: Type.Optional(Text),
+  imageRelPath: Type.Optional(RelativePosixPathSchema), audioRelPath: Type.Optional(RelativePosixPathSchema),
+  audioAssetId: Type.Optional(Text), audioSource: Type.Optional(ExerciseAudioSourceSchema),
+  audioScript: Type.Optional(Text), options: Type.Optional(PreparedAdaptationDraftSchema.properties.options),
+  correctOptionIds: Type.Optional(PreparedAdaptationDraftSchema.properties.correctOptionIds),
+  matchingPairs: Type.Optional(Type.Array(ExerciseMatchingPairSchema, { minItems: 2 })),
+  wordCards: Type.Optional(Type.Array(Text, { minItems: 2 })),
+  expectedSpeechTexts: Type.Optional(Type.Array(Text, { minItems: 1 })),
+  oralRubric: Type.Optional(ExerciseOralRubricSchema),
+  acceptedAnswers: Type.Optional(Type.Array(Text, { minItems: 1 })), answerKey: Type.Optional(Text),
+  conceptIds: Ids, skillDimensionIds: Ids, sourceAnchor: Anchor,
+}, Closed);
+export type ExerciseItem = Static<typeof ExerciseItemSchema>;
+
+export const ExerciseSectionSchema = Type.Object({
+  sectionNo: Text, title: Text, instruction: Type.Optional(Text),
+  audioRelPath: Type.Optional(RelativePosixPathSchema), audioAssetId: Type.Optional(Text),
+  items: Type.Array(ExerciseItemSchema, { minItems: 1 }),
+}, Closed);
+export type ExerciseSection = Static<typeof ExerciseSectionSchema>;
+
+export const ExerciseSetKindSchema = Type.Union([Type.Literal("lesson_practice"),
+  Type.Literal("unit_paper"),
+  Type.Literal("dynamic_practice")]);
+export type ExerciseSetKind = Static<typeof ExerciseSetKindSchema>;
+
+export const ExercisePaperTagSchema = Type.Union([Type.Literal("basic"),
+  Type.Literal("standard"),
+  Type.Literal("extension"),
+  Type.Literal("official_st"),
+  Type.Literal("comprehensive"),
+  Type.Literal("starters_mock"),
+  Type.Literal("lesson_quiz"),
+  Type.Literal("reader_quiz")]);
+export type ExercisePaperTag = Static<typeof ExercisePaperTagSchema>;
+
+export const ExerciseSetSchema = Type.Object({
+  setId: Text, setKind: ExerciseSetKindSchema, seriesId: Text, subjectId: Text, workId: Text, unitId: Text,
+  unitTitle: Text, sectionGroupId: Type.Optional(Text), lessonIds: Type.Optional(Ids), title: Text,
+  paperTag: Type.Optional(ExercisePaperTagSchema), printableAssetId: Type.Optional(Text),
+  printableRelPath: Type.Optional(RelativePosixPathSchema), modalityCounts: Type.Record(Text, Count),
+  itemCount: Count, conceptIds: Ids, skillDimensionIds: Ids,
+  sections: Type.Array(ExerciseSectionSchema, { minItems: 1 }),
+}, Closed);
+export type ExerciseSet = Static<typeof ExerciseSetSchema>;
+
+export const ListLessonsQuerySchema = Type.Object({
+  seriesId: Type.Optional(Text), workId: Type.Optional(Text), sectionGroupId: Type.Optional(Text),
+}, Closed);
+export type ListLessonsQuery = Static<typeof ListLessonsQuerySchema>;
+
+export const ListExerciseSetsQuerySchema = Type.Object({
+  seriesId: Type.Optional(Text), workId: Type.Optional(Text), unitId: Type.Optional(Text),
+  setKind: Type.Optional(ExerciseSetKindSchema), sectionGroupId: Type.Optional(Text),
+}, Closed);
+export type ListExerciseSetsQuery = Static<typeof ListExerciseSetsQuerySchema>;
+
 export const GraphSeriesSchema = Type.Object({
   seriesId: Text,
   subjectId: Text,
@@ -369,6 +468,8 @@ export const CrossSubtypeLemmaLinksQuerySchema = Type.Object({
 export type CrossSubtypeLemmaLinksQuery = Static<typeof CrossSubtypeLemmaLinksQuerySchema>;
 
 export const KnowledgeGraphPackageSchema = Type.Object({
+  lessons: Type.Optional(Type.Array(LessonNodeSchema)),
+  exerciseSets: Type.Optional(Type.Array(ExerciseSetSchema)),
   schemaVersion: Type.Literal(CONTRACT_SCHEMA_VERSION),
   generatedAt: Type.String({ format: "date-time" }),
   taxonomies: GraphTaxonomiesSchema,
@@ -468,6 +569,9 @@ export const SearchConceptsQuerySchema = Type.Object({
 export type SearchConceptsQuery = Static<typeof SearchConceptsQuerySchema>;
 
 export interface GraphProtocolClient {
+  listLessons?(query?: ListLessonsQuery): Promise<LessonNode[]>;
+  listExerciseSets?(query?: ListExerciseSetsQuery): Promise<ExerciseSet[]>;
+  getExerciseSet?(setId: string): Promise<ExerciseSet | null>;
   getConceptStats(conceptIds?: string[]): Promise<ConceptStats[]>;
   getCrossSubtypeLemmaLinks(query: CrossSubtypeLemmaLinksQuery): Promise<CrossSubtypeLemmaLink[]>;
   searchAtomText(query: SearchAtomTextQuery): Promise<AtomTextHit[]>;

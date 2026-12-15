@@ -4,3 +4,4 @@ export * from "./writer.js";
 export * from "./client.js";
 export * from "./sanitize.js";
 export * from "./worksheets.js";
+export * from "./exercise-sets.js";

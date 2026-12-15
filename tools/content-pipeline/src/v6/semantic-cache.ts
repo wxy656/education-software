@@ -44,7 +44,7 @@ export function validateSemanticJson<S extends TSchema>(schema: S, value: unknow
 }
 
 export async function cachedTask<T>(
-  options: SemanticStageOptions, stage: "step1" | "step2" | "step3", scopeId: string, taskId: string,
+  options: SemanticStageOptions, stage: "step1" | "step2" | "step3" | "v23-digitize", scopeId: string, taskId: string,
   promptVersion: string, taxonomyVersions: Record<string, string>, input: unknown,
   validate: (value: unknown) => T, build: () => Promise<T>,
 ): Promise<T> {

@@ -16,6 +16,7 @@ export const IndependenceSchema = Type.Union([
 export type Independence = Static<typeof IndependenceSchema>;
 
 export const ReviewEvidenceSourceSchema = Type.Union([
+  Type.Literal("ai_oral_evaluated"), Type.Literal("offline_photo_graded"),
   Type.Literal("self_rating"), Type.Literal("unprompted_recall"), Type.Literal("human_verified"),
   Type.Literal("validated_quiz"), Type.Literal("assisted_correct"), Type.Literal("tutor_followup"),
   Type.Literal("parent_offline_graded"),
