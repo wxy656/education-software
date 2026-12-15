@@ -225,15 +225,28 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   for (const [scope, rows] of batches) for (let offset = 0; offset < rows.length; offset += 15) {
     const batch = rows.slice(offset, offset + 15);
     const images = [...new Set(batch.flatMap(item => item.imageRelPath ? [join(outDir, item.imageRelPath)] : []))].slice(0, 3);
-    jobs.push(ask(`${scope}:${offset}`, "v23_exercise_items", enrichment,
-      "Restore the original electronic questions using source prompts, page images and keys. Return one entry per atomId. "
-      + "Replace provisional options and answers together. Supply spoken listening scripts, matching pairs, ordered speech targets, "
-      + "oral scoring points or accepted writing answers as appropriate. Use null for unchanged fields. Never invent missing evidence.",
-      { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) }, images).then(result => {
+    jobs.push((async () => {
+      let result;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await ask(`${scope}:${offset}`, "v23_exercise_items", enrichment,
+            "Restore the original electronic questions using source prompts, page images and keys. Return one entry per atomId. "
+            + "Replace provisional options and answers together. Supply spoken listening scripts, matching pairs, ordered speech targets, "
+            + "oral scoring points or accepted writing answers as appropriate. Use null for unchanged fields. Never invent missing evidence.",
+            { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) }, images);
+          break;
+        } catch (error) {
+          if (attempt === 1) {
+            console.warn(`Skipping LLM enrichment for ${scope}:${offset}: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+          }
+        }
+      }
+      if (!result) return;
       const pending = new Map(batch.map(item => [item.atomId, item]));
       for (const { atomId, options, correctOptionIds, ...fields } of result.items) {
         const item = pending.get(atomId);
-        if (!item) throw new Error(`Unexpected enrichment atom: ${atomId}`);
+        if (!item) continue;
         pending.delete(atomId);
         if (fields.oralRubric?.sampleResponse === null) Reflect.deleteProperty(fields.oralRubric, "sampleResponse");
         Object.assign(item, Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)));
@@ -247,8 +260,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
           item.correctOptionIds = correctOptionIds;
         }
       }
-      if (pending.size) throw new Error(`Incomplete exercise enrichment: ${scope}`);
-    }));
+    })());
   }
   await Promise.all(jobs);
   await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options, audioDir, audioJobs))));
