@@ -34,27 +34,37 @@ function unitSummary(unit) {
     <progress aria-label="单元完成进度" value="${esc(completed.length)}" max="${esc(unit.papers.length || 1)}"></progress>`
 }
 
+function unitCode(unit) {
+  const fromId = unit.unitId?.match(/_u(\d+)$/i)
+  if (fromId) return 'U'+fromId[1]
+  if (/prea1/i.test(unit.unitId ?? '')) return 'Pre-A1'
+  const fromTitle = unit.unitTitle?.match(/^(?:unit|u)\s*(\d+)/i)
+  return fromTitle ? 'U'+fromTitle[1] : (unit.unitTitle ?? '').split(/[:：·]/)[0].trim()
+}
+
+function unitHeading(unit) {
+  const code = unitCode(unit)
+  const title = unit.unitTitle ?? code
+  if (/^U(\d+)$/.test(code) && !/^(?:unit|u)\s*\d+/i.test(title)) return 'Unit '+code.slice(1)+' · '+title
+  return title
+}
+
 function unitDirectory(active) {
   return `<div class="unit-grid">${active.units.map(u => `
     <button type="button" class="card unit-card stack" data-action="selectUnit" data-value="${esc(u.unitId)}">
-      <span class="row-between"><strong>${esc(u.unitTitle)}</strong>
+      <span class="row-between"><strong>${esc(unitHeading(u))}</strong>
         ${u.unitId === active.currentUnitId ? '<span class="badge badge-blue">当前在学</span>' : ''}</span>
       <span class="muted">${esc(u.papers.length)} 套 · 共 ${esc(u.papers.reduce((n,p) => n+p.itemCount,0))} 题</span>
       ${unitSummary(u)}
     </button>`).join('')}</div>`
 }
 
-function unitLabel(title) {
-  const number = title.match(/^(?:unit|u)\s*(\d+)/i)
-  return number ? 'U'+number[1] : title.split(/[:：·]/)[0].trim()
-}
-
 function unitView(active, unit) {
   return `<section id="selectedUnit" class="paper-unit stack">
-    <div class="row-between">${btn('selectUnit','← 全部单元','','ghost')}<h2>${esc(unit.unitTitle)}</h2>
+    <div class="row-between">${btn('selectUnit','← 全部单元','','ghost')}<h2>${esc(unitHeading(unit))}</h2>
       <div class="unit-summary">${unitSummary(unit)}</div></div>
     <nav class="unit-pills" aria-label="切换单元">${active.units.map(u =>
-      btn('selectUnit',unitLabel(u.unitTitle),u.unitId,u === unit ? 'primary btn-sm' : 'outline btn-sm')).join('')}</nav>
+      btn('selectUnit',unitCode(u),u.unitId,u === unit ? 'primary btn-sm' : 'outline btn-sm')).join('')}</nav>
     <div class="paper-grid">${unit.papers.map(paperCard).join('')}</div></section>`
 }
 
