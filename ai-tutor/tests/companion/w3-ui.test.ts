@@ -54,10 +54,10 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
 
   const redirects = [
     ['home', 'v02'], ['companion', 'v07'], ['live', 'v07?mode=live'], ['classroom', 'v04'],
-    ['parent', 'v08'], ['quick-log', 'v09'], ['ledger', 'v10'], ['library', 'v08'],
+    ['parent', 'v08'], ['quick-log', 'v02'], ['ledger', 'v09'], ['library', 'v08'],
   ].flatMap(([page, view]) => [['/' + page, view], ['/' + page + '.html', view]]);
-  redirects.push(['/index.html', 'v04'], ['/parent?tab=log', 'v09?tab=log'],
-    ['/parent.html?tab=progress', 'v10?tab=progress'], ['/live?mode=free_ask', 'v07?mode=free_ask'],
+  redirects.push(['/index.html', 'v04'], ['/parent?tab=log', 'v02?tab=log'],
+    ['/parent.html?tab=progress', 'v09?tab=progress'], ['/live?mode=free_ask', 'v07?mode=free_ask'],
     ['/live.html?workId=a', 'v07?workId=a&mode=live'], ['/companion?workId=a%2Fb&atomId=b', 'v07?workId=a%2Fb&atomId=b']);
   for (const [route, view] of redirects) {
     const redirect = await request(route, { redirect: 'manual' });
@@ -68,7 +68,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
     assert.match(await page.text(), /id="app"/);
   }
-  const shell = [/id="app"/, /\/v2\/app.js/, /\/v2\/styles.css/, /V2\.2/];
+  const shell = [/id="app"/, /\/v2\/app.js/, /\/v2\/styles.css/, /V2\.3/];
   const routes = [
     ['/', 'text/html', shell], ['/v2', 'text/html', shell], ['/v2/', 'text/html', shell],
     ['/legacy/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html']],

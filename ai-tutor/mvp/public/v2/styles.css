@@ -774,3 +774,25 @@ select { font: inherit; color: inherit; background: var(--bg-surface); max-width
 #advisorLog, main pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
 .card img { max-width: 100%; max-height: 240px; object-fit: contain; }
 html[data-display="tv"] .drawer-panel { width: min(800px,100vw); padding-bottom: 120px; }
+
+.paper-unit { margin-top: var(--space-md); scroll-margin-top: 8rem; }
+.paper-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap: var(--space-md); }
+.paper-grid article { min-width: 0; gap: var(--space-sm); overflow-wrap: anywhere; }
+.paper-grid .muted { margin-top: auto; }
+.paper-grid a { color: var(--brand-primary); text-align: center; text-underline-offset: .2em; }
+.paper-grid .btn, .question .btn, .drawer-panel .btn, .stage-shell .btn { white-space: normal; overflow-wrap: anywhere; }
+.question audio { width: min(100%,36rem); }
+.question input, .drawer-panel input[type=file] { width: 100%; min-width: 0; }
+.matching { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-sm) var(--space-lg); }
+.matching .quiz-option { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+.speech-feedback { padding: var(--space-md); border-left: 4px solid var(--brand-primary); background: var(--brand-soft); }
+.drawer-panel [aria-pressed=true] { color: white; background: var(--brand-primary); }
+html .drawer-panel:has([data-action=confirmPhotos]) { width: min(64rem,100vw); }
+.drawer-panel select { max-width: 100%; }
+.drawer-panel th { position: sticky; top: 0; }
+.drawer-panel td select { min-width: 6em; }
+.drawer-panel:has([data-action=confirmPhotos]) .table-wrap { flex: 1 1 auto; min-height: 12rem; overflow: auto; }
+[data-display="tv"] .paper-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,28em),1fr)); }
+[data-display="tv"] .speech-feedback, [data-display="tv"] .question input { font-size: var(--fs-lg); }
+.item-index { max-height: 7em; overflow-y: auto; padding: var(--space-xs); }
+[data-action=voiceAnswer] { touch-action: none; user-select: none; }

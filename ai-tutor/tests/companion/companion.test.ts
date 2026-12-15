@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -16,10 +16,23 @@ import { explainLiveScene } from '../../mvp/live-companion.js';
 import { LocalDataStore } from '../../src/local-data/index.js';
 import { DeterministicSessionPlanner } from '../../src/session-planner/index.js';
 
+const workspace = path.resolve(import.meta.dirname, '../..');
+const profileFile = path.join(workspace, 'profiles/tutors/default.v1.json');
+
+test('V2 browser modules parse as ES modules', async () => {
+  const dir = path.join(workspace, 'mvp/public/v2');
+  const modules = (await readdir(dir)).filter(file => file.endsWith('.js'));
+  assert.ok(modules.includes('app.js'));
+  for (const file of modules) {
+    const input = await readFile(path.join(dir, file));
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input });
+  }
+});
+
 const coursePackage: CoursePackage = JSON.parse(
-  await readFile('tests/fixtures/generality/workplace-english.course-package.v1.json', 'utf8'),
+  await readFile(path.join(workspace, 'tests/fixtures/generality/workplace-english.course-package.v1.json'), 'utf8'),
 );
-const tutorProfile: TutorProfile = JSON.parse(await readFile('profiles/tutors/default.v1.json', 'utf8'));
+const tutorProfile: TutorProfile = JSON.parse(await readFile(profileFile, 'utf8'));
 const { courseId, title } = coursePackage.course;
 const [lesson] = coursePackage.lessons;
 const [segment] = coursePackage.mediaSegments;
@@ -239,11 +252,12 @@ async function startServer(context: TestContext, directory: string, options: {
 } = {}) {
   const args = options.program ? ['--input-type=module', '--eval', options.program] : ['dist/mvp/server.js'];
   const child = spawn(process.execPath, args, {
+    cwd: workspace,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env, PORT: '0', OPENAI_API_KEY: '', DOUBAO_ASR_API_KEY: '', COURSE_LIBRARY_MODE: 'mock',
       OPENAI_REALTIME_MODEL: '', DOUBAO_REALTIME_API_KEY: '', COMPANION_REALTIME_PROVIDER: '',
-      TUTOR_PROFILE_FILE: path.resolve('profiles/tutors/default.v1.json'),
+      TUTOR_PROFILE_FILE: profileFile,
       COURSE_INDEX_FILE: path.join(directory, 'index.json'), COURSE_LIBRARY_ROOT: directory,
       COURSE_LIBRARY_OUTPUT: path.join(directory, 'output'),
       COURSE_LIBRARY_DB: path.join(directory, 'library.sqlite'), LEARNER_DB_PATH: path.join(directory, 'learner.sqlite'),
@@ -284,7 +298,7 @@ test('compiled server serves the workbench and preserves wrap-ups and mastery ac
   localStore.close();
   const { call, stop } = await startServer(context, directory);
   const assets = [
-    ['/companion', 'text/html', /V2\.2/], ['/legacy/companion.html', 'text/html', /\/companion\.js/],
+    ['/companion', 'text/html', /V2\.3/], ['/legacy/companion.html', 'text/html', /\/companion\.js/],
     ['/companion.css', 'text/css', /\.blackboard/], ['/companion.js', 'text/javascript', /api\/companion\/align/],
     ['/browser-media-sources.js', 'text/javascript', /from "\/companion-contract\.js"/],
     ['/visual-buffer.js', 'text/javascript', /createVisualContextBuffer/],

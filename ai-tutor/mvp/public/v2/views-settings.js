@@ -2,8 +2,10 @@ import { state as s, persist } from './state.js'
 import { api } from './api.js'
 import { byId, btn, esc, check, options, tabs, toast } from './dom.js'
 
+import { modalities } from './views-papers.js'
+
 const subjects = { english:'英语', math:'数学', classical_poetry:'古诗文' }
-const categories = { members:'家庭成员', pipeline:'资源导入', banks:'题库审核', providers:'服务与设备', debug:'开发调试' }
+const categories = { members:'家庭成员', pipeline:'资源导入', banks:'题包与试卷审校', providers:'服务与设备', debug:'开发调试' }
 const providers = { llm:'LLM', vision:'Vision', asr:'ASR', tts:'TTS', realtime:'Realtime' }
 
 function memberForm(m = {}) {
@@ -56,12 +58,20 @@ function debugView() {
     ${s.debugDrawerEnabled ? `<div class="row"><input id="sessionId" placeholder="Session ID">${btn('lookupTrace','查询 Session Trace')}</div><pre id="trace"></pre>` : ''}</section>`
 }
 
+function papersPreview(data) {
+  const papers = data.papers?.series.flatMap(c => c.units.flatMap(u => u.papers)) ?? []
+  return papers.map(p => `<article class="card stack"><div class="row-between"><strong>${esc(p.title)} · ${esc(p.itemCount)} 题</strong>
+    ${btn('previewSet','预览分节',p.setId)}</div><div class="row">${modalities(p.modalityCounts)}</div>
+    ${data.preview?.setId === p.setId ? data.preview.sections.map(section =>
+      `<div class="row">${esc(section.title)} · ${esc(section.items.length)} 题 ${modalities(Object.fromEntries(section.items.map(i => [i.modality,1])))}</div>`).join('') : ''}</article>`).join('')
+}
+
 export function settingsView() {
   const { category,data } = s.settings
   const body = {
     members:() => data.members.map(memberForm).join('') + '<h2>添加成员</h2>' + memberForm(),
     pipeline:() => pipeline(data),
-    banks:() => (data.banks ?? (data.practice ? [data.practice] : [])).map(bankView).join('') || '暂无可审核题库',
+    banks:() => papersPreview(data) + (data.banks ?? (data.practice ? [data.practice] : [])).map(bankView).join('') || '暂无可审核题库',
     providers:() => providerView(data),
     debug:debugView
   }
@@ -78,14 +88,26 @@ export function settingsActions(render) {
       const [{ importableSeries },{ jobs }] = await Promise.all([api.pipeline('series'),api.pipeline('jobs')])
       data = { importableSeries,jobs }
     }
-    if (category === 'banks') data = await api.overview()
+    if (category === 'banks') {
+      const [overview,papers] = await Promise.all([api.overview(),api.papers().catch(error => {
+        if (error.status !== 503) throw error
+      })])
+      data = { ...overview,papers }
+    }
     if (category === 'providers') data = await api.providers()
     if (seq !== loadSeq) return
     s.settings = { category,data }
-    render('V11')
+    render('V10')
   }
   return {
     category,
+    async previewSet(id) {
+      const data = s.settings.data
+      const { set } = await api.exerciseSet(id)
+      if (s.view !== 'V10' || data !== s.settings.data) return
+      data.preview = set
+      render()
+    },
     async saveMember(id,el) {
       const card = el.closest('div.card')
       const enabledSubjects = [...card.querySelectorAll(':checked')].map(x => x.value)

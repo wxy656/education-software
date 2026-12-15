@@ -32,7 +32,7 @@ export function shortcut(key, view, drawer) {
   if (key.toLowerCase() === 't') return 'tv'
   if (drawer) return
   if (key.toLowerCase() === 'a' && view !== 'V07') return 'ask'
-  if (key.toLowerCase() === 'r' && ['V03','V04','V05'].includes(view)) return 'replay'
+  if (key.toLowerCase() === 'r' && ['V03','V04','V05','V06B'].includes(view)) return 'replay'
   if (key.toLowerCase() === 's') return { V03:'skip', V04:'rewind', MATH:'think' }[view]
 }
 
@@ -45,7 +45,7 @@ export function createFocusController(state, dispatch) {
   function keydown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
     const current = document.activeElement
-    if (current?.matches?.('input,textarea,select,[contenteditable=true]') && !['Escape','Tab'].includes(e.key)) return
+    if (current?.matches?.('input:not([type=checkbox]),textarea,select,[contenteditable=true]') && !['Escape','Tab'].includes(e.key)) return
     const action = shortcut(e.key, state.view, state.drawer)
     if (action) {
       e.preventDefault()

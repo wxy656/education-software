@@ -48,7 +48,7 @@ export function startTutor(route) {
     const { workId, atomId, checkinId, mode, focusIds, excerpt } = route
     s.tutor = { returnView:s.view, history:[], controller:new AbortController(),
       workId, atomId, checkinId, mode, focusIds, excerpt:excerpt || (mode === 'homework_photo'
-        ? '请拍摄或上传作业，再告诉我哪里需要帮助。' : mode === 'live' ? '可以用语音和我对话。' : '') }
+        ? '请拍摄或上传题目，再告诉我哪里需要帮助。' : mode === 'live' ? '可以用语音和我对话。' : '') }
     return
   }
   const t = s.stage
@@ -60,12 +60,12 @@ export function startTutor(route) {
   const context = t?.completion?.coachingContext
   const focus = context?.focusConceptIds[0]
   const q = context ? t.questions.find(x => x.conceptIds.includes(focus))
-    : s.view === 'V06' && !t.completion ? t.questions[t.questionIndex] : null
+    : s.view === 'V06B' && !t.completion ? t.questions[t.questionIndex] : null
   const review = s.review?.batch[s.review.index]
   const conceptId = focus ?? q?.conceptIds[0]
   const target = review ?? (conceptId ? {
     conceptId,
-    skillDimension:q?.skillDimensionIds[0] ?? t.work.skillDimensionIds[0] ?? 'decoding_reading'
+    skillDimension:q?.skillDimensionIds?.[0] ?? t.work.skillDimensionIds?.[0] ?? 'decoding_reading'
   } : null)
   const page = s.view === 'V05' && t.pages[t.page]
   const excerpt = [t?.work.title, page?.text, q?.prompt, review?.displayText,
@@ -83,7 +83,7 @@ export function tutorView(u) {
     ${s.debugDrawerEnabled && s.displayMode !== 'tv' ? btn('traces','Debug Traces') : ''}
     ${btn('back','结束对话')}</div></div>
     <div class="tutor-grid"><section class="stage-shell stack">
-    <div class="eyebrow">学习黑板</div><div id="board" class="reader-page">${esc(u.context ? '一起看看刚才的卡点' : u.excerpt || '输入问题，或拍下作业一起看。')}</div>
+    <div class="eyebrow">学习黑板</div><div id="board" class="reader-page">${esc(u.context ? '一起看看刚才的卡点' : u.excerpt || '输入问题，或拍下题目一起看。')}</div>
     <video id="camera" autoplay playsinline muted hidden></video>
     <img id="photo" alt="提问画面" ${u.photo ? `src="${esc(u.photo)}"` : 'hidden'}>
     <div class="row">${btn('camera','打开相机','','outline','camera')}${btn('upload','上传照片')}
@@ -228,22 +228,29 @@ export function stopRecording(u) {
   u.recognition?.abort()
 }
 
-function browserVoice(u,error,input) {
+function browserVoice(u,error,input,accept) {
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition
   if (!Recognition) return toast(error.message)
   toast('使用浏览器识别，请再说一次')
   const recognition = u.recognition = new Recognition()
-  recognition.lang = 'zh-CN'
-  recognition.onresult = e => { if (input.isConnected) input.value = e.results[0][0].transcript }
+  recognition.lang = accept ? 'en-US' : 'zh-CN'
+  recognition.onresult = e => { if (input.isConnected) setTranscript(input,e.results[0][0].transcript,accept) }
   recognition.onerror = e => toast(e.error)
   recognition.start()
 }
 
-export async function record(button,u = s.tutor,input = el('message')) {
+function setTranscript(input,text,accept) {
+  input.value = text
+  if (accept) accept(text)
+}
+
+export async function record(button,u = s.tutor,input = el('message'),accept) {
+  delete button.dataset.released
+  const label = button.textContent
   if (u.recorder?.state === 'recording') return u.recorder.stop()
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio:true })
-    if (!input.isConnected) return stop(stream)
+    if (!input.isConnected || button.dataset.released) return stop(stream)
     try { u.recorder = new MediaRecorder(stream) }
     catch (error) { stop(stream); throw error }
     const chunks = []
@@ -251,13 +258,13 @@ export async function record(button,u = s.tutor,input = el('message')) {
     u.recorder.onstop = async () => {
       stop(stream)
       if (!input.isConnected) return
-      button.textContent = '语音输入'
+      button.textContent = label
       try {
         const data = await api.transcribe(new Blob(chunks,{ type:u.recorder.mimeType }))
-        if (input.isConnected) input.value = data.text
-      } catch (error) { if (input.isConnected) browserVoice(u,error,input) }
+        if (input.isConnected) setTranscript(input,data.text,accept)
+      } catch (error) { if (input.isConnected) browserVoice(u,error,input,accept) }
     }
     u.recorder.start()
     button.textContent = '停止录音'
-  } catch (error) { if (input.isConnected) browserVoice(u,error,input) }
+  } catch (error) { if (input.isConnected) browserVoice(u,error,input,accept) }
 }

@@ -6,7 +6,7 @@ export const state = {
   displayMode: saved('displayMode', 'desktop'),
   debugDrawerEnabled: saved('debugDrawerEnabled') === 'true',
   breakpoints: JSON.parse(saved('breakpoints', '{}')),
-  view: 'V01', drawer: null, stage: null, review: null, tutor: null
+  view: 'V01', papers: null, drawer: null, stage: null, review: null, tutor: null
 }
 
 export function persist(key, value) {

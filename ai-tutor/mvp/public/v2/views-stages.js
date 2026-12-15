@@ -1,27 +1,44 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
-import { esc, btn, fmtTime, toast } from './dom.js'
+import { esc, btn, fmtTime, toast, fmtPct, safeHref } from './dom.js'
 import { question, scorable } from './questions.js'
 
-export async function loadStage(id) {
-  const data = await api.work(id)
+export async function loadLesson(id) {
+  const data = await api.lesson(id)
+  return loadStage(data.work.workId,{ ...data, mediaItems:data.mediaItem ? [data.mediaItem] : [], quizItems:[] })
+}
+
+export async function loadStage(id,detail) {
+  const data = detail ?? await api.work(id)
+  if (!detail && data.series?.genre === 'graded_reader' && data.quizItems.length) {
+    const lesson = await api.lesson(id).catch(error => { if (error.status !== 404) throw error })
+    if (lesson?.practiceSet) {
+      data.lesson = lesson.lesson
+      data.quizItems = []
+    }
+  }
+  if (!detail && data.series?.genre === 'structured_textbook') {
+    const { catalogLessons } = await api.playlist(data.series.seriesId)
+    const first = catalogLessons?.find(l => l.workId === id)
+    if (first) return loadLesson(first.lessonId)
+  }
   data.preferences.videoPlaybackMode ??= playbackDefault(data.series)
   let reader
-  if (data.hasReaderPack) {
+  if (data.hasReaderPack && (!data.mediaItem || data.lesson?.lessonRole === 'reader_book')) {
     try { reader = await api.reader(id) }
     catch (error) { if (error.status !== 404) throw error }
   }
   const segments = data.mediaItems.filter(m => ['audio','video'].includes(m.mediaKind))
   const reading = reader?.pack.pages.length || (!segments.length && data.mediaItems.length)
   const pages = reader?.pack.pages.length ? reader.pack.pages : data.mediaItems.map(m => ({
-    text: m.sourceAnchor.quote ?? m.title, tokens: [], sentences: [], media: m
+    text: m.sourceAnchor?.quote ?? m.title, tokens: [], sentences: [], media: m
   }))
-  const key = JSON.stringify([s.learnerId,id])
+  const key = JSON.stringify([s.learnerId,data.lesson?.lessonId ?? id])
   const segment = segments.findIndex(m => m.atomId === s.breakpoints[key]?.atomId)
   s.stage = { ...data, reader, pages, key, segments, segment: Math.max(0,segment), page: 0,
     marks: new Map(reader?.stuckMarks.map(m => [m.surfaceText.toLowerCase(),m])),
     questions: data.quizItems, questionIndex: 0, results: [] }
-  return reading ? 'V05' : segments.length ? 'V04' : 'V06'
+  return reading ? 'V05' : segments.length ? 'V04' : 'V06B'
 }
 
 export const playbackDefault = series => series?.genre === 'authentic_video' ? 'continuous_manual_stop' : 'episode_intensive'
@@ -29,8 +46,8 @@ const continuous = t => t.preferences.videoPlaybackMode === 'continuous_manual_s
 export function videoView(t) {
   const m = t.segments[t.segment]
   return `<section class="stage-shell stack">
-    <div class="row-between"><h2>${esc(t.work.title)}</h2>
-    ${btn('pref',continuous(t) ? '连续播放 · 手动停止' : '单集精学','videoPlaybackMode')}</div>
+    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>
+    ${t.lesson && t.lesson.lessonRole !== 'video_episode' ? '' : btn('pref',continuous(t) ? '连续播放 · 手动停止' : '单集精学','videoPlaybackMode')}</div>
     ${t.segments.length > 1 ? `<div class="row">${t.segments.map((x,i) =>
       btn('segment',x.title,i,i === t.segment ? 'primary' : 'outline')).join('')}</div>` : ''}
     <div class="video-canvas"><video playsinline id="player" data-action="pause" data-focus-id="player" tabindex="0"
@@ -40,7 +57,7 @@ export function videoView(t) {
       ${btn('ask','问老师','','accent','spark')}${btn('back','退出保存')}</div>
       <div class="row">${btn('pause','播放 / 暂停','bar','outline','pause')}<span id="time"></span>
       ${btn('replay','重播 (R)','','outline')}</div></div>
-    ${btn('finishVideo','完成本节 / 进入小测','','primary')}</section>`
+    ${btn('finishVideo','完成本节','','primary')}</section>`
 }
 
 export function savePosition() {
@@ -101,12 +118,12 @@ export function readerView(t) {
   const wordsOnPage = new Set(page.tokens.map(x => x.text.toLowerCase()))
   const gloss = t.concepts.filter(c => (ids.has(c.conceptId) || wordsOnPage.has(c.displayText.toLowerCase())) && c.meaningBrief).map(c => c.displayText + ' · ' + c.meaningBrief)
   return `<section class="stage-shell stack">
-    <div class="row-between"><h2>${esc(t.work.title)} · ${esc(t.page+1)} / ${esc(t.pages.length)}</h2><div class="row">
+    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)} · ${esc(t.page+1)} / ${esc(t.pages.length)}</h2><div class="row">
     ${btn('pref','自动朗读','autoPlayAudio',autoPlayAudio ? 'primary' : 'outline')}
     ${btn('pref','中文释义','showChineseGloss',showChineseGloss ? 'primary' : 'outline')}</div></div>
     <article class="reader-page">
     ${page.imageRelPath ? `<img src="${esc(page.imageRelPath)}" alt="第 ${esc(page.pageNumber)} 页">` : ''}
-    ${page.media?.mediaUrl ? `<a href="${esc(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
+    ${page.media?.mediaUrl ? `<a href="${safeHref(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
     <div class="reader-sentence">${words || esc(page.text)}</div>
     ${showChineseGloss ? esc(gloss.join('　')) : ''}
     <div id="lookup"></div></article>
@@ -154,20 +171,46 @@ export async function lookup(action, index) {
   panel.querySelector('button').focus()
 }
 
+function summary(t) {
+  const r = t.completion, paper = t.set?.setKind === 'unit_paper'
+  const coaching = r.outcome === 'needs_ai_coaching'
+  const next = paper ? btn('returnPapers','返回试卷库','','primary btn-lg')
+    : t.nextItem ? btn('continueStage',coaching ? '继续下一项' : t.reader ? '下一本' : '下一课','','primary btn-lg','arrowRight')
+    : t.extensionSuggestion ? btn('extend','顺延追加下一批',t.work.seriesId,'primary btn-lg')
+    : btn('back','返回学科首页','','primary btn-lg')
+  return `<section class="stage-shell flash stack"><span class="badge badge-green">${r.outcome === 'passed_silently' ? '独立过关' : '学习完成'}</span>
+    <h1>${esc(t.lesson?.title ?? t.work.title)}</h1>
+    ${r.attempt ? '正确率 '+esc(fmtPct(r.attempt.accuracy)) : ''}
+    ${!t.set && r.shouldPromptPractice && r.practiceSetId ? btn('openSet','重试加载练习',r.practiceSetId) : ''}
+    <div class="row">${next}${coaching ? btn('ask','AI 助教讲练','','accent') : ''}</div>
+    ${(r.coachingContext?.focusConceptIds ?? []).map(id => btn('confirmConcept','确认过关 · '+id,id,'ghost')).join('')}</section>`
+}
+
+function exerciseView(t) {
+  const { set,questions,questionIndex:i,drafts,prior,results } = t
+  const q = questions[i], d = drafts[i]
+  const answered = row => results.has(row.itemKey) || prior.has(row.itemKey)
+  const last = questions.every(row => row === q || answered(row))
+  return `<section class="stage-shell stack"><div class="row-between"><h2>${esc(set.title)}</h2>
+    <span class="badge badge-blue">${esc(i+1)} / ${esc(questions.length)}</span></div>
+    ${set.sections.length > 1 ? `<nav class="tabs">${set.sections.map(section =>
+      btn('goSection',section.title,questions.findIndex(row => row.itemKey === section.items[0].itemKey),
+        section.sectionNo === q.sectionNo ? 'primary' : 'outline')).join('')}</nav>` : ''}
+    <div class="row item-index">${questions.map((row,n) => btn('goItem',(answered(row) ? '✓ ' : '')+(n+1),n,i === n ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div>
+    ${answered(q) ? '<span class="muted">本题已答，重新提交将替换原答案。</span>' : ''}
+    ${question(q,d)}
+    <div class="row">${btn('saveAnswer',(d.evaluation ? '接受结果 · ' : '')+(last ? '提交整组' : '下一题'),'','primary btn-lg')}
+    ${set.setKind === 'lesson_practice' ? btn('continueStage','跳过练习','','ghost') : btn('returnPapers','返回试卷库','','ghost')}</div></section>`
+}
+
 export function quizView(t) {
-  const result = t.completion
-  if (result) {
-    const next = result.extensionSuggestion ? btn('extend','顺延追加下一批',t.work.seriesId,'primary btn-lg')
-      : result.nextItem ? btn('launch',t.reader ? '下一本' : '下一节',result.nextItem.workId,'primary btn-lg','arrowRight')
-      : btn('back','返回学科首页','','primary btn-lg')
-    return `<section class="stage-shell flash stack"><span class="badge badge-green">${result.outcome === 'passed_silently' ? '独立过关' : '学习完成'}</span>
-      <h1>${esc(t.work.title)}</h1>${next}</section>`
-  }
+  if (t.completion) return summary(t)
+  if (t.set) return exerciseView(t)
   const q = t.questions[t.questionIndex]
-  if (!q) return `<section class="card stack"><h2>${esc(t.work.title)}</h2>${btn('finish','完成学习','','primary')}</section>`
+  if (!q) return `<section class="card stack"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>${btn('finish','完成学习','','primary')}</section>`
   const hint = t.concepts.find(c => q.conceptIds.includes(c.conceptId))?.meaningBrief ||
     (q.sourceAnchor?.quote !== q.prompt && q.sourceAnchor?.quote) || '再读一遍题干，找出关键词。'
-  return `<section class="stage-shell stack"><div class="row-between"><strong>${esc(t.work.title)}</strong>
+  return `<section class="stage-shell stack"><div class="row-between"><strong>${esc(t.lesson?.title ?? t.work.title)}</strong>
     <span class="badge badge-blue">${esc(t.questionIndex+1)} / ${esc(t.questions.length)}</span></div>${question(q)}
     <div class="reader-page" id="hint" hidden>${esc(hint)}</div>
     <div class="row">${scorable(q) ? btn('answer','提交答案','','primary btn-lg') + btn('hint','提示') : btn('answer','继续 · 不计分','','primary')}${btn('skipQuiz','跳过小测','','ghost')}</div></section>`

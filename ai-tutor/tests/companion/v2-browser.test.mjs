@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nearestIndex, shortcut } from '../../mvp/public/v2/focus-controller.js'
 import { api, stream } from '../../mvp/public/v2/api.js'
-import { question, scorable } from '../../mvp/public/v2/questions.js'
+import { question, scorable, scoreItem } from '../../mvp/public/v2/questions.js'
 
 test('TV navigation uses geometry before document order and respects drawer shortcuts', () => {
   const rects = [[80,80],[0,0],[0,80],[80,0]].map(([left,top]) => ({ left,top,width:40,height:40 }))
@@ -44,32 +44,35 @@ test('companion SSE handles split records and HTTP errors retain their status', 
 
 import { createFocusController } from '../../mvp/public/v2/focus-controller.js'
 import { state } from '../../mvp/public/v2/state.js'
-import { parseRoute } from '../../mvp/public/v2/router.js'
-import { libraryView, worksheetView, gradeView, analyticsView, nodeView } from '../../mvp/public/v2/views-manage.js'
+import { parseRoute, syncHash } from '../../mvp/public/v2/router.js'
+import { libraryView, editorView, queuePatch, analyticsView, nodeView } from '../../mvp/public/v2/views-manage.js'
 import { settingsView } from '../../mvp/public/v2/views-settings.js'
 import { proposalView } from '../../mvp/public/v2/advisor.js'
 import { playbackDefault } from '../../mvp/public/v2/views-stages.js'
 
-test('V08–V11 escape labels, values and proposal data and keep all-correct inside the drawer', () => {
+test('V08–V10 escape lesson, analytics, settings and proposal data', () => {
   const x = '"><img src=x onerror=alert(1)>'
   const series = [{ seriesId:x, title:x, genre:x, status:'active' }]
   const lists = { active:series, paused:[], available:[] }
-  const sheet = { worksheetId:x, title:x, items:[], conceptIds:[x], previewUrl:x, downloadUrl:x }
-  const outer = worksheetView({ series, catalogWorks:[{ workId:x,title:x }], workId:x, concepts:[], worksheets:[sheet] })
-  assert.doesNotMatch(outer,/全部正确|data-action="grade"/)
-  assert.doesNotMatch(outer.replace(/data-action="filterSheets"[^>]+/g,''),/human_graded_all_correct/)
-  assert.match(outer,/gradeSheet/)
-  const inner = gradeView(sheet)
-  for (const status of ['completed_ungraded','graded_with_errors','human_graded_all_correct']) assert.ok(inner.includes(status))
+  const draft = { series:series[0],playlist:{ items:[],status:'active' },
+    catalogLessons:['a','b'].map(atomId => ({ atomId,workId:x,unitTitle:x,unitId:x,title:x,status:'pending' })) }
+  const editor = editorView(draft)
+  assert.match(editor,/校外已学/)
+  assert.match(editor,/查看本单元试卷/)
+  draft.ids.reverse()
+  draft.cursor = 'b'
+  assert.deepEqual(queuePatch(draft).reorderItems,[{ workId:x,atomId:'b' },{ workId:x,atomId:'a' }])
+  assert.equal(queuePatch(draft).jumpToAtomId,'b')
   const html = [
-    libraryView({ lists,tracks:[x] }), outer, inner,
+    libraryView({ lists,tracks:[x] }), editor,
     proposalView({ changes:[{ seriesId:x, added:[{ title:x }] }],issues:[],valid:true }),
-    analyticsView({ window:'7d',decisionCards:{ items:[{ displayText:x,conceptId:x }] },seriesSummary:[{ title:x }] }),
-    nodeView({ dimensions:[], timeline:[{ at:x,workId:x,data:{ surfaceText:x } }] })
+    analyticsView({ window:'7d',decisionCards:{ items:[{ displayText:x,conceptId:x }] },seriesSummary:[{ title:x,completedPaperCount:3,paperAccuracy:0.88 }] }),
+    nodeView({ dimensions:[], timeline:[{ at:x,kind:'exercise_set',workId:x,data:{ setId:x } }] })
   ]
+  assert.match(html[3],/已完成试卷.*试卷正确率[\s\S]*<td>3<\/td><td>88%/)
   for (const [category,data] of Object.entries({
     members:{ members:[{ displayName:x }] }, pipeline:{ importableSeries:series,jobs:[] },
-    banks:{ practice:{ title:x,questions:[] } },
+    banks:{ papers:{ series:[{ units:[{ papers:[{ title:x,setId:x }] }] }] },preview:{ setId:x,sections:[{ title:x,items:[] }] } },
     providers:Object.fromEntries(['llm','asr','vision','realtime','tts'].map(id => [id,{ model:x }]))
   })) {
     state.settings = { category,data }
@@ -87,10 +90,12 @@ test('V08–V11 escape labels, values and proposal data and keep all-correct ins
 })
 
 test('hash routing decodes context and handles invalid routes', () => {
-  for (let i=1;i<=11;i++) {
-    const view = 'v'+String(i).padStart(2,'0')
-    assert.equal(parseRoute('#'+view).view,view.toUpperCase())
+  for (const view of ['V01','V02','V03','V04','V05','V06A','V06B','V07','V08','V09','V10','MATH']) {
+    assert.equal(parseRoute('#'+view.toLowerCase()).view,view)
   }
+  assert.equal(parseRoute('#v06').view,'V06B')
+  assert.equal(parseRoute('#v11').view,'V10')
+  assert.equal(shortcut('R','V06B',false),'replay')
   assert.deepEqual(parseRoute('#v07?workId=a%2Fb&mode=live&atomId=x&checkinId=1'),{
     view:'V07',params:{ workId:'a/b',mode:'live',atomId:'x',checkinId:'1' }
   })
@@ -128,4 +133,122 @@ test('API omits empty query values and empty member IDs but preserves false and 
   await api.paper({ workId:'a' })
   assert.deepEqual(calls,[['/api/v2/subjects/english/playlists?flag=false&count=0',undefined],
     ['/api/v2/home',undefined],['/api/v2/offline/paper-checkin','{"workId":"a"}']])
+})
+
+import { topbar, subjectHome, paperDrawerView } from '../../mvp/public/v2/views-home.js'
+import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
+import { loadSet } from '../../mvp/public/v2/exercises.js'
+import { quizView } from '../../mvp/public/v2/views-stages.js'
+
+const unsafe = '"><script>alert(1)</script>'
+function escaped(html) {
+  assert.match(html,/&lt;script&gt;/)
+  assert.doesNotMatch(html,/<script>|onclick=/)
+}
+
+test('V02 launches individual lessons and checks in on the book card', () => {
+  const focusMaterial = { seriesId:'PU',genre:'structured_textbook',currentLesson:{ lessonId:'aj42',title:unsafe },remainingCount:4 }
+  state.view = 'V02'
+  state.home = { learner:{ displayName:unsafe } }
+  state.subject = { subjectProfile:{ label:'英语' },focusMaterial,reviewSummary:{},ungradedWorksheetCount:5,
+    activeMaterials:[focusMaterial,{ genre:'chapter_book',cursorWorkId:'fly' }] }
+  escaped(topbar())
+  assert.match(topbar(),/试卷与刷题/)
+  assert.doesNotMatch(topbar(),/规划与管理\s*[（(]/)
+  const html = subjectHome()
+  escaped(html)
+  assert.match(html,/待学 4 课/)
+  assert.match(html,/launchLesson" data-value="aj42"/)
+  assert.match(html,/paperDrawer" data-value="fly"/)
+  escaped(paperDrawerView({ work:{ title:unsafe },concepts:[{ conceptId:unsafe,displayText:unsafe }] }))
+})
+
+test('V06A groups papers, escapes review values and disallows executable print links', () => {
+  const p = { setId:unsafe,title:unsafe,paperTag:'basic',itemCount:4,printableUrl:'javascript:alert(1)',
+    modalityCounts:{ listening:1 },attemptSummary:{ status:'completed',accuracy:0.88 } }
+  const html = papersView({ series:[{ seriesId:'pu',title:'PU1',units:[{ unitTitle:'Unit 7',papers:[p] }] }] })
+  escaped(html)
+  assert.match(html,/PU1[\s\S]*Unit 7[\s\S]*基础 B[\s\S]*听力[\s\S]*已完成 · 88%/)
+  assert.doesNotMatch(html,/javascript:|打卡|记进度|登记/)
+  assert.match(html,/openSet[\s\S]*openPhotoGrade[\s\S]*打印纸质版/)
+  assert.match(photoGradeDrawerView(),/multiple[\s\S]*直接核对题号/)
+  const review = photoGradeDrawerView({ items:[{ itemKey:unsafe,expectedAnswer:unsafe,errorReasonZh:unsafe,detectedAnswer:unsafe }] })
+  escaped(review)
+  assert.match(review,/正确.*错题.*未答[\s\S]*确认入库/)
+})
+
+test('V06B renders six modalities safely and grades every pair and normalized writing', () => {
+  const matchingPairs = [{ leftId:'a',rightId:'b',leftText:unsafe },{ leftId:'c',rightId:'d',rightText:unsafe }]
+  for (const [modality,marker] of Object.entries({ listening:'重听',objective:'quiz-option',matching:'pair-right',
+    asr_speech:'wordCard',ai_oral_retell:'口语复述',structured_writing:'handwriting' })) {
+    const html = question({ modality,prompt:unsafe,imageUrl:unsafe,audioUrl:unsafe,matchingPairs,
+      wordCards:[unsafe],oralRubric:{ targetKeywords:[unsafe] },options:[{ optionId:unsafe,text:unsafe }],correctOptionIds:[unsafe] },
+      { text:unsafe,evaluation:{ transcript:unsafe,feedbackZh:unsafe,followUpHintZh:unsafe,diffTokens:[unsafe] } })
+    escaped(html)
+    assert.ok(html.includes(marker))
+  }
+  const q = { modality:'matching',matchingPairs }, pairs = new Map([['a','b']])
+  assert.equal(scoreItem(q,{ pairs }),undefined)
+  pairs.set('c','b')
+  assert.equal(scoreItem(q,{ pairs }).isCorrect,false)
+  pairs.set('c','d')
+  assert.equal(scoreItem(q,{ pairs }).isCorrect,true)
+  assert.equal(scoreItem({ modality:'structured_writing',answerKey:'a book' },{ text:' A   Book ' }).isCorrect,true)
+})
+
+test('V06B resumes after photo answers and retains lesson continuation', async t => {
+  const sections = ['1','2'].map(sectionNo => ({ sectionNo,title:unsafe,items:[{ sectionNo,itemKey:sectionNo,prompt:unsafe }] }))
+  t.mock.method(api,'exerciseSet',async () => ({ set:{ sections,title:unsafe },attempt:{ itemOutcomes:{ 1:{} } } }))
+  await loadSet('x',{ nextItem:{ lessonId:'aj43' } })
+  const html = quizView(state.stage)
+  escaped(html)
+  assert.match(html,/2 \/ 2[\s\S]*✓ 1/)
+  state.stage.completion = { outcome:'passed_silently' }
+  assert.match(quizView(state.stage),/下一课/)
+})
+
+test('V2.3 API encodes ids and supplies exercise POST bodies', async t => {
+  const calls = []
+  t.mock.method(globalThis,'fetch',async (url,init) => {
+    calls.push([url,init.method,init.body])
+    return Response.json({})
+  })
+  await api.lesson('a/b')
+  await api.papers()
+  await api.exerciseSet('a/b')
+  for (const key of ['evaluateSpeech','submitOnline','photoAnalyze','photoConfirm']) await api[key]('a/b',{ itemKey:'x' })
+  const base = '/api/v2/exercise-sets/a%2Fb'
+  assert.deepEqual(calls,[['/api/v2/lessons/a%2Fb','GET',undefined],['/api/v2/subjects/english/papers','GET',undefined],
+    [base,'GET',undefined],...['evaluate-speech','submit-online','photo-grade/analyze','photo-grade/confirm']
+      .map(path => [base+'/'+path,'POST','{"itemKey":"x"}'])])
+  for (const key of ['worksheets','worksheet','grade']) assert.ok(!(key in api))
+})
+
+test('syncHash emits only the active view context and normalizes legacy settings', () => {
+  globalThis.location = { hash:'#v11' }
+  globalThis.history = { replaceState:(_,__,hash) => { location.hash = hash } }
+  try {
+    const stage = { lesson:{ lessonId:'aj/42' },work:{ workId:'book' },set:{ setId:'a:b' } }
+    const papers = { seriesId:'PU',unitId:'7' }
+    for (const [view,hash] of Object.entries({ V04:'#v04?lessonId=aj%2F42',V05:'#v05?workId=book',
+      V06A:'#v06a?seriesId=PU&unitId=7',V06B:'#v06b?setId=a%3Ab',V09:'#v09',V10:'#v10' })) {
+      syncHash({ view,stage,papers })
+      assert.equal(location.hash,hash)
+    }
+  } finally {
+    delete globalThis.history
+    delete globalThis.location
+  }
+})
+
+test('coaching is optional and cannot replace the paper return or queue extension', () => {
+  const stage = { completion:{ outcome:'needs_ai_coaching',coachingContext:{ focusConceptIds:[unsafe] } },
+    work:{ title:unsafe }, set:{ setKind:'unit_paper' }, extensionSuggestion:{} }
+  const html = quizView(stage)
+  escaped(html)
+  assert.match(html,/返回试卷库[\s\S]*AI 助教讲练[\s\S]*确认过关/)
+  stage.set.setKind = 'lesson_practice'
+  assert.match(quizView(stage),/顺延追加下一批/)
+  stage.nextItem = { lessonId:'aj43' }
+  assert.match(quizView(stage),/继续下一项/)
 })

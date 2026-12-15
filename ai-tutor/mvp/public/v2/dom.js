@@ -15,7 +15,7 @@ export const skillLabel = id => ({
   modeling: '建模', reasoning: '推理', recitation: '背诵', meaning: '释义', appreciation: '鉴赏', dictation: '默写'
 })[id] ?? id
 export const statusLabel = id => ({
-  active: '在学', available: '可选', paused: '暂停', completed: '已完成', external_completed: '线下完成',
+  active: '在学', available: '可选', paused: '暂停', completed: '已完成', external_completed: '校外已学',
   pending: '待学', in_progress: '进行中', unknown: '待验证', unstable: '需巩固', mastered: '已掌握',
   review_due: '到期复习', cross_day_extracted_stable: '跨日稳定'
 })[id] ?? id
@@ -46,3 +46,10 @@ export const options = (pairs,current) => pairs.map(([value,label]) =>
 export const tabs = (action,labels,current) => `<nav class="tabs">${Object.entries(labels).map(([id,label]) =>
   `<button class="tab-btn ${id === current ? 'active' : ''}" data-action="${esc(action)}" data-value="${esc(id)}"
     data-focus-id="${esc(action+':'+id)}">${esc(label)}</button>`).join('')}</nav>`
+
+export function safeHref(url) {
+  try {
+    if (['https:', 'http:'].includes(new URL(url,'https://localhost/').protocol)) return esc(url)
+  } catch {}
+  return '#'
+}
