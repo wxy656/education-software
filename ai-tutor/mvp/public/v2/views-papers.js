@@ -10,7 +10,7 @@ export const modalities = counts => Object.entries(modes).filter(([id]) => count
 export async function loadPapers({ seriesId, unitId } = {}) {
   const { series } = await api.papers()
   const active = series.find(c => c.seriesId === seriesId) ?? series[0]
-  return { series, seriesId:active?.seriesId, unitId:active?.units.find(u => u.unitId === unitId)?.unitId }
+  return { series, seriesId:active?.seriesId, unitId:unitId ? active?.units.find(u => u.unitId === unitId)?.unitId : undefined }
 }
 
 function paperCard(p) {
@@ -25,12 +25,52 @@ function paperCard(p) {
     ${p.printableUrl ? `<a target="_blank" rel="noopener" href="${safeHref(p.printableUrl)}" data-focus-id="print:${esc(p.setId)}">打印纸质版</a>` : ''}</article>`
 }
 
+function unitSummary(unit) {
+  const completed = unit.papers.filter(p => p.attemptSummary?.status === 'completed')
+  const scores = completed.map(p => p.attemptSummary.accuracy).filter(Number.isFinite)
+  const average = scores.length && fmtPct(scores.reduce((a,b) => a+b,0)/scores.length)
+  return `<span class="row-between"><span>已完成 ${esc(completed.length)} / ${esc(unit.papers.length)} 套</span>
+    ${scores.length ? `<span>平均正确率 ${esc(average)}</span>` : ''}</span>
+    <progress aria-label="单元完成进度" value="${esc(completed.length)}" max="${esc(unit.papers.length || 1)}"></progress>`
+}
+
+function unitDirectory(active) {
+  return `<div class="unit-grid">${active.units.map(u => `
+    <button type="button" class="card unit-card stack" data-action="selectUnit" data-value="${esc(u.unitId)}">
+      <span class="row-between"><strong>${esc(u.unitTitle)}</strong>
+        ${u.unitId === active.currentUnitId ? '<span class="badge badge-blue">当前在学</span>' : ''}</span>
+      <span class="muted">${esc(u.papers.length)} 套 · 共 ${esc(u.papers.reduce((n,p) => n+p.itemCount,0))} 题</span>
+      ${unitSummary(u)}
+    </button>`).join('')}</div>`
+}
+
+function unitLabel(title) {
+  const number = title.match(/^(?:unit|u)\s*(\d+)/i)
+  return number ? 'U'+number[1] : title.split(/[:：·]/)[0].trim()
+}
+
+function unitView(active, unit) {
+  return `<section id="selectedUnit" class="paper-unit stack">
+    <div class="row-between">${btn('selectUnit','← 全部单元','','ghost')}<h2>${esc(unit.unitTitle)}</h2>
+      <div class="unit-summary">${unitSummary(unit)}</div></div>
+    <nav class="unit-pills" aria-label="切换单元">${active.units.map(u =>
+      btn('selectUnit',unitLabel(u.unitTitle),u.unitId,u === unit ? 'primary btn-sm' : 'outline btn-sm')).join('')}</nav>
+    <div class="paper-grid">${unit.papers.map(paperCard).join('')}</div></section>`
+}
+
 export function papersView({ series, seriesId, unitId }) {
   const active = series.find(c => c.seriesId === seriesId) ?? series[0]
+  const unit = unitId && active?.units.find(u => u.unitId === unitId)
   return `<div class="row-between"><h1>试卷与刷题</h1>${btn('back','返回学科首页','','ghost')}</div>
     ${tabs('paperSeries',Object.fromEntries(series.map(c => [c.seriesId,c.title])),active?.seriesId)}
-    ${active?.units.map(u => `<section class="paper-unit stack" ${unitId === u.unitId ? 'id="selectedUnit"' : ''}>
-      <h2>${esc(u.unitTitle)}</h2><div class="paper-grid">${u.papers.map(paperCard).join('')}</div></section>`).join('') || '当前学科暂无电子试卷'}`
+    ${unit ? unitView(active,unit) : active?.units.length ? unitDirectory(active) : '当前学科暂无电子试卷'}`
+}
+
+function photoFilters(items, filter) {
+  return [['all','全部'],['wrong','错题'],['unanswered','未答']].map(([key,label]) => {
+    const count = key === 'all' ? items.length : items.filter(i => i.status === key).length
+    return btn('photoFilter',label+' ('+count+')',key,key === filter ? 'primary btn-sm' : 'outline btn-sm')
+  }).join('')
 }
 
 const statuses = [['correct','正确'],['wrong','错题'],['unanswered','未答']]
@@ -39,10 +79,12 @@ export function photoGradeDrawerView({ items, summaryZh } = {}) {
     <input id="photoGradeFiles" type="file" accept="image/*" multiple data-focus-id="photos"></label>
     ${btn('analyzePhotos','开始 AI 识图批改','','primary')}${btn('manualPhotos','跳过传图 · 直接核对题号')}`
   return `<p>${esc(summaryZh)} 请逐题核对，未答题将保留已有记录。</p>
+    <div class="row-between"><div id="photoFilters" class="row">${photoFilters(items,'all')}</div>
+      ${btn('allCorrect','全部标为正确','','outline btn-sm')}</div>
     <div class="table-wrap"><table><thead><tr><th>题号</th><th>参考答案</th><th>识别答案</th><th>错因</th><th>核对</th></tr></thead>
-    <tbody>${items.map(i => `<tr>${[i.itemKey,i.expectedAnswer,i.detectedAnswer,i.errorReasonZh].map(v => `<td>${esc(v ?? '—')}</td>`).join('')}
-      <td><select aria-label="第 ${esc(i.itemKey)} 题" data-focus-id="status:${esc(i.itemKey)}">${options(statuses,i.status)}</select></td></tr>`).join('')}</tbody></table></div>
-    ${btn('confirmPhotos','确认入库','','primary')}`
+    <tbody>${items.map((i,n) => `<tr>${[i.itemKey,i.expectedAnswer,i.detectedAnswer,i.errorReasonZh].map(v => `<td>${esc(v ?? '—')}</td>`).join('')}
+      <td><select data-photo-index="${esc(n)}" aria-label="第 ${esc(i.itemKey)} 题" data-focus-id="status:${esc(i.itemKey)}">${options(statuses,i.status)}</select></td></tr>`).join('')}</tbody></table></div>
+    <footer class="drawer-foot">${btn('confirmPhotos','确认入库','','primary')}</footer>`
 }
 
 export async function readPhotos(files) {
@@ -67,6 +109,15 @@ export function paperActions({ render,openDrawer }) {
     unit?.querySelector('button')?.focus({ preventScroll:true })
     unit?.scrollIntoView({ block:'start' })
   }
+  function filterRows(filter = draft.filter ?? 'all') {
+    draft.filter = filter
+    byId('photoFilters').innerHTML = photoFilters(draft.items,filter)
+    document.querySelectorAll('[data-photo-index]').forEach(select => {
+      const { status } = draft.items[select.dataset.photoIndex]
+      select.value = status
+      select.closest('tr').hidden = filter !== 'all' && status !== filter
+    })
+  }
   function review(current, data) {
     if (draft !== current || s.drawer !== 'photoGrade') return
     Object.assign(current,data)
@@ -76,6 +127,22 @@ export function paperActions({ render,openDrawer }) {
   return {
     papers:() => show(), paperSeries:seriesId => show({ seriesId }),
     unitPapers:params => show(params),
+    selectUnit(unitId) {
+      s.papers.unitId = unitId || undefined
+      render()
+      const pill = document.querySelector('.unit-pills .btn-primary')
+      pill?.scrollIntoView({ block:'nearest',inline:'nearest' })
+      window.scrollTo(0,0)
+    },
+    photoFilter:filterRows,
+    photoStatus(select) {
+      draft.items[select.dataset.photoIndex].status = select.value
+      filterRows()
+    },
+    allCorrect() {
+      for (const item of draft.items) item.status = 'correct'
+      filterRows('all')
+    },
     openPhotoGrade(setId) {
       draft = { setId }
       openDrawer('photoGrade','线下做完 · 拍照批改',photoGradeDrawerView())
@@ -94,8 +161,7 @@ export function paperActions({ render,openDrawer }) {
       }))) })
     },
     async confirmPhotos() {
-      const selects = document.querySelectorAll('.drawer-panel select')
-      const items = draft.items.map((i,n) => ({ ...i,status:selects[n].value }))
+      const { items } = draft
       await api.photoConfirm(draft.setId,{ items,photoRefs:draft.photoRefs })
       toast('已保存批改结果')
       return show(s.papers)

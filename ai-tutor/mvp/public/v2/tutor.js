@@ -1,5 +1,5 @@
 import { state as s } from './state.js'
-import { btn, esc, toast } from './dom.js'
+import { btn, esc, toast, zoomableImg } from './dom.js'
 import { api } from './api.js'
 import { question, scorable, answer } from './questions.js'
 
@@ -14,20 +14,26 @@ export function stopSpeech() {
     speech = null
   }
 }
-export async function speak(text) {
+export async function speak(text, onEnd) {
   stopSpeech()
   const run = speechRun
+  function finished() {
+    if (run !== speechRun) return
+    stopSpeech()
+    onEnd?.()
+  }
   try {
     const blob = await api.speak(text)
     if (run !== speechRun) return
     speech = new Audio(URL.createObjectURL(blob))
-    speech.onended = stopSpeech
+    speech.onended = finished
     await speech.play()
   } catch (error) {
     if (run !== speechRun) return
     if (!window.speechSynthesis) throw error
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = /[一-龥]/.test(text) ? 'zh-CN' : 'en-US'
+    utterance.onend = finished
     speechSynthesis.speak(utterance)
   }
 }
@@ -85,7 +91,7 @@ export function tutorView(u) {
     <div class="tutor-grid"><section class="stage-shell stack">
     <div class="eyebrow">学习黑板</div><div id="board" class="reader-page">${esc(u.context ? '一起看看刚才的卡点' : u.excerpt || '输入问题，或拍下题目一起看。')}</div>
     <video id="camera" autoplay playsinline muted hidden></video>
-    <img id="photo" alt="提问画面" ${u.photo ? `src="${esc(u.photo)}"` : 'hidden'}>
+    <div id="photo" ${u.photo ? '' : 'hidden'}>${u.photo ? zoomableImg(u.photo,'提问画面') : ''}</div>
     <div class="row">${btn('camera','打开相机','','outline','camera')}${btn('upload','上传照片')}
     <input type="file" id="file" accept="image/*" hidden>${btn('clearPhoto','清除画面','','ghost')}</div>
     <div id="followup">${u.variant ? btn('showVariant','做一道变式题') : btn('requestVariant','请出一道变式题')}</div>
@@ -101,7 +107,7 @@ function stageEvent(u,event) {
   const { card, clip, item } = event
   if (event.type === 'blackboard') {
     el('board').innerHTML = `<strong>${esc(card.title)}</strong><p>${esc(card.body)}</p>
-      ${card.imageUrl ? `<img src="${esc(card.imageUrl)}" alt="讲解图">` : ''}
+      ${card.imageUrl ? zoomableImg(card.imageUrl,'讲解图') : ''}
       ${(card.options ?? []).map(o => btn('say',o.text,o.text)).join('')}`
   } else if (event.type === 'audio_clip') {
     el('board').innerHTML = `${esc(clip.quote)}<audio controls src="${esc(clip.audioUrl)}"></audio>`
@@ -198,8 +204,7 @@ export async function setPhoto(photo) {
   document.querySelector('[data-action=camera]').textContent = '打开相机'
   u.photo = photo
   el('photo').hidden = !photo
-  if (photo) el('photo').src = photo
-  else el('photo').removeAttribute('src')
+  el('photo').innerHTML = photo ? zoomableImg(photo,'提问画面') : ''
   if (photo && u.sessionId) await api.frame(u.sessionId,photo)
 }
 

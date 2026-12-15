@@ -1,4 +1,5 @@
-import { esc, toast, btn } from './dom.js'
+import { icon } from './icons.js'
+import { esc, toast, btn, zoomableImg } from './dom.js'
 
 export function scorable(q) {
   return (q.modality || (q.conceptIds?.length && (q.skillDimension || q.skillDimensionIds?.length))) &&
@@ -11,10 +12,17 @@ export function question(q,d = {}) {
     ${q.passage ? `<div class="reader-page">${esc(q.passage)}</div>` : ''}
     ${q.instruction ? esc(q.instruction) : ''}
     <h2>${esc(q.atomType === 'golden_audio_clip' && !q.options?.length ? '听一听，回想当时的场景。' : q.prompt ?? q.sourceAnchor?.quote)}</h2>
-    ${q.imageUrl ? `<img class="prompt" src="${esc(q.imageUrl)}" alt="题图">` : ''}
+    ${q.imageUrl ? zoomableImg(q.imageUrl,'题图','prompt-zoom') : ''}
     ${q.audioUrl ? `<audio id="questionAudio" controls src="${esc(q.audioUrl)}"></audio>` : ''}
     ${q.modality === 'listening' ? btn('replay','重听 (R)','','primary btn-lg','volume') : ''}
     ${controls(q,d)}</section>`
+}
+
+function optionWithZoom(src, button) {
+  if (!src) return button
+  return `<div class="option-wrap">${button}
+    <button type="button" class="btn btn-outline btn-sm option-zoom" data-action="zoom" data-value="${esc(src)}"
+      data-caption="选项图片" aria-label="放大查看选项图片">${icon('zoomIn')}</button></div>`
 }
 
 function controls(q,d) {
@@ -25,9 +33,9 @@ function controls(q,d) {
     ${btn('handwriting','拍手写答案核对')}<output id="handwritingResult"></output>`
   return `<span class="muted">${scorable(q) ? (q.correctOptionIds.length > 1 ? '多选' : '单选') : '自主练习 · 不计分'}</span>
     ${(q.options ?? []).map((o,i) => `<div class="row">
-      <button ${scorable(q) ? '' : 'disabled'} class="quiz-option" aria-pressed="${d.ids?.includes(o.optionId) ? 'true' : 'false'}" data-action="option" data-focus-id="option-${esc(i)}"
+      ${optionWithZoom(o.imageUrl,`<button ${scorable(q) ? '' : 'disabled'} class="quiz-option" aria-pressed="${d.ids?.includes(o.optionId) ? 'true' : 'false'}" data-action="option" data-focus-id="option-${esc(i)}"
         data-value="${esc(o.optionId)}"><span class="option-key">${esc(String.fromCharCode(65+i))}</span>
-        ${esc(o.text)}${o.imageUrl ? `<img src="${esc(o.imageUrl)}" alt="选项图">` : ''}</button>
+        ${esc(o.text)}${o.imageUrl ? `<img src="${esc(o.imageUrl)}" alt="选项图">` : ''}</button>`)}
       ${o.audioUrl ? `<audio controls src="${esc(o.audioUrl)}"></audio>` : ''}</div>`).join('')}
   `
 }
@@ -56,10 +64,10 @@ function matcher(pairs,d) {
     const paired = n >= 0 && d.pairs?.has(pairs[n].leftId)
     const path = row[key+'ImageRelPath']
     const src = path && '/api/companion/prepared-media/'+path.replace(/^prepared-media\//,'').split('/').map(encodeURIComponent).join('/')
-    return `<button class="quiz-option" data-action="pair-${esc(key)}" data-value="${esc(id)}"
+    return optionWithZoom(src,`<button class="quiz-option" data-action="pair-${esc(key)}" data-value="${esc(id)}"
       data-focus-id="${esc(key+':'+id)}" aria-pressed="${left && d.left === id ? 'true' : 'false'}">
       ${src ? `<img src="${esc(src)}" alt="配对图">` : ''}${esc(row[key+'Text'] ?? id)}
-      ${paired ? `<span class="badge badge-blue">配对 ${esc(n+1)}</span>` : ''}</button>`
+      ${paired ? `<span class="badge badge-blue">配对 ${esc(n+1)}</span>` : ''}</button>`)
   }
   return `先选左边，再选右边。重选左边可取消配对。
     <div class="matching">${pairs.map((p,i) => side(p,'left',i)+side((d.rights ?? pairs)[i],'right',i)).join('')}</div>`

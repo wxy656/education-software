@@ -28,6 +28,7 @@ export function reviewView() {
   const r = state.review
   const x = r.batch[r.index]
   const controls = `<div class="row-between"><h1>复习与巩固</h1><div class="row">
+    ${btn('ask','问老师','','accent btn-sm','spark')}
     ${[3,5,10].map(m => btn('review',m+' 分钟',m,m === r.targetMinutes ? 'primary' : 'outline')).join('')}</div></div>
     <div class="card row-between"><span>到期复习 · ${esc(r.reviewQueue.length)}</span>
     <span>待抽查 · ${esc(r.pendingSpotChecks.length)}</span><span>已接触素材 · ${esc(r.exposedMaterialPool.length)}</span></div>`

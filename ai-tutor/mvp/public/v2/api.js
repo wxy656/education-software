@@ -62,6 +62,7 @@ export const api = {
   work: id => get(v2 + 'works/' + enc(id)),
   reader: id => get(v2 + 'readers/' + enc(id)),
   lookup: (id, body) => post(v2 + 'readers/' + enc(id) + '/word-lookup', body),
+  explainPhrase: (id, body) => post(v2 + 'readers/' + enc(id) + '/explain-phrase', body),
   complete: body => post(v2 + 'items/complete', context(body)),
   batch: minutes => get(subject('review/batch'), { minutes }),
   submit: body => post(subject('review/submit'), body),

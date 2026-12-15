@@ -1,6 +1,6 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
-import { esc, btn, fmtTime, toast, fmtPct, safeHref } from './dom.js'
+import { esc, btn, fmtTime, toast, fmtPct } from './dom.js'
 import { question, scorable } from './questions.js'
 
 export async function loadLesson(id) {
@@ -47,6 +47,7 @@ export function videoView(t) {
   const m = t.segments[t.segment]
   return `<section class="stage-shell stack">
     <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>
+    ${btn('ask','问老师','','accent btn-sm','spark')}
     ${t.lesson && t.lesson.lessonRole !== 'video_episode' ? '' : btn('pref',continuous(t) ? '连续播放 · 手动停止' : '单集精学','videoPlaybackMode')}</div>
     ${t.segments.length > 1 ? `<div class="row">${t.segments.map((x,i) =>
       btn('segment',x.title,i,i === t.segment ? 'primary' : 'outline')).join('')}</div>` : ''}
@@ -104,72 +105,7 @@ export function mountVideo(onEnd) {
   }
 }
 
-export function readerView(t) {
-  const page = t.pages[t.page]
-  const { autoPlayAudio, showChineseGloss } = t.preferences
-  const audio = t.reader?.pack.audioUrl ?? page.media?.audioUrl
-  const words = page.tokens.map(token => {
-    if (!token.isWord) return esc(token.text)
-    const stuck = t.marks.has(token.text.toLowerCase())
-    return `<button class="word-token${stuck ? ' is-stuck' : ''}" data-action="word" data-value="${esc(token.tokenIndex)}"
-      data-focus-id="word-${esc(token.tokenIndex)}">${esc(token.text)}</button>`
-  }).join('')
-  const ids = new Set(page.tokens.map(x => x.conceptId))
-  const wordsOnPage = new Set(page.tokens.map(x => x.text.toLowerCase()))
-  const gloss = t.concepts.filter(c => (ids.has(c.conceptId) || wordsOnPage.has(c.displayText.toLowerCase())) && c.meaningBrief).map(c => c.displayText + ' · ' + c.meaningBrief)
-  return `<section class="stage-shell stack">
-    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)} · ${esc(t.page+1)} / ${esc(t.pages.length)}</h2><div class="row">
-    ${btn('pref','自动朗读','autoPlayAudio',autoPlayAudio ? 'primary' : 'outline')}
-    ${btn('pref','中文释义','showChineseGloss',showChineseGloss ? 'primary' : 'outline')}</div></div>
-    <article class="reader-page">
-    ${page.imageRelPath ? `<img src="${esc(page.imageRelPath)}" alt="第 ${esc(page.pageNumber)} 页">` : ''}
-    ${page.media?.mediaUrl ? `<a href="${safeHref(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
-    <div class="reader-sentence">${words || esc(page.text)}</div>
-    ${showChineseGloss ? esc(gloss.join('　')) : ''}
-    <div id="lookup"></div></article>
-    <div class="row">${audio ? `<audio id="reader-audio" src="${esc(audio)}" controls></audio>` : ''}
-    ${btn('replay','重听 (R)','','outline','volume')}
-    ${page.sentences.map((line,i) => btn('sentence','第 '+(i+1)+' 句',i,'ghost btn-sm')).join('')}</div>
-    <div class="row-between">${t.page ? btn('page','上一页',-1) : '<span></span>'}
-    ${btn('page',t.page+1 === t.pages.length ? '读完了' : '下一页',1,'primary btn-lg','arrowRight')}</div></section>`
-}
-
-export function playPage(speak, index) {
-  const t = s.stage
-  const page = t.pages[t.page]
-  const line = page.sentences[index]
-  const audio = document.querySelector('#reader-audio')
-  if (!audio || (line && line.startMs == null)) {
-    audio?.pause()
-    return speak(line?.text ?? page.text)
-  }
-  const end = line?.endMs ?? page.audioEndMs
-  audio.currentTime = (line?.startMs ?? page.audioStartMs ?? 0) / 1000
-  audio.ontimeupdate = () => { if (audio.currentTime * 1000 >= end) audio.pause() }
-  return audio.play()
-}
-
-export async function lookup(action, index) {
-  const t = s.stage
-  const page = t.pages[t.page]
-  const token = page.tokens.find(x => x.tokenIndex === +index)
-  const key = token.text.toLowerCase()
-  const result = await api.lookup(t.work.workId, { surfaceText:token.text, conceptId:token.conceptId,
-    tokenIndex:token.tokenIndex, pageNumber:page.pageNumber, explicitStuck:action === 'mark', revokeStuck:action === 'revoke' })
-  if (s.view !== 'V05' || s.stage !== t || page !== t.pages[t.page]) return
-  if (result.signalLevel === 'explicit_stuck') t.marks.set(key,result)
-  if (action === 'revoke') t.marks.delete(key)
-  const stuck = t.marks.has(key)
-  for (const el of document.querySelectorAll('.word-token')) {
-    if (el.textContent.toLowerCase() === key) el.classList.toggle('is-stuck',stuck)
-  }
-  const panel = document.querySelector('#lookup')
-  const level = stuck ? '已标记' : result.signalLevel === 'lookup_weak_signal' ? '多次查阅 · 尚未标记' : '快速查词'
-  panel.innerHTML = `<div class="word-popover row-between"><strong>${esc(token.text)} · ${esc(result.meaningBrief ?? '暂无释义')}</strong>
-    <span class="muted">${esc(level)}</span>${btn('speak','听发音',token.text,'outline','volume')}
-    ${btn(stuck ? 'revoke' : 'mark',stuck ? '撤销标记' : '没读顺',index,'primary')}${btn('dismiss','收起',index,'ghost')}</div>`
-  panel.querySelector('button').focus()
-}
+export { readerView, playPage, lookup } from './reader.js'
 
 function summary(t) {
   const r = t.completion, paper = t.set?.setKind === 'unit_paper'
@@ -191,12 +127,18 @@ function exerciseView(t) {
   const q = questions[i], d = drafts[i]
   const answered = row => results.has(row.itemKey) || prior.has(row.itemKey)
   const last = questions.every(row => row === q || answered(row))
+  const current = set.sections.find(section => section.items.some(row => row.itemKey === q.itemKey))
+  const indexOf = row => questions.findIndex(item => item.itemKey === row.itemKey)
+  const done = questions.filter(answered).length
   return `<section class="stage-shell stack"><div class="row-between"><h2>${esc(set.title)}</h2>
-    <span class="badge badge-blue">${esc(i+1)} / ${esc(questions.length)}</span></div>
-    ${set.sections.length > 1 ? `<nav class="tabs">${set.sections.map(section =>
-      btn('goSection',section.title,questions.findIndex(row => row.itemKey === section.items[0].itemKey),
-        section.sectionNo === q.sectionNo ? 'primary' : 'outline')).join('')}</nav>` : ''}
-    <div class="row item-index">${questions.map((row,n) => btn('goItem',(answered(row) ? '✓ ' : '')+(n+1),n,i === n ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div>
+    ${btn('ask','问老师','','accent btn-sm','spark')}</div>
+    <label>总进度 ${esc(done)} / ${esc(questions.length)} 题
+      <progress value="${esc(done)}" max="${esc(questions.length)}"></progress></label>
+    <nav class="tabs">${set.sections.map(section =>
+      btn('goSection',section.title+' ('+section.items.filter(answered).length+'/'+section.items.length+')',indexOf(section.items[0]),
+        section === current ? 'primary' : 'outline')).join('')}</nav>
+    <div class="row item-index">${current.items.map((row,n) =>
+      btn('goItem',(answered(row) ? '✓ ' : '')+(n+1),indexOf(row),q.itemKey === row.itemKey ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div>
     ${answered(q) ? '<span class="muted">本题已答，重新提交将替换原答案。</span>' : ''}
     ${question(q,d)}
     <div class="row">${btn('saveAnswer',(d.evaluation ? '接受结果 · ' : '')+(last ? '提交整组' : '下一题'),'','primary btn-lg')}
@@ -207,10 +149,11 @@ export function quizView(t) {
   if (t.completion) return summary(t)
   if (t.set) return exerciseView(t)
   const q = t.questions[t.questionIndex]
-  if (!q) return `<section class="card stack"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>${btn('finish','完成学习','','primary')}</section>`
+  if (!q) return `<section class="card stack"><div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>${btn('ask','问老师','','accent btn-sm','spark')}</div>${btn('finish','完成学习','','primary')}</section>`
   const hint = t.concepts.find(c => q.conceptIds.includes(c.conceptId))?.meaningBrief ||
     (q.sourceAnchor?.quote !== q.prompt && q.sourceAnchor?.quote) || '再读一遍题干，找出关键词。'
   return `<section class="stage-shell stack"><div class="row-between"><strong>${esc(t.lesson?.title ?? t.work.title)}</strong>
+    ${btn('ask','问老师','','accent btn-sm','spark')}
     <span class="badge badge-blue">${esc(t.questionIndex+1)} / ${esc(t.questions.length)}</span></div>${question(q)}
     <div class="reader-page" id="hint" hidden>${esc(hint)}</div>
     <div class="row">${scorable(q) ? btn('answer','提交答案','','primary btn-lg') + btn('hint','提示') : btn('answer','继续 · 不计分','','primary')}${btn('skipQuiz','跳过小测','','ghost')}</div></section>`

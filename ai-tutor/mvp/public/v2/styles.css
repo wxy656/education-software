@@ -796,3 +796,73 @@ html .drawer-panel:has([data-action=confirmPhotos]) { width: min(64rem,100vw); }
 [data-display="tv"] .speech-feedback, [data-display="tv"] .question input { font-size: var(--fs-lg); }
 .item-index { max-height: 7em; overflow-y: auto; padding: var(--space-xs); }
 [data-action=voiceAnswer] { touch-action: none; user-select: none; }
+
+/* Shared image viewer */
+.zoom-trigger, .lightbox-scroll button {
+  display: block; position: relative; padding: 0; border: 0; background: transparent;
+  margin: auto; max-width: 100%; cursor: zoom-in;
+}
+.zoom-trigger img { display: block; max-width: 100%; max-height: 48vh; border-radius: var(--radius-sm); }
+.reader-page .zoom-trigger { margin-bottom: var(--space-md); }
+.prompt-zoom img { max-height: 55vh; }
+.zoom-chip {
+  display: inline-flex; align-items: center; gap: .35em; position: absolute; bottom: 8px; right: 8px;
+  border-radius: var(--radius-pill); padding: .4em .75em; color: white; background: #0f172acc; font-size: var(--fs-sm);
+}
+.option-wrap { flex: 1 1 240px; display: flex; align-items: center; gap: var(--space-xs); min-width: 0; }
+.option-wrap .quiz-option { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.option-zoom { flex: none; min-height: 40px; }
+body:has(.lightbox) { overflow: hidden; }
+.lightbox {
+  position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column;
+  background: #080f20ef; color: white; padding: var(--space-md);
+}
+.lightbox-scroll { display: flex; overflow: auto; flex: 1; min-height: 0; }
+.lightbox-scroll button { flex: none; }
+.lightbox-scroll img { display: block; max-width: 100%; max-height: 78vh; }
+.lightbox-scroll .is-zoomed { transform: scale(2); transform-origin: top left; margin: 0; cursor: zoom-out; }
+
+/* Unit directory and grading */
+.unit-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,19rem),1fr)); gap: var(--space-md); }
+.unit-card { cursor: pointer; }
+.unit-card:hover { border-color: var(--brand-primary); }
+.unit-card strong { font-size: var(--fs-lg); }
+.unit-card .muted { margin-bottom: auto; }
+.unit-card .row-between:last-of-type, .unit-summary { font-size: var(--fs-sm); }
+.unit-summary { min-width: min(100%,14rem); }
+progress { display: block; width: 100%; height: .7rem; accent-color: var(--brand-primary); }
+.unit-pills { display: flex; overflow-x: auto; padding: 8px; gap: var(--space-sm); }
+.unit-pills .btn, #photoFilters .btn { flex: none; border-radius: var(--radius-pill); }
+.item-index .btn { border-radius: var(--radius-pill); }
+.drawer-foot {
+  position: sticky; bottom: 0; margin-top: auto; background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle); padding: var(--space-sm) 0; z-index: 1;
+}
+
+/* Reading and coaching */
+.reader-modes { display: flex; padding: 4px; background: var(--bg-subtle); border-radius: var(--radius-md); }
+.reader-modes button, .sentence-play {
+  border: 0; border-radius: var(--radius-sm); color: var(--text-secondary); background: transparent;
+  font: inherit; font-size: var(--fs-sm); padding: .65em .85em; cursor: pointer;
+}
+.reader-modes [aria-pressed=true] { background: var(--brand-primary); color: white; }
+.reader-modes [aria-pressed=false]:hover, .sentence-play:hover { background: var(--bg-hover); }
+.reader-sentence { display: block; }
+.reader-sent, .reader-zh-line { border-radius: 6px; box-decoration-break: clone; }
+.sentence-play { padding: .35em; vertical-align: middle; }
+.word-token { user-select: text; -webkit-user-select: text; padding-inline: .12em; }
+.reader-translation { margin-top: var(--space-sm); gap: .4em; color: var(--text-secondary); }
+.reader-zh-line { padding: .25em .5em; }
+.reader-sent.is-speaking, .reader-zh-line.is-speaking { background: var(--accent-amber-soft); color: var(--text-primary); }
+.word-token.is-selected { background: var(--brand-primary); color: white; }
+.reader-ready { box-shadow: 0 0 0 4px var(--brand-border); }
+.word-popover .btn-sm { border-radius: var(--radius-pill); }
+.parent-note summary { color: var(--text-secondary); cursor: pointer; }
+.drawer-panel :is(h3,ol) { margin: 0; }
+.drawer-panel [lang=en] { font-size: var(--fs-lg); }
+@media (max-width: 600px) {
+  .matching { column-gap: var(--space-sm); }
+  .matching .option-wrap { flex-direction: column; align-items: stretch; }
+  .matching .option-wrap .quiz-option { flex: 1 1 auto; }
+  .reader-modes button { padding-inline: .45em; }
+}

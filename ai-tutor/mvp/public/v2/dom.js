@@ -53,3 +53,8 @@ export function safeHref(url) {
   } catch {}
   return '#'
 }
+
+export function zoomableImg(src, alt, cls = '') {
+  return `<button type="button" class="zoom-trigger ${esc(cls)}" data-action="zoom" data-value="${esc(src)}"
+    data-caption="${esc(alt)}" aria-label="放大查看 ${esc(alt)}"><img src="${esc(src)}" alt="${esc(alt)}"><span class="zoom-chip">${icon('zoomIn')} 放大</span></button>`
+}

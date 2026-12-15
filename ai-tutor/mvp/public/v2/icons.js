@@ -1,5 +1,7 @@
 export function icon(name) {
   const paths = {
+    zoomIn: '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
+    arrowUp: '<path d="M12 20V4M5 11l7-7 7 7"/>',
     play: '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>',
     pause: '<rect x="6" y="4" width="4" height="16" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" fill="currentColor" stroke="none"/>',
     spark: '<path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9L12 3z"/>',

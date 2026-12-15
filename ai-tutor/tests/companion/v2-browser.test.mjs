@@ -138,7 +138,7 @@ test('API omits empty query values and empty member IDs but preserves false and 
 import { topbar, subjectHome, paperDrawerView } from '../../mvp/public/v2/views-home.js'
 import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
 import { loadSet } from '../../mvp/public/v2/exercises.js'
-import { quizView } from '../../mvp/public/v2/views-stages.js'
+import { quizView, readerView } from '../../mvp/public/v2/views-stages.js'
 
 const unsafe = '"><script>alert(1)</script>'
 function escaped(html) {
@@ -166,14 +166,24 @@ test('V02 launches individual lessons and checks in on the book card', () => {
 test('V06A groups papers, escapes review values and disallows executable print links', () => {
   const p = { setId:unsafe,title:unsafe,paperTag:'basic',itemCount:4,printableUrl:'javascript:alert(1)',
     modalityCounts:{ listening:1 },attemptSummary:{ status:'completed',accuracy:0.88 } }
-  const html = papersView({ series:[{ seriesId:'pu',title:'PU1',units:[{ unitTitle:'Unit 7',papers:[p] }] }] })
+  const series = [{ seriesId:'pu',title:'PU1',currentUnitId:'u7',units:[
+    { unitId:'u7',unitTitle:'Unit 7',papers:[p] },
+    { unitId:'u8',unitTitle:'Unit 8',papers:[{ ...p,title:'Other paper' }] }
+  ] }]
+  const directory = papersView({ series })
+  assert.match(directory,/unit-grid[\s\S]*selectUnit" data-value="u7"[\s\S]*当前在学[\s\S]*共 4 题[\s\S]*已完成 1 \/ 1 套[\s\S]*平均正确率 88%/)
+  assert.doesNotMatch(directory,/openSet|paper-grid/)
+  const html = papersView({ series,unitId:'u7' })
+  assert.match(html,/← 全部单元[\s\S]*unit-pills[\s\S]*U8[\s\S]*paper-grid/)
+  assert.doesNotMatch(html,/Other paper/)
   escaped(html)
   assert.match(html,/PU1[\s\S]*Unit 7[\s\S]*基础 B[\s\S]*听力[\s\S]*已完成 · 88%/)
   assert.doesNotMatch(html,/javascript:|打卡|记进度|登记/)
   assert.match(html,/openSet[\s\S]*openPhotoGrade[\s\S]*打印纸质版/)
   assert.match(photoGradeDrawerView(),/multiple[\s\S]*直接核对题号/)
-  const review = photoGradeDrawerView({ items:[{ itemKey:unsafe,expectedAnswer:unsafe,errorReasonZh:unsafe,detectedAnswer:unsafe }] })
+  const review = photoGradeDrawerView({ items:[{ status:'wrong',itemKey:unsafe,expectedAnswer:unsafe,errorReasonZh:unsafe,detectedAnswer:unsafe }] })
   escaped(review)
+  assert.match(review,/全部 \(1\)[\s\S]*错题 \(1\)[\s\S]*未答 \(0\)[\s\S]*全部标为正确[\s\S]*drawer-foot/)
   assert.match(review,/正确.*错题.*未答[\s\S]*确认入库/)
 })
 
@@ -202,7 +212,9 @@ test('V06B resumes after photo answers and retains lesson continuation', async t
   await loadSet('x',{ nextItem:{ lessonId:'aj43' } })
   const html = quizView(state.stage)
   escaped(html)
-  assert.match(html,/2 \/ 2[\s\S]*✓ 1/)
+  assert.match(html,/总进度 1 \/ 2 题[\s\S]*\(1\/1\)[\s\S]*\(0\/1\)/)
+  assert.match(html,/goItem" data-value="1"/)
+  assert.doesNotMatch(html,/goItem" data-value="0"/)
   state.stage.completion = { outcome:'passed_silently' }
   assert.match(quizView(state.stage),/下一课/)
 })
@@ -251,4 +263,33 @@ test('coaching is optional and cannot replace the paper return or queue extensio
   assert.match(quizView(stage),/顺延追加下一批/)
   stage.nextItem = { lessonId:'aj43' }
   assert.match(quizView(stage),/继续下一项/)
+})
+
+test('question and matching images zoom independently of answer buttons', () => {
+  for (const q of [
+    { modality:'objective',options:[{ optionId:'x',imageUrl:unsafe }],correctOptionIds:['x'] },
+    { modality:'matching',matchingPairs:[{ leftId:'x',rightId:'y',leftImageRelPath:'left.png' }] }
+  ]) {
+    const html = question({ ...q,imageUrl:unsafe })
+    escaped(html)
+    assert.match(html,/zoom-trigger prompt-zoom[\s\S]*option-wrap[\s\S]*quiz-option[\s\S]*<\/button>\s*<button[^>]*option-zoom[^>]*data-action="zoom"/)
+    assert.doesNotMatch(html,/<button\b(?:(?!<\/button>)[\s\S])*<button\b/)
+  }
+})
+
+test('V05 renders sentence translations, playback modes and contextual phrase actions', () => {
+  const tokens = ['a','big','cat'].map((text,tokenIndex) => ({ text,tokenIndex,sentenceIndex:3,isWord:true }))
+  const page = { tokens,pageNumber:1,imageRelPath:unsafe,sentences:[{ sentenceIndex:3,text:'a big cat',translationZh:'一只大猫' }] }
+  const t = { work:{ title:unsafe },page:0,pages:[page],marks:new Map(),preferences:{ autoPlayAudio:true,showChineseGloss:true },
+    concepts:[{ displayText:'cat',meaningBrief:'猫咪' }],selection:{ start:1,end:1,sentenceIndex:3 },
+    lookup:{ meaningBrief:'大的',relatedPhrases:[{ phrase:'big cat',glossZh:unsafe }] } }
+  const html = readerView(t)
+  escaped(html)
+  assert.match(html,/问 AI 老师[\s\S]*单页停顿[\s\S]*auto_turn" aria-pressed="true">自动连读翻页[\s\S]*本页循环复读/)
+  assert.match(html,/zoom-trigger[\s\S]*reader-sent" data-sentence-index="3"[\s\S]*sentence" data-value="3"[\s\S]*reader-zh-line" data-sentence-index="3">一只大猫/)
+  assert.doesNotMatch(html,/猫咪/)
+  assert.match(html,/is-selected[\s\S]*big · 大的[\s\S]*加上前词[\s\S]*加上后词[\s\S]*big cat[\s\S]*explainPhrase[\s\S]*听发音[\s\S]*没读顺[\s\S]*收起/)
+  t.preferences.readerPlaybackMode = 'manual'
+  delete page.sentences[0].translationZh
+  assert.match(readerView(t),/manual" aria-pressed="true"[\s\S]*猫咪/)
 })

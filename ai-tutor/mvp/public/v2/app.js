@@ -12,6 +12,7 @@ import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
 import { settingsView, settingsActions } from './views-settings.js'
 import { closeAdvisor } from './advisor.js'
+import { readerMode, pauseReader, mountReader, explainPhrase, draggedWords } from './reader.js'
 import * as tutor from './tutor.js'
 
 const app = document.querySelector('#app')
@@ -24,7 +25,46 @@ const views = {
   V07:() => tutor.tutorView(s.tutor), MATH:() => mathView(s.math)
 }
 
+const lightbox = document.querySelector('#lightbox-root')
+let zoomOpener
+
+function openLightbox(src, caption) {
+  if (s.view === 'V05') pauseReader()
+  zoomOpener = document.activeElement
+  app.inert = drawer.inert = true
+  lightbox.innerHTML = `<div class="lightbox" role="dialog" aria-modal="true" aria-label="${esc(caption)}">
+    <div class="row-between"><strong>${esc(caption)}</strong>${btn('closeZoom','关闭','','outline','close')}</div>
+    <div class="lightbox-scroll"><button type="button" data-action="toggleZoom" aria-pressed="false" aria-label="切换两倍放大">
+      <img src="${esc(src)}" alt="${esc(caption)}"></button></div></div>`
+  lightbox.querySelector('button').focus()
+}
+
+function closeLightbox() {
+  if (!lightbox.firstChild) return
+  lightbox.replaceChildren()
+  drawer.inert = false
+  app.inert = !!s.drawer
+  zoomOpener?.focus({ preventScroll:true })
+  zoomOpener = null
+  if (s.view === 'V05') mountReader(dispatch)
+}
+
+document.addEventListener('keydown',e => {
+  if (!lightbox.firstChild) return
+  e.stopImmediatePropagation()
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    if (!e.repeat) closeLightbox()
+  } else if (e.key === 'Tab') {
+    e.preventDefault()
+    const [close,image] = lightbox.querySelectorAll('button')
+    if (document.activeElement === close) image.focus()
+    else close.focus()
+  }
+},true)
+
 function openDrawer(name,title,html) {
+  if (s.view === 'V05') pauseReader()
   if (!s.drawer) focus.saveOpener()
   s.drawer = name
   app.inert = true
@@ -36,6 +76,10 @@ function openDrawer(name,title,html) {
 function closeDrawer() {
   if (!s.drawer) return
   if (s.drawer === 'ai_advisor') closeAdvisor()
+  if (s.view === 'V05') {
+    tutor.stopSpeech()
+    mountReader(dispatch)
+  }
   s.drawer = null
   drawer.replaceChildren()
   app.inert = false
@@ -43,6 +87,7 @@ function closeDrawer() {
 }
 
 function render(view = s.view) {
+  closeLightbox()
   closeDrawer()
   const changed = s.view !== view
   const id = !changed && document.activeElement?.dataset?.focusId
@@ -54,14 +99,17 @@ function render(view = s.view) {
     old.onpause = old.ontimeupdate = old.onended = old.onloadedmetadata = null
     old.pause()
   }
-  document.querySelector('#reader-audio')?.pause()
+  if (s.view === 'V05') pauseReader()
   s.view = view
   app.innerHTML = topbar() + `<main class="main-container stack">${views[view](s.stage)}</main>`
   syncHash(s)
   if (changed) window.scrollTo(0,0)
   focus.restore(id)
   if (view === 'V04') mountVideo(continuous => dispatch('ended',continuous))
-  if (view === 'V05' && s.stage.preferences.autoPlayAudio) dispatch('replay')
+  if (view === 'V05') {
+    mountReader(dispatch)
+    if (readerMode(s.stage.preferences) !== 'manual') dispatch('replay')
+  }
 }
 
 async function loadFamily(learnerId = s.learnerId) {
@@ -157,6 +205,8 @@ const actions = { ...manageActions({ render,openDrawer,ask }), ...settingsAction
   ...bookActions({ openDrawer,ask,subject }), ...paperActions({ render,openDrawer }), ...exerciseActions(render,dispatch) }
 
 async function navigate() {
+  closeLightbox()
+  if (s.view === 'V05') pauseReader()
   const { view,params } = parseRoute(location.hash)
   savePosition()
   if (s.stage) tutor.stopRecording(s.stage)
@@ -218,6 +268,13 @@ async function act(action,value,el) {
   const video = player()
   if (Object.hasOwn(actions,action)) return actions[action](value,el)
   switch (action) {
+    case 'zoom': return openLightbox(value,el.dataset.caption)
+    case 'closeZoom': return closeLightbox()
+    case 'toggleZoom': {
+      const zoomed = el.classList.toggle('is-zoomed')
+      el.setAttribute('aria-pressed',String(zoomed))
+      return
+    }
     case 'retry': return navigate()
     case 'family': return family()
     case 'tv': return toggleTV()
@@ -268,10 +325,15 @@ async function act(action,value,el) {
       if (!r.batch[r.index]) return
       await advanceReview(action,value)
       return render()
-    case 'speak': return tutor.speak(value)
+    case 'pauseReader':
+      pauseReader()
+      return mountReader(dispatch)
+    case 'speak':
+      if (s.view === 'V05') { pauseReader(); mountReader(dispatch) }
+      return tutor.speak(value)
     case 'replay':
       if (video) { video.currentTime = 0; return video.play() }
-      if (s.view === 'V05') return playPage(tutor.speak)
+      if (s.view === 'V05') return playPage(dispatch)
       if (t?.set && !t.completion) {
         const q = t.questions[t.questionIndex], audio = document.querySelector('#questionAudio')
         if (!audio) return tutor.speak(q.audioScript || q.prompt)
@@ -308,7 +370,9 @@ async function act(action,value,el) {
         : !t.preferences[value]
       const id = t.work.seriesId
       const { playlist:current, catalogWorks } = await api.playlist(id)
-      const patch = { preferences:{ [value]:next }, expectedVersion:current.version }
+      const preferences = ['manual','auto_turn','repeat_page'].includes(value)
+        ? { readerPlaybackMode:value,autoPlayAudio:value !== 'manual' } : { [value]:next }
+      const patch = { preferences, expectedVersion:current.version }
       // The first preference write materializes the implicit playlist. Preserve its queue.
       if (!current.version) {
         patch.status = current.status
@@ -316,6 +380,7 @@ async function act(action,value,el) {
       }
       const { playlist } = await api.patch(id,patch)
       t.preferences = playlist.preferences
+      if (s.stage !== t || s.drawer || s.view === 'V07') return
       if (video) {
         el.textContent = next === 'continuous_manual_stop' ? '连续播放 · 手动停止' : '单集精学'
         return
@@ -324,14 +389,14 @@ async function act(action,value,el) {
     }
     case 'page':
       if (t.page + +value >= t.pages.length) return finish()
+      t.selection = t.lookup = null
       t.page += +value
       return render()
-    case 'sentence': return playPage(tutor.speak,+value)
-    case 'word': case 'mark': case 'revoke': return lookup(action,value)
-    case 'dismiss':
-      document.querySelector('#lookup').replaceChildren()
-      document.querySelector('[data-focus-id="word-'+CSS.escape(value)+'"]').focus()
-      return
+    case 'sentence': return playPage(dispatch,+value)
+    case 'explainPhrase': return explainPhrase(openDrawer)
+    case 'coachFollowup': return ask(undefined,t.coachPrompt)
+    case 'word': case 'expand': case 'related': case 'dragWords':
+    case 'mark': case 'revoke': case 'dismiss': return lookup(action,value)
     case 'option':
       selectOption(u?.variant ?? r?.q ?? t.questions[t.questionIndex],el)
       if (!u && t?.set) t.drafts[t.questionIndex].ids = [...document.querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
@@ -391,11 +456,12 @@ async function act(action,value,el) {
 }
 
 const pending = new Set()
-const latestOnly = new Set(['category', 'track', 'period'])
+const latestOnly = new Set(['category', 'track', 'period', 'word', 'expand', 'dragWords', 'related', 'replay', 'sentence'])
 async function dispatch(action,value,el) {
   if (!latestOnly.has(action) && pending.has(action)) return
   if (['savePaper','saveAnswer','confirmPhotos','analyzePhotos','manualPhotos','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip']
       .some(key => pending.has(key)) && action !== 'replay') return
+  if (s.view === 'V05' && ['back','family','member','settings','page','pref','ask','subject'].includes(action)) pauseReader()
   pending.add(action)
   try { await act(action,value,el) }
   catch (error) { if (error.name !== 'AbortError') toast(error.message) }
@@ -424,9 +490,29 @@ document.addEventListener('pointerdown',e => {
   button.setPointerCapture(e.pointerId)
   button.onpointerup = button.onpointercancel = end
 })
+let dragged = false, dragStart
+document.addEventListener('mousedown',e => {
+  dragStart = e.target.closest('.word-token')
+  if (e.shiftKey && dragStart) e.preventDefault()
+})
+document.addEventListener('mouseup',e => {
+  dragged = false
+  const root = e.target.closest('.reader-sentence')
+  if (!root || e.button !== 0) return
+  const range = draggedWords(root,dragStart,e.target.closest('.word-token'))
+  if (range) {
+    dragged = true
+    dispatch('dragWords',range)
+  }
+})
 document.addEventListener('click',e => {
+  if (e.target.matches('.lightbox,.lightbox-scroll')) return closeLightbox()
   if (e.target.matches('.drawer-backdrop')) return closeDrawer()
   const el = e.target.closest('[data-action]')
+  if (el?.dataset.action === 'word') {
+    if (dragged && e.detail) return
+    if (e.shiftKey) return dispatch('expand',el.dataset.value)
+  }
   if (el && !el.dataset.held) dispatch(el.dataset.action,el.dataset.value,el)
 })
 document.addEventListener('submit',e => {
@@ -434,12 +520,20 @@ document.addEventListener('submit',e => {
   tutor.sendTurn(document.querySelector('#message').value.trim())
 })
 document.addEventListener('change',e => {
+  if (e.target.matches('[data-photo-index]')) actions.photoStatus(e.target)
   if (e.target.id === 'handwriting' && e.target.files.length) dispatch('checkWriting','',e.target)
   if (e.target.id === 'file' && e.target.files.length) tutor.upload(e.target.files[0]).catch(error => toast(error.message))
 })
-window.addEventListener('pagehide',savePosition)
+window.addEventListener('pagehide',() => {
+  savePosition()
+  if (s.view === 'V05') pauseReader()
+})
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if ((e.key === ' ' || e.key === 'Enter') && e.target.matches('.word-token')) {
+    e.preventDefault()
+    if (!e.repeat) e.target.click()
+  }
   const echo = document.querySelector('#keyEcho')
   if (echo && !e.target.matches?.('input,textarea')) echo.textContent = e.key
 })
