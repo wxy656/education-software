@@ -122,7 +122,7 @@ function openAIResampler() {
   };
 }
 
-export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPlane }: { controlPlane: CompanionControlPlane }) {
+export function createCompanionRealtimeProxy(source: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv), { controlPlane }: { controlPlane: CompanionControlPlane }) {
   const tools = [
     ...checkpointTools,
     ...controlPlane.getOpenAiTools()
@@ -131,6 +131,7 @@ export function createCompanionRealtimeProxy(env: NodeJS.ProcessEnv, { controlPl
   ];
   const server = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
   server.on('connection', client => {
+    const env = typeof source === 'function' ? source() : source;
     const config = realtimeConfig(env);
     const openai = config?.provider === 'openai';
     const resample = openAIResampler();

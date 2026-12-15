@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asRecord, type GraphProtocolClient } from '@education-software/contracts';
+import { companionRealtimeReadiness } from './companion-realtime-proxy.js';
 import { isText, requestError } from './knowledge-api.js';
 import { DOUBAO_TTS_DEFAULT_BASE_URL, DOUBAO_TTS_DEFAULT_MODEL, DOUBAO_TTS_DEFAULT_VOICE } from './tts-provider.js';
 
@@ -15,7 +16,9 @@ type TtsSettings = {
   mode?: 'auto' | 'remote' | 'browser';
   baseUrl?: string; model?: string; voice?: string; apiKey?: string; apiKeyEnv?: string;
 };
-type PipelineConfig = { concurrency?: number; semanticMode: SemanticMode; llm?: LlmSettings; tts?: TtsSettings };
+type RuntimeKind = 'vision' | 'asr' | 'realtime';
+type RuntimeSettings = Partial<Record<RuntimeKind, LlmSettings & { provider: 'openai' | 'doubao' }>>;
+type PipelineConfig = RuntimeSettings & { concurrency?: number; semanticMode: SemanticMode; llm?: LlmSettings; tts?: TtsSettings };
 type ImportJob = {
   jobId: string;
   status: 'running' | 'completed' | 'failed';
@@ -84,16 +87,26 @@ function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig 
   if (!input || !isMode(semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
   const concurrency = input.concurrency === undefined ? previous?.concurrency : parseConcurrency(input.concurrency);
   const tts = input.tts === undefined ? previous?.tts : parseTts(input.tts, previous?.tts);
-  const config = { semanticMode, ...(tts && { tts }), ...(concurrency !== undefined && { concurrency }) };
-  if (input.llm === undefined) return { ...config, ...(previous?.llm && { llm: previous.llm }) };
+  const config: PipelineConfig = { ...previous, semanticMode, tts, concurrency };
+  if (input.llm !== undefined) config.llm = parseModel(input.llm, previous?.llm);
+  for (const kind of ['vision', 'asr', 'realtime'] as const) {
+    if (input[kind] === undefined) continue;
+    const patch = asRecord(input[kind]);
+    const provider = patch?.provider ?? previous?.[kind]?.provider ?? 'openai';
+    if (provider !== 'openai' && provider !== 'doubao') throw requestError('Invalid provider');
+    config[kind] = { ...parseModel(patch, provider === previous?.[kind]?.provider ? previous[kind] : undefined), provider };
+  }
+  return config;
+}
 
-  const patch = asRecord(input.llm);
+function parseModel(value: unknown, previous?: LlmSettings) {
+  const patch = asRecord(value);
   const textFields = ['baseUrl', 'model', 'apiKey', 'apiKeyEnv'] as const;
   if (!patch || textFields.some(field => patch[field] !== undefined && typeof patch[field] !== 'string')
       || (patch.clearApiKey !== undefined && typeof patch.clearApiKey !== 'boolean')) {
     throw requestError('请检查 OpenAI 配置字段的格式。');
   }
-  const llm = { baseUrl: '', model: '', ...previous?.llm };
+  const llm = { baseUrl: '', model: '', ...previous };
   for (const field of textFields) {
     if (patch[field] !== undefined) llm[field] = stringValue(patch[field]);
   }
@@ -106,7 +119,7 @@ function parseConfig(value: unknown, previous?: PipelineConfig): PipelineConfig 
     llm.timeoutMs = patch.timeoutMs;
   }
   if (patch.clearApiKey || !llm.apiKey) delete llm.apiKey;
-  return { ...config, llm };
+  return llm;
 }
 
 function readOptionalJson(file: string): unknown {
@@ -275,6 +288,51 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
     };
   }
 
+  function updateConfig(body: Record<string, unknown>) {
+    if (importBusy()) throw requestError('请在图谱导入完成后保存语义配置。', 409);
+    writeConfig(parseConfig(body, readConfig(configPath)));
+  }
+
+  function runtimeModel(kind: RuntimeKind, provider?: 'openai' | 'doubao') {
+    const saved = semanticState()[kind];
+    const env = process.env;
+    provider ??= saved?.provider ?? (kind === 'realtime' ? companionRealtimeReadiness().provider
+      : kind === 'asr' && env.DOUBAO_ASR_API_KEY ? 'doubao' : undefined) ?? 'openai';
+    const config = provider === saved?.provider ? saved : undefined;
+    const doubao = provider === 'doubao';
+    const prefix = provider.toUpperCase() + '_' + kind.toUpperCase();
+    const model = config?.model || env[prefix + '_MODEL'] || (kind === 'asr'
+      ? doubao ? 'bigmodel' : env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1'
+      : kind === 'vision' ? env.OPENAI_MODEL || 'gpt-4o-mini' : doubao ? '' : 'gpt-realtime');
+    const apiKey = config?.apiKey || env[config?.apiKeyEnv || (doubao ? prefix + '_API_KEY' : defaultKeyEnv)];
+    const baseUrl = config?.baseUrl || env[prefix + '_BASE_URL'] || (doubao ? '' : env.OPENAI_BASE_URL || 'https://api.openai.com/v1');
+    return { provider, model, baseUrl, apiKey };
+  }
+
+  function realtimeEnv() {
+    const saved = semanticState().realtime;
+    if (!saved) return process.env;
+    const { provider, model, baseUrl, apiKey } = runtimeModel('realtime');
+    return { ...process.env, COMPANION_REALTIME_PROVIDER: provider, OPENAI_BASE_URL: baseUrl,
+      [provider === 'openai' ? 'OPENAI_API_KEY' : 'DOUBAO_REALTIME_API_KEY']: apiKey,
+      [provider.toUpperCase() + '_REALTIME_MODEL']: model };
+  }
+
+  function providers(patch?: Record<string, unknown>) {
+    if (patch) updateConfig(patch);
+    const { semanticMode, llm: llmView, tts: ttsView } = publicConfigView();
+    const { hasInlineApiKey: _inline, hasEnvApiKey: _env, ...llm } = llmView;
+    const { hasInlineApiKey: _ttsInline, hasEnvApiKey: _ttsEnv, ...tts } = ttsView;
+    const realtime = companionRealtimeReadiness(realtimeEnv());
+    const view = (kind: RuntimeKind) => {
+      const { apiKey, ...fields } = runtimeModel(kind);
+      return { ...fields, hasApiKey: Boolean(apiKey), ready: Boolean(apiKey && fields.model) };
+    };
+    return { semanticMode, llm: { ...llm, ready: Boolean(llm.hasApiKey && llm.model && llm.baseUrl) },
+      tts: { ...tts, ready: tts.remoteTTS }, vision: view('vision'), asr: view('asr'),
+      realtime: { ...view('realtime'), ...realtime, ready: realtime.readiness === 'ready' } };
+  }
+
   async function startImport(body: Record<string, unknown>) {
     if (importBusy()) throw requestError('已有图谱导入任务正在运行。', 409);
     startingImport = true;
@@ -361,9 +419,8 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
       });
       if (req.method === 'PUT' || req.method === 'POST') {
         const body = await jsonBody(req);
-        if (importBusy()) throw requestError('请在图谱导入完成后保存语义配置。', 409);
         if (req.method === 'PUT' && !isMode(body.semanticMode)) throw requestError('semanticMode 必须为 "llm" 或 "rule"。');
-        writeConfig(parseConfig(body, readConfig(configPath)));
+        updateConfig(body);
         return respond(publicConfigView());
       }
     }
@@ -389,7 +446,7 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
   }
 
   return {
-    handle, getTtsConfig, getSemanticMode: () => semanticState().semanticMode,
+    handle, providers, runtimeModel, realtimeEnv, getTtsConfig, getSemanticMode: () => semanticState().semanticMode,
     getLlm: () => resolveStrictOpenAiConfig(semanticState().llm),
   };
 }

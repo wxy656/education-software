@@ -305,6 +305,12 @@ export function createPractice(offline: Offline) {
       notify();
     }
 
+    const target = new URLSearchParams(window.location.search).get('bankId');
+    if (target && /^target-[a-f0-9-]{36}$/.test(target)) {
+      if (state.banks.some(bank => bank.bankId === target)) await selectBank(target);
+      else if (!await installBank('/api/practice/banks/' + target + '.json')) return;
+      if (state.bank?.bankId === target) start();
+    }
     if (!navigator.onLine) return;
     try {
       const { origin, pathname } = window.location;

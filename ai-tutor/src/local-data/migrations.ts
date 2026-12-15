@@ -588,6 +588,17 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 10,
+    name: "series_quiz_outcomes",
+    sql: `
+      CREATE TABLE series_quiz_outcomes (
+        learner_id TEXT NOT NULL, attempt_id TEXT NOT NULL, series_id TEXT NOT NULL, work_id TEXT NOT NULL,
+        submitted_at TEXT NOT NULL, independent INTEGER NOT NULL, correct INTEGER NOT NULL,
+        PRIMARY KEY (learner_id, attempt_id)
+      ) STRICT;
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

@@ -35,7 +35,7 @@ import {
 import { LocalDataError } from "./errors.js";
 import { applyMigrations } from "./migrations.js";
 import {
-  editPlaylist, materialGaps, type AdvisorSession, type GapOptions, type LearnerProfile, type PlaylistMutation,
+  pending, editPlaylist, materialGaps, type AdvisorSession, type GapOptions, type LearnerProfile, type PlaylistMutation,
 } from "./v22-helpers.js";
 export type { AdvisorSession, GapOptions, LearnerProfile, PlaylistMutation } from "./v22-helpers.js";
 
@@ -47,7 +47,8 @@ function readPolicy({ weekdayMinutes, weekendMinutes, ...policy }: PlanningPolic
   return policy;
 }
 type ObservationReport = Extract<EvidenceReport, { kind: "observation" }>;
-type PracticeReport = Extract<EvidenceReport, { kind: "practice_attempt" }> & { patternSummary?: string };
+type QuizOrigin = { seriesId: string; workId: string };
+type PracticeReport = Extract<EvidenceReport, { kind: "practice_attempt" }> & { patternSummary?: string; quizOrigin?: QuizOrigin };
 type ObservationFilters = Partial<Pick<TeachingObservation, "unitKey" | "skillDimension" | "channel" | "sessionId">>
   & { conceptId?: string };
 
@@ -109,6 +110,11 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       const { conceptIds, skillDimension, attemptId, trapIds, questionId } = report;
       // An offline retry can arrive after graph aliases or bank metadata have changed.
       if (!this.#claimAttempt(learnerId, attemptId)) return false;
+      if (report.quizOrigin) {
+        this.database.prepare("INSERT INTO series_quiz_outcomes VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+          learnerId, attemptId, report.quizOrigin.seriesId, report.quizOrigin.workId, report.submittedAt,
+          Number(report.independence === "independent"), Number(report.isCorrect));
+      }
       for (const conceptId of new Set(conceptIds)) {
         const existing = this.getDimensionalMastery(learnerId, conceptId, skillDimension);
 
@@ -153,6 +159,34 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     return observation;
   }
 
+  quizSummary(learnerId: string, seriesId: string, since: string) {
+    return this.database.prepare(`
+      SELECT count(DISTINCT work_id) AS quizzedWorks, avg(correct) FILTER (WHERE independent) AS independentAccuracy
+      FROM series_quiz_outcomes WHERE learner_id=? AND series_id=? AND julianday(submitted_at)>=julianday(?)
+    `).get(learnerId, seriesId, since) as { quizzedWorks: number; independentAccuracy: number | null };
+  }
+
+  recordExternalCompletion(learnerId: string, { workId, seriesId }: QuizOrigin, atomIds: string[], note?: string) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const updatedAt = new Date().toISOString();
+      for (const atomId of atomIds) this.#writeProgress({
+        learnerId, seriesId, workId, atomId, status: "external_completed", note, updatedAt,
+      });
+      this.#advancePlaylist(learnerId, seriesId, workId, "external_completed");
+    });
+  }
+
+  #advancePlaylist(learnerId: string, seriesId: string, workId: string, status: "completed" | "external_completed") {
+    const list = this.getMaterialPlaylist(learnerId, seriesId);
+    const item = list?.items.find(i => i.workId === workId);
+    if (!list || !item) return;
+    item.status = status;
+    const next = list.items.slice(item.order + 1).find(pending) ?? list.items.find(pending);
+    list.cursorWorkId = next?.workId;
+    list.cursorAtomId = next?.atomId;
+    this.#writePlaylist(list, list.version);
+  }
+
   async updateProgress(record: AtomProgressRecord): Promise<void> {
     this.#writeProgress(record);
   }
@@ -194,6 +228,8 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       this.#writeExposedWork(exposure);
       const seriesId = progress.seriesId ?? exposure.seriesId;
       if (seriesId) this.consumeNextPriority(progress.learnerId, seriesId, progress.updatedAt);
+      if (seriesId && progress.workId && progress.status === "completed")
+        this.#advancePlaylist(progress.learnerId, seriesId, progress.workId, "completed");
       return observation && this.#recordObservation(progress.learnerId, observation, true);
     });
   }
@@ -588,12 +624,16 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     });
   }
 
-  #writePlaylist(playlist: MaterialPlaylist, version: number, expectedVersion?: number) {
+  checkPlaylistVersion(version: number, expectedVersion?: number) {
     if (expectedVersion !== undefined && expectedVersion !== version) {
       throw Object.assign(new LocalDataError("conflict", "Playlist version changed", { expectedVersion, version }), {
         status: 409, statusCode: 409,
       });
     }
+  }
+
+  #writePlaylist(playlist: MaterialPlaylist, version: number, expectedVersion?: number) {
+    this.checkPlaylistVersion(version, expectedVersion);
     const row = { ...playlist, version: version + 1, updatedAt: new Date().toISOString() };
     this.database.prepare(`
       INSERT INTO material_playlists (learner_id, subject_id, series_id, status, next_priority_at,
@@ -733,12 +773,15 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     });
   }
 
-  buildReviewBatch(learnerId: string, options: Pick<ReviewBatchInput, "asOfIso" | "targetMinutes" | "estimateSeconds">) {
+  buildReviewBatch(learnerId: string, options: Pick<ReviewBatchInput, "asOfIso" | "targetMinutes" | "estimateSeconds"> &
+    { conceptIds?: readonly string[]; seriesIds?: readonly string[]; workIds?: ReadonlySet<string> }) {
     return this.#transaction("BEGIN", () => buildReviewBatch({
-      ...options, states: this.listDimensionalMastery(learnerId),
-      exposedWorkIds: this.#list<ExposedWorkRecord>("exposed_work_pool", learnerId, "exposed_at DESC").map(r => r.workId),
+      ...options, states: this.#list<DimensionalMasteryState>("dimensional_mastery", learnerId, "unit_key, skill_dimension",
+        { unit_key: options.conceptIds }),
+      exposedWorkIds: this.#list<ExposedWorkRecord>("exposed_work_pool", learnerId, "exposed_at DESC",
+        { series_id: options.seriesIds }).map(r => r.workId),
       spotCheckCandidates: this.listWordLookups(learnerId, { signalLevel: "lookup_weak_signal" })
-        .flatMap(({ conceptId, workId }) => conceptId ? [{
+        .flatMap(({ conceptId, workId }) => conceptId && (!options.workIds || options.workIds.has(workId)) ? [{
           conceptId, workId, skillDimension: "decoding_reading", signalLevel: "lookup_weak_signal" as const,
         }] : []),
     }));
@@ -785,7 +828,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   queryCrossMaterialGaps(learnerId: string, options: GapOptions = {}) {
-    return materialGaps(this.listDimensionalMastery(learnerId), options);
+    return materialGaps(this.#list("dimensional_mastery", learnerId, "unit_key, skill_dimension", { unit_key: options.conceptIds }), options);
   }
 
   #get<T>(sql: string, ...params: SQLInputValue[]): T | null {

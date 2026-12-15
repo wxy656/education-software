@@ -50,7 +50,7 @@ async function conceptBubbles(graph: GraphProtocolClient, appearances: ConceptAt
 export function createOfflineCheckinApi({ diagnosisDispatcher, getStore, getGraph, jsonBody, send }:
   Omit<Parameters<typeof createKnowledgeApi>[0], 'practiceBanksDir' | 'graphClient'>) {
   return async (req: IncomingMessage, res: ServerResponse, { pathname, searchParams }: URL) => {
-    const checkin = req.method === 'POST' && pathname === '/api/offline/paper-read-checkin';
+    const checkin = req.method === 'POST' && ['/api/offline/paper-read-checkin', '/api/v2/offline/paper-checkin'].includes(pathname);
     if (!checkin && !(req.method === 'GET' && pathname === '/api/offline/work-bubble-sheet')) return false;
     const graph = getGraph?.();
     if (!graph) throw requestError('Knowledge graph is not loaded', 503);

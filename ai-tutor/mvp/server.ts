@@ -45,6 +45,7 @@ import { createDshGateway, readPrewarmStream } from './dsh-gateway.js';
 import {
   applyCrossOriginHeaders, createKnowledgeApi, isText, requestError, requireContract,
 } from './knowledge-api.js';
+import { createV2Api } from './v2-api.js';
 import { createOfflineCheckinApi } from './offline-checkin-api.js';
 import { createLearningView, getLearningPlan, unique, windowKeys } from './learning-view.js';
 import { loadProfileRegistry, profileCatalog } from './profile-registry.js';
@@ -85,6 +86,7 @@ const tutorProfileFile = resolveLocalPath(
 const practiceBanksDir = resolveLocalPath(process.env.PRACTICE_BANKS_DIR, path.join(root, 'runtime-data', 'practice-banks'));
 const learnerDataDir = path.dirname(learnerDatabaseFile);
 const graphDbPath = resolveLocalPath(process.env.KNOWLEDGE_GRAPH_DB_PATH, path.join(learnerDataDir, 'knowledge-graph.sqlite'));
+const readerPacksDir = resolveLocalPath(process.env.READER_PACKS_DIR, path.join(path.dirname(graphDbPath), 'reader-packs'));
 const mediaRoot = resolveLocalPath(process.env.LOCAL_MEDIA_ROOT, path.join(learnerDataDir, 'media'));
 const paperTasksFile = resolveLocalPath(process.env.PAPER_TASKS_FILE, path.join(learnerDataDir, 'paper-tasks.json'));
 const reviewMediaDir = resolveLocalPath(process.env.REVIEW_MEDIA_DIR, path.join(learnerDataDir, 'review-media'));
@@ -95,10 +97,10 @@ const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const baseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
 const transcribeModel = process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1';
 const doubaoASRProxy = createDoubaoASRProxy({
-  apiKey: process.env.DOUBAO_ASR_API_KEY,
+  get apiKey() { return pipelineApi.runtimeModel('asr', 'doubao').apiKey; },
   url: process.env.DOUBAO_ASR_WS_URL,
   resourceId: process.env.DOUBAO_ASR_RESOURCE_ID,
-  model: process.env.DOUBAO_ASR_MODEL,
+  get model() { return pipelineApi.runtimeModel('asr', 'doubao').model; },
 });
 const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
   apiKey: process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY,
@@ -210,11 +212,11 @@ function getCompanionService() {
       },
       speech: {
         get remoteTTS() { return pipelineApi.getTtsConfig().remoteTTS; },
-        remoteStreamingASR: Boolean(process.env.DOUBAO_ASR_API_KEY),
-        remoteBufferedASR: Boolean(process.env.OPENAI_API_KEY),
+        get remoteStreamingASR() { return Boolean(pipelineApi.runtimeModel('asr', 'doubao').apiKey); },
+        get remoteBufferedASR() { return Boolean(pipelineApi.runtimeModel('asr', 'openai').apiKey); },
         browserFallback: true,
       },
-      realtime: companionRealtimeReadiness(),
+      get realtime() { return companionRealtimeReadiness(pipelineApi.realtimeEnv()); },
       history: getCompanionHistory(),
     }),
   );
@@ -268,10 +270,11 @@ function cancelTurn(runId: string) {
   turnControllers.get(runId)?.abort();
   return dshGateway.cancelRun(runId);
 }
-const companionRealtimeProxy = createCompanionRealtimeProxy(process.env, { controlPlane });
+
 const pipelineApi = createPipelineApi({
   root, learnerDataDir, graphDbPath, mediaRoot, getGraph, onGraphUpdated: reloadGraph, jsonBody, send,
 });
+const companionRealtimeProxy = createCompanionRealtimeProxy(() => pipelineApi.realtimeEnv(), { controlPlane });
 const diagnosisDispatcher = createMidStageDiagnosisDispatcher({
   getGraph, getEvidence: () => getStore().learnerState, getMode: pipelineApi.getSemanticMode,
   getLlm: () => createOpenAiDiagnosticianLlm(providerOptions(pipelineApi.getLlm())),
@@ -449,11 +452,89 @@ async function servePractice(req: IncomingMessage, res: ServerResponse, pathname
   return serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(relative) });
 }
 
+async function advisorChat(req: IncomingMessage, res: ServerResponse, input?: Record<string, unknown> & { learnerId: string }) {
+  const unavailable = () => send(res, 503, { error: '学习规划顾问服务未启动，您仍可直接在本页表单调整排课。' });
+  if (!dshGateway.isConfigured()) return unavailable();
+  const body = input ?? await jsonBody(req);
+  const { subjectId = 'english', text, clarificationResponse } = body;
+  const conversationId = input ? body.sessionId : body.conversationId;
+  if (!isText(conversationId) || !isText(subjectId)) throw requestError('Invalid advisor session');
+  const learnerId = input?.learnerId ?? getStore().readLearner()!.learnerId;
+  const actor = { memberId: learnerId, role: 'guardian' as const };
+  const target = { learnerId, autonomyTier: 'guided_child' as const, sessionId: conversationId, subjectId,
+    curriculumId: subjectId === 'english' ? DEFAULT_PU1_CURRICULUM_PROFILE.curriculumId : undefined };
+  const runId = crypto.randomUUID();
+  const controller = new AbortController();
+  res.once('close', () => {
+    if (!res.writableEnded) {
+      controller.abort();
+      void dshGateway.cancelRun(runId);
+    }
+  });
+  const { token, caller } = dshGateway.issueAgentToken({ actor, target, agentId: 'learning-advisor', ttlMs: 120000 });
+  try {
+    const upstream = await dshGateway.proxySse('/v1/advisor/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ runId, conversationId, text, clarificationResponse, actor, target, mcpToken: token }),
+    });
+    if (!upstream.ok && input) return unavailable();
+    if (!upstream.ok) return send(res, upstream.status, await upstream.json());
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+    const reader = upstream.body!.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.write(value);
+    }
+    return res.end();
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (res.headersSent) return res.destroy(error as Error);
+    if (error instanceof TypeError) return unavailable();
+    throw error;
+  } finally {
+    mcpAuthorizer.revokeToken(caller.tokenId);
+  }
+}
+
+async function speak(req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>, preview = false) {
+  const controller = new AbortController();
+  const abortProvider = () => controller.abort();
+  req.once('aborted', abortProvider);
+  res.once('close', abortProvider);
+  try {
+    const { resolvedProvider, apiKey, baseUrl, model, voice, remoteTTS } = pipelineApi.getTtsConfig();
+    const speech = await synthesizeRemoteTTS(body, {
+      provider: resolvedProvider, apiKey: preview && !remoteTTS ? undefined : apiKey, baseUrl, model, voice,
+      fetchImpl: fetch,
+      signal: controller.signal,
+    });
+    res.writeHead(200, {
+      'Content-Type': speech.contentType,
+      'Content-Length': speech.bytes.byteLength,
+      'Cache-Control': 'no-store',
+      'X-TTS-Provider': speech.provider.kind,
+    });
+    return res.end(speech.bytes);
+  } finally {
+    req.off('aborted', abortProvider);
+    res.off('close', abortProvider);
+  }
+}
+
+const v2Api = createV2Api({
+  getStore, getGraph, getCompanionService, practiceBanksDir, readerPacksDir, pipelineApi,
+  offlineCheckinApi, advisorChat, speak, jsonBody, send,
+});
+
 async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {
   try {
     const protocol = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
     const requestUrl = new URL(req.url || '/', `${protocol}://${req.headers.host}`);
     const rawPath = req.url?.startsWith('/') ? req.url.split('?')[0] : requestUrl.pathname;
+    if (requestUrl.pathname.startsWith('/api/v2/') || rawPath.startsWith('/api/v2/reader-packs/')) {
+      return await v2Api(req, res, requestUrl);
+    }
     if (rawPath.startsWith('/api/workspace/') || requestUrl.pathname.startsWith('/api/assets/')) {
       const workspace = await getWorkspaceApi();
       if (await workspace(req, res, requestUrl)) return;
@@ -519,8 +600,8 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     if (requestUrl.pathname === '/api/speech/capabilities') {
       const tts = pipelineApi.getTtsConfig();
       return send(res, 200, {
-        remoteBuffered: Boolean(process.env.OPENAI_API_KEY),
-        remoteStreaming: Boolean(process.env.DOUBAO_ASR_API_KEY),
+        remoteBuffered: Boolean(pipelineApi.runtimeModel('asr', 'openai').apiKey),
+        remoteStreaming: Boolean(pipelineApi.runtimeModel('asr', 'doubao').apiKey),
         voiceInteractionMode: process.env.VOICE_INTERACTION_MODE || 'asr_llm_browser_tts',
         realtimeDialog: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
         remoteTTS: tts.remoteTTS,
@@ -670,45 +751,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     }
     if (requestUrl.pathname === '/api/advisor/chat' && req.method === 'POST') {
       if (req.headers.origin && req.headers.origin !== requestUrl.origin) throw requestError('Forbidden', 403);
-      const unavailable = () => send(res, 503, { error: '学习规划顾问服务未启动，您仍可直接在本页表单调整排课。' });
-      if (!dshGateway.isConfigured()) return unavailable();
-      const { conversationId, subjectId = 'english', text, clarificationResponse } = await jsonBody(req);
-      if (!isText(conversationId) || !isText(subjectId)) throw requestError('Invalid advisor session');
-      const learnerId = getStore().readLearner()!.learnerId;
-      const actor = { memberId: learnerId, role: 'guardian' as const };
-      const target = { learnerId, autonomyTier: 'guided_child' as const, sessionId: conversationId, subjectId,
-        curriculumId: subjectId === 'english' ? DEFAULT_PU1_CURRICULUM_PROFILE.curriculumId : undefined };
-      const runId = crypto.randomUUID();
-      const controller = new AbortController();
-      res.once('close', () => {
-        if (!res.writableEnded) {
-          controller.abort();
-          void dshGateway.cancelRun(runId);
-        }
-      });
-      const { token, caller } = dshGateway.issueAgentToken({ actor, target, agentId: 'learning-advisor', ttlMs: 120000 });
-      try {
-        const upstream = await dshGateway.proxySse('/v1/advisor/chat', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ runId, conversationId, text, clarificationResponse, actor, target, mcpToken: token }),
-        });
-        if (!upstream.ok) return send(res, upstream.status, await upstream.json());
-        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
-        const reader = upstream.body!.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(value);
-        }
-        return res.end();
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (res.headersSent) return res.destroy(error as Error);
-        if (error instanceof TypeError) return unavailable();
-        throw error;
-      } finally {
-        mcpAuthorizer.revokeToken(caller.tokenId);
-      }
+      return await advisorChat(req, res);
     }
     if (requestUrl.pathname === '/api/companion/mcp/token' && req.method === 'POST') {
       if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) {
@@ -826,12 +869,13 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       return send(res, 200, (await getCompanionService()).history());
     }
     if (requestUrl.pathname === '/api/live/capabilities' && req.method === 'GET') {
+      const vision = pipelineApi.runtimeModel('vision');
       return send(res, 200, {
-        visionAvailable: Boolean(process.env.OPENAI_API_KEY),
-        model,
+        visionAvailable: Boolean(vision.apiKey),
+        model: vision.model,
         realtimeVoiceAvailable: Boolean(process.env.DOUBAO_REALTIME_API_KEY || process.env.DOUBAO_ASR_API_KEY),
         ttsAvailable: pipelineApi.getTtsConfig().remoteTTS,
-        asrAvailable: Boolean(process.env.DOUBAO_ASR_API_KEY || process.env.OPENAI_API_KEY),
+        asrAvailable: Boolean(pipelineApi.runtimeModel('asr').apiKey),
       });
     }
     if (requestUrl.pathname === '/api/companion/turns' && req.method === 'POST') {
@@ -847,7 +891,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       const controller = new AbortController();
       const { signal } = controller;
       const live = (disableSideEffectTools = false) => explainLiveScene({ ...body, question: text }, {
-        controlPlane: session ? controlPlane : undefined, apiKey: process.env.OPENAI_API_KEY, baseUrl, model, signal, disableSideEffectTools,
+        controlPlane: session ? controlPlane : undefined, ...pipelineApi.runtimeModel('vision'), signal, disableSideEffectTools,
       });
       const runId = crypto.randomUUID();
       let tokenId: string | undefined;
@@ -950,7 +994,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       try {
         const result = await explainLiveScene(body, {
           controlPlane,
-          apiKey: process.env.OPENAI_API_KEY, baseUrl, model, signal: controller.signal,
+          ...pipelineApi.runtimeModel('vision'), signal: controller.signal,
         });
         return send(res, 200, result);
       } catch (error) {
@@ -981,43 +1025,23 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
         }
       }
       return send(res, 200, await transcribeBufferedLiveAudio(req, {
-        apiKey: process.env.OPENAI_API_KEY,
-        baseUrl,
-        model: transcribeModel,
+        ...pipelineApi.runtimeModel('asr', 'openai'),
         language, prompt,
         fetchImpl: fetch,
       }));
     }
     if (requestUrl.pathname === '/api/speak' && req.method === 'POST') {
       const body = await jsonBody(req, 32 * 1024);
-      const controller = new AbortController();
-      const abortProvider = () => controller.abort();
-      req.once('aborted', abortProvider);
-      res.once('close', abortProvider);
-      try {
-        const { resolvedProvider, apiKey, baseUrl, model, voice } = pipelineApi.getTtsConfig();
-        const speech = await synthesizeRemoteTTS(body, {
-          provider: resolvedProvider, apiKey, baseUrl, model, voice,
-          fetchImpl: fetch,
-          signal: controller.signal,
-        });
-        res.writeHead(200, {
-          'Content-Type': speech.contentType,
-          'Content-Length': speech.bytes.byteLength,
-          'Cache-Control': 'no-store',
-          'X-TTS-Provider': speech.provider.kind,
-        });
-        return res.end(speech.bytes);
-      } finally {
-        req.off('aborted', abortProvider);
-        res.off('close', abortProvider);
-      }
+      return await speak(req, res, body);
     }
     return await serveStatic(req, res);
   } catch (error) {
     console.error(error);
     const statusCode = error instanceof Error && 'statusCode' in error ? Number(error.statusCode) : 500;
-    if (statusCode === 413 && !req.complete) res.setHeader('Connection', 'close');
+    if (statusCode === 413 && !req.complete) {
+      res.setHeader('Connection', 'close');
+      req.resume();
+    }
     send(res, statusCode || 500, { error: error instanceof Error ? error.message : 'server error' });
   }
 }

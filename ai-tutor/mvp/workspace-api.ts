@@ -76,7 +76,7 @@ function selectBank(banks: BankFile[], curriculumId?: string, delivery?: WeeklyD
   return matching.at(-1) ?? banks.at(-1);
 }
 
-function bankPaths(file: string, zipFile?: string) {
+export function bankPaths(file: string, zipFile?: string) {
   return { dataPath: banksPath + encodeURIComponent(file), zipPath: zipFile ? banksPath + encodeURIComponent(zipFile) : null };
 }
 

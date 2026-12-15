@@ -154,7 +154,7 @@ type Context = {
 
 const mirrors = new WeakMap<LearnerStateStore, Context['drafts']>();
 
-function managedDraft(evidence: LearnerStateStore, { learnerId, subjectId, sessionId }: AdvisorKey) {
+export function managedDraft(evidence: LearnerStateStore, { learnerId, subjectId, sessionId }: AdvisorKey) {
   const row = evidence.getAdvisorSession(learnerId, subjectId, sessionId);
   return row?.draftId ? row as AdvisorSession & PlannerDraftRecord : undefined;
 }

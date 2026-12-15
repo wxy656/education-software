@@ -122,7 +122,7 @@ test("practice imports migrate existing SQLite data and preserve summary and evi
   oldDatabase.close();
   let store = LocalDataStore.open(databasePath);
   context.after(() => store.close());
-  assert.equal(store.appliedMigrations.at(-1)?.version, 8);
+  assert.equal(store.appliedMigrations.at(-1)?.version, LOCAL_DATA_MIGRATIONS.at(-1)?.version);
   store.initializeLearner(learnerBefore);
   const snapshot = sampleBackup("sample", "q1");
   const options = { coursePackage, bindings: [

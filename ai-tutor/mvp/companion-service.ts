@@ -106,9 +106,9 @@ export function createCompanionService({
   ].flatMap(course => course.concepts.map(({ conceptId, title }) => [conceptId, title] as const)));
 
   function recordAttempt(learnerId: string, atomId: string | undefined, submittedAt: string,
-    { assisted, attemptId = crypto.randomUUID(), ...result }: QuizResult, followup = false) {
+    { assisted, attemptId = crypto.randomUUID(), ...result }: QuizResult, followup = false, quizOrigin?: { seriesId: string; workId: string }) {
     return learnerState.recordEvidence(learnerId, {
-      ...result, kind: 'practice_attempt', bankId: followup ? 'companion' : 'single_item', atomId, attemptId, submittedAt,
+      ...result, quizOrigin, kind: 'practice_attempt', bankId: followup ? 'companion' : 'single_item', atomId, attemptId, submittedAt,
       independence: assisted || followup ? 'hinted' : 'independent',
       evidenceSource: followup ? 'tutor_followup' : assisted && result.isCorrect ? 'assisted_correct' : 'validated_quiz',
     });
@@ -121,47 +121,51 @@ export function createCompanionService({
       QuizResult & { learnerId?: string; sessionId?: string; atomId?: string; submittedAt?: string }) {
       const session = sessionId ? controlPlane.getSession(sessionId) : undefined;
       if (sessionId && !session) throw requestError('Companion session not found', 404);
+      if (!Number.isFinite(Date.parse(submittedAt))) throw requestError('Invalid submittedAt');
       return recordAttempt(session?.learnerId ?? learnerId ?? readLearner().learnerId, atomId ?? session?.atomId, submittedAt, result, true);
     },
 
     async evaluateSingleItemCompletion({
-      learnerId = readLearner().learnerId, subjectId = 'english', seriesId, workId, atomId: requestedAtom,
+      learnerId = readLearner().learnerId, subjectId, seriesId: requestedSeries, workId, atomId: requestedAtom,
       skippedQuiz, quizResults = [], explicitStuckConceptIds = [], completedAt = new Date().toISOString(),
     }: {
-      learnerId?: string; subjectId?: string; seriesId: string; workId: string; atomId?: string;
+      learnerId?: string; subjectId?: string; seriesId?: string; workId: string; atomId?: string;
       skippedQuiz?: boolean; quizResults?: QuizResult[]; explicitStuckConceptIds?: string[]; completedAt?: string;
     }) {
       const client = graph();
       const detail = await client?.getWorkDetail(workId);
-      if (!client || !detail || detail.work.seriesId !== seriesId) throw requestError('Work not found in series', 404);
+      if (!client || !detail || (requestedSeries && requestedSeries !== detail.work.seriesId))
+        throw requestError('Work not found in series', 404);
+      const { seriesId } = detail.work;
+      const owner = (await client.listSeries()).find(s => s.seriesId === seriesId)?.subjectId;
+      if (subjectId && subjectId !== owner) throw requestError('Subject mismatch');
+      if (!Number.isFinite(Date.parse(completedAt))) throw requestError('Invalid completedAt');
       const atomId = requestedAtom ?? detail.atoms[0]?.atomId;
       if (!atomId || !detail.atoms.some(a => a.atomId === atomId)) throw requestError('Atom not found in work', 404);
       const catalog = await client.getProgression({ seriesId });
       const existing = learnerState.getMaterialPlaylist(learnerId, seriesId);
-      if (existing && existing.subjectId !== subjectId) throw requestError('Subject mismatch');
+      if (existing && existing.subjectId !== owner) throw requestError('Subject mismatch');
       const source = { learnerId, seriesId, workId };
       await learnerState.recordCompletion({ ...source, atomId, status: 'completed', updatedAt: completedAt },
         { ...source, exposedAt: completedAt, source: 'practice_app' });
-      // Completion consumes the priority, so read the new version before moving the cursor.
+      // Completion advances the cursor and consumes the priority in one transaction.
       const list = learnerState.getMaterialPlaylist(learnerId, seriesId);
       const index = catalog.findIndex(w => w.workId === workId);
       let nextItem: { workId: string; atomId?: string; title?: string } | undefined = index >= 0 ? catalog[index + 1] : undefined;
       let extensionSuggestion = null;
       if (list) {
-        const item = list.items.find(i => i.workId === workId);
-        if (item) item.status = 'completed';
-        const next = list.items.slice((item?.order ?? -1) + 1).find(pending) ?? list.items.find(pending);
-        if (item) {
-          list.cursorWorkId = next?.workId;
-          list.cursorAtomId = next?.atomId;
-          learnerState.saveMaterialPlaylist(list, { expectedVersion: list.version });
-        }
+        const next = list.items.find(i => i.workId === list.cursorWorkId && pending(i)) ?? list.items.find(pending);
         nextItem = next && list.status === 'active' ? { ...next, title: catalog.find(w => w.workId === next.workId)?.title } : undefined;
         if (!next) extensionSuggestion = learnerState.computePlaylistExtensionSuggestion(learnerId, seriesId, catalog.map(w => w.workId));
       }
 
       const results = skippedQuiz ? [] : quizResults;
-      for (const result of results) await recordAttempt(learnerId, atomId, completedAt, result);
+      let recordedCount = 0;
+      for (const result of results) {
+        const anchor = result.sourceAnchor ?? detail.atoms.find(a => a.atomId === result.questionId)?.sourceAnchor;
+        const attempt = anchor ? { ...result, sourceAnchor: { ...anchor, unitOrBookId: workId } } : result;
+        if (await recordAttempt(learnerId, atomId, completedAt, attempt, false, { seriesId, workId })) recordedCount++;
+      }
       const stuckConceptIds = unique(explicitStuckConceptIds);
       for (const conceptId of stuckConceptIds) {
         if (learnerState.listObservations(learnerId, { conceptId }).some(o =>
@@ -173,7 +177,7 @@ export function createCompanionService({
         });
       }
       const quizStatus = results.length ? 'submitted' as const : 'unverified' as const;
-      const progress = { nextItem, extensionSuggestion, quizStatus };
+      const progress = { nextItem, extensionSuggestion, quizStatus, recordedCount };
       if (skippedQuiz || (!results.length && !stuckConceptIds.length)) {
         return { ...progress, outcome: 'completed_unverified', aiInterventionNeeded: false } as const;
       }
@@ -379,7 +383,7 @@ export function createCompanionService({
       };
     },
 
-    async align(body: Record<string, unknown>) {
+    async align(body: Record<string, unknown>, memberId?: string) {
       const start = performance.now();
       const { sessionKind = 'lesson_bound', questionText, photoDataUrl } = body;
       if ((sessionKind !== 'lesson_bound' && sessionKind !== 'free_ask' && sessionKind !== 'homework_photo')
@@ -413,7 +417,11 @@ export function createCompanionService({
       const activeProfile = resolved?.tutorProfile ?? tutorProfile;
       const { languagePolicy, subjectAdapter } = resolved ?? {};
       const subjectId = resolved?.subjectId ?? requestedSubjectId ?? 'english';
-      const learnerModel = readLearner();
+      const local = readLearner();
+      const learnerModel = memberId && memberId !== local.learnerId ? {
+        ...local, learnerId: memberId, profile: { primaryLanguage: local.profile.primaryLanguage, accessibilityNeeds: [] },
+        conceptStates: [], observedMisconceptions: [], effectiveTeachingApproaches: [], interactionPreferences: [],
+      } : local;
       const course = mode === 'planned' && courseId
         ? courseCatalog.listCourses().find(item => item.courseId === courseId)
         : undefined;

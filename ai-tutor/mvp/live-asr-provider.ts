@@ -210,12 +210,11 @@ function doubaoTextFromBody(body: unknown) {
 
 export function createDoubaoASRProxy(options: { apiKey?: string; url?: string; resourceId?: string; model?: string } = {}) {
   const server = new WebSocketServer({ noServer: true });
-  const apiKey = options.apiKey || '';
-  const url = options.url || DOUBAO_ASR_DEFAULT_URL;
-  const resourceId = options.resourceId || DOUBAO_ASR_DEFAULT_RESOURCE_ID;
-  const model = options.model || 'bigmodel';
-
   server.on('connection', client => {
+    const apiKey = options.apiKey || '';
+    const url = options.url || DOUBAO_ASR_DEFAULT_URL;
+    const resourceId = options.resourceId || DOUBAO_ASR_DEFAULT_RESOURCE_ID;
+    const model = options.model || 'bigmodel';
     let sequence = 1;
     let stopped = false;
     let stopRequested = false;

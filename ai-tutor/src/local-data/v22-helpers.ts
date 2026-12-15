@@ -73,6 +73,7 @@ export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {
 }
 
 export interface GapOptions {
+  conceptIds?: readonly string[];
   strongSkillDimension?: string;
   weakSkillDimension?: string;
   exposedConceptIds?: readonly string[];
