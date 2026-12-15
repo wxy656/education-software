@@ -58,7 +58,7 @@ const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) :
 const publicDir = path.join(root, 'mvp', 'public');
 const legacyViews = new Map([
   ['home', 'v02'], ['companion', 'v07'], ['live', 'v07'], ['classroom', 'v04'],
-  ['parent', 'v08'], ['quick-log', 'v09'], ['ledger', 'v10'], ['library', 'v08'],
+  ['parent', 'v08'], ['quick-log', 'v02'], ['ledger', 'v09'], ['library', 'v08'],
 ]);
 const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
 const visualBufferModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/visual-buffer'));
@@ -421,7 +421,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   let view = legacyViews.get(entry);
   if (view) {
     const tab = url.searchParams.get('tab');
-    if (entry === 'parent') view = tab === 'log' ? 'v09' : tab === 'progress' ? 'v10' : view;
+    if (entry === 'parent') view = tab === 'log' ? 'v02' : tab === 'progress' ? 'v09' : view;
     if (entry === 'live' && !url.searchParams.has('mode')) url.searchParams.append('mode', 'live');
     res.writeHead(302, { Location: '/#' + view + url.search });
     return res.end();
