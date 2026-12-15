@@ -3,7 +3,7 @@ import {
   MaterialPreferenceSchema, MaterialLifecycleStatusSchema, type GraphProtocolClient, type MaterialPlaylist,
 } from '@education-software/contracts';
 import type { LearnerStateStore } from '../src/local-data/index.js';
-import { editPlaylist, pending } from '../src/local-data/v22-helpers.js';
+import { editPlaylist, itemKey, pending } from '../src/local-data/v22-helpers.js';
 import { requestError } from './knowledge-api.js';
 
 const id = Type.String({ pattern: '\\S' });
@@ -12,6 +12,8 @@ const count = Type.Integer({ minimum: 1 });
 const priority = Type.Object({ note: Type.Optional(id), setAt: Type.Optional(id),
   expiresAfterSingleSession: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 const opSchema = Type.Union([
+  Type.Object({ seriesId: id, op: Type.Union([Type.Literal('add'), Type.Literal('remove'), Type.Literal('reorder')]),
+    items: Type.Array(Type.Object({ workId: id, atomId: id }, { additionalProperties: false }), { minItems: 1, uniqueItems: true }) }),
   Type.Object({ seriesId: id, op: Type.Union([Type.Literal('add'), Type.Literal('remove')]), count }),
   Type.Object({ seriesId: id, op: Type.Union([Type.Literal('add'), Type.Literal('remove'), Type.Literal('reorder')]), workIds: ids }),
   Type.Object({ seriesId: id, op: Type.Literal('status'), status: MaterialLifecycleStatusSchema }),
@@ -30,15 +32,20 @@ export async function listMaterialPlaylists({ graph, evidence, learnerId, subjec
   const catalogSeries = (await graph.listSeries()).filter(s => s.subjectId === subjectId);
   const playlists = evidence.listMaterialPlaylists(learnerId, { subjectId }).map(list => ({
     ...list, remainingCount: list.items.filter(pending).length,
-    cursorIndex: list.cursorWorkId ? list.items.findIndex(i => i.workId === list.cursorWorkId) : list.items.findIndex(pending),
+    cursorIndex: list.cursorWorkId ? list.items.findIndex(i => i.workId === list.cursorWorkId && (!i.atomId || i.atomId === list.cursorAtomId)) : list.items.findIndex(pending),
   }));
-  return { playlists, catalogSeries };
+  const textbooks = new Set(catalogSeries.filter(s => s.genre === 'structured_textbook').map(s => s.seriesId));
+  const catalogLessons = (await graph.listLessons?.() ?? []).filter(l => textbooks.has(l.seriesId))
+    .map(({ workId, seriesId, primaryAtomId: atomId, title }) => ({ workId, seriesId, atomId, title }));
+  return { playlists, catalogSeries, catalogLessons };
 }
 
 async function previewSeries({ graph, evidence, learnerId, subjectId }: Context, seriesId: string,
-  ops: PlaylistChangeOp[], baseVersion: number) {
+  ops: PlaylistChangeOp[], baseVersion: number, textbook: boolean) {
   const works = await graph.getProgression({ seriesId });
-  const titles = new Map(works.map(w => [w.workId, w.title]));
+  const lessons = textbook ? await graph.listLessons?.({ seriesId }) ?? [] : [];
+  const catalog = lessons.length ? lessons.map(l => ({ workId: l.workId, atomId: l.primaryAtomId, title: l.title })) : works;
+  const titles = new Map(catalog.map(w => [itemKey(w), w.title]));
   const before: MaterialPlaylist = evidence.getMaterialPlaylist(learnerId, seriesId) ?? {
     learnerId, subjectId, seriesId, status: 'active', items: [], version: 0, updatedAt: '', preferences: {},
   };
@@ -46,22 +53,24 @@ async function previewSeries({ graph, evidence, learnerId, subjectId }: Context,
   if (before.subjectId !== subjectId) throw requestError('Subject mismatch');
   const after = structuredClone(before);
   for (const op of ops) {
-    const scheduled = new Set(after.items.map(i => i.workId));
+    const scheduled = new Set(after.items.map(itemKey));
     switch (op.op) {
       case 'add':
       case 'remove': {
         const add = op.op === 'add';
-        const workIds = 'workIds' in op ? op.workIds : add
-          ? [...titles.keys()].filter(id => !scheduled.has(id)).slice(0, op.count)
-          : after.items.filter(pending).slice(-op.count).map(i => i.workId);
-        if ('count' in op && workIds.length !== op.count) throw requestError('Insufficient works');
-        for (const id of workIds) {
+        const refs = 'items' in op ? op.items : 'workIds' in op ? op.workIds.map(workId => ({ workId }))
+          : add ? catalog.filter(i => !scheduled.has(itemKey(i))).slice(0, op.count)
+            .map(i => ({ workId: i.workId, atomId: 'atomId' in i ? i.atomId : undefined }))
+          : after.items.filter(pending).slice(-op.count);
+        if ('count' in op && refs.length !== op.count) throw requestError('Insufficient works');
+        for (const ref of refs) {
+          const id = itemKey(ref);
           if (!titles.has(id) || scheduled.has(id) === add) throw requestError('Invalid work: ' + id);
         }
-        editPlaylist(after, add ? { addWorkIds: workIds } : { removeWorkIds: workIds });
+        editPlaylist(after, add ? { addItems: refs } : { removeItems: refs });
         break;
       }
-      case 'reorder': editPlaylist(after, { reorderWorkIds: op.workIds }); break;
+      case 'reorder': editPlaylist(after, 'items' in op ? { reorderItems: op.items } : { reorderWorkIds: op.workIds }); break;
       case 'status': after.status = op.status; break;
       case 'priority':
         if (op.nextPriority && !Number.isFinite(Date.parse(op.nextPriority.setAt!))) throw requestError('Invalid priority date');
@@ -69,17 +78,21 @@ async function previewSeries({ graph, evidence, learnerId, subjectId }: Context,
         break;
       case 'preference': editPlaylist(after, { preferences: op.preferences }); break;
       case 'jump':
-        if (!scheduled.has(op.workId) || !titles.has(op.workId) ||
+        if (!scheduled.has(lessons.length ? itemKey(op) : op.workId) ||
           (op.atomId && !(await graph.getWorkDetail(op.workId))?.atoms.some(a => a.atomId === op.atomId))) {
           throw requestError('Invalid cursor');
         }
         editPlaylist(after, { jumpToWorkId: op.workId, jumpToAtomId: op.atomId });
     }
   }
-  after.cursorWorkId ??= after.items.find(pending)?.workId;
+  if (!after.cursorWorkId) {
+    const first = after.items.find(pending);
+    after.cursorWorkId = first?.workId;
+    after.cursorAtomId = first?.atomId;
+  }
   const difference = (a: MaterialPlaylist, b: MaterialPlaylist) => {
-    const existing = new Set(b.items.map(i => i.workId));
-    return a.items.filter(i => !existing.has(i.workId)).map(({ workId }) => ({ workId, title: titles.get(workId) }));
+    const existing = new Set(b.items.map(itemKey));
+    return a.items.filter(i => !existing.has(itemKey(i))).map(i => ({ workId: i.workId, atomId: i.atomId, title: titles.get(itemKey(i)) }));
   };
   const summary = ({ items, status, nextPriority, preferences, cursorWorkId, cursorAtomId }: MaterialPlaylist) =>
     ({ itemCount: items.length, status, nextPriority: nextPriority ?? null, preferences, cursorWorkId, cursorAtomId });
@@ -95,8 +108,9 @@ export async function previewPlaylists(ctx: Context, { playlistOps, basePlaylist
   for (const seriesId of new Set(playlistOps.map(op => op.seriesId))) {
     const ops = playlistOps.filter(op => op.seriesId === seriesId);
     try {
-      if (!series.some(s => s.seriesId === seriesId)) throw requestError('Unknown series');
-      const { playlist, diff } = await previewSeries(ctx, seriesId, ops, basePlaylistVersions[seriesId]);
+      const source = series.find(s => s.seriesId === seriesId);
+      if (!source) throw requestError('Unknown series');
+      const { playlist, diff } = await previewSeries(ctx, seriesId, ops, basePlaylistVersions[seriesId], source.genre === 'structured_textbook');
       changes.push(diff);
       playlists.push(playlist);
     } catch (error) {

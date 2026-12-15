@@ -25,7 +25,7 @@ import { openCompanionHistory } from './companion-history.js';
 import { companionRealtimeReadiness, createCompanionRealtimeProxy } from './companion-realtime-proxy.js';
 import {
   createDoubaoASRProxy,
-  transcribeBufferedLiveAudio,
+  transcribeBufferedLiveAudio, transcribeAudioBytes,
 } from './live-asr-provider.js';
 import {
   createDoubaoRealtimeProxy,
@@ -535,6 +535,10 @@ async function speak(req: IncomingMessage, res: ServerResponse, body: Record<str
 const v2Api = createV2Api({
   getStore, getGraph, getCompanionService, practiceBanksDir, readerPacksDir, pipelineApi,
   offlineCheckinApi, advisorChat, speak, jsonBody, send,
+  async transcribe(audio, mimeType) {
+    const config = pipelineApi.runtimeModel('asr', 'openai');
+    return (await transcribeAudioBytes(Buffer.from(audio), mimeType.split(';')[0], { ...config, language: 'en', fetchImpl: fetch })).text;
+  },
 });
 
 async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage, res: ServerResponse) {

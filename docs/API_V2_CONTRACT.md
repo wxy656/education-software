@@ -1,4 +1,4 @@
-# 家庭 AI 学习平台 V2.2 前端接线
+# 家庭 AI 学习平台 V2.3 前端接线
 
 以下路径均相对 `/api/v2`。同源请求，路径参数用 `encodeURIComponent` 编码。GET 用查询串，写入用 JSON 对象。学习数据请求可带 `learnerId`，省略时使用本机默认成员。成员创建例外，省略 ID 会新建成员。时间用 ISO 8601，版本用整数。成功默认 200。示例展示前端关心的字段，省略部分嵌套字段和长数组，实际 ID 由服务端生成。
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | GET /members | 无参数，首次读取自动创建默认成员 | `{"activeLearnerId":"lin","members":[{"learnerId":"lin","displayName":"学习者","role":"learner","enabledSubjects":["english","math","classical_poetry"]}],"subjectProfiles":{"english":{"subjectId":"english","label":"英语"}}}` |
 | POST /members | `{"learnerId":"lin","displayName":"小林","role":"learner","enabledSubjects":["english"]}`，仅 displayName 必填，同 ID 更新 | 201 `{"learnerId":"lin","displayName":"小林","role":"learner","enabledSubjects":["english"]}` |
-| GET /home | `?learnerId=lin` | `{"learner":{"learnerId":"lin","displayName":"小林"},"subjects":[{"subjectId":"english","label":"英语","activeMaterialCount":1,"focusMaterial":{"seriesId":"raz"},"pendingReviewCount":2,"ungradedWorksheetCount":1}]}` |
+| GET /home | `?learnerId=lin` | `{"learner":{"learnerId":"lin","displayName":"小林"},"subjects":[{"subjectId":"english","label":"英语","activeMaterialCount":1,"focusMaterial":{"seriesId":"raz"},"pendingReviewCount":2,"availablePaperCount":3,"completedPaperCount":1}]}` |
 
 每科独立一张卡，按成员的 enabledSubjects 排列。可选 stagePluginId 来自学科配置。无在学资料时 focusMaterial 为 null。
 
@@ -24,11 +24,11 @@
   "focusMaterial":{"seriesId":"raz","currentWork":{"workId":"a","title":"A Cat"}},
   "activeMaterials":[{"seriesId":"raz","title":"RAZ","genre":"graded_reader","status":"active","version":1,"nextPriority":null,"cursorWorkId":"a","currentWork":{"workId":"a","title":"A Cat"},"remainingCount":1,"completedCount":0,"preferences":{},"extensionSuggestion":null,"primaryAction":"开始"}],
   "reviewSummary":{"targetMinutes":10,"batchCount":3,"dueCount":2,"deferredCount":0,"exposedPoolCount":4},
-  "pendingWorksheetCount":3,"ungradedWorksheetCount":1
+  "availablePaperCount":3,"completedPaperCount":1
 }
 ```
 
-primaryAction 取「开始」「继续学习」「记进度」「顺延追加」。pending 统计尚未完成的作业，ungraded 统计已完成待批改的作业。
+primaryAction 取「开始」「继续学习」「记进度」「顺延追加」。availablePaperCount 为学科试卷总数，completedPaperCount 为已完成数。教材卡片的 currentLesson、cursorAtomId 和 remainingCount 对应当前视频与剩余课节数。
 
 ## V03 复习与巩固
 
@@ -47,17 +47,37 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 **POST /subjects/:subjectId/mastery/human-pass**　请求 `{"conceptId":"cat","skillDimension":"decoding_reading","action":"confirm","confirmedBy":"parent","note":"已口头核对"}`。action 默认为 confirm，confirmedBy 和 note 可省略。响应 `{"mastery":{"status":"unstable","humanOverride":{"pauseReviewReminders":true,"confirmedBy":"parent"}}}`。用同一概念和维度提交 `"action":"revoke"` 恢复提醒，保留原始证据和系统状态。
 
-## V04 视频、V05 阅读器、V06 单条目小测
+## V04 视频、V05 阅读器与单条目小测
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
-| GET /works/:workId | `/works/a?learnerId=lin`，成员可省略 | 返回 work、series、hasReaderPack、preferences（默认 `{}`）、mediaItems（含配对音频和字幕地址）、quizItems（优先改编稿）、concepts（去重，最多 60 项）及 worksheets（含批改状态）。作品不存在返回 404 |
+| GET /works/:workId | `/works/a?learnerId=lin`，成员可省略 | 返回 work、series、hasReaderPack、preferences（默认 `{}`）、mediaItems（含配对音频和字幕地址）、quizItems（优先改编稿）、concepts（去重，最多 60 项）。作品不存在返回 404 |
 | GET /readers/:workId | `/readers/a?learnerId=lin` | `{"pack":{"workId":"a","seriesId":"raz","audioUrl":"/api/assets/audio/media","pages":[{"pageNumber":1,"text":"Cat","imageRelPath":"/api/v2/reader-packs/one.png"}]},"preferences":{"autoPlayAudio":false,"showChineseGloss":false},"wordLookups":[],"stuckMarks":[],"quizItems":[{"atomId":"q","atomType":"reader_quiz_item","prompt":"Which animal says meow?"}]}` |
 | GET /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json` | 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。页面使用 pack 里的改写 URL |
 | POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫"}` |
 | POST /items/complete | `{"workId":"a","seriesId":"raz","quizResults":[{"questionId":"q","conceptIds":["cat"],"skillDimension":"decoding_reading","isCorrect":true}]}` | `{"outcome":"passed_silently","aiInterventionNeeded":false,"quizStatus":"submitted","recordedCount":1,"nextItem":{"workId":"b","title":"A Dog"},"extensionSuggestion":null}` |
 
 查词先为 quick_lookup，重复后为 lookup_weak_signal，主动标卡才为 explicit_stuck。完课必填 workId，可带 subjectId、seriesId、atomId、completedAt、skippedQuiz、quizResults、explicitStuckConceptIds。每条作答还可带 attemptId、assisted、interactionFormId、verificationAspect、sourceAnchor。跳过或未作答时可返回 completed_unverified 和 unverified。有错、求助或主动卡点触发 needs_ai_coaching，附 coachingContext。末项 nextItem 为 null。
+
+**GET /lessons/:lessonId** 返回 lesson、work、series、mediaItem、hasReaderPack、preferences、concepts 和 practiceSet。mediaItem 按 primaryAtomId 定位。practiceSet 为 null 或含 setId、title、itemCount、modalityCounts、completed 的摘要。
+
+**POST /items/complete** 教材传 `{"workId":"pu1_u7","atomId":"pu1_u7:aj_42"}`。响应含 lessonId、lessonRole、sectionGroupId、practiceSetId、practiceCompleted、shouldPromptPractice。正文结束提示练习，跳过后 AB 讲评结束再提示，同组完成后不再提示。nextItem 示例为 `{"workId":"pu1_u7","atomId":"pu1_u7:aj_43","lessonId":"pu1_u7:aj_43","title":"43--p82 AB.mp4"}`。
+
+## V06A 试卷库
+
+**GET /subjects/:subjectId/papers** 仅返回本学科 unit_paper，按 `series[] → units[] → papers[]` 分组。每卷含 setId、title、itemCount、modalityCounts、可选 printableUrl 和 attemptSummary。摘要示例为 `{"status":"unstarted","answeredItems":0,"totalItems":4,"correctItems":0,"accuracy":null,"modesUsed":[],"completedAt":null}`。
+
+## V06B 电子练习与拍照批改
+
+以下路径相对 `/exercise-sets/:setId`。同一成员同一题组按 itemKey 合并，重复题号以最近提交为准。已答题数达到总题数或显式 markCompleted 时状态为 completed，否则为 in_progress。
+
+| 方法和子路径 | 请求 | 响应 |
+|---|---|---|
+| GET 根路径 | 可带 learnerId | `{set,attempt}`，set.sections[].items[] 含可用的 imageUrl、audioUrl，set.printableUrl 可选。首次 attempt 为 null，提交后含 itemOutcomes、modesUsed、统计和时间 |
+| POST /evaluate-speech | `{"itemKey":"2","transcript":"It is a cat"}`，也可传 audioBase64、mimeType | 返回 passed、transcript、evidenceSource。asr_speech 返回 expectedText、diffTokens，ai_oral_retell 返回 score、feedbackZh、可选 followUpHintZh、matchedKeywords、missingPoints。评估本身不入库 |
+| POST /submit-online | `{"outcomes":[{"itemKey":"1","isCorrect":true}],"markCompleted":false}`，可带 assisted、learnerResponse、transcript、aiFeedback、errorKind、submittedAt | attempt、outcome（passed_silently、needs_ai_coaching 或 completed）、aiInterventionNeeded，需辅导时含 coachingContext，随堂练习有后续课节时可带 nextItem。概念、维度和证据来源按题目确定 |
+| POST /photo-grade/analyze | `{"photos":["data:image/jpeg;base64,YWJj"]}`，1–12 张 PNG、JPEG 或 WebP，请求上限 20 MiB | PhotoGradeDraft 含 setId、analyzedAt、photoRefs、items、可选 summaryZh。未配置模型时预选全对，需人工核对 |
+| POST /photo-grade/confirm | `{"items":[{"itemKey":"4","status":"wrong"}]}`，题目可带 detectedAnswer、errorKind、errorReasonZh，请求可带 photoRefs、submittedAt | 返回 attempt、correctCount、wrongCount。correct 和 wrong 写入，unanswered 保留已有答案。确认后标记完成 |
 
 ## V07 助教
 
@@ -76,6 +96,8 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | PATCH /subjects/:subjectId/playlists/:seriesId | `{"expectedVersion":0,"addWorkIds":["a"],"jumpToWorkId":"a","jumpToAtomId":"read","status":"active","nextPriority":{"note":"先读这本"},"preferences":{"showChineseGloss":true}}` | `{"playlist":{"seriesId":"raz","version":1,"cursorWorkId":"a","nextPriority":{"setAt":"2026-12-15T08:00:00.000Z","expiresAfterSingleSession":true}},"extensionSuggestion":null}` |
 | POST /subjects/:subjectId/playlists/:seriesId/extend | `{"expectedVersion":3,"batchSize":5}`，也可明确传 workIds 数组。默认追加建议的前五项 | `{"playlist":{"seriesId":"raz","version":4,"items":[{"workId":"a","order":0,"status":"completed"},{"workId":"b","order":1,"status":"pending"}]},"extensionSuggestion":null}` |
 
+教材列表 GET、PATCH、POST 均返回 catalogLessons，每项含 unitId、unitTitle、lessonId、workId、atomId、title、lessonRole、sectionGroupId、practiceSetId 和 status。PATCH 或 POST 使用 `{"addItems":[{"workId":"pu1_u7","atomId":"pu1_u7:aj_42"}]}`，removeItems 和 reorderItems 同格式，重排须列全。跳转同时指定 jumpToWorkId 与 jumpToAtomId。规划顾问可用 items 指定课节。教材的顺延建议使用 suggestedItems，按课节追加。
+
 首次写入使用 expectedVersion 0。PATCH 各字段可选，removeWorkIds 删除条目，reorderWorkIds 应完整列出编辑后的作品 ID。nextPriority 为 null 时取消优先。preferences 按 MaterialPreference 合并，可设 autoPlayAudio、showChineseGloss、videoPlaybackMode 及跟踪开关。
 
 **POST /advisor/chat**　用 fetch POST 流式读取 text/event-stream。请求 `{"learnerId":"lin","subjectId":"english","sessionId":"plan1","text":"追加一本读物"}`，追问可带 clarificationResponse。透传 DSH 事件，服务不可用时返回 503 JSON，如 `{"error":"学习规划顾问服务未启动，您仍可直接在本页表单调整排课。"}`。用同一成员、学科和 sessionId 预览及确认。
@@ -85,29 +107,28 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | GET /advisor/proposal | `?learnerId=lin&subjectId=english&sessionId=plan1` | `{"sessionId":"plan1","preview":{"valid":true,"issues":[],"basePlaylistVersions":{"raz":3},"changes":[{"seriesId":"raz","baseVersion":3,"added":[{"workId":"b","title":"A Dog"}]}]}}` |
 | POST /advisor/apply | `{"subjectId":"english","sessionId":"plan1","expectedBaseVersions":{"raz":3}}`，建议回传预览版本 | `{"playlists":[{"seriesId":"raz","version":4}]}` |
 
-## V09 整份作业与线下记账
+### 线下进度
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
-| GET /subjects/:subjectId/worksheets | `?learnerId=lin&workId=a&status=pending`，均可省略 | `{"worksheets":[{"worksheetId":"a:pdf","itemCount":1,"status":"pending","grading":null,"previewUrl":"/api/assets/pdf/media","downloadUrl":"/api/assets/pdf/media"}]}` |
-| GET /worksheets/:worksheetId | `/worksheets/a%3Apdf?learnerId=lin` | `{"worksheetId":"a:pdf","status":"pending","grading":null,"items":[{"itemKey":"1","atomId":"paper","conceptIds":["cat"],"concepts":[{"conceptId":"cat","displayText":"cat","meaningBrief":"猫"}]}]}` |
-| POST /worksheets/:worksheetId/grade | `{"status":"graded_with_errors","wrongItemKeys":["1"],"note":"复查第一题"}`，可带 wrongConceptIds、errorKind、photoRef | `{"worksheetId":"a:pdf","status":"graded_with_errors","wrongItemKeys":["1"],"wrongConceptIds":["cat"]}` |
 | POST /offline/paper-checkin | `{"workId":"a","atomId":"read","stuckConceptIds":["cat"],"stuckPolarity":"hesitation_or_hint"}`，仅 workId 必填。可带 note、completedAt，卡点也可用 confirmed_gap | 201 `{"ok":true,"workId":"a","atomId":"read","recordedStuckCount":1,"companionQuickCheckUrl":"/companion.html?mode=planned&inputKind=camera&workId=a&atomId=read&checkinId=paper-checkin%3A1&title=A&seriesId=raz"}` |
 | POST /offline/external-completed | `{"workId":"video","atomIds":["watch"],"note":"已在线下看完"}`，省略 atomIds 时记录整部作品 | `{"workId":"video","atomIds":["watch"],"status":"external_completed"}` |
 
-未提交为 pending。可写入 completed_ungraded（不产生判分证据）、graded_with_errors（按题号映射并合并错点）或 human_graded_all_correct。外部完成只更新进度及已有待学列表，不把未观看视频加入可引用素材池。
+外部完成只更新进度及已有待学列表，不把未观看视频加入可引用素材池。
 
-## V10 横向学情
+## V09 横向学情
+
+completedPaperCount 统计窗口内完成的试卷，paperAccuracy 为其中答对题数除以已答题数，无已答题时为 null。未做的选做卷不影响正确率。概念时间线包含 kind 为 exercise_set 的作答记录。
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
-| GET /subjects/:subjectId/analytics | `?learnerId=lin&window=7d`，默认 7d，也可 30d 或 all | `{"window":"7d","decisionCards":{"gapCount":1,"items":[{"conceptId":"dog","displayText":"dog","strongStatus":"cross_day_extracted_stable","weakStatus":"unknown","inExposedPool":false}]},"seriesSummary":[{"seriesId":"raz","cursorWorkId":"b","periodCompletions":2,"quizzedWorks":1,"quizCoverage":0.5,"independentAccuracy":0.5,"activeGapCount":1,"ungradedWorksheetCount":0}]}` |
+| GET /subjects/:subjectId/analytics | `?learnerId=lin&window=7d`，默认 7d，也可 30d 或 all | `{"window":"7d","decisionCards":{"gapCount":1,"items":[{"conceptId":"dog","displayText":"dog","strongStatus":"cross_day_extracted_stable","weakStatus":"unknown","inExposedPool":false}]},"seriesSummary":[{"seriesId":"raz","cursorWorkId":"b","periodCompletions":2,"quizzedWorks":1,"quizCoverage":0.5,"independentAccuracy":0.5,"activeGapCount":1,"completedPaperCount":1,"paperAccuracy":0.75}]}` |
 | GET /subjects/:subjectId/concepts/:conceptId/tristate | `/subjects/english/concepts/cat/tristate?learnerId=lin` | `{"conceptId":"cat","dimensions":[{"skillDimension":"decoding_reading","teachingObjective":{"required":true,"requiredBySeriesIds":["raz"]},"masteryEvidence":{"status":"unstable"},"reviewState":{"pool":"review_queue"}}],"timeline":[{"kind":"lookup","workId":"a","seriesId":"raz","at":"2026-12-15T08:00:00Z","data":{"surfaceText":"Cat"}}]}` |
 | POST /subjects/:subjectId/analytics/generate-targeted-practice | `{"conceptIds":["cat"],"skillDimension":"decoding_reading","title":"读词练习"}`，仅 conceptIds 必填 | `{"bankId":"target-5b07246a-f285-431f-8bf9-eb6f3808287b","title":"读词练习","questionCount":1,"bankUrl":"/api/practice/banks/target-5b07246a-f285-431f-8bf9-eb6f3808287b.json","launchUrl":"/practice/?bankId=target-5b07246a-f285-431f-8bf9-eb6f3808287b"}` |
 
 期间完成按作品去重。覆盖率为有小测的作品数除以完成作品数，独立正确率只计算独立作答，分母为零时返回 null。小测统计从记录单条目作答明细后开始。专项练习使用图谱中有题干、文字选项和答案的可用题目，排除未接触的动画。直接打开 launchUrl 启动练习。
 
-## V11 设置与开发调试
+## V10 设置与开发调试
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|

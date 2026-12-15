@@ -69,7 +69,8 @@ function addReaderQuizzes(pkg: KnowledgeGraphPackage) {
   }
 }
 
-async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string | undefined, options: DigitizeV23Options) {
+async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string | undefined, options: DigitizeV23Options,
+  itemsDir: string, inFlight: Map<string, Promise<boolean>>) {
   const { graphDb, mediaRoot, outDir } = options;
   const legacy = `prepared-media/pu1/${item.atomId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.webp`;
   const prepared = [item.imageRelPath, legacy].flatMap(file => file ? [join(outDir, file), join(dirname(graphDb), file)] : []).find(existsSync);
@@ -80,48 +81,61 @@ async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string |
   if (!fingerprint) return;
   const hash = semanticHash([fingerprint, anchor.pdfPage, source?.endsWith(".docx") || !anchor.pdfPage ? query : ""]);
   const relative = `prepared-media/pu1-items/${hash}.webp`;
-  const output = outputPath(join(outDir, relative), [mediaRoot]);
-  if (!existsSync(output)) {
-    if (prepared) await writeMediaAtomically(output, "image.webp", file => copyFile(prepared, file));
-    else {
+  const output = join(itemsDir, `${hash}.webp`);
+  let ready = inFlight.get(relative);
+  if (!ready) {
+    ready = (async () => {
+      if (existsSync(output)) return true;
+      if (prepared) {
+        await writeMediaAtomically(output, "image.webp", file => copyFile(prepared, file));
+        return true;
+      }
       const bytes = await renderItemIllustration(source!, anchor.pdfPage ?? "", query);
-      if (!bytes.length) return;
+      if (!bytes.length) return false;
       await writeMediaAtomically(output, "image.webp", file => writeFile(file, bytes));
-    }
+      return true;
+    })();
+    inFlight.set(relative, ready);
   }
-  item.imageRelPath = relative;
+  if (await ready) item.imageRelPath = relative;
 }
 
-async function synthesize(item: ExerciseItem, options: DigitizeV23Options) {
+async function synthesize(item: ExerciseItem, options: DigitizeV23Options, audioDir: string, inFlight: Map<string, Promise<void>>) {
   if (item.audioAssetId || !options.ttsProvider || options.ttsProvider === "none") return;
   const doubao = options.ttsProvider === "doubao";
   const voice = options.ttsVoice ?? (doubao ? "multi_female_tuanzi_v3_uranus_bigtts" : "alloy");
   const model = doubao ? "doubao-seed-tts-3.0" : "gpt-4o-mini-tts";
   const input = item.audioScript || item.prompt;
-  const relative = `prepared-media/pu1-audio/${semanticHash([model, voice, input])}.mp3`;
-  const output = outputPath(join(options.outDir, relative), [options.mediaRoot]);
-  if (!existsSync(output)) {
-    const baseUrl = options.ttsBaseUrl ?? (doubao ? "https://voice.cn-beijing.volces.com/api/v3"
-      : options.llmConfig?.baseUrl ?? "https://api.openai.com/v1");
-    const key = doubao ? process.env.DOUBAO_TTS_API_KEY || process.env.DOUBAO_ASR_API_KEY
-      : options.llmConfig?.apiKey || process.env.OPENAI_API_KEY;
-    if (!key) throw new Error(`Missing ${options.ttsProvider} TTS API key`);
-    const endpoint = doubao ? `/text-to-speech/${encodeURIComponent(voice)}/streaming` : "/audio/speech";
-    const response = await (options.fetchImpl ?? fetch)(baseUrl.replace(/\/+$/, "") + endpoint, {
-      method: "POST", signal: AbortSignal.timeout(120_000),
-      headers: { "Content-Type": "application/json", [doubao ? "X-Api-Key" : "Authorization"]: doubao ? key : `Bearer ${key}` },
-      body: JSON.stringify(doubao ? { text: input, model_id: model, enable_subtitle: false } : { model, voice, input, response_format: "mp3" }),
-    });
-    if (!response.ok) throw new Error(`TTS HTTP ${response.status} for ${item.atomId}`);
-    const bytes = doubao ? Buffer.concat((await response.text()).split(/\r?\n/).filter(line => line.trim()).flatMap(line => {
-      const event = JSON.parse(line);
-      if (event.event === "error" || event.error) throw new Error(`Doubao TTS failed for ${item.atomId}`);
-      return event.audio ? [Buffer.from(event.audio, "base64")] : [];
-    })) : Buffer.from(await response.arrayBuffer());
-    if (!bytes.length) throw new Error(`Empty TTS audio for ${item.atomId}`);
-    await mkdir(dirname(output), { recursive: true });
-    await writeMediaAtomically(output, "speech.mp3", file => writeFile(file, bytes));
+  const hash = semanticHash([model, voice, input]);
+  const relative = `prepared-media/pu1-audio/${hash}.mp3`;
+  const output = join(audioDir, `${hash}.mp3`);
+  let ready = inFlight.get(relative);
+  if (!ready) {
+    ready = (async () => {
+      if (existsSync(output)) return;
+      const baseUrl = options.ttsBaseUrl ?? (doubao ? "https://voice.cn-beijing.volces.com/api/v3"
+        : options.llmConfig?.baseUrl ?? "https://api.openai.com/v1");
+      const key = doubao ? process.env.DOUBAO_TTS_API_KEY || process.env.DOUBAO_ASR_API_KEY
+        : options.llmConfig?.apiKey || process.env.OPENAI_API_KEY;
+      if (!key) throw new Error(`Missing ${options.ttsProvider} TTS API key`);
+      const endpoint = doubao ? `/text-to-speech/${encodeURIComponent(voice)}/streaming` : "/audio/speech";
+      const response = await (options.fetchImpl ?? fetch)(baseUrl.replace(/\/+$/, "") + endpoint, {
+        method: "POST", signal: AbortSignal.timeout(120_000),
+        headers: { "Content-Type": "application/json", [doubao ? "X-Api-Key" : "Authorization"]: doubao ? key : `Bearer ${key}` },
+        body: JSON.stringify(doubao ? { text: input, model_id: model, enable_subtitle: false } : { model, voice, input, response_format: "mp3" }),
+      });
+      if (!response.ok) throw new Error(`TTS HTTP ${response.status} for ${item.atomId}`);
+      const bytes = doubao ? Buffer.concat((await response.text()).split(/\r?\n/).filter(line => line.trim()).flatMap(line => {
+        const event = JSON.parse(line);
+        if (event.event === "error" || event.error) throw new Error(`Doubao TTS failed for ${item.atomId}`);
+        return event.audio ? [Buffer.from(event.audio, "base64")] : [];
+      })) : Buffer.from(await response.arrayBuffer());
+      if (!bytes.length) throw new Error(`Empty TTS audio for ${item.atomId}`);
+      await writeMediaAtomically(output, "speech.mp3", file => writeFile(file, bytes));
+    })();
+    inFlight.set(relative, ready);
   }
+  await ready;
   item.audioRelPath = relative;
   item.audioSource = "synthesized_tts";
 }
@@ -181,13 +195,18 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   const all = exerciseSets.flatMap(set => set.sections.flatMap(section => section.items));
   const items = [...new Set(all)];
   const batches = new Map<string, ExerciseItem[]>();
-  await mkdir(outputPath(join(outDir, "prepared-media/pu1-items"), [mediaRoot]), { recursive: true });
+  const itemsDir = outputPath(join(outDir, "prepared-media/pu1-items"), [mediaRoot]);
+  const audioDir = outputPath(join(outDir, "prepared-media/pu1-audio"), [mediaRoot]);
+  const imageJobs = new Map<string, Promise<boolean>>();
+  const audioJobs = new Map<string, Promise<void>>();
+  await mkdir(itemsDir, { recursive: true });
+  await mkdir(audioDir, { recursive: true });
   await Promise.all(items.map(item => limit(async () => {
     const atom = atoms.get(item.atomId)!;
     const anchor = atom.preparedAdaptationDraft?.sourceAnchor ?? item.sourceAnchor;
     if (atom.atomType !== "reader_quiz_item" && (item.imageRelPath || atom.atomType === "paper_or_oral_item"
       || /picture|visual|image|listen|match|colour|color|图/i.test(`${item.interactionFormId} ${item.prompt} ${item.passage}`))) {
-      await illustrate(item, atom, anchor.localRelPath ?? assets.get(anchor.assetId), options);
+      await illustrate(item, atom, anchor.localRelPath ?? assets.get(anchor.assetId), options, itemsDir, imageJobs);
     }
   })));
   if (llmConfig || requestJson) for (const item of items) {
@@ -232,7 +251,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
     }));
   }
   await Promise.all(jobs);
-  await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options))));
+  await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options, audioDir, audioJobs))));
   for (const set of exerciseSets) set.modalityCounts = counts(set.sections.flatMap(section => section.items.map(item => item.modality)));
   const validation = validateElectronicExerciseSets(exerciseSets);
   if (!validation.ok) throw new Error(validation.errors.join("; "));

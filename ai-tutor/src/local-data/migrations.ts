@@ -599,6 +599,19 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 11,
+    name: "exercise_sets_v23",
+    sql: `
+      CREATE TABLE exercise_set_attempts (
+        learner_id TEXT NOT NULL, set_id TEXT NOT NULL, set_kind TEXT NOT NULL, series_id TEXT NOT NULL,
+        work_id TEXT NOT NULL, section_group_id TEXT, status TEXT NOT NULL, updated_at TEXT NOT NULL,
+        completed_at TEXT, data TEXT NOT NULL, PRIMARY KEY (learner_id, set_id)
+      ) STRICT;
+      CREATE INDEX idx_exercise_set_attempts_series ON exercise_set_attempts(learner_id, series_id, set_kind);
+      CREATE INDEX idx_exercise_set_attempts_section ON exercise_set_attempts(learner_id, section_group_id);
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

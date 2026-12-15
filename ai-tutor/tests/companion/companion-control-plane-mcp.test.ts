@@ -313,7 +313,7 @@ test('HTTP MCP, live stage, prepared media and stdio share the aligned session',
     assert.equal(file.headers.get('content-type'), 'audio/mpeg');
     assert.equal(await file.text(), 'offline audio');
     const child = spawn(process.execPath, ['--import', 'tsx', 'scripts/companion-mcp-cli.ts', '--stdio',
-      '--url', api + '/mcp', '--token', token, '--session-id', sessionId]);
+      '--url', api + '/mcp', '--token=' + token, '--session-id', sessionId]);
     const exited = once(child, 'close');
     let stdout = '';
     child.stdout.on('data', chunk => { stdout += chunk; });

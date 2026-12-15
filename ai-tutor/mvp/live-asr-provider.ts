@@ -80,12 +80,13 @@ export function remoteCandidateFromResponse(input: unknown, confidenceThreshold 
   };
 }
 
-export async function transcribeBufferedLiveAudio(req: IncomingMessage, options: {
+type BufferedOptions = {
   apiKey?: string; baseUrl: string; model: string; language?: string; prompt?: string; fetchImpl: typeof fetch;
   maxBytes?: number; confidenceThreshold?: number;
-}) {
+};
+
+export async function transcribeAudioBytes(bytes: Buffer<ArrayBuffer>, contentType: string, options: BufferedOptions) {
   if (!options.apiKey) throw new LiveASRHTTPError(503, '未配置远端语音转写 Provider');
-  const { bytes, contentType } = await readLiveASRAudio(req, options.maxBytes);
   const blob = new Blob([bytes], { type: contentType });
   const form = new FormData();
   const extensions: Record<string, string> = {
@@ -106,7 +107,12 @@ export async function transcribeBufferedLiveAudio(req: IncomingMessage, options:
   if (!response.ok) {
     throw new LiveASRHTTPError(502, `远端语音转写 Provider 返回 ${response.status}`);
   }
-  const candidate = remoteCandidateFromResponse(await response.json(), options.confidenceThreshold);
+  return remoteCandidateFromResponse(await response.json(), options.confidenceThreshold);
+}
+
+export async function transcribeBufferedLiveAudio(req: IncomingMessage, options: BufferedOptions) {
+  const { bytes, contentType } = await readLiveASRAudio(req, options.maxBytes);
+  const candidate = await transcribeAudioBytes(bytes, contentType, options);
   const sessionId = String(header(req, 'x-live-asr-session-id') || '').slice(0, 128);
   return {
     sessionId: sessionId || null,

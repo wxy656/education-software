@@ -1,7 +1,7 @@
 import { loadPromptTemplate } from './prompt-templates.js';
 import { existsSync } from 'node:fs';
 import { buildAntiSpoilerContext, evaluateStageUnlocks, isChoiceInteractionForm, isGoldenClip, type MidStageDiagnosisDispatcher } from '@education-software/curriculum-planner';
-import { pending } from '../src/local-data/v22-helpers.js';
+import { lessonExtension, pending } from '../src/local-data/v22-helpers.js';
 import { listDebugTraces, recordDebugTrace, observationKey, type CompanionControlPlane, type CompanionControlSession, type CompanionObservationDraft } from './companion-control-plane.js';
 import { assetUrl, matchingAsset } from './workspace-api.js';
 import {
@@ -137,10 +137,14 @@ export function createCompanionService({
       if (!client || !detail || (requestedSeries && requestedSeries !== detail.work.seriesId))
         throw requestError('Work not found in series', 404);
       const { seriesId } = detail.work;
-      const owner = (await client.listSeries()).find(s => s.seriesId === seriesId)?.subjectId;
+      const series = (await client.listSeries()).find(s => s.seriesId === seriesId);
+      const owner = series?.subjectId;
       if (subjectId && subjectId !== owner) throw requestError('Subject mismatch');
       if (!Number.isFinite(Date.parse(completedAt))) throw requestError('Invalid completedAt');
-      const atomId = requestedAtom ?? detail.atoms[0]?.atomId;
+      const lessons = await client.listLessons?.({ workId }) ?? [];
+      const lesson = lessons.find(l => l.primaryAtomId === requestedAtom) ?? lessons.find(l => l.lessonId === workId)
+        ?? (!requestedAtom ? lessons[0] : undefined);
+      const atomId = requestedAtom ?? lesson?.primaryAtomId ?? detail.atoms[0]?.atomId;
       if (!atomId || !detail.atoms.some(a => a.atomId === atomId)) throw requestError('Atom not found in work', 404);
       const catalog = await client.getProgression({ seriesId });
       const existing = learnerState.getMaterialPlaylist(learnerId, seriesId);
@@ -151,14 +155,21 @@ export function createCompanionService({
       // Completion advances the cursor and consumes the priority in one transaction.
       const list = learnerState.getMaterialPlaylist(learnerId, seriesId);
       const index = catalog.findIndex(w => w.workId === workId);
-      let nextItem: { workId: string; atomId?: string; title?: string } | undefined = index >= 0 ? catalog[index + 1] : undefined;
+      let nextItem: { workId: string; atomId?: string; lessonId?: string; title?: string } | undefined = index >= 0 ? catalog[index + 1] : undefined;
       let extensionSuggestion = null;
       if (list) {
-        const next = list.items.find(i => i.workId === list.cursorWorkId && pending(i)) ?? list.items.find(pending);
+        const next = list.items.find(i => i.workId === list.cursorWorkId && (!i.atomId || i.atomId === list.cursorAtomId) && pending(i)) ?? list.items.find(pending);
         nextItem = next && list.status === 'active' ? { ...next, title: catalog.find(w => w.workId === next.workId)?.title } : undefined;
-        if (!next) extensionSuggestion = learnerState.computePlaylistExtensionSuggestion(learnerId, seriesId, catalog.map(w => w.workId));
+        if (!next && series?.genre !== 'structured_textbook') extensionSuggestion = learnerState.computePlaylistExtensionSuggestion(learnerId, seriesId, catalog.map(w => w.workId));
       }
 
+      if (series?.genre === 'structured_textbook' && lesson) {
+        const all = await client.listLessons?.({ seriesId }) ?? [];
+        if (list) extensionSuggestion = lessonExtension(list, all);
+        const next = list ? all.find(l => l.workId === nextItem?.workId && l.primaryAtomId === nextItem.atomId)
+          : all[all.findIndex(l => l.lessonId === lesson.lessonId) + 1];
+        if (next || !list) nextItem = next && { workId: next.workId, atomId: next.primaryAtomId, lessonId: next.lessonId, title: next.title };
+      }
       const results = skippedQuiz ? [] : quizResults;
       let recordedCount = 0;
       for (const result of results) {
@@ -177,7 +188,12 @@ export function createCompanionService({
         });
       }
       const quizStatus = results.length ? 'submitted' as const : 'unverified' as const;
-      const progress = { nextItem, extensionSuggestion, quizStatus, recordedCount };
+      const practiceCompleted = !!lesson?.practiceSetId && learnerState.hasCompletedSectionPractice(learnerId, lesson.sectionGroupId);
+      const shouldPromptPractice = !!lesson?.practiceSetId && !practiceCompleted &&
+        ['main_lecture', 'ab_walkthrough', 'reader_book'].includes(lesson.lessonRole);
+      const progress = { nextItem, extensionSuggestion, quizStatus, recordedCount, lessonId: lesson?.lessonId,
+        lessonRole: lesson?.lessonRole, sectionGroupId: lesson?.sectionGroupId, practiceSetId: lesson?.practiceSetId,
+        practiceCompleted, shouldPromptPractice };
       if (skippedQuiz || (!results.length && !stuckConceptIds.length)) {
         return { ...progress, outcome: 'completed_unverified', aiInterventionNeeded: false } as const;
       }

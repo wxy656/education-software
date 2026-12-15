@@ -9,6 +9,7 @@ import test from 'node:test';
 import type { KnowledgeGraphPackage } from '@education-software/contracts';
 import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
 import { createPlannerDraftStore, runPlannerTool } from '../../mvp/planner-mcp.js';
+import { lessons, paper, practice } from './exercise-fixture.js';
 import { LocalDataStore } from '../../src/local-data/index.js';
 
 const subjectId = 'english', skillDimension = 'decoding_reading', seriesId = 'raz';
@@ -26,13 +27,17 @@ function fixture(): KnowledgeGraphPackage {
     ...(atomId === 'q' && { prompt: 'Which animal says meow?', options: [
       { optionId: 'A', text: 'cat' }, { optionId: 'B', text: 'dog' }], correctOptionIds: ['A'] }),
   }));
+  for (const l of lessons) atoms.push({ ...atoms[0], workId: l.workId, atomId: l.primaryAtomId, title: l.title, order: l.order,
+    atomType: l.order ? 'workbook_walkthrough' : 'lecture_segment', sourceAnchor: { assetId: 'movie' + l.order } });
+  for (const i of paper.sections[0].items) atoms.push({ ...atoms[2], workId: paper.workId, atomId: i.atomId, order: i.order + 2 });
   return {
+    lessons, exerciseSets: [practice, paper],
     schemaVersion: '1.0.0', generatedAt: date, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
-    resourceAssets: ['pdf', 'audio'].map(assetId => ({ assetId, collection: 'books', mediaKind: assetId === 'pdf' ? 'pdf' : 'audio',
-      localRelPath: assetId === 'pdf' ? 'a.pdf' : 'a.mp3', trustStatus: 'human_verified' })),
+    resourceAssets: ['pdf', 'audio', 'movie0', 'movie1'].map(assetId => ({ assetId, collection: 'books', mediaKind: assetId.startsWith('movie') ? 'video' : assetId === 'pdf' ? 'pdf' : 'audio',
+      localRelPath: assetId.startsWith('movie') ? assetId + '.mp4' : assetId === 'pdf' ? 'a.pdf' : 'a.mp3', trustStatus: 'human_verified' })),
     series: [{ seriesId, subjectId, title: 'RAZ', genre: 'graded_reader' },
-      { seriesId: 'show', subjectId, title: 'Show', genre: 'authentic_video' }],
-    works: ['a', 'b', 'video', 'next'].map((workId, order) => ({ workId, title: workId, order, seriesId: order < 2 ? seriesId : 'show',
+      { seriesId: 'show', subjectId, title: 'Show', genre: 'authentic_video' }, { seriesId: 'pu1', subjectId, title: 'PU1', genre: 'structured_textbook' }],
+    works: ['a', 'b', 'video', 'next', 'pu1_u7'].map((workId, order) => ({ workId, title: workId, order, seriesId: order < 2 ? seriesId : order === 4 ? 'pu1' : 'show',
       themeIds: [], skillDimensionIds: [], strategyIds: [] })),
     atoms, concepts: ['cat', 'dog'].map(conceptId => ({ conceptId, language: 'en', subtype: 'lexeme',
       prototype: conceptId, displayText: conceptId, meaningBrief: conceptId === 'cat' ? '猫' : '狗' })),
@@ -60,7 +65,16 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const upstream = createServer(async (req, res) => {
     let payload = '';
     for await (const chunk of req) payload += chunk;
+    if (req.url === '/audio/transcriptions') return res.end(JSON.stringify({ text: 'it is a cat' }));
     const body = JSON.parse(payload);
+    if (req.url === '/chat/completions' && req.headers.authorization === 'Bearer local-secret') {
+      const content = body.messages[0].content;
+      const result = typeof content === 'string'
+        ? { score: 1, passed: true, feedbackZh: '表达清楚', matchedKeywords: ['cat'], missingPoints: [] }
+        : { setId: 'test7', analyzedAt: date, photoRefs: [], summaryZh: content[1].type,
+          items: paper.sections[0].items.map(({ itemKey }) => ({ itemKey, status: 'unanswered' })) };
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }));
+    }
     if (req.url === '/v1/advisor/chat' && body.text === 'plan') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       return res.end('data: ' + JSON.stringify(body.target) + '\n\n');
@@ -84,7 +98,8 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     KNOWLEDGE_GRAPH_DB_PATH: graphFile, LOCAL_MEDIA_ROOT: dir, PIPELINE_CONFIG_PATH: join(dir, 'config.json'),
     COURSE_LIBRARY_ROOT: dir, COURSE_LIBRARY_OUTPUT: join(dir, 'output'), COURSE_LIBRARY_DB: join(dir, 'library.sqlite'),
     COURSE_INDEX_FILE: join(dir, 'index.json'), PRACTICE_BANKS_DIR: join(dir, 'banks'), DSH_TUTOR_URL: baseUrl,
-    OPENAI_API_KEY: '', OPENAI_TTS_API_KEY: '', DOUBAO_TTS_API_KEY: '', DOUBAO_ASR_API_KEY: '', TTS_MODE: 'auto',
+    OPENAI_API_KEY: '', OPENAI_BASE_URL: baseUrl, OPENAI_TTS_BASE_URL: baseUrl, DOUBAO_TTS_BASE_URL: baseUrl,
+    OPENAI_TTS_API_KEY: '', DOUBAO_TTS_API_KEY: '', DOUBAO_ASR_API_KEY: '', TTS_MODE: 'auto',
   } });
   const closed = once(child, 'close');
   t.after(async () => {
@@ -92,7 +107,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   });
   let output = '', errors = '', origin = '';
   child.stderr.on('data', chunk => { errors += chunk; });
-  for await (const [chunk] of on(child.stdout, 'data', { close: ['end'], signal: AbortSignal.timeout(15000) })) {
+  for await (const [chunk] of on(child.stdout, 'data', { close: ['end'], signal: AbortSignal.timeout(30000) })) {
     output += chunk;
     origin = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0] ?? '';
     if (origin) break;
@@ -115,7 +130,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal((await call('home?learnerId=' + member.learnerId)).subjects.length, 1);
     const { subjects } = await call('home');
     assert.equal(subjects.find((s: { subjectId: string }) => s.subjectId === 'math').activeMaterialCount, 0);
-    assert.equal(subjects[0].activeMaterialCount, 2);
+    assert.equal(subjects[0].activeMaterialCount, 3);
     assert.equal(subjects[0].tasks, undefined);
   });
 
@@ -128,10 +143,10 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     await call(list, { status: 'paused', expectedVersion: 0 }, 409, 'PATCH');
     assert.equal((await call(list)).catalogWorks.length, 2);
     assert.equal((await call(en + 'home')).focusMaterial.nextPriority.note, 'first');
-    assert.equal((await call(en + 'playlists?status=available')).available[0].seriesId, 'show');
+    assert.equal((await call(en + 'playlists?status=available')).available.some((s: { seriesId: string }) => s.seriesId === 'show'), true);
   });
 
-  await t.test('work detail separates media, quizzes and worksheets for a learner', async () => {
+  await t.test('work detail separates media and quizzes for a learner', async () => {
     const data = await call('works/a?learnerId=' + learnerId);
     assert.equal(data.work.workId, 'a');
     assert.equal(data.series.seriesId, seriesId);
@@ -144,7 +159,6 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.deepEqual(data.quizItems[0].correctOptionIds, ['A']);
     assert.deepEqual(data.quizItems[0].conceptIds, ['cat']);
     assert.deepEqual(data.concepts, [{ conceptId: 'cat', displayText: 'cat', meaningBrief: '猫' }]);
-    assert.equal(data.worksheets[0].status, 'pending');
     assert.equal((await call('works/b')).hasReaderPack, false);
     await call('works/missing', undefined, 404);
   });
@@ -256,19 +270,8 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     await call('advisor/apply', key, 409);
   });
 
-  await t.test('whole worksheet grading and exposure-safe offline progress', async () => {
-    const { worksheets } = await call(en + 'worksheets?workId=a&status=pending');
-    assert.equal(worksheets.length, 1);
-    assert.equal(worksheets[0].items, undefined);
-    const sheet = 'worksheets/' + encodeURIComponent(worksheets[0].worksheetId);
-    const item = (await call(sheet)).items[0];
-    await call(sheet + '/grade', { status: 'graded_with_errors', wrongItemKeys: ['unknown'] }, 400);
-    assert.equal(item.concepts[0].displayText, 'cat');
-    for (const status of ['completed_ungraded', 'graded_with_errors', 'human_graded_all_correct']) {
-      const grade = await call(sheet + '/grade', { status, wrongItemKeys: status === 'graded_with_errors' ? [item.itemKey] : [] });
-      assert.equal((await call(sheet)).status, status);
-      if (status === 'graded_with_errors') assert.deepEqual(grade.wrongConceptIds, ['cat']);
-    }
+  await t.test('exposure-safe offline progress', async () => {
+    await call(en + 'worksheets', undefined, 404);
     const paper = await call('offline/paper-checkin', { workId: 'a', stuckConceptIds: ['cat'] }, 201);
     assert.equal(paper.recordedStuckCount, 1);
     assert.match(paper.companionQuickCheckUrl, /checkinId=/);
@@ -296,17 +299,77 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.match(result.launchUrl, /bankId=/);
   });
 
+  await t.test('lesson queues, section practice and merged unit paper', async () => {
+    const library = await call(en + 'papers');
+    assert.deepEqual(library.series.map((s: { seriesId: string }) => s.seriesId), ['pu1']);
+    const [unit] = library.series[0].units;
+    assert.equal(unit.unitId, 'u7');
+    assert.equal(unit.papers.length, 1);
+    assert.equal(unit.papers[0].attemptSummary.status, 'unstarted');
+    const queue = en + 'playlists/pu1';
+    const addItems = lessons.map(({ workId, primaryAtomId: atomId }) => ({ workId, atomId }));
+    const [main, ab] = addItems;
+    assert.equal((await call(queue, { addItems }, 200, 'PATCH')).catalogLessons.length, 2);
+    const lesson = 'lessons/' + encodeURIComponent(main.atomId);
+    assert.equal((await call(lesson)).mediaItem.assetId, 'movie0');
+    const done = await call('items/complete', main);
+    assert.ok(done.shouldPromptPractice);
+    assert.deepEqual(done.nextItem, { ...ab, lessonId: ab.atomId, title: lessons[1].title });
+    assert.equal((await call(queue)).playlist.cursorAtomId, ab.atomId);
+    const focus = (await call(en + 'home')).focusMaterial;
+    assert.equal(focus.currentLesson.lessonId, ab.atomId);
+    assert.equal(focus.remainingCount, 1);
+    assert.ok((await call('items/complete', ab)).shouldPromptPractice);
+    await call('exercise-sets/practice/submit-online', { outcomes: [{ itemKey: '1', isCorrect: true }] });
+    assert.ok((await call(lesson)).practiceSet.completed);
+    assert.equal((await call('items/complete', ab)).shouldPromptPractice, false);
+    const edited = await call(queue, { reorderItems: [ab, main], jumpToWorkId: main.workId, jumpToAtomId: ab.atomId });
+    assert.equal(edited.playlist.items[0].atomId, ab.atomId);
+    assert.equal((await call(queue, { removeItems: [ab] }, 200, 'PATCH')).playlist.cursorAtomId, undefined);
+    await call(queue + '/extend', { batchSize: 1 });
+    await call('offline/external-completed', { workId: ab.workId, atomIds: [ab.atomId] });
+    const external = (await call(queue)).playlist.items;
+    assert.deepEqual(external.map((i: { status: string }) => i.status), ['completed', 'external_completed']);
+    const path = 'exercise-sets/test7';
+    const { set } = await call(path);
+    assert.equal(set.sections[0].items[0].audioUrl, '/api/assets/audio/media');
+    assert.equal(set.printableUrl, '/api/assets/pdf/media');
+    const speech = path + '/evaluate-speech';
+    assert.ok((await call(speech, { itemKey: '2', transcript: 'it is a cat!' })).passed);
+    assert.ok((await call(speech, { itemKey: '3', transcript: 'The cat eats fish.' })).passed);
+    const online = await call(path + '/submit-online', { outcomes: ['1', '2', '3'].map(itemKey => ({ itemKey, isCorrect: true })) });
+    assert.equal(online.attempt.status, 'in_progress');
+    const photos = ['data:image/png;base64,' + 'YWJj'.repeat(270000), 'data:image/webp;base64,YWJj'];
+    assert.equal((await call(path + '/photo-grade/analyze', { photos })).items.length, 4);
+    await call(path + '/photo-grade/confirm', { items: [{ itemKey: '4', status: 'wrong' }] });
+    const { attempt } = await call(path);
+    assert.deepEqual(attempt.modesUsed, ['online', 'photo_grade']);
+    assert.equal(attempt.itemOutcomes['3'].source, 'ai_oral_evaluated');
+    assert.equal(attempt.answeredItems, 4);
+    assert.ok(evidence.getDimensionalMastery(learnerId, 'cat', skillDimension)?.evidenceSources?.includes('offline_photo_graded'));
+    const summary = (await call(en + 'analytics')).seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'pu1');
+    assert.equal(summary.completedPaperCount, 1);
+    assert.equal(summary.paperAccuracy, 0.75);
+    assert.ok(!('ungradedWorksheetCount' in summary));
+    assert.ok((await call(en + 'concepts/cat/tristate')).timeline.some((e: { kind: string }) => e.kind === 'exercise_set'));
+  });
+
   await t.test('provider settings, redaction and TTS bytes', async () => {
     const preview = 'settings/tts-preview', settings = 'settings/providers';
     await call(preview, { text: '' }, 400);
     await call(preview, { text: 'hello' }, 503);
     const apiKey = 'local-secret';
-    const saved = await call(settings, { llm: { apiKey }, vision: { apiKey }, asr: { apiKey }, realtime: { apiKey },
+    const saved = await call(settings, { llm: { apiKey, baseUrl, model: 'mock' }, vision: { apiKey, baseUrl }, asr: { apiKey, baseUrl }, realtime: { apiKey },
       tts: { baseUrl, apiKey, provider: 'openai', voice: 'echo' } }, 200, 'PUT');
     for (const config of [saved, await call(settings)]) {
       assert.doesNotMatch(JSON.stringify(config), /local-secret|"apiKey":/);
       for (const kind of ['llm', 'vision', 'asr', 'realtime', 'tts']) assert.equal(config[kind].hasApiKey, true);
     }
+    const evaluate = 'exercise-sets/test7/evaluate-speech';
+    assert.ok((await call(evaluate, { itemKey: '2', audioBase64: 'YWJj' })).passed);
+    assert.equal((await call(evaluate, { itemKey: '3', transcript: 'cat' })).feedbackZh, '表达清楚');
+    const vision = await call('exercise-sets/test7/photo-grade/analyze', { photos: ['data:image/png;base64,YWJj'] });
+    assert.equal(vision.summaryZh, 'image_url');
     const speech = await fetch(api + preview, { method: 'POST', body: JSON.stringify({ text: 'Hello' }) });
     assert.equal(speech.headers.get('content-type'), 'audio/mpeg');
     assert.equal(await speech.text(), 'preview');

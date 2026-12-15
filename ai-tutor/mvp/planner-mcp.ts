@@ -126,7 +126,7 @@ function tool(name: string, description: string, properties: TProperties) {
 }
 const tools = [
   tool('list_material_playlists', '查看资料目录、单层播放列表、游标、偏好和剩余数量', {}),
-  tool('draft_playlist_changes', '追加跨资料调整。按数量顺序添加或从待学末尾移除，priority 传 null 取消优先。', {
+  tool('draft_playlist_changes', '追加跨资料调整。教材按课节计数或用 items 指定 workId 和 atomId，按数量顺序添加或从待学末尾移除，priority 传 null 取消优先。', {
     ops: playlistOpsSchema, draftId: optional,
   }),
   tool('preview_playlist_changes', '校验会话中的全部播放列表调整，展示差异请用户确认', { draftId: optional }),

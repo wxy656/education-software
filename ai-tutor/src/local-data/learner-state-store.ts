@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import type {
+  ExerciseSet, ExerciseSetAttempt, ExerciseSetItemOutcome,
   MaterialPlaylist, MaterialPreference, PlaylistExtensionSuggestion, WordLookupEvent, WorksheetGradingRecord,
   AtomProgressRecord,
   DimensionalMasteryState,
@@ -172,15 +173,17 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       for (const atomId of atomIds) this.#writeProgress({
         learnerId, seriesId, workId, atomId, status: "external_completed", note, updatedAt,
       });
-      this.#advancePlaylist(learnerId, seriesId, workId, "external_completed");
+      this.#advancePlaylist(learnerId, seriesId, workId, atomIds, "external_completed");
     });
   }
 
-  #advancePlaylist(learnerId: string, seriesId: string, workId: string, status: "completed" | "external_completed") {
+  #advancePlaylist(learnerId: string, seriesId: string, workId: string, atomIds: string[], status: "completed" | "external_completed") {
     const list = this.getMaterialPlaylist(learnerId, seriesId);
-    const item = list?.items.find(i => i.workId === workId);
-    if (!list || !item) return;
-    item.status = status;
+    if (!list) return;
+    const matches = list.items.filter(i => i.workId === workId && (!i.atomId || atomIds.includes(i.atomId)));
+    const item = matches.at(-1);
+    if (!item) return;
+    for (const match of matches) match.status = status;
     const next = list.items.slice(item.order + 1).find(pending) ?? list.items.find(pending);
     list.cursorWorkId = next?.workId;
     list.cursorAtomId = next?.atomId;
@@ -229,7 +232,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       const seriesId = progress.seriesId ?? exposure.seriesId;
       if (seriesId) this.consumeNextPriority(progress.learnerId, seriesId, progress.updatedAt);
       if (seriesId && progress.workId && progress.status === "completed")
-        this.#advancePlaylist(progress.learnerId, seriesId, progress.workId, "completed");
+        this.#advancePlaylist(progress.learnerId, seriesId, progress.workId, [progress.atomId], "completed");
       return observation && this.#recordObservation(progress.learnerId, observation, true);
     });
   }
@@ -684,6 +687,72 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     return suggestedWorkIds.length ? {
       seriesId, suggestedWorkIds, count: suggestedWorkIds.length, reason: "playlist_exhausted",
     } : null;
+  }
+
+  getExerciseSetAttempt(learnerId: string, setId: string): ExerciseSetAttempt | null {
+    return this.#get("SELECT data FROM exercise_set_attempts WHERE learner_id=? AND set_id=?", learnerId, setId);
+  }
+
+  listExerciseSetAttempts(learnerId: string, { seriesId, workId, setKind, sectionGroupId, status }:
+    Partial<Pick<ExerciseSetAttempt, "seriesId" | "workId" | "setKind" | "sectionGroupId" | "status">> = {}): ExerciseSetAttempt[] {
+    return this.#list("exercise_set_attempts", learnerId, "updated_at DESC, set_id",
+      { series_id: seriesId, work_id: workId, set_kind: setKind, section_group_id: sectionGroupId, status });
+  }
+
+  hasCompletedSectionPractice(learnerId: string, sectionGroupId: string) {
+    return this.listExerciseSetAttempts(learnerId, { sectionGroupId, setKind: "lesson_practice", status: "completed" }).length > 0;
+  }
+
+  recordExerciseSetAttempt({ learnerId, set, mode, outcomes, markCompleted, photoRefs, updatedAt = new Date().toISOString() }: {
+    learnerId: string;
+    set: Pick<ExerciseSet, "setId" | "setKind" | "seriesId" | "workId" | "sectionGroupId" | "itemCount">;
+    mode: "online" | "photo_grade"; outcomes: ExerciseSetItemOutcome[]; markCompleted?: boolean;
+    photoRefs?: string[]; updatedAt?: string;
+  }): ExerciseSetAttempt {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { setId, setKind, seriesId, workId, sectionGroupId, itemCount: totalItems } = set;
+      const previous = this.getExerciseSetAttempt(learnerId, setId);
+      const itemOutcomes = { ...previous?.itemOutcomes, ...Object.fromEntries(outcomes.map(o => [o.itemKey, o])) };
+      const answeredItems = Object.keys(itemOutcomes).length;
+      const correctItems = Object.values(itemOutcomes).filter(o => o.isCorrect).length;
+      const completed = markCompleted || answeredItems >= totalItems;
+      const attempt: ExerciseSetAttempt = {
+        attemptId: previous?.attemptId ?? randomUUID(), learnerId, setId, setKind, seriesId, workId, sectionGroupId,
+        modesUsed: [...new Set([...previous?.modesUsed ?? [], mode])], itemOutcomes, totalItems, answeredItems, correctItems,
+        accuracy: answeredItems ? correctItems / answeredItems : undefined, photoRefs: photoRefs ?? previous?.photoRefs,
+        status: completed ? "completed" : "in_progress", updatedAt,
+        completedAt: completed ? previous?.completedAt ?? updatedAt : undefined,
+      };
+      this.database.prepare(`INSERT OR REPLACE INTO exercise_set_attempts
+        (learner_id,set_id,set_kind,series_id,work_id,section_group_id,status,updated_at,completed_at,data)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(learnerId, setId, setKind, seriesId, workId, sectionGroupId ?? null,
+          attempt.status, updatedAt, attempt.completedAt ?? null, JSON.stringify(attempt));
+
+      const insertQuiz = this.database.prepare("INSERT OR IGNORE INTO series_quiz_outcomes VALUES (?,?,?,?,?,?,?)");
+      const sourceAnchor = { assetId: setId, unitOrBookId: workId };
+      for (const { itemKey, submittedAt, source, assisted, conceptIds, skillDimension, itemId, isCorrect, errorKind, aiFeedback } of outcomes) {
+        const key = [setId, itemKey, submittedAt, source];
+        insertQuiz.run(learnerId, JSON.stringify(key), seriesId, workId, submittedAt, Number(!assisted), Number(isCorrect));
+        const evidenceSource = source.startsWith("offline_") ? "offline_photo_graded"
+          : source === "ai_oral_evaluated" ? assisted ? "tutor_followup" : "ai_oral_evaluated"
+          : assisted ? "assisted_correct" : "validated_quiz";
+        for (const unitKey of conceptIds) {
+          const attemptId = JSON.stringify([...key, unitKey]);
+          if (!this.#claimAttempt(learnerId, attemptId)) continue;
+          const result = applyObjectivePracticeAttempt(this.getDimensionalMastery(learnerId, unitKey, skillDimension), {
+            learnerId, unitKey, skillDimension, attemptId, questionId: itemId, submittedAt, isCorrect, errorKind, evidenceSource,
+            independence: assisted ? "hinted" : "independent", sourceAnchor,
+          });
+          this.upsertDimensionalMastery(result.state);
+          if (!isCorrect) this.recordMisconception({
+            learnerId, unitKey, misconceptionId: misconceptionId(learnerId, unitKey, itemId), status: "active",
+            patternSummary: aiFeedback || result.misconception?.patternSummary || "Incorrect response on " + itemId,
+            sourceAnchors: [sourceAnchor], lastOccurredAt: submittedAt,
+          });
+        }
+      }
+      return attempt;
+    });
   }
 
   getWorksheetGrading(learnerId: string, worksheetId: string): WorksheetGradingRecord | null {

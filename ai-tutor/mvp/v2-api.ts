@@ -6,9 +6,12 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import {
   DEFAULT_SUBJECT_PROFILES, getSubjectProfile, MaterialLifecycleStatusSchema, MaterialPreferenceSchema,
-  SourceAnchorSchema, WorksheetGradingRecordSchema, type StructuredReaderPack, type WorksheetBundle,
+  SourceAnchorSchema, ExerciseSetItemOutcomeSchema, PhotoGradeItemDraftSchema, ErrorKindSchema,
+  type StructuredReaderPack, type ExerciseSetItemOutcome,
 } from '@education-software/contracts';
 import { LocalDataError, type LearnerStateStore } from '../src/local-data/index.js';
+import { evaluateAsrSpeech, evaluateAiOralRetell } from './speech-eval-service.js';
+import { analyzePaperPhotos, confirmPaperPhotoGrade } from './paper-grading-service.js';
 import { previewPlaylists } from './advisor-playlists.js';
 import { listDebugTraces } from './companion-control-plane.js';
 import type { createCompanionService } from './companion-service.js';
@@ -18,11 +21,12 @@ import { createLearningView } from './learning-view.js';
 import type { createOfflineCheckinApi } from './offline-checkin-api.js';
 import type { createPipelineApi } from './pipeline-api.js';
 import { applyAdvisorPlaylistProposal, managedDraft } from './planner-mcp.js';
-import { conceptLabel, subjectView, worksheetView } from './v2-analytics.js';
+import { conceptLabel, subjectView } from './v2-analytics.js';
 import { assetUrl, matchingAsset } from './workspace-api.js';
 
 type Body = Record<string, unknown>;
 type Dependencies = Pick<Parameters<typeof createKnowledgeApi>[0], 'send' | 'getStore' | 'practiceBanksDir'> & {
+  transcribe(audio: Buffer, mimeType: string): Promise<string>;
   getGraph(): SqliteKnowledgeGraphClient | undefined;
   jsonBody(req: IncomingMessage, maxBytes?: number): Promise<Body>;
   readerPacksDir: string;
@@ -42,9 +46,19 @@ const quiz = Type.Object({
   assisted: flag, attemptId: optional, interactionFormId: optional, verificationAspect: optional,
   sourceAnchor: Type.Optional(SourceAnchorSchema),
 });
-const gradingSchema = Type.Pick(WorksheetGradingRecordSchema,
-  ['status', 'wrongItemKeys', 'wrongConceptIds', 'errorKind', 'note', 'photoRef'], { additionalProperties: true });
+const queueItems = Type.Array(Type.Object({ workId: id, atomId: optional }, { additionalProperties: false }), { uniqueItems: true });
+const speechSchema = Type.Object({ itemKey: id, transcript: optional, audioBase64: optional, mimeType: optional });
+const onlineSchema = Type.Object({
+  outcomes: Type.Array(Type.Object({ ...Type.Partial(ExerciseSetItemOutcomeSchema).properties,
+    itemKey: id, isCorrect: Type.Boolean(), submittedAt: optional }, { additionalProperties: false }), { minItems: 1 }),
+  markCompleted: flag,
+});
+const confirmSchema = Type.Object({
+  items: Type.Array(Type.Object({ ...PhotoGradeItemDraftSchema.properties, errorKind: Type.Optional(ErrorKindSchema) }), { minItems: 1 }),
+  photoRefs: Type.Optional(ids), submittedAt: optional,
+});
 const patchSchema = Type.Partial(Type.Object({
+  addItems: queueItems, removeItems: queueItems, reorderItems: queueItems,
   addWorkIds: ids, removeWorkIds: ids, reorderWorkIds: ids, jumpToWorkId: id, jumpToAtomId: id,
   status: MaterialLifecycleStatusSchema, preferences: MaterialPreferenceSchema, expectedVersion: Type.Integer({ minimum: 0 }),
   nextPriority: Type.Union([Type.Null(), Type.Object({ note: optional, setAt: optional })]),
@@ -88,53 +102,39 @@ async function submit(state: LearnerStateStore, learnerId: string, conceptId: st
     promotedToCrossDayStable: before?.status !== mastery.status && mastery.status === 'cross_day_extracted_stable' };
 }
 
-function gradeWorksheet(state: LearnerStateStore, learnerId: string, sheet: WorksheetBundle, input: Body) {
-  if (!Value.Check(gradingSchema, input)) throw requestError('Invalid grading');
-  const { status, wrongItemKeys = [], wrongConceptIds = [], errorKind, note, photoRef } = input;
-  const wrong = new Set(wrongConceptIds);
-  for (const key of wrongItemKeys) {
-    const item = sheet.items.find(i => i.itemKey === key);
-    if (!item) throw requestError('Unknown worksheet item');
-    item.conceptIds.forEach(id => wrong.add(id));
-  }
-  if ([...wrong].some(id => !sheet.conceptIds.includes(id)) || (status !== 'graded_with_errors' && (wrong.size || wrongItemKeys.length)))
-    throw requestError('Inconsistent grading');
-  const timestamp = now();
-  const record = { learnerId, worksheetId: sheet.worksheetId, workId: sheet.workId, seriesId: sheet.seriesId,
-    gradingId: randomUUID(), status, wrongItemKeys, wrongConceptIds: [...wrong], errorKind, note, photoRef,
-    gradedAt: timestamp, updatedAt: timestamp };
-  return state.recordWorksheetGrading(record, {
-    worksheetConceptIds: status === 'graded_with_errors' && !wrong.size ? [] : sheet.conceptIds,
-    skillDimension: sheet.skillDimensionIds[0],
-  });
-}
-
 async function playlistRoute(state: LearnerStateStore, graph: SqliteKnowledgeGraphClient,
   view: Awaited<ReturnType<typeof subjectView>>, learnerId: string, subjectId: string, seriesId: string, method: string, input: Body) {
   const series = view.series.find(s => s.seriesId === seriesId);
   const works = view.catalog.get(seriesId);
   if (!series || !works) throw requestError('Series not found', 404);
   const current = state.getMaterialPlaylist(learnerId, seriesId);
-  if (method === 'GET') return { series, playlist: current ?? { learnerId, subjectId, seriesId,
+  const catalogLessons = view.catalogLessons(seriesId, current);
+  if (method === 'GET') return { series, catalogLessons, playlist: current ?? { learnerId, subjectId, seriesId,
     status: view.cards().find(c => c.seriesId === seriesId)?.status, items: [], version: 0, preferences: {} },
     catalogWorks: works.map(w => ({ ...w, status: view.completed.get(w.workId)?.status ??
       current?.items.find(i => i.workId === w.workId)?.status ?? 'pending' })), extensionSuggestion: view.extension(seriesId) };
   if (!Value.Check(patchSchema, input)) throw requestError('Invalid playlist changes');
   const { nextPriority, expectedVersion, jumpToWorkId, jumpToAtomId } = input;
   if (nextPriority?.setAt && !Number.isFinite(Date.parse(nextPriority.setAt))) throw requestError('Invalid priority date');
-  const addWorkIds = method === 'POST' ? input.workIds ?? view.extension(seriesId, input.batchSize)?.suggestedWorkIds : input.addWorkIds;
-  if (method === 'POST' && !addWorkIds?.length) {
+  const extend = method === 'extend' && !input.addItems && !input.removeItems && !input.reorderItems &&
+    !input.addWorkIds && !input.removeWorkIds && !input.reorderWorkIds;
+  const suggestion = extend && !input.workIds ? view.extension(seriesId, input.batchSize) : null;
+  const addWorkIds = suggestion?.suggestedWorkIds ?? input.workIds ?? input.addWorkIds;
+  const addItems = suggestion?.suggestedItems ?? input.addItems;
+  if (extend && !addWorkIds?.length && !addItems?.length) {
     state.checkPlaylistVersion(current?.version ?? 0, expectedVersion);
     throw requestError('No extension available');
   }
-  if (addWorkIds?.some(id => !works.some(w => w.workId === id))) throw requestError('Unknown catalog work');
-  if (jumpToWorkId && (!(current?.items.some(i => i.workId === jumpToWorkId) || addWorkIds?.includes(jumpToWorkId))
-    || input.removeWorkIds?.includes(jumpToWorkId))) throw requestError('Unscheduled work');
+  const added = [...addItems ?? [], ...addWorkIds?.map(workId => ({ workId, atomId: undefined })) ?? []];
+  for (const { workId, atomId } of added) {
+    if (atomId ? !catalogLessons.some(l => l.workId === workId && l.atomId === atomId) : !works.some(w => w.workId === workId))
+      throw requestError('Unknown catalog item');
+  }
   if (jumpToAtomId && (!jumpToWorkId || !(await graph.getWorkDetail(jumpToWorkId))?.atoms.some(a => a.atomId === jumpToAtomId)))
     throw requestError('Invalid cursor');
-  const playlist = state.mutateMaterialPlaylist(learnerId, subjectId, seriesId, method === 'POST' ? { addWorkIds, expectedVersion } :
-    { ...input, nextPriority: nextPriority && { note: nextPriority.note, setAt: nextPriority.setAt ?? now(), expiresAfterSingleSession: true } });
-  return { playlist, extensionSuggestion: view.extension(seriesId) };
+  const playlist = state.mutateMaterialPlaylist(learnerId, subjectId, seriesId,
+    { ...input, addWorkIds, addItems, nextPriority: nextPriority && { note: nextPriority.note, setAt: nextPriority.setAt ?? now(), expiresAfterSingleSession: true } });
+  return { playlist, catalogLessons: view.catalogLessons(seriesId, playlist), extensionSuggestion: view.extension(seriesId) };
 }
 
 const quizTypes = new Set(['reader_quiz_item', 'objective_item', 'controlled_adaptation', 'golden_audio_clip']);
@@ -142,13 +142,13 @@ const preparedUrl = (path?: string) => path && '/api/companion/prepared-media/' 
   path.replace(/^prepared-media\//, '').split('/').map(encodeURIComponent).join('/');
 
 async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateStore, learnerId: string,
-  workId: string, readerPacksDir: string) {
+  workId: string, readerPacksDir: string, primaryAtomId?: string) {
   const detail = await graph.getWorkDetail(workId);
   if (!detail) throw requestError('Work not found', 404);
   const { work, atoms, appearances } = detail;
   const view = createLearningView(graph);
   const series = (await view.listSeries()).find(s => s.seriesId === work.seriesId);
-  const mediaItems = await Promise.all(atoms.filter(a => !quizTypes.has(a.atomType) && a.atomType !== 'paper_or_oral_item')
+  const mediaItems = await Promise.all(atoms.filter(a => primaryAtomId ? a.atomId === primaryAtomId : !quizTypes.has(a.atomType) && a.atomType !== 'paper_or_oral_item')
     .map(async ({ atomId, atomType, title = work.title, durationMs, sourceAnchor }) => {
       const { assetId } = sourceAnchor;
       const asset = await view.getResourceAsset(assetId);
@@ -162,7 +162,7 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
         subtitleUrl: subtitle && assetUrl(subtitle.assetId, 'subtitles.vtt'),
         transcriptUrl: subtitle && assetUrl(subtitle.assetId, 'transcript') };
     }));
-  const quizItems = atoms.filter(a => quizTypes.has(a.atomType)).map(atom => {
+  const quizItems = primaryAtomId ? [] : atoms.filter(a => quizTypes.has(a.atomType)).map(atom => {
     const draft = atom.preparedAdaptationDraft;
     const { prompt, passage, options, correctOptionIds, interactionFormId, sourceAnchor } = draft ?? atom;
     const slice = atom.preparedMediaSlices?.[0];
@@ -177,15 +177,14 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
       audioUrl: preparedUrl(draft?.audioRelPath ?? slice?.audioRelPath),
       imageUrl: preparedUrl(draft?.imageRelPath ?? slice?.keyframeRelPath) };
   });
-  const ids = [...new Set(appearances.map(a => a.conceptId))].slice(0, 60);
+  const ids = primaryAtomId ? [] : [...new Set(appearances.map(a => a.conceptId))].slice(0, 60);
   return { work, series, hasReaderPack: !!resolveLocalFile(readerPacksDir, workId + '.json'),
     preferences: state.getMaterialPlaylist(learnerId, work.seriesId)?.preferences ?? {}, mediaItems, quizItems,
-    concepts: await Promise.all(ids.map(id => conceptLabel(graph, id))),
-    worksheets: (await graph.listWorksheets({ workId })).map(sheet => worksheetView(sheet, state, learnerId)) };
+    concepts: await Promise.all(ids.map(id => conceptLabel(graph, id))) };
 }
 
 export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody, send, pipelineApi, offlineCheckinApi,
-  advisorChat, speak, practiceBanksDir, readerPacksDir }: Dependencies) {
+  advisorChat, speak, transcribe, practiceBanksDir, readerPacksDir }: Dependencies) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const reply = (data: unknown, status = 200) => send(res, status, data);
     try {
@@ -199,7 +198,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       }
       const route = req.method + ' ' + pathname.slice('/api/v2/'.length);
       if (route === 'POST offline/paper-checkin') return await offlineCheckinApi(req, res, url);
-      const input: Body = req.method === 'GET' ? Object.fromEntries(searchParams) : await jsonBody(req, route === 'POST tutor/sessions' ? 6 * 1024 * 1024 : undefined);
+      const input: Body = req.method === 'GET' ? Object.fromEntries(searchParams) : await jsonBody(req,
+        /^POST exercise-sets\/[^/]+\/photo-grade\/analyze$/.test(route) ? 20 * 1024 * 1024 : route === 'POST tutor/sessions' ? 6 * 1024 * 1024 : undefined);
       if (route === 'GET debug/traces') {
         if (input.debug !== '1' && req.headers['x-debug-drawer'] !== '1') throw requestError('Debug disabled', 403);
         return reply(listDebugTraces(required(input.sessionId, 'sessionId')));
@@ -250,9 +250,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         if (!learner) throw requestError('Member not found', 404);
         const subjects = await Promise.all(learner.enabledSubjects.map(async subjectId => {
           const view = await subjectView(graph, state, learnerId, subjectId);
-          const { subjectProfile, activeMaterials, focusMaterial, reviewSummary, ungradedWorksheetCount } = await view.home();
+          const { subjectProfile, activeMaterials, focusMaterial, reviewSummary, completedPaperCount, availablePaperCount } = await view.home();
           return { subjectId, label: subjectProfile.label, activeMaterialCount: activeMaterials.length, focusMaterial,
-            pendingReviewCount: reviewSummary.dueCount, ungradedWorksheetCount, stagePluginId: subjectProfile.stagePluginId };
+            pendingReviewCount: reviewSummary.dueCount, completedPaperCount, availablePaperCount, stagePluginId: subjectProfile.stagePluginId };
         }));
         return reply({ learner, subjects });
       }
@@ -317,16 +317,75 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         return reply({ workId, atomIds, status: 'external_completed' });
       }
 
-      const sheetRoute = route.match(/^(GET worksheets\/([^/]+)|POST worksheets\/([^/]+)\/grade)$/);
-      if (sheetRoute) {
-        const sheet = await graph.getWorksheet(decode(sheetRoute[2] ?? sheetRoute[3]));
-        if (!sheet) throw requestError('Worksheet not found', 404);
-        if (req.method === 'GET') {
-          const labels = await Promise.all(sheet.conceptIds.map(id => conceptLabel(graph, id)));
-          return reply({ ...worksheetView(sheet, state, learnerId), items: sheet.items.map(item =>
-            ({ ...item, concepts: labels.filter(c => item.conceptIds.includes(c.conceptId)) })) });
+      const lessonRoute = route.match(/^GET lessons\/([^/]+)$/);
+      if (lessonRoute) {
+        const lessonId = decode(lessonRoute[1]);
+        const lesson = (await graph.listLessons()).find(l => l.lessonId === lessonId);
+        if (!lesson) throw requestError('Lesson not found', 404);
+        const { work, series, mediaItems, hasReaderPack, preferences } = await workView(graph, state, learnerId, lesson.workId, readerPacksDir, lesson.primaryAtomId);
+        const practice = lesson.practiceSetId && await graph.getExerciseSet(lesson.practiceSetId);
+        return reply({ lesson, work, series, hasReaderPack, preferences,
+          mediaItem: mediaItems.find(m => m.atomId === lesson.primaryAtomId),
+          practiceSet: practice ? { setId: practice.setId, title: practice.title, itemCount: practice.itemCount,
+            modalityCounts: practice.modalityCounts, completed: state.hasCompletedSectionPractice(learnerId, lesson.sectionGroupId) } : null,
+          concepts: await Promise.all(lesson.conceptIds.map(id => conceptLabel(graph, id))) });
+      }
+      const exercise = route.match(/^(GET|POST) exercise-sets\/([^/]+)(?:\/(evaluate-speech|submit-online|photo-grade\/(?:analyze|confirm)))?$/);
+      if (exercise && (exercise[1] === 'POST') === !!exercise[3]) {
+        const set = await graph.getExerciseSet(decode(exercise[2]));
+        if (!set) throw requestError('Exercise set not found', 404);
+        const action = exercise[3];
+        if (!action) {
+          const audio = (i: { audioAssetId?: string; audioRelPath?: string }) => i.audioAssetId ? assetUrl(i.audioAssetId) : preparedUrl(i.audioRelPath);
+          const sections = set.sections.map(s => ({ ...s, audioUrl: audio(s), items: s.items.map(i => ({
+            ...i, imageUrl: preparedUrl(i.imageRelPath), audioUrl: audio(i),
+            options: i.options?.map(o => ({ ...o, imageUrl: preparedUrl(o.imageRelPath), audioUrl: preparedUrl(o.audioRelPath) })),
+          })) }));
+          return reply({ set: { ...set, sections, printableUrl: set.printableAssetId && assetUrl(set.printableAssetId) },
+            attempt: state.getExerciseSetAttempt(learnerId, set.setId) });
         }
-        return reply(gradeWorksheet(state, learnerId, sheet, input));
+        const items = new Map(set.sections.flatMap(s => s.items.map(i => [i.itemKey, i] as const)));
+        const llm = () => pipelineApi.providers().llm.ready ? pipelineApi.getLlm() : undefined;
+        if (action === 'evaluate-speech') {
+          if (!Value.Check(speechSchema, input)) throw requestError('Invalid speech');
+          const item = items.get(input.itemKey);
+          if (item?.modality === 'asr_speech') return reply(await evaluateAsrSpeech(item, input, { transcribe }));
+          if (item?.modality !== 'ai_oral_retell') throw requestError('Not a speech item');
+          return reply(await evaluateAiOralRetell(item, input, { transcribe, model: llm() }));
+        }
+        if (action === 'photo-grade/analyze') {
+          const model = pipelineApi.providers().vision.ready ? pipelineApi.runtimeModel('vision') : llm();
+          return reply(await analyzePaperPhotos(set, { photos: input.photos as string[] }, { model }));
+        }
+        if (action === 'photo-grade/confirm') {
+          if (!Value.Check(confirmSchema, input) || input.submittedAt && !Number.isFinite(Date.parse(input.submittedAt)))
+            throw requestError('Invalid grade');
+          return reply(confirmPaperPhotoGrade(state, learnerId, set, input));
+        }
+        if (!Value.Check(onlineSchema, input)) throw requestError('Invalid outcomes');
+        const updatedAt = now();
+        const outcomes = input.outcomes.map((o): ExerciseSetItemOutcome => {
+          const item = items.get(o.itemKey);
+          if (!item || o.submittedAt && !Number.isFinite(Date.parse(o.submittedAt))) throw requestError('Invalid item or time');
+          items.delete(o.itemKey);
+          const source = item.modality === 'ai_oral_retell' ? 'ai_oral_evaluated' : item.modality === 'asr_speech' ? 'asr_speech'
+            : item.modality === 'listening' ? 'online_listening' : 'online_objective';
+          return { ...o, itemId: item.itemId, atomId: item.atomId, conceptIds: item.conceptIds,
+            skillDimension: item.skillDimensionIds[0] ?? 'general', source, submittedAt: o.submittedAt ?? updatedAt };
+        });
+        const attempt = state.recordExerciseSetAttempt({ learnerId, set, mode: 'online', outcomes, markCompleted: input.markCompleted, updatedAt });
+        const difficult = outcomes.filter(o => !o.isCorrect || o.assisted);
+        const aiInterventionNeeded = difficult.length > 0;
+        const queue = state.getMaterialPlaylist(learnerId, set.seriesId);
+        const next = set.setKind === 'lesson_practice' && queue?.status === 'active' && queue.cursorWorkId
+          ? (await graph.listLessons({ workId: queue.cursorWorkId })).find(l => !queue.cursorAtomId || l.primaryAtomId === queue.cursorAtomId)
+          : undefined;
+        const nextItem = next && { workId: next.workId, atomId: next.primaryAtomId, lessonId: next.lessonId, title: next.title };
+        return reply({ attempt, nextItem, aiInterventionNeeded, outcome: aiInterventionNeeded ? 'needs_ai_coaching'
+          : set.setKind === 'lesson_practice' ? 'passed_silently' : 'completed',
+          coachingContext: aiInterventionNeeded ? { workId: set.workId, setId: set.setId,
+            wrongQuestionIds: difficult.filter(o => !o.isCorrect).map(o => o.itemId),
+            focusConceptIds: [...new Set(difficult.flatMap(o => o.conceptIds))] } : undefined });
       }
 
       const subject = route.match(/^(\w+) subjects\/([^/]+)\/(.+)$/);
@@ -341,8 +400,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         return reply({ subjectProfile: view.subjectProfile, active: group('active'), paused: group('paused'), available: group('available') });
       }
       const edit = action.match(/^(GET|PATCH|POST) playlists\/([^/]+)(\/extend)?$/);
-      if (edit && (edit[1] === 'POST') === Boolean(edit[3])) {
-        return reply(await playlistRoute(state, graph, view, learnerId, subjectId, decode(edit[2]), edit[1], input));
+      if (edit && (!edit[3] || edit[1] === 'POST')) {
+        return reply(await playlistRoute(state, graph, view, learnerId, subjectId, decode(edit[2]), edit[3] ? 'extend' : edit[1], input));
       }
       if (action === 'GET review/batch') {
         const minutes = Number(input.minutes ?? 10);
@@ -359,10 +418,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         return reply({ mastery: state.confirmHumanPass(learnerId, conceptId, skill, { confirmedAt: timestamp,
           confirmedBy: isText(input.confirmedBy) ? input.confirmedBy : learnerId, note: isText(input.note) ? input.note : undefined }) });
       }
-      if (action === 'GET worksheets') {
-        const sheets = await view.worksheets(isText(input.workId) ? input.workId : undefined);
-        return reply({ worksheets: sheets.filter(s => !input.status || s.status === input.status) });
-      }
+      if (action === 'GET papers') return reply(await view.papers());
       if (action === 'GET analytics') return reply(await view.analytics(String(input.window ?? '7d')));
       const drill = action.match(/^GET concepts\/([^/]+)\/tristate$/);
       if (drill) return reply(await view.tristate(decode(drill[1])));

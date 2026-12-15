@@ -1,5 +1,5 @@
 import type {
-  DimensionalMasteryState, MaterialPlaylist, MaterialPreference,
+  DimensionalMasteryState, LessonNode, MaterialPlaylist, MaterialPreference,
 } from "@education-software/contracts";
 import { LocalDataError } from "./errors.js";
 
@@ -21,7 +21,13 @@ export interface AdvisorSession {
   [field: string]: unknown;
 }
 
+type QueueItem = { workId: string; atomId?: string };
+export const itemKey = ({ workId, atomId }: QueueItem) => atomId ? workId + "::" + atomId : workId;
+
 export interface PlaylistMutation {
+  addItems?: QueueItem[];
+  removeItems?: QueueItem[];
+  reorderItems?: QueueItem[];
   addWorkIds?: readonly string[];
   removeWorkIds?: readonly string[];
   reorderWorkIds?: readonly string[];
@@ -38,30 +44,33 @@ export const pending = (item: MaterialPlaylist['items'][number]) =>
 
 // The store hands us a freshly decoded playlist. Only explicit item edits change its contents.
 export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {
-  const removed = new Set(patch.removeWorkIds);
-  list.items = list.items.filter(item => !removed.has(item.workId));
-  if (list.cursorWorkId && removed.has(list.cursorWorkId)) {
-    delete list.cursorWorkId;
-    delete list.cursorAtomId;
-  }
-  const byId = new Map(list.items.map(item => [item.workId, item]));
-  for (const workId of patch.addWorkIds ?? []) {
-    if (byId.has(workId)) continue;
-    const item = { workId, order: list.items.length, status: "pending" as const };
+  const removed = new Set([...patch.removeWorkIds ?? [], ...patch.removeItems?.map(itemKey) ?? []]);
+  list.items = list.items.filter(item => {
+    if (!removed.has(itemKey(item))) return true;
+    if (item.workId === list.cursorWorkId && (!item.atomId || item.atomId === list.cursorAtomId)) {
+      delete list.cursorWorkId;
+      delete list.cursorAtomId;
+    }
+    return false;
+  });
+  const byId = new Map(list.items.map(item => [itemKey(item), item]));
+  for (const ref of [...patch.addWorkIds?.map(workId => ({ workId })) ?? [], ...patch.addItems ?? []]) {
+    if (byId.has(itemKey(ref))) continue;
+    const item = { ...ref, order: list.items.length, status: "pending" as const };
     list.items.push(item);
-    byId.set(workId, item);
+    byId.set(itemKey(item), item);
   }
-  if (patch.reorderWorkIds) {
-    const ids = patch.reorderWorkIds;
+  const ids = patch.reorderItems?.map(itemKey) ?? patch.reorderWorkIds;
+  if (ids) {
     if (ids.length !== list.items.length || new Set(ids).size !== ids.length || ids.some(id => !byId.has(id))) {
-      throw new LocalDataError("invalid_data", "Reorder must include every scheduled work exactly once");
+      throw new LocalDataError("invalid_data", "Reorder must include every scheduled item exactly once");
     }
     list.items = ids.map(id => byId.get(id)!);
   }
-  if (patch.removeWorkIds || patch.reorderWorkIds || patch.addWorkIds) {
-    list.items.forEach((item, order) => { item.order = order; });
-  }
+  list.items.forEach((item, order) => { item.order = order; });
   if (patch.jumpToWorkId) {
+    if (!byId.has(itemKey({ workId: patch.jumpToWorkId, atomId: patch.jumpToAtomId })) && !byId.has(patch.jumpToWorkId))
+      throw new LocalDataError("invalid_data", "Unscheduled item");
     list.cursorWorkId = patch.jumpToWorkId;
     if (patch.jumpToAtomId) list.cursorAtomId = patch.jumpToAtomId;
     else delete list.cursorAtomId;
@@ -70,6 +79,14 @@ export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {
   if (patch.nextPriority !== undefined) list.nextPriority = patch.nextPriority;
   if (patch.preferences) Object.assign(list.preferences, patch.preferences);
   return list;
+}
+
+export function lessonExtension(list: MaterialPlaylist | null, lessons: LessonNode[], batchSize = 5) {
+  if (!list?.items.length || list.items.some(pending)) return null;
+  const scheduled = new Set(list.items.map(itemKey));
+  const suggestedItems = lessons.map(({ workId, primaryAtomId: atomId }) => ({ workId, atomId }))
+    .filter(i => !scheduled.has(itemKey(i))).slice(0, batchSize);
+  return suggestedItems.length ? { seriesId: list.seriesId, suggestedWorkIds: [], suggestedItems, count: suggestedItems.length, reason: "playlist_exhausted" } : null;
 }
 
 export interface GapOptions {

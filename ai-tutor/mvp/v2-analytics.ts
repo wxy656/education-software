@@ -2,10 +2,10 @@ import type { SqliteKnowledgeGraphClient } from '@education-software/knowledge-g
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { getSubjectProfile, type BankData, type GraphProtocolClient, type WorksheetBundle } from '@education-software/contracts';
+import { getSubjectProfile, type BankData, type GraphProtocolClient, type PlaylistExtensionSuggestion } from '@education-software/contracts';
 import { evaluateCrossMaterialTriStates, MS_PER_DAY } from '@education-software/learner-engine';
 import type { LearnerStateStore } from '../src/local-data/index.js';
-import { pending } from '../src/local-data/v22-helpers.js';
+import { lessonExtension, pending } from '../src/local-data/v22-helpers.js';
 import { requestError } from './knowledge-api.js';
 import { createLearningView, groupBy, unique } from './learning-view.js';
 import { assetUrl, bankPaths } from './workspace-api.js';
@@ -13,13 +13,6 @@ import { assetUrl, bankPaths } from './workspace-api.js';
 export async function conceptLabel(graph: GraphProtocolClient, id: string) {
   const unit = await createLearningView(graph).getUnit(id);
   return { conceptId: unit?.unitKey ?? id, displayText: unit?.displayText ?? id, meaningBrief: unit?.meaningBrief };
-}
-
-export function worksheetView(sheet: WorksheetBundle, state: LearnerStateStore, learnerId: string) {
-  const grading = state.getWorksheetGrading(learnerId, sheet.worksheetId);
-  const { items, ...summary } = sheet;
-  return { ...summary, grading, status: grading?.status ?? 'pending',
-    previewUrl: assetUrl(sheet.assetId), downloadUrl: assetUrl(sheet.assetId) };
 }
 
 // Scope graph joins before batching or counting. Mastery itself is keyed by concept and dimension.
@@ -38,6 +31,15 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
   const exposed = new Set(snapshot.exposedWorks.map(w => w.workId));
   const completed = new Map(snapshot.atomProgress.flatMap(row => row.workId &&
     (row.status === 'completed' || row.status === 'external_completed') ? [[row.workId, row] as const] : []));
+  const textbooks = new Set(series.filter(s => s.genre === 'structured_textbook').map(s => s.seriesId));
+  const lessons = groupBy((await graph.listLessons()).filter(l => textbooks.has(l.seriesId)), l => l.seriesId);
+  const progress = new Map(snapshot.atomProgress.map(r => [r.atomId, r.status]));
+  function catalogLessons(seriesId: string, list = state.getMaterialPlaylist(learnerId, seriesId)) {
+    const scheduled = new Map(list?.items.map(i => [i.atomId, i.status]));
+    return (lessons.get(seriesId) ?? []).map(({ primaryAtomId: atomId, ...l }) => ({
+      ...l, atomId, status: progress.get(atomId) ?? scheduled.get(atomId) ?? 'pending',
+    }));
+  }
   const video = new Set(series.filter(s => s.genre === 'authentic_video').map(s => s.seriesId));
   const visible = (id: string) => works.has(id) && (!video.has(works.get(id)!.seriesId) || exposed.has(id));
   const matches = (conceptIds: string[]) => graph.findAtoms({ conceptIds, seriesIds, includeUnreadyMedia: true });
@@ -49,8 +51,11 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     }
   }
   const conceptIds = unique(snapshot.mastery.map(s => s.conceptId).filter(id => sources.has(id)));
-  const extension = (seriesId: string, batchSize?: number) => state.computePlaylistExtensionSuggestion(
-    learnerId, seriesId, catalog.get(seriesId)!.map(w => w.workId), batchSize);
+  function extension(seriesId: string, batchSize?: number): PlaylistExtensionSuggestion & { suggestedItems?: { workId: string; atomId: string }[] } | null {
+    const nodes = lessons.get(seriesId);
+    return nodes ? lessonExtension(state.getMaterialPlaylist(learnerId, seriesId), nodes, batchSize)
+      : state.computePlaylistExtensionSuggestion(learnerId, seriesId, catalog.get(seriesId)!.map(w => w.workId), batchSize);
+  }
 
   function cards() {
     const ordered = [...lists.map(l => l.seriesId), ...seriesIds.filter(id => !lists.some(l => l.seriesId === id))];
@@ -60,24 +65,44 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       const list = lists.find(l => l.seriesId === seriesId);
       const available = catalog.get(seriesId)!;
       const status = list?.status ?? (!lists.length && index < 5 && available.length ? 'active' : 'available');
-      const remaining = list ? list.items.filter(pending) : available.filter(w => !completed.has(w.workId));
+      const entries = catalogLessons(seriesId, list ?? null);
+      const remaining = list ? list.items.filter(pending) : entries.length
+        ? entries.filter(l => !['completed', 'external_completed'].includes(l.status))
+        : available.filter(w => !completed.has(w.workId)).map(w => ({ workId: w.workId, atomId: undefined }));
       const cursorWorkId = list?.cursorWorkId ?? remaining[0]?.workId ?? null;
-      const currentWork = cursorWorkId ? works.get(cursorWorkId) : null;
+      const cursorAtomId = list?.cursorAtomId ?? remaining[0]?.atomId;
+      const currentLesson = entries.find(l => l.atomId === cursorAtomId);
+      const currentWork = currentLesson ?? (cursorWorkId ? works.get(cursorWorkId) : null);
       const completedCount = list ? list.items.filter(i => i.status === 'completed' || i.status === 'external_completed').length
-        : available.length - remaining.length;
+        : (entries.length || available.length) - remaining.length;
       const extensionSuggestion = list && !remaining.length ? extension(seriesId) : null;
       return [{ ...source, status, version: list?.version ?? 0, nextPriority: list?.nextPriority ?? null,
-        cursorWorkId, currentWork, remainingCount: remaining.length, completedCount, preferences: list?.preferences ?? {},
+        cursorWorkId, cursorAtomId, currentLesson, currentWork, remainingCount: remaining.length, completedCount, preferences: list?.preferences ?? {},
         lastStudiedAt: list?.lastStudiedAt, extensionSuggestion,
         primaryAction: extensionSuggestion ? '顺延追加' : source.genre === 'chapter_book' ? '记进度'
           : completedCount || list?.lastStudiedAt ? '继续学习' : '开始' }];
     });
   }
 
-  async function worksheets(workId?: string) {
-    if (!series.length) return [];
-    return (await graph.listWorksheets({ workId })).filter(s => catalog.has(s.seriesId))
-      .map(s => worksheetView(s, state, learnerId));
+  async function paperSets() {
+    return (await graph.listExerciseSets({ setKind: 'unit_paper' })).filter(s => catalog.has(s.seriesId));
+  }
+
+  async function papers() {
+    const groups = groupBy(await paperSets(), s => s.seriesId);
+    const attempts = new Map(state.listExerciseSetAttempts(learnerId, { setKind: 'unit_paper' }).map(a => [a.setId, a]));
+    return { series: series.filter(s => groups.has(s.seriesId)).map(source => ({
+      ...source, units: [...groupBy(groups.get(source.seriesId)!, s => s.unitId)].map(([unitId, sets]) => ({
+        unitId, unitTitle: sets[0].unitTitle,
+        papers: sets.map(({ setId, title, paperTag, itemCount, modalityCounts, printableAssetId, workId }) => {
+          const a = attempts.get(setId);
+          return { setId, title, paperTag, workId, itemCount, modalityCounts,
+            printableUrl: printableAssetId && assetUrl(printableAssetId),
+            attemptSummary: { status: a?.status ?? 'unstarted', answeredItems: a?.answeredItems ?? 0, totalItems: itemCount,
+              correctItems: a?.correctItems ?? 0, accuracy: a?.accuracy ?? null, modesUsed: a?.modesUsed ?? [], completedAt: a?.completedAt ?? null } };
+        }),
+      })),
+    })) };
   }
 
   function review(targetMinutes = 10) {
@@ -88,13 +113,13 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
   async function home() {
     const activeMaterials = cards().filter(c => c.status === 'active');
     const batch = review();
-    const sheets = await worksheets();
+    const sets = await paperSets();
+    const done = new Set(state.listExerciseSetAttempts(learnerId, { setKind: 'unit_paper', status: 'completed' }).map(a => a.setId));
     return { learnerId, subjectProfile: subjectProfile!, activeMaterials,
       focusMaterial: activeMaterials.find(c => c.remainingCount) ?? activeMaterials[0] ?? null,
       reviewSummary: { targetMinutes: 10, batchCount: batch.batch.length, dueCount: batch.reviewQueue.length,
         deferredCount: batch.deferredCount, exposedPoolCount: exposed.size },
-      pendingWorksheetCount: sheets.filter(s => s.status === 'pending').length,
-      ungradedWorksheetCount: sheets.filter(s => s.status === 'completed_ungraded').length };
+      availablePaperCount: sets.length, completedPaperCount: sets.filter(s => done.has(s.setId)).length };
   }
 
   async function batch(targetMinutes: number) {
@@ -124,12 +149,19 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     const decisionCards = state.queryCrossMaterialGaps(learnerId, { conceptIds, exposedConceptIds: [...exposedConceptIds],
       conceptLabels: new Map(labels.map(c => [c.conceptId, c.displayText])) });
     const seriesSummary = cards().map(({ seriesId, title, cursorWorkId }) => {
-      const periodCompletions = [...completed.values()].filter(r => r.seriesId === seriesId && Date.parse(r.updatedAt) >= Date.parse(since)).length;
+      const completions = textbooks.has(seriesId) ? snapshot.atomProgress.filter(r =>
+        (r.status === 'completed' || r.status === 'external_completed') && lessons.get(seriesId)?.some(l => l.primaryAtomId === r.atomId))
+        : [...completed.values()];
+      const periodCompletions = completions.filter(r => r.seriesId === seriesId && Date.parse(r.updatedAt) >= Date.parse(since)).length;
+      const papers = state.listExerciseSetAttempts(learnerId, { seriesId, setKind: 'unit_paper', status: 'completed' })
+        .filter(a => Date.parse(a.completedAt!) >= Date.parse(since));
+      const answered = papers.reduce((n, a) => n + a.answeredItems, 0);
       const quiz = state.quizSummary(learnerId, seriesId, since);
       return { seriesId, title, cursorWorkId, periodCompletions, ...quiz,
         quizCoverage: periodCompletions ? quiz.quizzedWorks / periodCompletions : null,
         activeGapCount: decisionCards.items.filter(c => bySeries.get(seriesId)!.has(c.conceptId)).length,
-        ungradedWorksheetCount: state.listWorksheetGradings(learnerId, { seriesId, status: 'completed_ungraded' }).length };
+        completedPaperCount: papers.length,
+        paperAccuracy: answered ? papers.reduce((n, a) => n + a.correctItems, 0) / answered : null };
     });
     return { window, decisionCards, seriesSummary };
   }
@@ -148,6 +180,8 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     const observations = state.listObservations(learnerId, { conceptId });
     const lookups = state.listWordLookups(learnerId).filter(l => l.conceptId === conceptId && visible(l.workId));
     const timeline = [
+      ...state.listExerciseSetAttempts(learnerId).filter(a => Object.values(a.itemOutcomes).some(o => o.conceptIds.includes(conceptId)))
+        .map(data => ({ kind: 'exercise_set', at: data.updatedAt, workId: data.workId, data })),
       ...observations.map(data => ({ kind: 'observation', at: data.createdAt, workId: data.anchor?.unitOrBookId, data })),
       ...mastery.map(data => ({ kind: 'mastery', at: data.updatedAt, workId: data.distinctSuccessWorkIds?.at(-1), data })),
       ...lookups.map(data => ({ kind: 'lookup', at: data.createdAt, workId: data.workId, data })),
@@ -180,5 +214,5 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     return { bankId, title, questionCount: questions.length, bankUrl: bankPaths(file).dataPath, launchUrl: '/practice/?bankId=' + bankId };
   }
 
-  return { subjectProfile, sources, series, catalog, completed, cards, extension, worksheets, home, batch, analytics, tristate, practice };
+  return { subjectProfile, sources, series, catalog, completed, cards, extension, catalogLessons, papers, home, batch, analytics, tristate, practice };
 }
