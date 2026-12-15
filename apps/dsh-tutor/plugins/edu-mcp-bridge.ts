@@ -63,12 +63,13 @@ export async function mcpListTools(url: string, token: string, signal?: AbortSig
   return (await rpc<{ tools: Tool[] }>(url, token, 'tools/list', {}, signal)).tools;
 }
 
-export function mcpCallTool(url: string, token: string, name: string, args: Args, signal?: AbortSignal) {
-  return rpc<Result>(url, token, 'tools/call', { name, arguments: args }, signal);
+export function mcpCallTool(url: string, token: string, name: string, args: Args, signal?: AbortSignal, advisorPrompt?: string) {
+  return rpc<Result>(url, token, 'tools/call', { name, arguments: args, _meta: advisorPrompt ? { advisorPrompt } : undefined }, signal);
 }
 
 export interface McpOptions {
   endpointUrl: string;
+  advisorPrompt?: string;
   mcpToken: string;
   signal?: AbortSignal;
   onToolCall?: (name: string, args: Args) => void;
@@ -86,7 +87,7 @@ export async function bindMcpToolsToAgent(ctx: Context, options: McpOptions) {
       async execute(input, { signal }) {
         const args = { ...input };
         options.onToolCall?.(name, args);
-        const result = await mcpCallTool(endpointUrl, mcpToken, name, args, signal);
+        const result = await mcpCallTool(endpointUrl, mcpToken, name, args, signal, options.advisorPrompt);
         options.onToolResult?.(name, result);
         return Promise.all(result.content.map(async block => {
           if (block.type === 'text') return block;

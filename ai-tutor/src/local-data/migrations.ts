@@ -519,6 +519,75 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
         ON parent_diagnosis_cards(learner_id, status, created_at DESC);
     `,
   },
+  {
+    version: 9,
+    name: "v22_playlists_grading_lookups_v9",
+    sql: `
+      CREATE TABLE learner_profiles (
+        learner_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'learner',
+        enabled_subjects_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      ) STRICT;
+
+      CREATE TABLE material_playlists (
+        learner_id TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        series_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'available')),
+        next_priority_at TEXT,
+        last_studied_at TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, series_id)
+      ) STRICT;
+      CREATE INDEX idx_material_playlists_subject ON material_playlists(learner_id, subject_id, status);
+
+      CREATE TABLE worksheet_gradings (
+        grading_id TEXT PRIMARY KEY,
+        learner_id TEXT NOT NULL,
+        worksheet_id TEXT NOT NULL,
+        work_id TEXT NOT NULL,
+        series_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('completed_ungraded', 'graded_with_errors', 'human_graded_all_correct')),
+        graded_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        UNIQUE (learner_id, worksheet_id)
+      ) STRICT;
+      CREATE INDEX idx_worksheet_gradings_learner_work ON worksheet_gradings(learner_id, work_id, status);
+
+      CREATE TABLE word_lookup_signals (
+        lookup_id TEXT PRIMARY KEY,
+        learner_id TEXT NOT NULL,
+        work_id TEXT NOT NULL,
+        concept_id TEXT,
+        surface_text TEXT NOT NULL,
+        normalized_surface TEXT NOT NULL,
+        signal_level TEXT NOT NULL CHECK (signal_level IN ('quick_lookup', 'lookup_weak_signal', 'explicit_stuck')),
+        lookup_count INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        UNIQUE (learner_id, work_id, normalized_surface)
+      ) STRICT;
+      CREATE INDEX idx_word_lookup_signals_level ON word_lookup_signals(learner_id, signal_level, updated_at DESC);
+
+      CREATE TABLE advisor_sessions (
+        learner_id TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        base_version TEXT,
+        updated_at TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, subject_id, session_id)
+      ) STRICT;
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

@@ -29,6 +29,9 @@ export const COMPANION_TOOL_POLICIES: Record<string, McpToolPolicy> = {
 };
 
 export const PLANNER_TOOL_POLICIES: Record<string, McpToolPolicy> = {
+  list_material_playlists: { isAllowed: true, requiredScopes: ['planner:read'] },
+  draft_playlist_changes: { isAllowed: true, requiredScopes: ['planner:draft'] },
+  preview_playlist_changes: { isAllowed: true, requiredScopes: ['planner:draft'] },
   get_stage_overview: { isAllowed: true, requiredScopes: ['planner:read'] },
   get_unit_coverage_ledger: { isAllowed: true, requiredScopes: ['planner:read'] },
   list_diagnosis_cards: { isAllowed: true, requiredScopes: ['planner:read'] },

@@ -19,7 +19,60 @@ export type CompanionObservationDraft = Pick<TeachingObservation,
 export const observationKey = ({ unitKey, skillDimension = 'general', polarity, note }: CompanionObservationDraft) =>
   JSON.stringify([unitKey, skillDimension, polarity, note]);
 
+export interface PromptDebugTrace {
+  traceId: string;
+  sessionId: string;
+  kind: 'companion' | 'advisor';
+  timestamp: string;
+  systemPrompt?: string;
+  allowedExposureScope?: { exposedWorkIds: string[]; currentWorkId?: string; currentAtomId?: string };
+  toolCalls: { name: string; durationMs: number; ok: boolean; argsSummary?: string }[];
+  latencyMs?: number;
+  redacted: true;
+}
+
+const traces = new Map<string, PromptDebugTrace[]>();
+const redact = (text: string) => text
+  .replace(/(["']?api[_-]?key["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,}]+)/gi, '$1[redacted]')
+  .replace(/Bearer\s+[^\s"',}]+|\bsk-[\w.-]+/gi, '[redacted]');
+
+export function recordDebugTrace(input: Pick<PromptDebugTrace, 'kind' | 'sessionId' | 'systemPrompt' | 'allowedExposureScope' | 'latencyMs'>) {
+  const scope = input.allowedExposureScope;
+  const trace: PromptDebugTrace = {
+    kind: input.kind, sessionId: redact(input.sessionId), latencyMs: input.latencyMs,
+    traceId: randomUUID(), timestamp: new Date().toISOString(), redacted: true, toolCalls: [],
+    systemPrompt: input.systemPrompt && redact(input.systemPrompt).slice(0, 8192),
+    allowedExposureScope: scope && { exposedWorkIds: scope.exposedWorkIds.slice(0, 128).map(redact),
+      currentWorkId: scope.currentWorkId && redact(scope.currentWorkId), currentAtomId: scope.currentAtomId && redact(scope.currentAtomId) },
+  };
+  const rows = traces.get(input.sessionId) ?? [];
+  rows.push(trace);
+  if (rows.length > 16) rows.shift();
+  traces.delete(input.sessionId);
+  traces.set(input.sessionId, rows);
+  if (traces.size > 128) traces.delete(traces.keys().next().value!);
+  return trace;
+}
+
+export const listDebugTraces = (sessionId: string) => structuredClone(traces.get(sessionId) ?? []);
+
+export async function traceTool<T>(trace: PromptDebugTrace, name: string, args: unknown, run: () => T) {
+  const start = performance.now();
+  let ok = false;
+  try {
+    const result = await run();
+    ok = true;
+    return result;
+  } finally {
+    const argsSummary = redact(Object.keys(args ?? {}).join(', ')).slice(0, 200);
+    trace.toolCalls.push({ name: redact(name).slice(0, 100), durationMs: Math.round(performance.now() - start), ok, argsSummary });
+    if (trace.toolCalls.length > 32) trace.toolCalls.shift();
+  }
+}
+
 export interface CompanionControlSession {
+  sessionKind: 'lesson_bound' | 'free_ask' | 'homework_photo';
+  debugTrace: PromptDebugTrace;
   sessionId: string;
   learnerId: string;
   mode: 'planned' | 'adhoc';
@@ -148,7 +201,7 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
   const toolkit = [
     tool('get_session_brief', 'Read session policy, brief and available materials.', {}, session => {
       const { sessionId, learnerId, mode, workId, atomId, slotId, planId, genre, title, interactionPolicy, briefSummary, prewarmedBrief } = session;
-      return { sessionId, learnerId, mode, workId, atomId, slotId, planId, genre, title, interactionPolicy, briefSummary, prewarmedBrief,
+      return { sessionKind: session.sessionKind, sessionId, learnerId, mode, workId, atomId, slotId, planId, genre, title, interactionPolicy, briefSummary, prewarmedBrief,
         lessonBrief: session.lessonBrief, dynamicInterventionNotes: session.dynamicInterventionNotes,
         practiceItemIds: [...session.allowedPracticeItems.keys()], audioClipAtomIds: [...session.allowedAudioClips.keys()],
         practiceItems: [...session.allowedPracticeItems.values()].map(({ itemId, prompt, skillDimension, conceptIds }) =>
@@ -243,8 +296,11 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
   }
   return {
     emitPrewarmProgress,
-    registerSession(input: Omit<CompanionControlSession, 'observationDrafts' | 'stageSubscribers' | 'sessionVersion'> & { sessionVersion?: number }) {
-      const session: CompanionControlSession = { sessionVersion: 1, ...input, observationDrafts: [], stageSubscribers: new Set() };
+    registerSession(input: Omit<CompanionControlSession, 'observationDrafts' | 'stageSubscribers' | 'sessionVersion' | 'sessionKind' | 'debugTrace'> & {
+      sessionVersion?: number; sessionKind?: CompanionControlSession['sessionKind']; debugTrace?: PromptDebugTrace;
+    }) {
+      const session: CompanionControlSession = { sessionVersion: 1, sessionKind: 'lesson_bound', ...input,
+        debugTrace: input.debugTrace ?? recordDebugTrace({ sessionId: input.sessionId, kind: 'companion' }), observationDrafts: [], stageSubscribers: new Set() };
       sessions.set(input.sessionId, session);
       if (sessions.size > 64) sessions.delete(sessions.keys().next().value!);
       return session;
@@ -269,9 +325,12 @@ export function createCompanionControlPlane({ getGraph, getStore, preparedMediaP
     getOpenAiTools: () => toolkit.map(({ definition: { name, description, inputSchema } }) =>
       ({ type: 'function' as const, function: { name, description, parameters: inputSchema } })),
     async callTool(id: string, name: string, args: unknown) {
-      const entry = toolkit.find(tool => tool.definition.name === name);
-      if (!entry) throw requestError('Unknown companion tool');
-      return entry.run(requireSession(id), args);
+      const session = requireSession(id);
+      return traceTool(session.debugTrace, name, args, () => {
+        const entry = toolkit.find(tool => tool.definition.name === name);
+        if (!entry) throw requestError('Unknown companion tool');
+        return entry.run(session, args);
+      });
     },
     lookupGraphOrFts,
   };

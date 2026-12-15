@@ -72,7 +72,8 @@ export function createRuntimeAdapter({ ctx, config, dispose }: Awaited<ReturnTyp
         });
       }
       const endpointUrl = preset === 'learning-advisor' ? config.plannerMcpUrl : config.companionMcpUrl;
-      await bindMcpToolsToAgent(agentCtx, { endpointUrl, mcpToken, onToolCall, onToolResult, signal });
+      const advisorPrompt = preset === 'learning-advisor' ? [policy.persona, context].join('\n') : undefined;
+      await bindMcpToolsToAgent(agentCtx, { endpointUrl, mcpToken, onToolCall, onToolResult, signal, advisorPrompt });
     };
     const common = { agentOptions, signal, setup };
     const handle = await ctx.sessionPersistence.stat(sessionId)

@@ -443,8 +443,9 @@ async function workspaceLedger(
     return !q || [unit.displayText, unit.meaningBrief, unit.unitKey].some(value => value && lower(value).includes(q));
   });
   const withMedia = enrichAnchors(view, hasLocalMedia);
+  // Teacher-only assets are omitted by the graph and may survive as bare IDs in old evidence.
   const studentAnchors = async (anchors: SourceAnchor[] = []) =>
-    (await Promise.all(anchors.map(withMedia))).filter(anchor => !isInternalReferencePath(anchor.localRelPath));
+    (await Promise.all(anchors.map(withMedia))).filter(anchor => anchor.localRelPath && !isInternalReferencePath(anchor.localRelPath));
   return {
     learnerId: snapshot.learnerId,
     summary: {

@@ -25,8 +25,8 @@ test('planner permissions, read-only previews, version gate and atomic publicati
   for (const bearer of [guardian, await token({ role: 'learner', autonomyTier: 'self_directed_adult' })]) {
     const { result } = await (await rpc(bearer)).json();
     assert.deepEqual(result.tools.map((tool: { name: string }) => tool.name).sort(), [
-      'draft_external_progress_proposal', 'draft_policy_proposal', 'get_stage_overview', 'get_unit_coverage_ledger',
-      'list_diagnosis_cards', 'lookup_curriculum_graph', 'preview_stage_plan', 'query_learner_mastery',
+      'draft_external_progress_proposal', 'draft_playlist_changes', 'draft_policy_proposal', 'get_stage_overview', 'get_unit_coverage_ledger',
+      'list_diagnosis_cards', 'list_material_playlists', 'lookup_curriculum_graph', 'preview_playlist_changes', 'preview_stage_plan', 'query_learner_mastery',
     ]);
   }
   assert.equal((await (await rpc(guardian, 'publish')).json()).error.code, -32602);
@@ -36,6 +36,17 @@ test('planner permissions, read-only previews, version gate and atomic publicati
     return JSON.parse(result.content[0].text);
   };
   await call('get_stage_overview', { learnerId: 'other' }, true);
+  const { catalogSeries } = await call('list_material_playlists');
+  assert.ok(catalogSeries.length);
+  const playlist = await call('draft_playlist_changes', { ops: [
+    { seriesId: 'series:raz_f', op: 'add', count: 5 },
+    { seriesId: 'series:pu1', op: 'priority', nextPriority: { note: '先学' } },
+  ] });
+  const diffPreview = await call('preview_playlist_changes');
+  assert.equal(diffPreview.draftId, playlist.draftId);
+  assert.equal(diffPreview.changes[0].added.length, 5);
+  assert.equal(diffPreview.changes[1].after.nextPriority.note, '先学');
+  assert.deepEqual((await call('list_material_playlists')).playlists, []);
   const workId = 'pu1_u7';
   const atomId = (await get('graph/works/' + workId)).atoms[0].atomId;
   assert.equal((await call('get_unit_coverage_ledger', { workId })).workId, workId);
@@ -52,7 +63,7 @@ test('planner permissions, read-only previews, version gate and atomic publicati
   const external = 'draft_external_progress_proposal';
   await call(external, { draftId, workId: 'bogus' }, true);
   await call(external, { draftId, workId, atomIds: ['bogus'] }, true);
-  await call(external, { draftId, workId, atomIds: [atomId], note: '校外完成' });
+  await call(external, { workId, atomIds: [atomId], note: '校外完成' });
   const preview = await call('preview_stage_plan', { draftId });
   assert.ok(preview.valid, JSON.stringify(preview.issues));
   const record = await get('planner/drafts/' + draftId);

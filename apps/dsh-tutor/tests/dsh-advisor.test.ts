@@ -43,13 +43,12 @@ test('212 works: advisor suspends, resumes and previews without publishing', { t
     toolNames.push(tools.map(tool => tool.function.name));
     const history = JSON.stringify(messages);
     const step = requests.push(history);
-    const draftId = history.match(/draftId[^a-f0-9]+([a-f0-9-]{36})/)?.[1];
     const calls = [
       ['get_unit_coverage_ledger', { workId }],
       ['ask_user_question', { questions: [{ id: 'focus', question: '这周重点是什么？', options: [{ label: '复习' }, { label: '预习' }] }] }],
       ['draft_policy_proposal', { kind: 'weekly_override', patch: { notes: '复习' } }],
-      ['draft_external_progress_proposal', { draftId, workId, atomIds: [atomId] }],
-      ['preview_stage_plan', { draftId }],
+      ['draft_external_progress_proposal', { workId, atomIds: [atomId] }],
+      ['preview_stage_plan', {}],
     ];
     const [name, args] = calls[step - 1] ?? [];
     const delta = name ? { tool_calls: [{ index: 0, id: 'call_' + step, type: 'function',
@@ -101,6 +100,9 @@ test('212 works: advisor suspends, resumes and previews without publishing', { t
   const record = await get('planner/drafts/' + draftId);
   assert.equal(record.externalCompletions[0].atomId, atomId);
   assert.equal(record.preview.validation.valid, true);
-  assert.ok(toolNames.every(names => names.includes('ask_user_question')));
+  for (const name of ['ask_user_question', 'list_material_playlists', 'draft_playlist_changes', 'preview_playlist_changes']) {
+    assert.ok(toolNames.every(names => names.includes(name)), name);
+  }
+  assert.doesNotMatch(requests[0], /draftId/);
   assert.deepEqual(await state(), before);
 });

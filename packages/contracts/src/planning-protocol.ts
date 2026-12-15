@@ -358,3 +358,66 @@ export const WeeklyDeliveryBundleSchema = Type.Object({
   offlineTaskCards: Type.Array(OfflineTaskCardSchema),
 }, Closed);
 export type WeeklyDeliveryBundle = Static<typeof WeeklyDeliveryBundleSchema>;
+
+export const MaterialLifecycleStatusSchema = Type.Union([
+  Type.Literal("active"), Type.Literal("paused"), Type.Literal("available"),
+]);
+export type MaterialLifecycleStatus = Static<typeof MaterialLifecycleStatusSchema>;
+
+export const MaterialPreferenceSchema = Type.Partial(Type.Object({
+  autoPlayAudio: Type.Boolean(),
+  showChineseGloss: Type.Boolean(),
+  videoPlaybackMode: Type.Union([Type.Literal("continuous_manual_stop"), Type.Literal("episode_intensive")]),
+  trackCoreObjectives: Type.Boolean(),
+  trackFormalErrors: Type.Boolean(),
+  trackExplicitStuckMarks: Type.Boolean(),
+  trackListeningErrors: Type.Boolean(),
+  trackOralCheckIssues: Type.Boolean(),
+}), Closed);
+export type MaterialPreference = Static<typeof MaterialPreferenceSchema>;
+
+export const MaterialPlaylistItemSchema = Type.Object({
+  workId: Text, atomId: Type.Optional(Text), order: Count,
+  status: Type.Optional(Type.Union([
+    Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed"),
+    Type.Literal("external_completed"), Type.Literal("skipped"),
+  ])),
+  addedAt: Type.Optional(IsoDateTime),
+}, Closed);
+export type MaterialPlaylistItem = Static<typeof MaterialPlaylistItemSchema>;
+
+export const NextPriorityNoteSchema = Type.Object({
+  setAt: IsoDateTime, note: Type.Optional(Text), expiresAfterSingleSession: Type.Boolean(),
+}, Closed);
+export type NextPriorityNote = Static<typeof NextPriorityNoteSchema>;
+
+const Priority = Type.Union([NextPriorityNoteSchema, Type.Null()]);
+export const MaterialPlaylistSchema = Type.Object({
+  learnerId: Text, subjectId: Text, seriesId: Text, status: MaterialLifecycleStatusSchema,
+  items: Type.Array(MaterialPlaylistItemSchema),
+  cursorWorkId: Type.Optional(Text), cursorAtomId: Type.Optional(Text),
+  nextPriority: Type.Optional(Priority), preferences: MaterialPreferenceSchema,
+  lastStudiedAt: Type.Optional(IsoDateTime), version: Count, updatedAt: IsoDateTime,
+}, Closed);
+export type MaterialPlaylist = Static<typeof MaterialPlaylistSchema>;
+
+export const PlaylistExtensionSuggestionSchema = Type.Object({
+  seriesId: Text, suggestedWorkIds: Ids, count: Count, reason: Text,
+}, Closed);
+export type PlaylistExtensionSuggestion = Static<typeof PlaylistExtensionSuggestionSchema>;
+
+const ItemKey = { workId: Text, atomId: Type.Optional(Text) };
+export const PlaylistChangeOpSchema = Type.Union([
+  Type.Object({ op: Type.Literal("add"), item: MaterialPlaylistItemSchema }, Closed),
+  Type.Object({ op: Type.Literal("remove"), ...ItemKey }, Closed),
+  Type.Object({ op: Type.Literal("reorder"), ...ItemKey, order: Count }, Closed),
+  Type.Object({ op: Type.Literal("status"), status: MaterialLifecycleStatusSchema }, Closed),
+  Type.Object({ op: Type.Literal("priority"), nextPriority: Priority }, Closed),
+  Type.Object({ op: Type.Literal("preference"), preferences: MaterialPreferenceSchema }, Closed),
+]);
+export type PlaylistChangeOp = Static<typeof PlaylistChangeOpSchema>;
+
+export const PlaylistDiffPreviewSchema = Type.Object({
+  seriesId: Text, baseVersion: Count, operations: Type.Array(PlaylistChangeOpSchema), reason: Text,
+}, Closed);
+export type PlaylistDiffPreview = Static<typeof PlaylistDiffPreviewSchema>;

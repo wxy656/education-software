@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import type {
+  MaterialPlaylist, MaterialPreference, PlaylistExtensionSuggestion, WordLookupEvent, WorksheetGradingRecord,
   AtomProgressRecord,
   DimensionalMasteryState,
   EvidenceProtocolClient,
@@ -24,6 +25,8 @@ import type {
   WeeklyPlan,
 } from "@education-software/contracts";
 import {
+  applyFlashcardReview, applyHumanPassOverride, revokeHumanPassOverride, buildReviewBatch, isReviewSuppressed,
+  type FlashcardReviewAttempt, type FlashcardReviewConfig, type ReviewBatchInput,
   applyObjectivePracticeAttempt,
   applyTeachingObservation,
   rankForgettingQueue,
@@ -31,6 +34,10 @@ import {
 
 import { LocalDataError } from "./errors.js";
 import { applyMigrations } from "./migrations.js";
+import {
+  editPlaylist, materialGaps, type AdvisorSession, type GapOptions, type LearnerProfile, type PlaylistMutation,
+} from "./v22-helpers.js";
+export type { AdvisorSession, GapOptions, LearnerProfile, PlaylistMutation } from "./v22-helpers.js";
 
 type PlanningPolicy = StandingPolicy | WeeklyOverride;
 
@@ -56,10 +63,12 @@ function asConceptRecord<T extends { unitKey: string }>(
 
 function dueReviewStates(states: DimensionalMasteryState[], asOfIso: string): DimensionalMasteryState[] {
   const asOf = Date.parse(asOfIso);
-  const due = states.filter(({ status, repetition }) =>
-    status === "unstable" || status === "review_due"
-    || (repetition.nextReviewAt !== undefined && Date.parse(repetition.nextReviewAt) <= asOf),
-  );
+  const due = states.filter(state => {
+    const { status, repetition } = state;
+    if (isReviewSuppressed(state) || status === "cross_day_extracted_stable") return false;
+    return status === "unstable" || status === "review_due"
+      || (repetition.nextReviewAt !== undefined && Date.parse(repetition.nextReviewAt) <= asOf);
+  });
   return rankForgettingQueue(due, asOfIso).map(({ state }) => state);
 }
 
@@ -99,11 +108,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
 
       const { conceptIds, skillDimension, attemptId, trapIds, questionId } = report;
       // An offline retry can arrive after graph aliases or bank metadata have changed.
-      const applied = this.database.prepare(`
-        INSERT INTO evidence_idempotency_log (learner_id, attempt_id, applied_at) VALUES (?, ?, ?)
-        ON CONFLICT DO NOTHING
-      `).run(learnerId, attemptId, new Date().toISOString());
-      if (!applied.changes) return false;
+      if (!this.#claimAttempt(learnerId, attemptId)) return false;
       for (const conceptId of new Set(conceptIds)) {
         const existing = this.getDimensionalMastery(learnerId, conceptId, skillDimension);
 
@@ -123,7 +128,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     });
   }
 
-  #recordObservation(learnerId: string, report: ObservationReport, deduplicateSession: boolean): TeachingObservation {
+  #recordObservation(learnerId: string, report: ObservationReport, deduplicateSession: boolean, dueNow = false): TeachingObservation {
     const {
       kind: _kind, conceptId: unitKey, skillDimension = "general", createdAt = new Date().toISOString(), ...details
     } = report;
@@ -142,6 +147,7 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       trapId: report.trapId,
       misconceptionId: misconceptionId(learnerId, unitKey, report.trapId ?? observation.observationId),
     });
+    if (dueNow) transition.state.repetition.nextReviewAt = createdAt;
     this.upsertDimensionalMastery(transition.state);
     if (transition.misconception) this.recordMisconception(transition.misconception);
     return observation;
@@ -186,6 +192,8 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     return this.#transaction("BEGIN IMMEDIATE", () => {
       this.#writeProgress(progress);
       this.#writeExposedWork(exposure);
+      const seriesId = progress.seriesId ?? exposure.seriesId;
+      if (seriesId) this.consumeNextPriority(progress.learnerId, seriesId, progress.updatedAt);
       return observation && this.#recordObservation(progress.learnerId, observation, true);
     });
   }
@@ -504,6 +512,280 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       SELECT data FROM weekly_plans WHERE learner_id = ? AND json_type(data, '$.plan') = 'object'
       ORDER BY week_label DESC, plan_id
     `).all(learnerId).map(({ data }) => JSON.parse(data as string) as WeeklyDeliveryBundle);
+  }
+
+  upsertLearnerProfile(profile: LearnerProfile) {
+    const row = { ...profile, role: profile.role ?? "learner" };
+    this.database.prepare(`
+      INSERT INTO learner_profiles (learner_id, display_name, role, enabled_subjects_json, created_at, updated_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (learner_id) DO UPDATE SET display_name=excluded.display_name, role=excluded.role,
+        enabled_subjects_json=excluded.enabled_subjects_json, created_at=excluded.created_at,
+        updated_at=excluded.updated_at, data=excluded.data
+    `).run(row.learnerId, row.displayName, row.role, JSON.stringify(row.enabledSubjects),
+      row.createdAt, row.updatedAt, JSON.stringify(row));
+    return row;
+  }
+
+  getLearnerProfile(learnerId: string): LearnerProfile | null {
+    return this.#get("SELECT data FROM learner_profiles WHERE learner_id=?", learnerId);
+  }
+
+  listLearnerProfiles(): LearnerProfile[] {
+    return this.database.prepare("SELECT data FROM learner_profiles ORDER BY created_at, learner_id")
+      .all().map(row => JSON.parse(row.data as string));
+  }
+
+  getAdvisorSession(learnerId: string, subjectId: string, sessionId: string): AdvisorSession | null {
+    return this.#get("SELECT data FROM advisor_sessions WHERE learner_id=? AND subject_id=? AND session_id=?",
+      learnerId, subjectId, sessionId);
+  }
+
+  saveAdvisorSession(session: AdvisorSession) {
+    this.database.prepare(`
+      INSERT INTO advisor_sessions (learner_id, subject_id, session_id, base_version, updated_at, data)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (learner_id, subject_id, session_id) DO UPDATE SET
+        base_version=excluded.base_version, updated_at=excluded.updated_at, data=excluded.data
+    `).run(session.learnerId, session.subjectId, session.sessionId, session.baseVersion ?? null,
+      session.updatedAt, JSON.stringify(session));
+    return session;
+  }
+
+  commitAdvisorPlaylists(session: AdvisorSession, playlists: MaterialPlaylist[]) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { learnerId, subjectId, sessionId } = session;
+      if (this.getAdvisorSession(learnerId, subjectId, sessionId)?.revision !== session.revision) {
+        throw Object.assign(new LocalDataError("conflict", "Advisor draft changed"), { statusCode: 409 });
+      }
+      const saved = playlists.map(list => this.saveMaterialPlaylist(list, { expectedVersion: list.version }));
+      this.saveAdvisorSession({ ...session, revision: randomUUID(), updatedAt: new Date().toISOString() });
+      return saved;
+    });
+  }
+
+  deleteAdvisorSession(learnerId: string, subjectId: string, sessionId: string) {
+    return !!this.database.prepare("DELETE FROM advisor_sessions WHERE learner_id=? AND subject_id=? AND session_id=?")
+      .run(learnerId, subjectId, sessionId).changes;
+  }
+
+  getMaterialPlaylist(learnerId: string, seriesId: string): MaterialPlaylist | null {
+    return this.#get("SELECT data FROM material_playlists WHERE learner_id=? AND series_id=?", learnerId, seriesId);
+  }
+
+  listMaterialPlaylists(learnerId: string, {
+    subjectId, status,
+  }: Partial<Pick<MaterialPlaylist, "subjectId" | "status">> = {}): MaterialPlaylist[] {
+    return this.#list("material_playlists", learnerId,
+      "(status='active' AND next_priority_at IS NOT NULL) DESC, julianday(last_studied_at) DESC, series_id",
+      { subject_id: subjectId, status });
+  }
+
+  saveMaterialPlaylist(playlist: MaterialPlaylist, { expectedVersion }: { expectedVersion?: number } = {}) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const current = this.getMaterialPlaylist(playlist.learnerId, playlist.seriesId);
+      return this.#writePlaylist(playlist, current?.version ?? 0, expectedVersion);
+    });
+  }
+
+  #writePlaylist(playlist: MaterialPlaylist, version: number, expectedVersion?: number) {
+    if (expectedVersion !== undefined && expectedVersion !== version) {
+      throw Object.assign(new LocalDataError("conflict", "Playlist version changed", { expectedVersion, version }), {
+        status: 409, statusCode: 409,
+      });
+    }
+    const row = { ...playlist, version: version + 1, updatedAt: new Date().toISOString() };
+    this.database.prepare(`
+      INSERT INTO material_playlists (learner_id, subject_id, series_id, status, next_priority_at,
+        last_studied_at, version, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (learner_id, series_id) DO UPDATE SET subject_id=excluded.subject_id, status=excluded.status,
+        next_priority_at=excluded.next_priority_at, last_studied_at=excluded.last_studied_at,
+        version=excluded.version, updated_at=excluded.updated_at, data=excluded.data
+    `).run(row.learnerId, row.subjectId, row.seriesId, row.status, row.nextPriority?.setAt ?? null,
+      row.lastStudiedAt ?? null, row.version, row.updatedAt, JSON.stringify(row));
+    return row;
+  }
+
+  updateMaterialPreferences(learnerId: string, subjectId: string, seriesId: string, patch: MaterialPreference) {
+    return this.mutateMaterialPlaylist(learnerId, subjectId, seriesId, { preferences: patch });
+  }
+
+  mutateMaterialPlaylist(learnerId: string, subjectId: string, seriesId: string, mutation: PlaylistMutation) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const current = this.getMaterialPlaylist(learnerId, seriesId) ?? {
+        learnerId, subjectId, seriesId, status: "active", items: [], preferences: {}, version: 0, updatedAt: "",
+      };
+      if (current.subjectId !== subjectId) throw new LocalDataError("conflict", "Playlist belongs to another subject");
+      return this.#writePlaylist(editPlaylist(current, mutation), current.version, mutation.expectedVersion);
+    });
+  }
+
+  consumeNextPriority(learnerId: string, seriesId: string, studiedAt = new Date().toISOString()) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const current = this.getMaterialPlaylist(learnerId, seriesId);
+      if (!current) return null;
+      // A delayed offline completion must not consume a newer priority or move recency backwards.
+      if (current.lastStudiedAt && Date.parse(studiedAt) < Date.parse(current.lastStudiedAt)) return current;
+      const nextPriority = current.nextPriority && Date.parse(current.nextPriority.setAt) > Date.parse(studiedAt)
+        ? current.nextPriority : null;
+      if (current.lastStudiedAt === studiedAt && current.nextPriority === nextPriority) return current;
+      return this.#writePlaylist({ ...current, nextPriority, lastStudiedAt: studiedAt }, current.version);
+    });
+  }
+
+  computePlaylistExtensionSuggestion(
+    learnerId: string, seriesId: string, catalogWorkIds: readonly string[], batchSize = 5,
+  ): PlaylistExtensionSuggestion | null {
+    const list = this.getMaterialPlaylist(learnerId, seriesId);
+    if (!list?.items.length || batchSize <= 0 ||
+      list.items.some(item => !["completed", "external_completed", "skipped"].includes(item.status ?? ""))) return null;
+    const scheduled = new Set(list.items.map(item => item.workId));
+    const suggestedWorkIds = [...new Set(catalogWorkIds)].filter(id => !scheduled.has(id)).slice(0, batchSize);
+    return suggestedWorkIds.length ? {
+      seriesId, suggestedWorkIds, count: suggestedWorkIds.length, reason: "playlist_exhausted",
+    } : null;
+  }
+
+  getWorksheetGrading(learnerId: string, worksheetId: string): WorksheetGradingRecord | null {
+    return this.#get("SELECT data FROM worksheet_gradings WHERE learner_id=? AND worksheet_id=?", learnerId, worksheetId);
+  }
+
+  listWorksheetGradings(learnerId: string, {
+    workId, seriesId, status,
+  }: Partial<Pick<WorksheetGradingRecord, "workId" | "seriesId" | "status">> = {}): WorksheetGradingRecord[] {
+    return this.#list("worksheet_gradings", learnerId, "graded_at DESC, worksheet_id",
+      { work_id: workId, series_id: seriesId, status });
+  }
+
+  recordWorksheetGrading(record: WorksheetGradingRecord, {
+    worksheetConceptIds = [], skillDimension = "general",
+  }: { worksheetConceptIds?: readonly string[]; skillDimension?: string } = {}) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { learnerId, gradingId, worksheetId, workId, seriesId, status, gradedAt, updatedAt } = record;
+      this.database.prepare(`
+        INSERT INTO worksheet_gradings (grading_id, learner_id, worksheet_id, work_id, series_id, status, graded_at, updated_at, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (learner_id, worksheet_id) DO UPDATE SET grading_id=excluded.grading_id,
+          work_id=excluded.work_id, series_id=excluded.series_id, status=excluded.status,
+          graded_at=excluded.graded_at, updated_at=excluded.updated_at, data=excluded.data
+      `).run(gradingId, learnerId, worksheetId, workId, seriesId ?? null, status, gradedAt, updatedAt, JSON.stringify(record));
+      if (status === "completed_ungraded") return record;
+      const wrong = new Set(status === "graded_with_errors" ? record.wrongConceptIds : []);
+      for (const unitKey of new Set([...worksheetConceptIds, ...wrong])) {
+        const isCorrect = !wrong.has(unitKey);
+        const attemptId = JSON.stringify(["worksheet", gradingId, gradedAt, skillDimension, unitKey, isCorrect]);
+        if (!this.#claimAttempt(learnerId, attemptId)) continue;
+        const result = applyObjectivePracticeAttempt(this.getDimensionalMastery(learnerId, unitKey, skillDimension), {
+          learnerId, unitKey, skillDimension, attemptId, questionId: worksheetId, submittedAt: gradedAt, isCorrect,
+          errorKind: isCorrect ? undefined : record.errorKind, evidenceSource: "parent_offline_graded",
+          sourceAnchor: { assetId: worksheetId, unitOrBookId: workId },
+          misconceptionId: misconceptionId(learnerId, unitKey, worksheetId),
+        });
+        this.upsertDimensionalMastery(result.state);
+        if (result.misconception) this.recordMisconception(result.misconception);
+      }
+      return record;
+    });
+  }
+
+  listWordLookups(learnerId: string, {
+    workId, signalLevel,
+  }: Partial<Pick<WordLookupEvent, "workId" | "signalLevel">> = {}): WordLookupEvent[] {
+    return this.#list("word_lookup_signals", learnerId, "updated_at DESC, lookup_id",
+      { work_id: workId, signal_level: signalLevel });
+  }
+
+  recordWordLookup(input: Omit<WordLookupEvent, "lookupId" | "lookupCount" | "signalLevel" | "createdAt"> & {
+    createdAt?: string; explicitStuck?: boolean; revokeStuck?: boolean;
+  }): WordLookupEvent {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { explicitStuck, revokeStuck, createdAt = new Date().toISOString(), ...details } = input;
+      const { learnerId, workId, surfaceText } = details;
+      const normalized = surfaceText.trim().toLowerCase();
+      if (!normalized) throw new LocalDataError("invalid_data", "Lookup text is empty");
+      const previous = this.#get<WordLookupEvent>(`
+        SELECT data FROM word_lookup_signals WHERE learner_id=? AND work_id=? AND normalized_surface=?
+      `, learnerId, workId, normalized);
+      if (revokeStuck && !previous) throw new LocalDataError("not_found", "Lookup not found");
+      const lookupCount = (previous?.lookupCount ?? 0) + (revokeStuck ? 0 : 1);
+      const stuck = !revokeStuck && (explicitStuck || previous?.signalLevel === "explicit_stuck");
+      const conceptId = details.conceptId ?? previous?.conceptId;
+      const row: WordLookupEvent = {
+        ...previous, ...details, conceptId, lookupCount, lookupId: previous?.lookupId ?? randomUUID(),
+        signalLevel: stuck ? "explicit_stuck" : lookupCount >= 2 ? "lookup_weak_signal" : "quick_lookup",
+        createdAt: previous?.createdAt ?? createdAt,
+      };
+      this.database.prepare(`
+        INSERT INTO word_lookup_signals (lookup_id, learner_id, work_id, concept_id, surface_text, normalized_surface,
+          signal_level, lookup_count, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (learner_id, work_id, normalized_surface) DO UPDATE SET concept_id=excluded.concept_id,
+          surface_text=excluded.surface_text, signal_level=excluded.signal_level, lookup_count=excluded.lookup_count,
+          updated_at=excluded.updated_at, data=excluded.data
+      `).run(row.lookupId, learnerId, workId, conceptId ?? null, surfaceText, normalized, row.signalLevel,
+        lookupCount, row.createdAt, createdAt, JSON.stringify(row));
+      if (stuck && conceptId && (previous?.signalLevel !== "explicit_stuck" || previous.conceptId !== conceptId)) {
+        this.#recordObservation(learnerId, {
+          kind: "observation", conceptId, createdAt, skillDimension: "decoding_reading", channel: "external_app_log",
+          polarity: "hesitation_or_hint", note: surfaceText, anchor: { assetId: workId, unitOrBookId: workId },
+        }, false, true);
+      }
+      return row;
+    });
+  }
+
+  buildReviewBatch(learnerId: string, options: Pick<ReviewBatchInput, "asOfIso" | "targetMinutes" | "estimateSeconds">) {
+    return this.#transaction("BEGIN", () => buildReviewBatch({
+      ...options, states: this.listDimensionalMastery(learnerId),
+      exposedWorkIds: this.#list<ExposedWorkRecord>("exposed_work_pool", learnerId, "exposed_at DESC").map(r => r.workId),
+      spotCheckCandidates: this.listWordLookups(learnerId, { signalLevel: "lookup_weak_signal" })
+        .flatMap(({ conceptId, workId }) => conceptId ? [{
+          conceptId, workId, skillDimension: "decoding_reading", signalLevel: "lookup_weak_signal" as const,
+        }] : []),
+    }));
+  }
+
+  #claimAttempt(learnerId: string, attemptId: string) {
+    return !!this.database.prepare(`
+      INSERT INTO evidence_idempotency_log (learner_id, attempt_id, applied_at) VALUES (?, ?, ?)
+      ON CONFLICT DO NOTHING
+    `).run(learnerId, attemptId, new Date().toISOString()).changes;
+  }
+
+  recordFlashcardReview(attempt: FlashcardReviewAttempt, config?: FlashcardReviewConfig) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { learnerId, unitKey, skillDimension, attemptId } = attempt;
+      if (!this.#claimAttempt(learnerId, attemptId)) return false;
+      const result = applyFlashcardReview(this.getDimensionalMastery(learnerId, unitKey, skillDimension), attempt, config);
+      this.upsertDimensionalMastery(result.state);
+      if (result.misconception) this.recordMisconception({
+        ...result.misconception, misconceptionId: misconceptionId(learnerId, unitKey, attemptId),
+      });
+      return true;
+    });
+  }
+
+  #updateOverride(learnerId: string, conceptId: string, skillDimension: string,
+    update: (state: DimensionalMasteryState) => DimensionalMasteryState) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const current = this.getDimensionalMastery(learnerId, conceptId, skillDimension);
+      if (!current) throw new LocalDataError("not_found", "Mastery state not found");
+      const state = update(current);
+      this.upsertDimensionalMastery(state);
+      return state;
+    });
+  }
+
+  confirmHumanPass(learnerId: string, conceptId: string, skillDimension: string,
+    confirmation: Parameters<typeof applyHumanPassOverride>[1]) {
+    return this.#updateOverride(learnerId, conceptId, skillDimension, state => applyHumanPassOverride(state, confirmation));
+  }
+
+  revokeHumanPass(learnerId: string, conceptId: string, skillDimension: string, revokedAt = new Date().toISOString()) {
+    return this.#updateOverride(learnerId, conceptId, skillDimension, state => revokeHumanPassOverride(state, revokedAt));
+  }
+
+  queryCrossMaterialGaps(learnerId: string, options: GapOptions = {}) {
+    return materialGaps(this.listDimensionalMastery(learnerId), options);
   }
 
   #get<T>(sql: string, ...params: SQLInputValue[]): T | null {

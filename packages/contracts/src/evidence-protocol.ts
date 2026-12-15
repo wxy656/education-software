@@ -2,6 +2,7 @@ import { Type, type Static } from "@sinclair/typebox";
 
 import {
   VerificationFields,
+  ErrorKindSchema,
   DimensionalMasteryStateSchema,
   type MisconceptionRecord,
   MisconceptionRecordSchema,
@@ -186,3 +187,29 @@ export interface EvidenceProtocolClient {
     learnerId: string, misconceptionId: string, patch: MisconceptionRemediationPatch,
   ): Promise<void>;
 }
+
+export const LookupSignalLevelSchema = Type.Union([
+  Type.Literal("quick_lookup"), Type.Literal("lookup_weak_signal"), Type.Literal("explicit_stuck"),
+]);
+export type LookupSignalLevel = Static<typeof LookupSignalLevelSchema>;
+
+export const WordLookupEventSchema = Type.Object({
+  lookupId: Text, learnerId: Text, workId: Text,
+  pageNumber: Type.Optional(Type.Integer({ minimum: 0 })), tokenIndex: Type.Optional(Type.Integer({ minimum: 0 })),
+  surfaceText: Text, conceptId: Type.Optional(Text), signalLevel: LookupSignalLevelSchema,
+  lookupCount: Type.Optional(Type.Integer({ minimum: 1 })), createdAt: IsoDateTime,
+}, Closed);
+export type WordLookupEvent = Static<typeof WordLookupEventSchema>;
+
+export const WorksheetGradingStatusSchema = Type.Union([
+  Type.Literal("completed_ungraded"), Type.Literal("graded_with_errors"), Type.Literal("human_graded_all_correct"),
+]);
+export type WorksheetGradingStatus = Static<typeof WorksheetGradingStatusSchema>;
+
+export const WorksheetGradingRecordSchema = Type.Object({
+  gradingId: Text, learnerId: Text, worksheetId: Text, workId: Text, seriesId: Type.Optional(Text),
+  status: WorksheetGradingStatusSchema, wrongItemKeys: Type.Optional(Ids), wrongConceptIds: Type.Optional(Ids),
+  errorKind: Type.Optional(ErrorKindSchema), note: Type.Optional(Text), photoRef: Type.Optional(Text),
+  gradedAt: IsoDateTime, updatedAt: IsoDateTime,
+}, Closed);
+export type WorksheetGradingRecord = Static<typeof WorksheetGradingRecordSchema>;

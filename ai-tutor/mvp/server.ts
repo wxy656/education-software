@@ -672,11 +672,12 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       if (req.headers.origin && req.headers.origin !== requestUrl.origin) throw requestError('Forbidden', 403);
       const unavailable = () => send(res, 503, { error: '学习规划顾问服务未启动，您仍可直接在本页表单调整排课。' });
       if (!dshGateway.isConfigured()) return unavailable();
-      const { conversationId, text, clarificationResponse } = await jsonBody(req);
+      const { conversationId, subjectId = 'english', text, clarificationResponse } = await jsonBody(req);
+      if (!isText(conversationId) || !isText(subjectId)) throw requestError('Invalid advisor session');
       const learnerId = getStore().readLearner()!.learnerId;
       const actor = { memberId: learnerId, role: 'guardian' as const };
-      const target = { learnerId, autonomyTier: 'guided_child' as const, subjectId: 'english',
-        curriculumId: DEFAULT_PU1_CURRICULUM_PROFILE.curriculumId };
+      const target = { learnerId, autonomyTier: 'guided_child' as const, sessionId: conversationId, subjectId,
+        curriculumId: subjectId === 'english' ? DEFAULT_PU1_CURRICULUM_PROFILE.curriculumId : undefined };
       const runId = crypto.randomUUID();
       const controller = new AbortController();
       res.once('close', () => {

@@ -1,10 +1,12 @@
 import type {
-  AssessmentWeight, DimensionalMasteryState, MasteryStatus, MisconceptionRecord,
+  AssessmentWeight, DimensionalMasteryState, HumanOverrideRecord, ReviewEvidenceSource, MisconceptionRecord,
   AspectMasteryState, Independence, LearnerSnapshot, SourceAnchor, TeachingObservation,
 } from "@education-software/contracts";
 
-export const CROSS_DAY_SPACING_MS = 24 * 60 * 60 * 1000;
-export const MS_PER_DAY = CROSS_DAY_SPACING_MS;
+import { MS_PER_DAY } from "./review-batcher.js";
+export * from "./review-batcher.js";
+
+export const CROSS_DAY_SPACING_MS = MS_PER_DAY;
 
 type Forms = readonly string[];
 export type VerificationPolicy = Readonly<Record<string, Forms | Readonly<Record<string, Forms>>>>;
@@ -24,6 +26,10 @@ export const DEFAULT_ENGLISH_VERIFICATION_MATRIX: VerificationPolicy = {
 };
 
 interface Evidence {
+  sense?: string;
+  evidenceSource?: ReviewEvidenceSource;
+  errorKind?: TeachingObservation["errorKind"];
+  materialCategory?: TeachingObservation["materialCategory"];
   interactionFormId?: string;
   independence?: Independence;
   verificationAspect?: string;
@@ -53,24 +59,8 @@ export interface MasteryTransitionResult {
   misconception?: MisconceptionRecord;
 }
 
-export interface ForgettingRiskScore {
-  retrievability: number;
-  forgettingRisk: number;
-  overdueDays: number;
-  priorityScore: number;
-}
-
-export interface ForgettingQueueItem extends ForgettingRiskScore {
-  state: DimensionalMasteryState;
-}
-
-const statusWeight: Record<MasteryStatus, number> = {
-  unstable: 0.45, review_due: 0.3, learning: 0.15, unknown: 0.1, mastered: 0,
-};
-
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const addDays = (iso: string, days: number) => new Date(Date.parse(iso) + days * MS_PER_DAY).toISOString();
-const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 export function isVerificationFormAllowed(
   skillDimension: string, interactionFormId?: string, verificationAspect?: string,
@@ -87,8 +77,64 @@ function accepts({ skillDimension, interactionFormId, verificationAspect }: Pick
     (!verificationAspect || verificationAspect === aspect) && forms.includes(interactionFormId));
 }
 
-function append(ids: string[], id?: string) {
+function append<T extends string>(ids: T[], id?: T) {
   return id && !ids.includes(id) ? [...ids, id] : ids;
+}
+
+export function applyHumanPassOverride(
+  state: DimensionalMasteryState,
+  { pauseReviewReminders = true, ...confirmation }: Pick<HumanOverrideRecord, "confirmedAt" | "confirmedBy" | "note">
+    & { pauseReviewReminders?: boolean },
+): DimensionalMasteryState {
+  return { ...state, humanOverride: { ...confirmation, pauseReviewReminders }, updatedAt: confirmation.confirmedAt };
+}
+
+export function revokeHumanPassOverride(state: DimensionalMasteryState, revokedAt: string): DimensionalMasteryState {
+  if (!state.humanOverride) return state;
+  return { ...state, humanOverride: { ...state.humanOverride, revokedAt }, updatedAt: revokedAt };
+}
+
+export interface FlashcardReviewAttempt extends Pick<Evidence,
+  "attemptId" | "learnerId" | "unitKey" | "sense" | "skillDimension" | "isCorrect" | "submittedAt" | "sourceAnchor" | "patternSummary"
+> {
+  evidenceSource: "self_rating" | "unprompted_recall" | "human_verified";
+}
+
+export interface FlashcardReviewConfig {
+  requiredStreak?: number;
+  minSpacingMs?: number;
+}
+
+export function applyFlashcardReview(
+  current: DimensionalMasteryState | undefined, attempt: FlashcardReviewAttempt,
+  { requiredStreak = 3, minSpacingMs = CROSS_DAY_SPACING_MS }: FlashcardReviewConfig = {},
+) {
+  const result = transition(current, attempt, {}, true);
+  const { state } = result;
+  const { submittedAt, isCorrect, evidenceSource } = attempt;
+  let promotedToCrossDayStable = false;
+  if (state !== current && isCorrect && evidenceSource !== "self_rating" &&
+    (!state.lastUnpromptedSuccessAt || Date.parse(submittedAt) - Date.parse(state.lastUnpromptedSuccessAt) >= minSpacingMs)) {
+    state.unpromptedStreakCount = (state.unpromptedStreakCount ?? 0) + 1;
+    state.unpromptedSuccessTimestamps = [...(state.unpromptedSuccessTimestamps ?? []), submittedAt];
+    state.lastUnpromptedSuccessAt = submittedAt;
+    if (state.unpromptedStreakCount >= requiredStreak && state.status !== "mastered"
+      && state.status !== "cross_day_extracted_stable") {
+      state.status = "cross_day_extracted_stable";
+      state.graduatedAt = submittedAt;
+      promotedToCrossDayStable = true;
+    }
+  }
+  return { ...result, promotedToCrossDayStable };
+}
+
+function isSupported(source?: ReviewEvidenceSource) {
+  return source === "assisted_correct" || source === "tutor_followup" || source === "self_rating";
+}
+
+function recordSource(state: DimensionalMasteryState, { sense, evidenceSource }: Pick<Evidence, "sense" | "evidenceSource">) {
+  if (sense !== undefined) state.sense = sense;
+  if (evidenceSource) state.evidenceSources = append(state.evidenceSources ?? [], evidenceSource);
 }
 
 export function applyObjectivePracticeAttempt(
@@ -100,7 +146,7 @@ export function applyObjectivePracticeAttempt(
 }
 
 function transition(
-  current: DimensionalMasteryState | undefined, attempt: Evidence, policy: VerificationPolicy,
+  current: DimensionalMasteryState | undefined, attempt: Evidence, policy: VerificationPolicy, flashcard = false,
 ): MasteryTransitionResult {
   const { learnerId, unitKey, skillDimension, attemptId, questionId, submittedAt, trapId, verificationAspect } = attempt;
   if (current?.evidenceIds.includes(attemptId)) {
@@ -114,13 +160,21 @@ function transition(
     evidenceIds: [...(current?.evidenceIds ?? []), attemptId],
   };
   const result: MasteryTransitionResult = { state, promotedToMastered: false, demotedToUnstable: false };
+  recordSource(state, attempt);
   const previous = state.repetition;
-  const repetition = questionId || attempt.isCorrect
+  const repetition = flashcard || questionId || attempt.isCorrect
     ? { ...previous, reviewCount: previous.reviewCount + 1, lastReviewAt: submittedAt } : previous;
   const aspect = verificationAspect ? state.aspectStates?.[verificationAspect] : undefined;
 
   if (!attempt.isCorrect) {
-    if (state.status === "mastered") {
+    if (flashcard || state.unpromptedStreakCount !== undefined || state.status === "cross_day_extracted_stable") {
+      state.unpromptedStreakCount = 0;
+      state.unpromptedSuccessTimestamps = [];
+      delete state.lastUnpromptedSuccessAt;
+      delete state.graduatedAt;
+    }
+    if (state.status === "mastered" ||
+      (state.status === "cross_day_extracted_stable" && attempt.errorKind === "careless_calculation")) {
       state.status = "review_due";
       state.confidence = Math.max(0.55, round2(state.confidence - 0.15));
       state.repetition = {
@@ -142,7 +196,7 @@ function transition(
       result.misconception = {
         learnerId, unitKey, trapId, status: "active",
         misconceptionId: attempt.misconceptionId ?? `mis_${unitKey}_${trapId ?? questionId ?? attemptId}`,
-        patternSummary: attempt.patternSummary ?? `Incorrect practice response on ${questionId}`,
+        patternSummary: attempt.patternSummary ?? `Incorrect practice response on ${questionId ?? attemptId}`,
         occurrenceCount: 1, sourceAnchors: attempt.sourceAnchor ? [attempt.sourceAnchor] : [],
         lastOccurredAt: submittedAt,
       };
@@ -160,24 +214,35 @@ function transition(
     return result;
   }
 
+  const source = attempt.evidenceSource;
+  if (flashcard || isSupported(source)) {
+    if (state.status === "unknown") state.status = "learning";
+    const stabilityDays = Math.min(180, Math.max(1, round2(previous.stabilityDays * 1.15)));
+    state.repetition = { ...repetition, stabilityDays, nextReviewAt: addDays(submittedAt, stabilityDays) };
+    return result;
+  }
+
   if ((attempt.independence ?? "independent") !== "independent" || !accepts(attempt, policy)) {
     if (state.status === "unknown") state.status = "learning";
     return result;
   }
 
   const workId = attempt.sourceAnchor?.unitOrBookId;
-  const unitTest = attempt.assessmentWeight === "unit_test";
+  const offline = source === "parent_offline_graded";
+  const unitTest = !offline && attempt.assessmentWeight === "unit_test";
   const questions = state.distinctSuccessQuestionIds;
   const works = state.distinctSuccessWorkIds ?? [];
   const reset = state.status === "unstable" || state.status === "unknown";
-  const first = reset ? submittedAt : state.firstIndependentSuccessAt ?? previous.lastReviewAt ?? submittedAt;
+  // Legacy states can predate firstIndependentSuccessAt. A supported review cannot start that clock.
+  const legacyFirst = current?.evidenceSources ? undefined : previous.lastReviewAt;
+  const first = reset ? submittedAt : state.firstIndependentSuccessAt ?? legacyFirst ?? submittedAt;
   state.firstIndependentSuccessAt = first;
   state.distinctSuccessQuestionIds = append(questions, questionId);
   state.distinctSuccessWorkIds = append(works, workId);
 
   function qualifies(ids: string[], books: string[], since: string) {
     const distinct = (questionId && ids.some(id => id !== questionId)) || (workId && books.some(id => id !== workId));
-    return Boolean((workId && append(books, workId).length >= 3)
+    return Boolean((!offline && workId && append(books, workId).length >= 3)
       || (distinct && (unitTest || Date.parse(submittedAt) - Date.parse(since) >= CROSS_DAY_SPACING_MS)));
   }
 
@@ -198,13 +263,17 @@ function transition(
     if (state.status === "review_due" && !recovering) return result;
   }
   mastered ||= recovering || state.status === "mastered";
+  if (offline && state.status !== "mastered" && Date.parse(submittedAt) - Date.parse(first) < CROSS_DAY_SPACING_MS) {
+    mastered = false;
+  }
   const stability = previous.stabilityDays;
   const elapsed = previous.lastReviewAt ? Date.parse(submittedAt) - Date.parse(previous.lastReviewAt) : 0;
   const growth = unitTest ? 2.5 : elapsed / MS_PER_DAY >= stability * 0.8 ? 2.2 : 1.15;
   const stabilityDays = recovering && !unitTest ? Math.max(2, round2(stability * 0.85))
     : !stability ? (unitTest ? 2 : 1) : Math.min(180, Math.max(1, round2(stability * growth)));
   result.promotedToMastered = mastered && state.status !== "mastered";
-  state.status = mastered ? "mastered" : "learning";
+  if (mastered) state.status = "mastered";
+  else if (state.status !== "cross_day_extracted_stable") state.status = "learning";
   state.confidence = mastered ? Math.min(0.98, Math.max(0.85, state.confidence + 0.08))
     : unitTest ? 0.75 : Math.min(0.75, Math.max(0.5, state.confidence + 0.15));
   state.repetition = { ...repetition, stabilityDays, nextReviewAt: addDays(submittedAt, stabilityDays) };
@@ -220,8 +289,9 @@ export function applyTeachingObservation(
   const { observationId, learnerId, unitKey, polarity, createdAt, note, anchor } = observation;
   const skillDimension = observation.skillDimension ?? current?.skillDimension ?? "general";
   const positive = polarity === "positive_signal";
-  if (polarity === "confirmed_gap" || (positive && observation.channel !== "companion_voice"
-    && observation.independence === "independent")) {
+  const independent = observation.channel !== "companion_voice" && observation.independence === "independent";
+  if (polarity === "confirmed_gap" || (!positive && current?.status === "cross_day_extracted_stable")
+    || (positive && (independent || isSupported(observation.evidenceSource)))) {
     return transition(current, {
       ...observation, ...options, attemptId: observationId, skillDimension, submittedAt: createdAt,
       isCorrect: positive, patternSummary: note, sourceAnchor: anchor,
@@ -236,6 +306,7 @@ export function applyTeachingObservation(
     ...current, learnerId, unitKey, skillDimension,
     evidenceIds: [...(current?.evidenceIds ?? []), observationId], updatedAt: createdAt,
   };
+  recordSource(state, observation);
   if (state.status === "unknown") {
     state.status = "learning";
     state.confidence = positive ? 0.45 : 0.35;
@@ -259,30 +330,6 @@ export function applyTeachingObservation(
   };
 }
 
-export function computeForgettingRisk(state: DimensionalMasteryState, asOfIso: string): ForgettingRiskScore {
-  const { stabilityDays, lastReviewAt, nextReviewAt, lapseCount } = state.repetition;
-  const asOf = Date.parse(asOfIso);
-  const elapsedDays = lastReviewAt ? Math.max(0, (asOf - Date.parse(lastReviewAt)) / MS_PER_DAY) : 0;
-  // The FSRS-4.5 curve reaches 90% retrievability at one stability interval.
-  const retrievability = stabilityDays > 0 && lastReviewAt
-    ? Math.pow(1 + (19 / 81) * (elapsedDays / stabilityDays), -0.5)
-    : state.status === "unknown" ? 0 : 0.5;
-  const forgettingRisk = Math.round((1 - retrievability) * 10_000) / 10_000;
-  const overdueDays = nextReviewAt ? Math.max(0, (asOf - Date.parse(nextReviewAt)) / MS_PER_DAY) : 0;
-  const priorityScore = forgettingRisk + statusWeight[state.status]
-    + Math.min(0.25, lapseCount * 0.05) + Math.min(0.2, overdueDays * 0.02);
-  return { retrievability, forgettingRisk, overdueDays, priorityScore };
-}
-
-export function rankForgettingQueue(
-  states: readonly DimensionalMasteryState[],
-  asOfIso: string,
-): ForgettingQueueItem[] {
-  return states.map((state) => ({ state, ...computeForgettingRisk(state, asOfIso) })).sort((a, b) =>
-    b.priorityScore - a.priorityScore || b.overdueDays - a.overdueDays
-    || compareText(a.state.unitKey, b.state.unitKey) || compareText(a.state.skillDimension, b.state.skillDimension),
-  );
-}
 function union(a: string[] = [], b: string[] = []) {
   return [...new Set([...a, ...b])];
 }
@@ -299,7 +346,7 @@ export function consolidateSnapshotByAliases(
   const merged = new Map<string, Mastery>();
   for (const row of snapshot.mastery) {
     const conceptId = canonical(row.conceptId);
-    const key = JSON.stringify([conceptId, row.skillDimension]);
+    const key = JSON.stringify([conceptId, row.sense ?? "", row.skillDimension]);
     const prior = merged.get(key);
     if (!prior) {
       merged.set(key, { ...row, conceptId });
@@ -322,6 +369,9 @@ export function consolidateSnapshotByAliases(
     }
     merged.set(key, {
       ...newer, conceptId, evidenceIds,
+      ...(prior.evidenceSources || row.evidenceSources ? {
+        evidenceSources: [...new Set([...(prior.evidenceSources ?? []), ...(row.evidenceSources ?? [])])],
+      } : {}),
       distinctSuccessQuestionIds: union(prior.distinctSuccessQuestionIds, row.distinctSuccessQuestionIds),
       distinctSuccessWorkIds: union(prior.distinctSuccessWorkIds, row.distinctSuccessWorkIds),
       firstIndependentSuccessAt: newer.status === "unstable" ? undefined

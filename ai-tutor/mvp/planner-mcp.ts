@@ -1,26 +1,30 @@
 import { Type, type Static, type TProperties } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import {
-  StageFocusSchema, type GraphProtocolClient, type WeeklyDeliveryBundle, type StandingPolicy, type WeeklyOverride,
+  asRecord, StageFocusSchema, type GraphProtocolClient, type WeeklyDeliveryBundle, type StandingPolicy, type WeeklyOverride,
   type PolicyTranslationProposal, type EffectivePlanningPolicy,
 } from '@education-software/contracts';
 import {
   buildParentQuickReview, computeUnitCoverageLedger, DEFAULT_PU1_CURRICULUM_PROFILE as profile, DefaultPlanSolver,
   synthesizeEffectivePolicy, translatePolicyRequest, validateWeeklyDelivery,
 } from '@education-software/curriculum-planner';
-import type { LearnerStateStore } from '../src/local-data/index.js';
+import { recordDebugTrace, traceTool } from './companion-control-plane.js';
+import { listMaterialPlaylists, playlistOpsSchema, previewPlaylists, type AdvisorKey, type PlaylistDraft } from './advisor-playlists.js';
+import type { AdvisorSession, LearnerStateStore } from '../src/local-data/index.js';
 import { handleMcpRequest } from './companion-mcp.js';
 import { requestError } from './knowledge-api.js';
 import { PLANNER_TOOL_POLICIES } from './mcp-authorizer.js';
+
+export type { PlaylistChangeOp, PlaylistDiffPreview } from './advisor-playlists.js';
 
 const text = Type.String({ pattern: '\\S' });
 const optional = Type.Optional(text);
 export const externalSchema = Type.Array(Type.Object({ workId: text, atomId: text, note: optional, title: optional }));
 type External = Static<typeof externalSchema>;
 
-export interface PlannerDraftRecord {
+export interface PlannerDraftRecord extends AdvisorKey, PlaylistDraft {
   draftId: string;
-  learnerId: string;
+  revision: string;
   curriculumId: string;
   weekLabel: string;
   basePlanId?: string;
@@ -47,7 +51,12 @@ export function createPlannerDraftStore() {
       if (Date.now() - draft.createdAt < 3600000) return draft;
       records.delete(id);
     },
+    getBySession(learnerId: string, subjectId: string, sessionId: string) {
+      const draft = [...records.values()].findLast(d => d.learnerId === learnerId && d.subjectId === subjectId && d.sessionId === sessionId);
+      return draft && this.get(draft.draftId, learnerId);
+    },
     save(draft: PlannerDraftRecord) {
+      records.delete(draft.draftId);
       records.set(draft.draftId, draft);
       if (records.size > 32) records.delete(records.keys().next().value!);
     },
@@ -105,6 +114,7 @@ export async function externalSnapshot(graph: GraphProtocolClient, evidence: Lea
 }
 
 const fields = {
+  ops: Type.Optional(playlistOpsSchema),
   draftId: optional, weekLabel: optional, workId: optional, skillDimension: optional, status: optional,
   query: optional, ftsQuery: optional, request: optional, patch: Type.Optional(Type.Object({})),
   kind: Type.Optional(Type.Union([Type.Literal('standing'), Type.Literal('weekly_override')])),
@@ -115,12 +125,17 @@ function tool(name: string, description: string, properties: TProperties) {
   return { name, description, inputSchema: Type.Object(properties, { additionalProperties: false }) };
 }
 const tools = [
+  tool('list_material_playlists', '查看资料目录、单层播放列表、游标、偏好和剩余数量', {}),
+  tool('draft_playlist_changes', '追加跨资料调整。按数量顺序添加或从待学末尾移除，priority 传 null 取消优先。', {
+    ops: playlistOpsSchema, draftId: optional,
+  }),
+  tool('preview_playlist_changes', '校验会话中的全部播放列表调整，展示差异请用户确认', { draftId: optional }),
   tool('get_stage_overview', '查看活跃周计划、系列游标与完成数', {}),
   tool('get_unit_coverage_ledger', '查看教材单元四维覆盖账本', { workId: optional }),
   tool('list_diagnosis_cards', '查看诊断卡与阶段干预', {}),
   tool('query_learner_mastery', '查看掌握度、错因与近期观察', { workId: optional, skillDimension: optional, status: optional }),
   tool('lookup_curriculum_graph', '查看作品与原子、搜索概念或全文', { workId: optional, query: optional, ftsQuery: optional }),
-  tool('draft_policy_proposal', '生成待审策略变更，后续操作沿用 draftId', {
+  tool('draft_policy_proposal', '生成本次会话的待审策略变更', {
     draftId: optional, weekLabel: optional, kind: fields.kind, request: optional, patch: fields.patch,
   }),
   tool('draft_external_progress_proposal', '补录待确认进度，省略 atomIds 表示整部作品', {
@@ -137,7 +152,44 @@ type Context = {
   drafts: ReturnType<typeof createPlannerDraftStore>;
 };
 
-async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: string, name: string, args: Args) {
+const mirrors = new WeakMap<LearnerStateStore, Context['drafts']>();
+
+function managedDraft(evidence: LearnerStateStore, { learnerId, subjectId, sessionId }: AdvisorKey) {
+  const row = evidence.getAdvisorSession(learnerId, subjectId, sessionId);
+  return row?.draftId ? row as AdvisorSession & PlannerDraftRecord : undefined;
+}
+
+export async function applyAdvisorPlaylistProposal(ctx: AdvisorKey & {
+  evidence: LearnerStateStore; graph: GraphProtocolClient; expectedBaseVersions?: Record<string, number>;
+}) {
+  const { evidence, expectedBaseVersions } = ctx;
+  const draft = managedDraft(evidence, ctx);
+  if (!draft?.playlistOps.length) throw requestError('No playlist proposal');
+  for (const [seriesId, version] of Object.entries(draft.basePlaylistVersions)) {
+    if (expectedBaseVersions && expectedBaseVersions[seriesId] !== version) {
+      throw requestError('Playlist version changed: ' + seriesId, 409);
+    }
+  }
+  const { playlists, preview } = await previewPlaylists(ctx, draft);
+  if (preview.issues.some(issue => issue.conflict)) throw requestError('Playlist version changed', 409);
+  if (!preview.valid) throw requestError(preview.issues[0].message, 422);
+  const updated = evidence.commitAdvisorPlaylists({ ...draft, playlistOps: [], basePlaylistVersions: {} }, playlists);
+  mirrors.get(evidence)?.save(managedDraft(evidence, ctx)!);
+  return updated;
+}
+
+export async function runPlannerTool(context: Context, key: AdvisorKey, name: string, args: Record<string, unknown>, systemPrompt?: string) {
+  const tool = tools.find(t => t.name === name);
+  if (!tool) throw requestError('Unknown planner tool');
+  const trace = recordDebugTrace({ kind: 'advisor', sessionId: key.sessionId, systemPrompt });
+  return traceTool(trace, name, args, () => {
+    if (!Value.Check(tool.inputSchema, args)) throw requestError('Invalid planner arguments');
+    return runTool(context, key, name, args);
+  });
+}
+
+async function runTool({ getGraph, getEvidence, drafts }: Context, key: AdvisorKey, name: string, args: Args) {
+  const { learnerId, subjectId, sessionId } = key;
   const evidence = getEvidence();
   const active = await evidence.getActiveWeeklyDelivery(learnerId);
   const plan = active?.plan;
@@ -153,6 +205,8 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: st
   };
   const graph = getGraph();
   if (!graph) throw requestError('知识图谱未加载');
+  const ctx = { graph, evidence, ...key };
+  if (name === 'list_material_playlists') return listMaterialPlaylists(ctx);
   const { workId, query, ftsQuery, skillDimension, status } = args;
   if (name === 'get_unit_coverage_ledger') return coverageLedger(graph, evidence, learnerId, active, workId);
   if (name === 'lookup_curriculum_graph') return {
@@ -170,7 +224,16 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: st
       observations: evidence.listObservations(learnerId, { skillDimension }).filter(o => matches(o.unitKey)).slice(0, 20) };
   }
 
-  let draft = args.draftId ? drafts.get(args.draftId, learnerId) : undefined;
+  const current = managedDraft(evidence, key);
+  let draft: PlannerDraftRecord | undefined = current;
+  if (args.draftId && args.draftId !== current?.draftId) {
+    draft = drafts.get(args.draftId, learnerId);
+    if (draft?.subjectId !== subjectId || draft.sessionId !== sessionId) draft = undefined;
+    if (draft && current) throw requestError('Advisor draft changed', 409);
+  }
+  if (!args.draftId && draft && (draft.basePlanVersion !== basePlanVersion || (args.weekLabel && args.weekLabel !== draft.weekLabel))) {
+    draft = undefined;
+  }
   if (args.draftId && !draft) throw requestError('草案不存在或已过期');
   const weekLabel = args.weekLabel ?? draft?.weekLabel ?? plan?.weekLabel ?? new Date().toISOString().slice(0, 10);
   if (!draft) {
@@ -181,16 +244,43 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: st
       seriesTargets: { [mainSeriesId]: 1 }, carryOverUnfinished: true,
     };
     const weeklyOverride = policies.find((p): p is WeeklyOverride => p.kind === 'weekly_override' && p.weekLabel === weekLabel);
-    draft = { draftId: crypto.randomUUID(), learnerId, curriculumId, weekLabel, basePlanId: plan?.planId, basePlanVersion,
+    draft = { ...key, draftId: crypto.randomUUID(), revision: crypto.randomUUID(),
+      playlistOps: current?.playlistOps ?? [], basePlaylistVersions: current?.basePlaylistVersions ?? {},
+      curriculumId, weekLabel, basePlanId: plan?.planId, basePlanVersion,
       standingPolicy, weeklyOverride, externalCompletions: [], createdAt: Date.now() };
   }
   if (draft.weekLabel !== weekLabel) throw requestError('请为不同周次新建草案');
+  function save(record: PlannerDraftRecord) {
+    if (managedDraft(evidence, key)?.revision !== current?.revision) throw requestError('Advisor draft changed', 409);
+    const row = { ...record, revision: crypto.randomUUID(), updatedAt: new Date().toISOString() };
+    evidence.saveAdvisorSession(row);
+    mirrors.set(evidence, drafts);
+    drafts.save(row);
+  }
   const meta = { draftId: draft.draftId, basePlanVersion: draft.basePlanVersion };
+  if (name === 'draft_playlist_changes') {
+    const basePlaylistVersions = { ...draft.basePlaylistVersions };
+    const ops = structuredClone(args.ops!);
+    for (const op of ops) {
+      if (!Object.hasOwn(basePlaylistVersions, op.seriesId)) {
+        basePlaylistVersions[op.seriesId] = evidence.getMaterialPlaylist(learnerId, op.seriesId)?.version ?? 0;
+      }
+      if (op.op === 'priority' && op.nextPriority) op.nextPriority.setAt ??= new Date().toISOString();
+    }
+    const playlistOps = draft.playlistOps.concat(ops);
+    save({ ...draft, playlistOps, basePlaylistVersions });
+    return { ...meta, playlistOps, basePlaylistVersions };
+  }
+  if (name === 'preview_playlist_changes') {
+    const { preview } = await previewPlaylists(ctx, draft);
+    save(draft);
+    return { ...meta, ...preview };
+  }
   const { standingPolicy, weeklyOverride } = draft;
   if (name === 'draft_policy_proposal') {
     const approvedProposal = await translatePolicyRequest({ mode: 'direct', learnerId, standingPolicy, weeklyOverride,
       weekLabel, graph, evidence, request: args.request, kind: args.kind, patch: args.patch });
-    drafts.save({ ...draft, approvedProposal, preview: undefined });
+    save({ ...draft, approvedProposal, preview: undefined });
     const { summary, diff, proposedPolicy, ambiguities } = approvedProposal;
     return { ...meta, basePlanId: draft.basePlanId, summary, diff, proposedPolicy, ambiguities };
   }
@@ -199,7 +289,7 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: st
     const merged = new Map(draft.externalCompletions.map(row => [row.atomId, row]));
     for (const id of args.atomIds ?? detail.atoms.map(a => a.atomId)) merged.set(id, completion(detail, id, args.note));
     const externalCompletions = [...merged.values()];
-    drafts.save({ ...draft, externalCompletions, preview: undefined });
+    save({ ...draft, externalCompletions, preview: undefined });
     return { ...meta, externalCompletions };
   }
   const proposed = draft.approvedProposal?.proposedPolicy;
@@ -212,7 +302,7 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, learnerId: st
   const quickReview = buildParentQuickReview({ delivery, validation, snapshot, seriesList: await graph.listSeries(),
     diagnosisCards: await evidence.listParentDiagnosisCards(learnerId),
     interventions: await evidence.listStageInterventions(learnerId, { planId: delivery.plan.planId }) });
-  drafts.save({ ...draft, preview: { delivery, validation, effectivePolicy, quickReview } });
+  save({ ...draft, preview: { delivery, validation, effectivePolicy, quickReview } });
   return { ...meta, valid: validation.valid, issues: validation.issues, quickReview,
     slotCount: delivery.plan.slots.length, itemCount: delivery.assessmentSet.items.length };
 }
@@ -222,9 +312,11 @@ export function handlePlannerMcpRequest(req: Rpc[0], res: Rpc[1], url: URL, cont
   authorizer: Rpc[3], jsonBody: Rpc[4], send: Rpc[5]) {
   return handleMcpRequest(req, res, url, authorizer, jsonBody, send, {
     name: 'ai-tutor-planner', policies: PLANNER_TOOL_POLICIES, tools,
-    async call(caller, name, args) {
-      if (!Value.Check(tools.find(t => t.name === name)!.inputSchema, args)) throw requestError('Invalid planner arguments');
-      return runTool(context, caller.target.learnerId, name, args);
+    async call(caller, name, args, _body, params) {
+      const prompt = asRecord(params._meta)?.advisorPrompt;
+      const { learnerId, subjectId = 'english', sessionId = 'default' } = caller.target;
+      return runPlannerTool(context, { learnerId, subjectId, sessionId }, name, args,
+        typeof prompt === 'string' ? prompt : undefined);
     },
   });
 }

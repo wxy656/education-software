@@ -70,11 +70,11 @@ export function createTutorServer(runtime: ReturnType<typeof createRuntimeAdapte
           audience: actor.role === 'guardian' ? 'guardian' : target.autonomyTier,
           sessionId: `advisor:${target.learnerId}:${subject}:${actor.role}:${conversationId}`,
           input: answer ? `用户对澄清请求 ${answer.requestId} 的回答：\n${JSON.stringify(answer.answers, null, 2)}` : body.text!,
-          systemExtra: '信息不足时调用 ask_user_question。策略和补录须沿用同一 draftId，最后调用 preview_stage_plan 交给用户审校。不能直接发布。',
+          systemExtra: '信息不足时调用 ask_user_question。会话草案由后台自动保存。先用 list_material_playlists 查看各资料的单层播放列表，用 draft_playlist_changes 汇总跨资料调整，再用 preview_playlist_changes 展示差异。策略和补录用 preview_stage_plan 预览。请用户确认后由用户操作，不能直接发布。',
           onDelta: text => emit({ type: 'delta', text }),
           onToolCall: name => emit({ type: 'tool', name }),
           onToolResult(name, result) {
-            if (result.isError || !['draft_policy_proposal', 'draft_external_progress_proposal', 'preview_stage_plan'].includes(name)) return;
+            if (result.isError || !['draft_playlist_changes', 'preview_playlist_changes', 'draft_policy_proposal', 'draft_external_progress_proposal', 'preview_stage_plan'].includes(name)) return;
             const block = result.content[0];
             if (block.type !== 'text') return;
             const proposal = JSON.parse(block.text);
