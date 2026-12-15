@@ -9,9 +9,11 @@ import {
   SourceAnchorSchema, ExerciseSetItemOutcomeSchema, PhotoGradeItemDraftSchema, ErrorKindSchema,
   type StructuredReaderPack, type ExerciseSetItemOutcome,
 } from '@education-software/contracts';
+import type { PlaylistMutation } from '../src/local-data/v22-helpers.js';
 import { LocalDataError, type LearnerStateStore } from '../src/local-data/index.js';
 import { evaluateAsrSpeech, evaluateAiOralRetell } from './speech-eval-service.js';
 import { analyzePaperPhotos, confirmPaperPhotoGrade } from './paper-grading-service.js';
+import { explainPhrase, phraseInput, readerContext } from './reader-coach-service.js';
 import { previewPlaylists } from './advisor-playlists.js';
 import { listDebugTraces } from './companion-control-plane.js';
 import type { createCompanionService } from './companion-service.js';
@@ -132,8 +134,18 @@ async function playlistRoute(state: LearnerStateStore, graph: SqliteKnowledgeGra
   }
   if (jumpToAtomId && (!jumpToWorkId || !(await graph.getWorkDetail(jumpToWorkId))?.atoms.some(a => a.atomId === jumpToAtomId)))
     throw requestError('Invalid cursor');
+  const defaults = new Map<string, PlaylistMutation>();
+  function seed(id: string) {
+    const lessons = view.catalogLessons(id, null);
+    const items = view.defaultItems(id, lessons);
+    defaults.set(id, lessons.length ? { addItems: items } : { addWorkIds: items.map(i => i.workId) });
+  }
+  if (!state.listMaterialPlaylists(learnerId, { subjectId }).length) {
+    for (const card of view.cards()) if (card.status === 'active' && card.seriesId !== seriesId) seed(card.seriesId);
+  }
+  if (!current && !addItems && !addWorkIds && input.status !== 'paused') seed(seriesId);
   const playlist = state.mutateMaterialPlaylist(learnerId, subjectId, seriesId,
-    { ...input, addWorkIds, addItems, nextPriority: nextPriority && { note: nextPriority.note, setAt: nextPriority.setAt ?? now(), expiresAfterSingleSession: true } });
+    { ...input, addWorkIds, addItems, nextPriority: nextPriority && { note: nextPriority.note, setAt: nextPriority.setAt ?? now(), expiresAfterSingleSession: true } }, defaults);
   return { playlist, catalogLessons: view.catalogLessons(seriesId, playlist), extensionSuggestion: view.extension(seriesId) };
 }
 
@@ -185,6 +197,7 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
 
 export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody, send, pipelineApi, offlineCheckinApi,
   advisorChat, speak, transcribe, practiceBanksDir, readerPacksDir }: Dependencies) {
+  const llm = () => pipelineApi.providers().llm.ready ? pipelineApi.getLlm() : undefined;
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const reply = (data: unknown, status = 200) => send(res, status, data);
     try {
@@ -271,13 +284,20 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       }
       const workRoute = route.match(/^GET works\/([^/]+)$/);
       if (workRoute) return reply(await workView(graph, state, learnerId, decode(workRoute[1]), readerPacksDir));
-      const reader = route.match(/^(GET readers\/([^/]+)|POST readers\/([^/]+)\/word-lookup)$/);
+      const reader = route.match(/^(GET readers\/([^/]+)|POST readers\/([^/]+)\/(word-lookup|explain-phrase))$/);
       if (reader) {
         const workId = decode(reader[2] ?? reader[3]);
         const detail = await graph.getWorkDetail(workId);
         if (!detail) throw requestError('Work not found', 404);
-        if (req.method === 'POST') {
-          const surfaceText = required(input.surfaceText, 'surfaceText').trim();
+        const file = resolveLocalFile(readerPacksDir, workId + '.json');
+        if (file === null) throw requestError('Forbidden path', 403);
+        const pack: StructuredReaderPack | undefined = file ? JSON.parse(await readFile(file, 'utf8')) : undefined;
+        if (reader[4] === 'explain-phrase') {
+          if (!Value.Check(phraseInput, input)) throw requestError('Invalid phrase');
+          return reply(await explainPhrase(input, pack, llm()));
+        }
+        if (reader[4] === 'word-lookup') {
+          const surfaceText = required(input.surfaceText, 'surfaceText').trim().replace(/\s+/g, ' ');
           const match = detail.appearances.find(a => a.surfaceForm?.toLowerCase() === surfaceText.toLowerCase());
           const conceptId = isText(input.conceptId) ? await graph.resolveConceptId(input.conceptId) ?? undefined : match?.conceptId ??
             (await graph.searchConcepts({ text: surfaceText, limit: 8 })).find(c =>
@@ -289,9 +309,11 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           const lookup = state.recordWordLookup({ learnerId, workId, surfaceText, conceptId, explicitStuck, revokeStuck,
             ...(input.pageNumber !== undefined && { pageNumber: input.pageNumber }),
             ...(input.tokenIndex !== undefined && { tokenIndex: input.tokenIndex }) });
-          return reply({ ...lookup, ...lookup.conceptId && await conceptLabel(graph, lookup.conceptId) });
+          const label = lookup.conceptId ? await conceptLabel(graph, lookup.conceptId) : undefined;
+          const { meaningBrief, relatedPhrases } = readerContext(pack, surfaceText, input.pageNumber);
+          return reply({ ...lookup, ...label, meaningBrief: meaningBrief ?? label?.meaningBrief, relatedPhrases });
         }
-        const pack: StructuredReaderPack = JSON.parse(await readFile(readerFile(readerPacksDir, workId + '.json'), 'utf8'));
+        if (!pack) throw requestError('Reader file not found', 404);
         const pages = pack.pages.map(p => ({ ...p, imageRelPath: p.imageRelPath && prefix + p.imageRelPath.split('/').map(encodeURIComponent).join('/') }));
         const audio = pack.audioAssetId && await graph.getResourceAsset(pack.audioAssetId);
         const preferences = { autoPlayAudio: false, showChineseGloss: false, ...state.getMaterialPlaylist(learnerId, pack.seriesId)?.preferences };
@@ -345,7 +367,6 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
             attempt: state.getExerciseSetAttempt(learnerId, set.setId) });
         }
         const items = new Map(set.sections.flatMap(s => s.items.map(i => [i.itemKey, i] as const)));
-        const llm = () => pipelineApi.providers().llm.ready ? pipelineApi.getLlm() : undefined;
         if (action === 'evaluate-speech') {
           if (!Value.Check(speechSchema, input)) throw requestError('Invalid speech');
           const item = items.get(input.itemKey);

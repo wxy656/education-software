@@ -54,8 +54,11 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | GET /works/:workId | `/works/a?learnerId=lin`，成员可省略 | 返回 work、series、hasReaderPack、preferences（默认 `{}`）、mediaItems（含配对音频和字幕地址）、quizItems（优先改编稿）、concepts（去重，最多 60 项）。作品不存在返回 404 |
 | GET /readers/:workId | `/readers/a?learnerId=lin` | `{"pack":{"workId":"a","seriesId":"raz","audioUrl":"/api/assets/audio/media","pages":[{"pageNumber":1,"text":"Cat","imageRelPath":"/api/v2/reader-packs/one.png"}]},"preferences":{"autoPlayAudio":false,"showChineseGloss":false},"wordLookups":[],"stuckMarks":[],"quizItems":[{"atomId":"q","atomType":"reader_quiz_item","prompt":"Which animal says meow?"}]}` |
 | GET /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json` | 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。页面使用 pack 里的改写 URL |
-| POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫"}` |
+| POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填，支持单词或短语，去除首尾空白并合并连续空白。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫","relatedPhrases":[{"phrase":"big cat","glossZh":"大猫"}]}` |
+| POST /readers/:workId/explain-phrase | `{"phrase":"big cat","sentenceText":"I see a big cat.","pageNumber":2,"pageText":"I see a big cat."}`，仅 phrase 必填（1–120 字符，不能全为空白） | 返回 phrase、simpleEnglishExplain、examples（1–3 句）、kidPrompt、parentHintZh 和 source。按需调用模型（live_llm），未配置时使用本地提示（fallback） |
 | POST /items/complete | `{"workId":"a","seriesId":"raz","quizResults":[{"questionId":"q","conceptIds":["cat"],"skillDimension":"decoding_reading","isCorrect":true}]}` | `{"outcome":"passed_silently","aiInterventionNeeded":false,"quizStatus":"submitted","recordedCount":1,"nextItem":{"workId":"b","title":"A Dog"},"extensionSuggestion":null}` |
+
+查词时优先取指定页的 phraseGlosses 或 wordGlosses，再查其他页，最后取知识图谱释义。relatedPhrases 列出当前页中包含所查完整单词的短语，无匹配时为空数组。
 
 查词先为 quick_lookup，重复后为 lookup_weak_signal，主动标卡才为 explicit_stuck。完课必填 workId，可带 subjectId、seriesId、atomId、completedAt、skippedQuiz、quizResults、explicitStuckConceptIds。每条作答还可带 attemptId、assisted、interactionFormId、verificationAspect、sourceAnchor。跳过或未作答时可返回 completed_unverified 和 unverified。有错、求助或主动卡点触发 needs_ai_coaching，附 coachingContext。末项 nextItem 为 null。
 
@@ -65,7 +68,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 ## V06A 试卷库
 
-**GET /subjects/:subjectId/papers** 仅返回本学科 unit_paper，按 `series[] → units[] → papers[]` 分组。每卷含 setId、title、itemCount、modalityCounts、可选 printableUrl 和 attemptSummary。摘要示例为 `{"status":"unstarted","answeredItems":0,"totalItems":4,"correctItems":0,"accuracy":null,"modesUsed":[],"completedAt":null}`。
+**GET /subjects/:subjectId/papers** 仅返回本学科 unit_paper，按 `series[] → units[] → papers[]` 分组。每个系列含 currentUnitId（当前课节的单元 ID，缺省取 cursorWorkId，无进度时为 null）。每卷含 setId、title、itemCount、modalityCounts、可选 printableUrl 和 attemptSummary。摘要示例为 `{"status":"unstarted","answeredItems":0,"totalItems":4,"correctItems":0,"accuracy":null,"modesUsed":[],"completedAt":null}`。
 
 ## V06B 电子练习与拍照批改
 
@@ -98,7 +101,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 教材列表 GET、PATCH、POST 均返回 catalogLessons，每项含 unitId、unitTitle、lessonId、workId、atomId、title、lessonRole、sectionGroupId、practiceSetId 和 status。PATCH 或 POST 使用 `{"addItems":[{"workId":"pu1_u7","atomId":"pu1_u7:aj_42"}]}`，removeItems 和 reorderItems 同格式，重排须列全。跳转同时指定 jumpToWorkId 与 jumpToAtomId。规划顾问可用 items 指定课节。教材的顺延建议使用 suggestedItems，按课节追加。
 
-首次写入使用 expectedVersion 0。PATCH 各字段可选，removeWorkIds 删除条目，reorderWorkIds 应完整列出编辑后的作品 ID。nextPriority 为 null 时取消优先。preferences 按 MaterialPreference 合并，可设 autoPlayAudio、showChineseGloss、videoPlaybackMode 及跟踪开关。
+首次写入使用 expectedVersion 0，并保留同学科其他默认启用系列及其待学内容。首次编辑目标系列时，未指定追加内容且未暂停则沿用默认待学队列。PATCH 各字段可选，removeWorkIds 删除条目，reorderWorkIds 应完整列出编辑后的作品 ID。nextPriority 为 null 时取消优先。preferences 按 MaterialPreference 合并，可设 autoPlayAudio、showChineseGloss、videoPlaybackMode 及跟踪开关。
 
 **POST /advisor/chat**　用 fetch POST 流式读取 text/event-stream。请求 `{"learnerId":"lin","subjectId":"english","sessionId":"plan1","text":"追加一本读物"}`，追问可带 clarificationResponse。透传 DSH 事件，服务不可用时返回 503 JSON，如 `{"error":"学习规划顾问服务未启动，您仍可直接在本页表单调整排课。"}`。用同一成员、学科和 sessionId 预览及确认。
 
@@ -122,7 +125,7 @@ completedPaperCount 统计窗口内完成的试卷，paperAccuracy 为其中答�
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
-| GET /subjects/:subjectId/analytics | `?learnerId=lin&window=7d`，默认 7d，也可 30d 或 all | `{"window":"7d","decisionCards":{"gapCount":1,"items":[{"conceptId":"dog","displayText":"dog","strongStatus":"cross_day_extracted_stable","weakStatus":"unknown","inExposedPool":false}]},"seriesSummary":[{"seriesId":"raz","cursorWorkId":"b","periodCompletions":2,"quizzedWorks":1,"quizCoverage":0.5,"independentAccuracy":0.5,"activeGapCount":1,"completedPaperCount":1,"paperAccuracy":0.75}]}` |
+| GET /subjects/:subjectId/analytics | `?learnerId=lin&window=7d`，默认 7d，也可 30d 或 all | `{"window":"7d","decisionCards":{"gapCount":1,"items":[{"conceptId":"dog","displayText":"dog","strongStatus":"cross_day_extracted_stable","weakStatus":"unknown","inExposedPool":false}]},"seriesSummary":[{"seriesId":"raz","cursorWorkId":"b","cursorTitle":"Big Cats","periodCompletions":2,"quizzedWorks":1,"quizCoverage":0.5,"independentAccuracy":0.5,"activeGapCount":1,"completedPaperCount":1,"paperAccuracy":0.75}]}` |
 | GET /subjects/:subjectId/concepts/:conceptId/tristate | `/subjects/english/concepts/cat/tristate?learnerId=lin` | `{"conceptId":"cat","dimensions":[{"skillDimension":"decoding_reading","teachingObjective":{"required":true,"requiredBySeriesIds":["raz"]},"masteryEvidence":{"status":"unstable"},"reviewState":{"pool":"review_queue"}}],"timeline":[{"kind":"lookup","workId":"a","seriesId":"raz","at":"2026-12-15T08:00:00Z","data":{"surfaceText":"Cat"}}]}` |
 | POST /subjects/:subjectId/analytics/generate-targeted-practice | `{"conceptIds":["cat"],"skillDimension":"decoding_reading","title":"读词练习"}`，仅 conceptIds 必填 | `{"bankId":"target-5b07246a-f285-431f-8bf9-eb6f3808287b","title":"读词练习","questionCount":1,"bankUrl":"/api/practice/banks/target-5b07246a-f285-431f-8bf9-eb6f3808287b.json","launchUrl":"/practice/?bankId=target-5b07246a-f285-431f-8bf9-eb6f3808287b"}` |
 

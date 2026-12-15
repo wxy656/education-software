@@ -653,11 +653,17 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     return this.mutateMaterialPlaylist(learnerId, subjectId, seriesId, { preferences: patch });
   }
 
-  mutateMaterialPlaylist(learnerId: string, subjectId: string, seriesId: string, mutation: PlaylistMutation) {
+  mutateMaterialPlaylist(learnerId: string, subjectId: string, seriesId: string, mutation: PlaylistMutation,
+    defaults = new Map<string, PlaylistMutation>()) {
     return this.#transaction("BEGIN IMMEDIATE", () => {
-      const current = this.getMaterialPlaylist(learnerId, seriesId) ?? {
+      for (const [id, queue] of defaults) {
+        if (id !== seriesId && !this.getMaterialPlaylist(learnerId, id)) {
+          this.mutateMaterialPlaylist(learnerId, subjectId, id, { ...queue, status: "active", expectedVersion: 0 });
+        }
+      }
+      const current = this.getMaterialPlaylist(learnerId, seriesId) ?? editPlaylist({
         learnerId, subjectId, seriesId, status: "active", items: [], preferences: {}, version: 0, updatedAt: "",
-      };
+      }, defaults.get(seriesId) ?? {});
       if (current.subjectId !== subjectId) throw new LocalDataError("conflict", "Playlist belongs to another subject");
       return this.#writePlaylist(editPlaylist(current, mutation), current.version, mutation.expectedVersion);
     });

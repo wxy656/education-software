@@ -57,6 +57,12 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       : state.computePlaylistExtensionSuggestion(learnerId, seriesId, catalog.get(seriesId)!.map(w => w.workId), batchSize);
   }
 
+  function defaultItems(seriesId: string, entries = catalogLessons(seriesId, null)) {
+    return entries.length
+      ? entries.filter(l => !['completed', 'external_completed'].includes(l.status)).map(({ workId, atomId }) => ({ workId, atomId }))
+      : catalog.get(seriesId)!.filter(w => !completed.has(w.workId)).map(w => ({ workId: w.workId, atomId: undefined }));
+  }
+
   function cards() {
     const ordered = [...lists.map(l => l.seriesId), ...seriesIds.filter(id => !lists.some(l => l.seriesId === id))];
     return ordered.flatMap((seriesId, index) => {
@@ -66,9 +72,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       const available = catalog.get(seriesId)!;
       const status = list?.status ?? (!lists.length && index < 5 && available.length ? 'active' : 'available');
       const entries = catalogLessons(seriesId, list ?? null);
-      const remaining = list ? list.items.filter(pending) : entries.length
-        ? entries.filter(l => !['completed', 'external_completed'].includes(l.status))
-        : available.filter(w => !completed.has(w.workId)).map(w => ({ workId: w.workId, atomId: undefined }));
+      const remaining = list ? list.items.filter(pending) : defaultItems(seriesId, entries);
       const cursorWorkId = list?.cursorWorkId ?? remaining[0]?.workId ?? null;
       const cursorAtomId = list?.cursorAtomId ?? remaining[0]?.atomId;
       const currentLesson = entries.find(l => l.atomId === cursorAtomId);
@@ -89,10 +93,12 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
   }
 
   async function papers() {
+    const currentUnits = new Map(cards().map(card => [card.seriesId, card.currentLesson?.unitId ?? card.cursorWorkId]));
     const groups = groupBy(await paperSets(), s => s.seriesId);
     const attempts = new Map(state.listExerciseSetAttempts(learnerId, { setKind: 'unit_paper' }).map(a => [a.setId, a]));
     return { series: series.filter(s => groups.has(s.seriesId)).map(source => ({
-      ...source, units: [...groupBy(groups.get(source.seriesId)!, s => s.unitId)].map(([unitId, sets]) => ({
+      ...source, currentUnitId: currentUnits.get(source.seriesId) ?? null,
+      units: [...groupBy(groups.get(source.seriesId)!, s => s.unitId)].map(([unitId, sets]) => ({
         unitId, unitTitle: sets[0].unitTitle,
         papers: sets.map(({ setId, title, paperTag, itemCount, modalityCounts, printableAssetId, workId }) => {
           const a = attempts.get(setId);
@@ -148,7 +154,9 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     const labels = await Promise.all(conceptIds.map(id => conceptLabel(graph, id)));
     const decisionCards = state.queryCrossMaterialGaps(learnerId, { conceptIds, exposedConceptIds: [...exposedConceptIds],
       conceptLabels: new Map(labels.map(c => [c.conceptId, c.displayText])) });
-    const seriesSummary = cards().map(({ seriesId, title, cursorWorkId }) => {
+    const seriesSummary = cards().map(card => {
+      const { seriesId, title, cursorWorkId } = card;
+      const cursorTitle = card.currentLesson?.title ?? card.currentWork?.title ?? null;
       const completions = textbooks.has(seriesId) ? snapshot.atomProgress.filter(r =>
         (r.status === 'completed' || r.status === 'external_completed') && lessons.get(seriesId)?.some(l => l.primaryAtomId === r.atomId))
         : [...completed.values()];
@@ -157,7 +165,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
         .filter(a => Date.parse(a.completedAt!) >= Date.parse(since));
       const answered = papers.reduce((n, a) => n + a.answeredItems, 0);
       const quiz = state.quizSummary(learnerId, seriesId, since);
-      return { seriesId, title, cursorWorkId, periodCompletions, ...quiz,
+      return { seriesId, title, cursorWorkId, cursorTitle, periodCompletions, ...quiz,
         quizCoverage: periodCompletions ? quiz.quizzedWorks / periodCompletions : null,
         activeGapCount: decisionCards.items.filter(c => bySeries.get(seriesId)!.has(c.conceptId)).length,
         completedPaperCount: papers.length,
@@ -214,5 +222,5 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     return { bankId, title, questionCount: questions.length, bankUrl: bankPaths(file).dataPath, launchUrl: '/practice/?bankId=' + bankId };
   }
 
-  return { subjectProfile, sources, series, catalog, completed, cards, extension, catalogLessons, papers, home, batch, analytics, tristate, practice };
+  return { subjectProfile, sources, series, catalog, completed, cards, extension, defaultItems, catalogLessons, papers, home, batch, analytics, tristate, practice };
 }

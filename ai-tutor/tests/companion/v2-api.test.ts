@@ -58,10 +58,16 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const graph = SqliteKnowledgeGraphClient.open(graphFile);
   await mkdir(packs);
   await writeFile(join(packs, 'a.json'), JSON.stringify({ workId: 'a', seriesId, title: 'A', audioAssetId: 'audio',
-    pageCount: 1, generatedAt: date, pages: [{ pageNumber: 1, pdfPage: 1, imageRelPath: 'one.png', text: 'Cat', tokens: [], sentences: [] }] }));
+    pageCount: 2, generatedAt: date, pages: [
+      { pageNumber: 1, pdfPage: 1, imageRelPath: 'one.png', text: 'Cat', tokens: [], sentences: [], wordGlosses: { cat: '猫咪' } },
+      { pageNumber: 2, pdfPage: 2, text: 'I see a big cat.', tokens: [], sentences: [], wordGlosses: { cat: '小猫' },
+        phraseGlosses: { 'big cat': '大猫', 'cat nap': '小睡', 'cat food': '猫粮', 'catch me': '抓住我' } },
+    ] }));
   await writeFile(join(packs, 'one.png'), 'image');
   await writeFile(join(dir, 'a.mp3'), 'song');
   await writeFile(join(dir, 'a.pdf'), 'sheet');
+  const coach = { phrase: 'big cat', simpleEnglishExplain: 'It is a cat that is very big.',
+    examples: ['I see a big cat.', 'A big cat sleeps.'], kidPrompt: 'Can you say a sentence with big cat?', parentHintZh: '请孩子指一指大猫。' };
   const upstream = createServer(async (req, res) => {
     let payload = '';
     for await (const chunk of req) payload += chunk;
@@ -69,6 +75,10 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const body = JSON.parse(payload);
     if (req.url === '/chat/completions' && req.headers.authorization === 'Bearer local-secret') {
       const content = body.messages[0].content;
+      if (typeof content === 'string' && content.includes('simpleEnglishExplain')) {
+        const reply = content.includes('I see a big cat.') && content.includes('Look here!') ? coach : { ...coach, examples: [] };
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
+      }
       const result = typeof content === 'string'
         ? { score: 1, passed: true, feedbackZh: '表达清楚', matchedKeywords: ['cat'], missingPoints: [] }
         : { setId: 'test7', analyzedAt: date, photoRefs: [], summaryZh: content[1].type,
@@ -137,13 +147,28 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const list = en + 'playlists/raz';
   await t.test('catalog, single-layer edits, optimistic concurrency and focus', async () => {
     assert.equal((await call(en + 'playlists?track=graded_reader')).active.length, 1);
+    await call(list, { jumpToWorkId: 'video' }, 400, 'PATCH');
+    assert.equal((await call(en + 'playlists/show')).playlist.version, 0);
     const result = await call(list, { addWorkIds: ['a'], nextPriority: { note: 'first' }, expectedVersion: 0,
       jumpToWorkId: 'a', jumpToAtomId: 'read', preferences: { showChineseGloss: true } }, 200, 'PATCH');
     assert.equal(result.playlist.version, 1);
     await call(list, { status: 'paused', expectedVersion: 0 }, 409, 'PATCH');
     assert.equal((await call(list)).catalogWorks.length, 2);
     assert.equal((await call(en + 'home')).focusMaterial.nextPriority.note, 'first');
-    assert.equal((await call(en + 'playlists?status=available')).available.some((s: { seriesId: string }) => s.seriesId === 'show'), true);
+    const { active } = await call(en + 'playlists');
+    assert.equal(active.find((s: { seriesId: string }) => s.seriesId === 'show').remainingCount, 2);
+    assert.equal(active.find((s: { seriesId: string }) => s.seriesId === 'pu1').remainingCount, lessons.length);
+    assert.equal((await call(en + 'home')).activeMaterials.length, 3);
+  });
+
+  await t.test('first cursor edit keeps the default queue and explicit pause moves a sibling', async () => {
+    const { learnerId } = await call('members', { displayName: 'Jo', enabledSubjects: ['english'] }, 201);
+    const { playlist } = await call(list, { learnerId, jumpToWorkId: 'b' }, 200, 'PATCH');
+    assert.deepEqual(playlist.items.map((i: { workId: string }) => i.workId), ['a', 'b']);
+    await call(en + 'playlists/show', { learnerId, status: 'paused' }, 200, 'PATCH');
+    const groups = await call(en + 'playlists?learnerId=' + learnerId);
+    assert.deepEqual(groups.paused.map((s: { seriesId: string }) => s.seriesId), ['show']);
+    assert.equal(groups.active.length, 2);
   });
 
   await t.test('work detail separates media and quizzes for a learner', async () => {
@@ -176,12 +201,35 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     for (const signalLevel of ['quick_lookup', 'lookup_weak_signal', 'explicit_stuck']) {
       const lookup = await call('readers/a/word-lookup', { surfaceText: 'Cat', explicitStuck: signalLevel === 'explicit_stuck' });
       assert.equal(lookup.signalLevel, signalLevel);
-      assert.equal(lookup.meaningBrief, '猫');
+      assert.equal(lookup.meaningBrief, '猫咪');
       if (signalLevel === 'lookup_weak_signal') assert.equal((await call(en + 'review/batch')).batch[0].pool, 'pending_spot_check');
     }
     assert.equal((await call('readers/a')).stuckMarks.length, 1);
     await call('readers/a/word-lookup', { surfaceText: 'Cat', revokeStuck: true });
     assert.equal((await call('readers/a')).stuckMarks.length, 0);
+  });
+
+  await t.test('page glosses, whole-word phrase chips and graph fallback', async () => {
+    const lookup = 'readers/a/word-lookup';
+    const word = await call(lookup, { surfaceText: ' Cat ', pageNumber: 2 });
+    assert.equal(word.meaningBrief, '小猫');
+    assert.deepEqual(word.relatedPhrases, [{ phrase: 'big cat', glossZh: '大猫' },
+      { phrase: 'cat nap', glossZh: '小睡' }, { phrase: 'cat food', glossZh: '猫粮' }]);
+    const phrase = await call(lookup, { surfaceText: ' Big   cat ', pageNumber: 1 });
+    assert.equal(phrase.surfaceText, 'Big cat');
+    assert.equal(phrase.meaningBrief, '大猫');
+    assert.equal((await call('readers/b/word-lookup', { surfaceText: 'dog' })).meaningBrief, '狗');
+  });
+
+  const explain = 'readers/a/explain-phrase';
+  await t.test('phrase coach validates input and works offline with or without a pack', async () => {
+    for (const phrase of ['', '   ', 'a'.repeat(121)]) await call(explain, { phrase }, 400);
+    await call(explain, { phrase: 'cat', pageNumber: 1.5 }, 400);
+    const result = await call(explain, { phrase: 'big cat', pageNumber: 2 });
+    assert.equal(result.source, 'fallback');
+    assert.match(result.parentHintZh, /大猫/);
+    assert.ok(result.simpleEnglishExplain && result.kidPrompt && result.examples.length === 2);
+    assert.equal((await call('readers/b/explain-phrase', { phrase: 'dog' })).source, 'fallback');
   });
 
   await t.test('review budgets, override and cross-day graduation', async () => {
@@ -259,7 +307,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.deepEqual([target.learnerId, target.subjectId, target.sessionId], [learnerId, subjectId, 'plan1']);
     await call('advisor/chat', { ...key, text: 'offline' }, 503);
     const ctx = { getGraph: () => graph, getEvidence: () => evidence, drafts: createPlannerDraftStore() };
-    await runPlannerTool(ctx, key, 'draft_playlist_changes', { ops: [{ seriesId: 'show', op: 'add', count: 1 }] });
+    await runPlannerTool(ctx, key, 'draft_playlist_changes', { ops: [{ seriesId: 'show', op: 'remove', count: 1 }] });
     const p = await call('advisor/proposal?subjectId=english&sessionId=plan1');
     assert.equal(p.preview.valid, true);
     assert.doesNotMatch(JSON.stringify(p), /draftId/);
@@ -287,8 +335,10 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(decisionCards.items[0].inExposedPool, false);
     await call('items/complete', { workId: 'video', skippedQuiz: true });
     assert.equal((await call(en + 'analytics?window=30d')).decisionCards.items[0].inExposedPool, true);
-    assert.equal(seriesSummary[0].independentAccuracy, 0.5);
-    assert.equal(seriesSummary[0].quizCoverage, 0.5);
+    assert.equal(seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'pu1').cursorTitle, lessons[0].title);
+    const raz = seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'raz');
+    assert.equal(raz.independentAccuracy, 0.5);
+    assert.equal(raz.quizCoverage, 0.5);
     const drill = await call(en + 'concepts/cat/tristate');
     assert.equal(drill.dimensions.length, 2);
     assert.ok(drill.timeline.some((row: { kind: string }) => row.kind === 'lookup'));
@@ -302,6 +352,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   await t.test('lesson queues, section practice and merged unit paper', async () => {
     const library = await call(en + 'papers');
     assert.deepEqual(library.series.map((s: { seriesId: string }) => s.seriesId), ['pu1']);
+    assert.equal(library.series[0].currentUnitId, 'u7');
     const [unit] = library.series[0].units;
     assert.equal(unit.unitId, 'u7');
     assert.equal(unit.papers.length, 1);
@@ -377,5 +428,10 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(seed.tts.resolvedProvider, 'doubao');
     assert.doesNotMatch(JSON.stringify(seed), /seed-secret/);
     assert.equal(await (await fetch(api + preview, { method: 'POST', body: JSON.stringify({ text: 'Hi' }) })).text(), 'seed');
+  });
+  await t.test('live phrase coach uses page and sentence context and rejects invalid model output', async () => {
+    const input = { phrase: 'big cat', pageNumber: 2, sentenceText: 'Look here!' };
+    assert.deepEqual(await call(explain, input), { ...coach, source: 'live_llm' });
+    await call(explain, { ...input, pageText: 'Another page.' }, 502);
   });
 });
