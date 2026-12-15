@@ -184,7 +184,7 @@ test('MVP serves companion HTML and syntax-valid ES modules', { timeout: 30000 }
     if (origin) break;
   }
   assert.ok(origin);
-  for (const file of ['companion.html', 'companion.js', 'companion-stage.js']) {
+  for (const file of ['legacy/companion.html', 'companion.js', 'companion-stage.js']) {
     const response: Response = await fetch(origin + '/' + file);
     assert.equal(response.status, 200);
     const input = await response.text();

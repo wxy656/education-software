@@ -434,8 +434,11 @@ test('workspace routes serve local learning data, media and practice on one orig
     await json('/practice/outside.json', 403);
     await json('/practice/..%2Fpaper-tasks.json', 403);
     const indexSource = await readFile('mvp/public/index.html', 'utf8');
-    assert.match(await (await request('/')).text(), /id="todayTitle"/);
-    assert.equal(await (await request('/classroom')).text(), indexSource);
+    assert.match(await (await request('/')).text(), /id="app"/);
+    const classroomRedirect = await request('/classroom', { redirect: 'manual' });
+    assert.equal(classroomRedirect.status, 302);
+    assert.equal(classroomRedirect.headers.get('Location'), '/#v04');
+    assert.equal(await (await request('/legacy/index.html')).text(), indexSource);
     await rename(practiceDist, practiceDist + '-moved');
     assert.match((await json('/practice/', 404)).error, /npm run build:practice/);
   });

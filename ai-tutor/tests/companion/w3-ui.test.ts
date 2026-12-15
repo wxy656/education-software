@@ -52,17 +52,26 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
   const request = (route: string, init?: RequestInit) =>
     fetch(origin + route, { signal: AbortSignal.timeout(4000), ...init });
 
-  const topbarLinks = ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html'];
+  const redirects = [
+    ['home', 'v02'], ['companion', 'v07'], ['live', 'v07?mode=live'], ['classroom', 'v04'],
+    ['parent', 'v08'], ['quick-log', 'v09'], ['ledger', 'v10'], ['library', 'v08'],
+  ].flatMap(([page, view]) => [['/' + page, view], ['/' + page + '.html', view]]);
+  redirects.push(['/index.html', 'v04'], ['/parent?tab=log', 'v09?tab=log'],
+    ['/parent.html?tab=progress', 'v10?tab=progress'], ['/live?mode=free_ask', 'v07?mode=free_ask'],
+    ['/live.html?workId=a', 'v07?workId=a&mode=live'], ['/companion?workId=a%2Fb&atomId=b', 'v07?workId=a%2Fb&atomId=b']);
+  for (const [route, view] of redirects) {
+    const redirect = await request(route, { redirect: 'manual' });
+    assert.equal(redirect.status, 302, route);
+    assert.equal(redirect.headers.get('location'), '/#' + view, route);
+    const page = await request(route);
+    assert.equal(page.status, 200, route);
+    assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
+    assert.match(await page.text(), /id="app"/);
+  }
+  const shell = [/id="app"/, /\/v2\/app.js/, /\/v2\/styles.css/, /V2\.2/];
   const routes = [
-    ['/', 'text/html', [/id="packTabs"/, /id="taskCards"/, /当前阶段学习包/, /今日学习/], topbarLinks],
-    ['/home', 'text/html', [/id="packTabs"/, /id="taskCards"/, /当前阶段学习包/], topbarLinks],
-    ['/parent', 'text/html', [/id="parentTabs"/, /id="bank-review"/, /id="logForms"/], topbarLinks],
-    ['/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], topbarLinks],
-    ['/classroom', 'text/html', [/id="player"/], topbarLinks],
-    ['/quick-log', 'text/html', [/href="\/parent\?tab=log"/], topbarLinks],
-    ['/quick-log.html', 'text/html', [/href="\/parent\?tab=log"/], topbarLinks],
-    ['/ledger', 'text/html', [/href="\/parent\?tab=progress"/], topbarLinks],
-    ['/ledger.html', 'text/html', [/href="\/parent\?tab=progress"/], topbarLinks],
+    ['/', 'text/html', shell], ['/v2', 'text/html', shell], ['/v2/', 'text/html', shell],
+    ['/legacy/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html']],
     ['/workspace-ui.css', 'text/css'],
     ['/workspace-labels.js', 'text/javascript'],
     ['/quick-log.js', 'text/javascript'],
@@ -73,7 +82,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.ok(response.headers.get('content-type')?.startsWith(type), route);
     const body = await response.text();
     for (const hook of hooks) assert.match(body, hook, route);
-    if (route === '/' || route === '/home') assert.doesNotMatch(body, /本周 7 天一览/);
+    if (route === '/') assert.doesNotMatch(body, /本周 7 天一览/);
     if (type === 'text/html') assert.doesNotMatch(body, /name="(?:unitKey|curriculumId|trapId)"/, route);
     for (const href of links) assert.ok(body.includes(`href="${href}"`), `${route}: ${href}`);
   }));

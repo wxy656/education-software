@@ -131,6 +131,24 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal((await call(en + 'playlists?status=available')).available[0].seriesId, 'show');
   });
 
+  await t.test('work detail separates media, quizzes and worksheets for a learner', async () => {
+    const data = await call('works/a?learnerId=' + learnerId);
+    assert.equal(data.work.workId, 'a');
+    assert.equal(data.series.seriesId, seriesId);
+    assert.equal(data.hasReaderPack, true);
+    assert.deepEqual(data.preferences, { showChineseGloss: true });
+    assert.equal(data.mediaItems.length, 1);
+    assert.equal(data.mediaItems[0].mediaUrl, '/api/assets/pdf/media');
+    assert.equal(data.mediaItems[0].audioUrl, '/api/assets/audio/media');
+    assert.equal(data.quizItems.length, 1);
+    assert.deepEqual(data.quizItems[0].correctOptionIds, ['A']);
+    assert.deepEqual(data.quizItems[0].conceptIds, ['cat']);
+    assert.deepEqual(data.concepts, [{ conceptId: 'cat', displayText: 'cat', meaningBrief: '猫' }]);
+    assert.equal(data.worksheets[0].status, 'pending');
+    assert.equal((await call('works/b')).hasReaderPack, false);
+    await call('works/missing', undefined, 404);
+  });
+
   await t.test('reader pages, safe media and progressive lookup levels', async () => {
     const reader = await call('readers/a');
     assert.deepEqual(reader.preferences, { autoPlayAudio: false, showChineseGloss: true });

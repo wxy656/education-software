@@ -261,7 +261,10 @@ test('two synthetic course directories migrate to stable packages and load witho
   const coursesBody = await coursesResponse.json();
   assert.equal(coursesBody.courses.length, 2);
   assert.equal(coursesBody.defaultCourseId, listed[1].courseId);
-  const page = await (await fetch(`http://127.0.0.1:${port}/classroom`)).text();
+  const classroomRedirect = await fetch(`http://127.0.0.1:${port}/classroom`, { redirect: 'manual' });
+  assert.equal(classroomRedirect.status, 302);
+  assert.equal(classroomRedirect.headers.get('location'), '/#v04');
+  const page = await (await fetch(`http://127.0.0.1:${port}/legacy/index.html`)).text();
   assert.match(page, /id="courseTree"/);
   for (const course of coursesBody.courses) {
     const response = await fetch(

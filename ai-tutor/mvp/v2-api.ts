@@ -14,11 +14,12 @@ import { listDebugTraces } from './companion-control-plane.js';
 import type { createCompanionService } from './companion-service.js';
 import { fileContentType, resolveLocalFile, serveLibraryMedia } from './course-library/http.js';
 import { type createKnowledgeApi, isText, isTextList, requestError } from './knowledge-api.js';
+import { createLearningView } from './learning-view.js';
 import type { createOfflineCheckinApi } from './offline-checkin-api.js';
 import type { createPipelineApi } from './pipeline-api.js';
 import { applyAdvisorPlaylistProposal, managedDraft } from './planner-mcp.js';
 import { conceptLabel, subjectView, worksheetView } from './v2-analytics.js';
-import { assetUrl } from './workspace-api.js';
+import { assetUrl, matchingAsset } from './workspace-api.js';
 
 type Body = Record<string, unknown>;
 type Dependencies = Pick<Parameters<typeof createKnowledgeApi>[0], 'send' | 'getStore' | 'practiceBanksDir'> & {
@@ -136,6 +137,53 @@ async function playlistRoute(state: LearnerStateStore, graph: SqliteKnowledgeGra
   return { playlist, extensionSuggestion: view.extension(seriesId) };
 }
 
+const quizTypes = new Set(['reader_quiz_item', 'objective_item', 'controlled_adaptation', 'golden_audio_clip']);
+const preparedUrl = (path?: string) => path && '/api/companion/prepared-media/' +
+  path.replace(/^prepared-media\//, '').split('/').map(encodeURIComponent).join('/');
+
+async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateStore, learnerId: string,
+  workId: string, readerPacksDir: string) {
+  const detail = await graph.getWorkDetail(workId);
+  if (!detail) throw requestError('Work not found', 404);
+  const { work, atoms, appearances } = detail;
+  const view = createLearningView(graph);
+  const series = (await view.listSeries()).find(s => s.seriesId === work.seriesId);
+  const mediaItems = await Promise.all(atoms.filter(a => !quizTypes.has(a.atomType) && a.atomType !== 'paper_or_oral_item')
+    .map(async ({ atomId, atomType, title = work.title, durationMs, sourceAnchor }) => {
+      const { assetId } = sourceAnchor;
+      const asset = await view.getResourceAsset(assetId);
+      const mediaKind = asset?.mediaKind;
+      const pair = async (mediaKind: 'audio' | 'subtitle') => asset &&
+        matchingAsset(asset, await view.listResourceAssets({ collection: asset.collection, mediaKind }), title);
+      const audio = mediaKind === 'pdf' ? await pair('audio') : mediaKind === 'audio' ? asset : null;
+      const subtitle = mediaKind === 'video' ? await pair('subtitle') : null;
+      return { atomId, atomType, title, durationMs: durationMs ?? work.durationMs, assetId, mediaKind,
+        mediaUrl: asset && assetUrl(assetId), audioUrl: audio && assetUrl(audio.assetId), sourceAnchor,
+        subtitleUrl: subtitle && assetUrl(subtitle.assetId, 'subtitles.vtt'),
+        transcriptUrl: subtitle && assetUrl(subtitle.assetId, 'transcript') };
+    }));
+  const quizItems = atoms.filter(a => quizTypes.has(a.atomType)).map(atom => {
+    const draft = atom.preparedAdaptationDraft;
+    const { prompt, passage, options, correctOptionIds, interactionFormId, sourceAnchor } = draft ?? atom;
+    const slice = atom.preparedMediaSlices?.[0];
+    const rows = appearances.filter(a => a.atomId === atom.atomId);
+    const skills = [...new Set(rows.flatMap(a => a.targetSkills ?? []))];
+    return { atomId: atom.atomId, atomType: atom.atomType, prompt, passage, correctOptionIds, interactionFormId,
+      options: options?.map(({ optionId, text, audioRelPath, imageRelPath }) =>
+        ({ optionId, text, audioUrl: preparedUrl(audioRelPath), imageUrl: preparedUrl(imageRelPath) })),
+      conceptIds: [...new Set(rows.map(a => a.conceptId))],
+      skillDimensionIds: atom.skillDimensionIds?.length ? atom.skillDimensionIds : skills.length ? skills : work.skillDimensionIds,
+      verificationAspect: atom.atomType === 'reader_quiz_item' ? 'comprehension' : undefined, sourceAnchor,
+      audioUrl: preparedUrl(draft?.audioRelPath ?? slice?.audioRelPath),
+      imageUrl: preparedUrl(draft?.imageRelPath ?? slice?.keyframeRelPath) };
+  });
+  const ids = [...new Set(appearances.map(a => a.conceptId))].slice(0, 60);
+  return { work, series, hasReaderPack: !!resolveLocalFile(readerPacksDir, workId + '.json'),
+    preferences: state.getMaterialPlaylist(learnerId, work.seriesId)?.preferences ?? {}, mediaItems, quizItems,
+    concepts: await Promise.all(ids.map(id => conceptLabel(graph, id))),
+    worksheets: (await graph.listWorksheets({ workId })).map(sheet => worksheetView(sheet, state, learnerId)) };
+}
+
 export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody, send, pipelineApi, offlineCheckinApi,
   advisorChat, speak, practiceBanksDir, readerPacksDir }: Dependencies) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -221,6 +269,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         if (!proposal?.playlistOps.length) throw requestError('Proposal not found', 404);
         return reply({ sessionId: ctx.sessionId, preview: (await previewPlaylists(ctx, proposal)).preview });
       }
+      const workRoute = route.match(/^GET works\/([^/]+)$/);
+      if (workRoute) return reply(await workView(graph, state, learnerId, decode(workRoute[1]), readerPacksDir));
       const reader = route.match(/^(GET readers\/([^/]+)|POST readers\/([^/]+)\/word-lookup)$/);
       if (reader) {
         const workId = decode(reader[2] ?? reader[3]);

@@ -56,9 +56,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeRoot = path.resolve(here, '..');
 const root = path.basename(runtimeRoot) === 'dist' ? path.dirname(runtimeRoot) : runtimeRoot;
 const publicDir = path.join(root, 'mvp', 'public');
-const pageRoutes = new Map([
-  ['/', 'home.html'], ['/companion', 'companion.html'], ['/quick-log', 'quick-log.html'], ['/ledger', 'ledger.html'],
-  ['/classroom', 'index.html'], ['/parent', 'parent.html'], ['/home', 'home.html'],
+const legacyViews = new Map([
+  ['home', 'v02'], ['companion', 'v07'], ['live', 'v07'], ['classroom', 'v04'],
+  ['parent', 'v08'], ['quick-log', 'v09'], ['ledger', 'v10'], ['library', 'v08'],
 ]);
 const browserMediaModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/media'));
 const visualBufferModule = fileURLToPath(import.meta.resolve('@education-software/ai-core/visual-buffer'));
@@ -415,8 +415,18 @@ async function serveVideo(req: IncomingMessage, res: ServerResponse, courseId: s
 }
 
 async function serveStatic(req: IncomingMessage, res: ServerResponse) {
-  const pathname = decodeURIComponent(new URL(req.url || '/', `http://${req.headers.host}`).pathname);
-  const relative = pageRoutes.get(pathname) ?? pathname.replace(/^\/+/, '');
+  const url = new URL(req.url || '/', `http://${req.headers.host}`);
+  const pathname = decodeURIComponent(url.pathname);
+  const entry = pathname === '/index.html' ? 'classroom' : pathname.slice(1).replace(/\.html$/, '');
+  let view = legacyViews.get(entry);
+  if (view) {
+    const tab = url.searchParams.get('tab');
+    if (entry === 'parent') view = tab === 'log' ? 'v09' : tab === 'progress' ? 'v10' : view;
+    if (entry === 'live' && !url.searchParams.has('mode')) url.searchParams.append('mode', 'live');
+    res.writeHead(302, { Location: '/#' + view + url.search });
+    return res.end();
+  }
+  const relative = ['/', '/v2', '/v2/'].includes(pathname) ? 'v2/index.html' : pathname.replace(/^\/(legacy\/)?/, '');
   const modules = {
     'browser-media-sources.js': browserMediaModule,
     'visual-buffer.js': visualBufferModule,
@@ -1041,6 +1051,12 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
     if (statusCode === 413 && !req.complete) {
       res.setHeader('Connection', 'close');
       req.resume();
+      await new Promise<void>(resolve => {
+        const done = () => resolve();
+        req.once('end', done);
+        req.once('close', done);
+        req.once('error', done);
+      });
     }
     send(res, statusCode || 500, { error: error instanceof Error ? error.message : 'server error' });
   }

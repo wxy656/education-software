@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-display="desktop">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>家庭 AI 学习平台 (V2.2)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/v2/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell"></div>
+  <div id="drawer-root"></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <!-- TV 键盘导航提示栏（切至大屏模式时显示） -->
+  <div id="tv-hint-bar" class="tv-hint-bar" aria-hidden="true">
+    <span><span class="kbd">↑↓←→</span> 移动焦点</span>
+    <span><span class="kbd">Enter</span> 确认执行</span>
+    <span><span class="kbd">Esc</span> 返回 / 暂停</span>
+    <span><span class="kbd">R</span> 重听</span>
+    <span><span class="kbd">A</span> 问助教</span>
+    <span><span class="kbd">T</span> 切换标准 / 大屏字号</span>
+  </div>
+  <script type="module" src="/v2/app.js"></script>
+</body>
+</html>

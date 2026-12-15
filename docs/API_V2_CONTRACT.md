@@ -51,6 +51,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
+| GET /works/:workId | `/works/a?learnerId=lin`，成员可省略 | 返回 work、series、hasReaderPack、preferences（默认 `{}`）、mediaItems（含配对音频和字幕地址）、quizItems（优先改编稿）、concepts（去重，最多 60 项）及 worksheets（含批改状态）。作品不存在返回 404 |
 | GET /readers/:workId | `/readers/a?learnerId=lin` | `{"pack":{"workId":"a","seriesId":"raz","audioUrl":"/api/assets/audio/media","pages":[{"pageNumber":1,"text":"Cat","imageRelPath":"/api/v2/reader-packs/one.png"}]},"preferences":{"autoPlayAudio":false,"showChineseGloss":false},"wordLookups":[],"stuckMarks":[],"quizItems":[{"atomId":"q","atomType":"reader_quiz_item","prompt":"Which animal says meow?"}]}` |
 | GET /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json` | 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。页面使用 pack 里的改写 URL |
 | POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫"}` |
