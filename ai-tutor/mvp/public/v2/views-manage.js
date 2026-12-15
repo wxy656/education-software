@@ -43,7 +43,7 @@ export function libraryView({ lists, tracks, track }) {
     `<h2>${esc(label)} · ${esc(lists[group].length)}</h2><section class="grid-3">${lists[group].map(c =>
     `<article class="card stack"><div class="row-between"><span class="badge badge-blue">${esc(genreLabel(c.genre))}</span>
     <span class="muted">待学 ${esc(c.remainingCount)}</span></div><h2>${esc(c.title)}</h2>
-    <div>${esc(c.currentWork?.title)}</div><div class="row card-foot">${btn('editList','编辑歌单',c.seriesId,'primary')}
+    <div>${esc(c.currentWork?.title)}</div><div class="row card-foot">${btn('editList','调整待学列表',c.seriesId,'primary')}
     ${group === 'active' ? btn('priority',c.nextPriority ? '取消优先' : '设为下次优先',c.seriesId) : ''}
     ${btn('lifecycle',group === 'active' ? '挂起' : group === 'paused' ? '恢复在学' : '加入在学',c.seriesId)}
     ${c.extensionSuggestion ? btn('appendBatch','顺延追加下一批',c.seriesId) : ''}</div></article>`).join('')}</section>`).join('')
@@ -57,7 +57,7 @@ function queueView({ ids, catalogWorks, cursor }) {
     <div class="row">${i ? btn('up','上移',id) : ''}${i+1 < ids.length ? btn('down','下移',id) : ''}
     ${btn('jump',id === cursor ? '当前起点' : '跳至此处',id,id === cursor ? 'primary' : 'outline')}
     ${btn('removeWork','移除',id,'ghost')}</div></div>`).join('') + (remaining.length ?
-    `<div class="row"><select id="addWork" aria-label="目录作品">${options(remaining.map(w => [w.workId,w.title]))}</select>${btn('addWork','加入歌单')}</div>` : '')
+    `<div class="row"><select id="addWork" aria-label="目录作品">${options(remaining.map(w => [w.workId,w.title]))}</select>${btn('addWork','加入待学列表')}</div>` : '')
 }
 
 export function editorView(d) {
@@ -65,7 +65,7 @@ export function editorView(d) {
   return `<div class="row">${check('prefs','autoPlayAudio','自动朗读',p.autoPlayAudio)}${check('prefs','showChineseGloss','中文释义',p.showChineseGloss)}
     <select id="playback" aria-label="播放模式">${options([['continuous_manual_stop','连续播放 · 手动停止'],['episode_intensive','单集精学']],p.videoPlaybackMode ?? playbackDefault(d.series))}</select></div>
     <p class="muted">跳转只调整学习起点，之前未读的作品仍会保留。</p>
-    <div class="stack" id="queue">${queueView(d)}</div>${btn('saveList','保存歌单','','primary')}`
+    <div class="stack" id="queue">${queueView(d)}</div>${btn('saveList','保存待学列表','','primary')}`
 }
 
 export function worksheetView(m) {
@@ -148,7 +148,7 @@ export function manageActions({ render, openDrawer, ask }) {
       }
     } catch (error) {
       if (error.status !== 409) throw error
-      toast('歌单已更新，请重新确认')
+      toast('待学列表已更新，请重新确认')
     }
     await refresh()
   }
@@ -157,7 +157,7 @@ export function manageActions({ render, openDrawer, ask }) {
     const p = draft.playlist
     draft.ids = !p.version && p.status === 'active' ? pendingIds(draft.catalogWorks) : p.items.map(i => i.workId)
     draft.cursor = p.cursorWorkId
-    openDrawer('course_editor','编辑歌单 · '+draft.series.title,editorView(draft))
+    openDrawer('course_editor','调整待学列表 · '+draft.series.title,editorView(draft))
   }
   function changeQueue(id,action) {
     const ids = draft.ids, index = ids.indexOf(id)
@@ -191,7 +191,7 @@ export function manageActions({ render, openDrawer, ask }) {
       } catch (error) {
         if (error.status !== 409) throw error
         await editList(series.seriesId)
-        return toast('版本冲突，已加载最新歌单，请重新确认')
+        return toast('版本冲突，已加载最新待学列表，请重新确认')
       }
       return refresh()
     },

@@ -72,7 +72,7 @@ export function advisorActions(openDrawer,refresh) {
         if (input.value.trim() === text) input.value = ''
         if (a === session && input.isConnected && !a.requestId) await preview(a)
       } catch (error) {
-        reply.textContent = error.status === 503 ? '规划顾问暂不可用，仍可通过“编辑歌单”手动排课。' : error.message
+        reply.textContent = error.status === 503 ? '规划顾问暂不可用，仍可通过“调整待学列表”手动排课。' : error.message
       }
     },
     async applyPlan() {
@@ -83,7 +83,7 @@ export function advisorActions(openDrawer,refresh) {
         return refresh()
       } catch (error) {
         if (error.status !== 409) throw error
-        toast('歌单已更新，请重新核对方案')
+        toast('待学列表已更新，请重新核对方案')
         if (!a.controller.signal.aborted) await preview(a)
       }
     }

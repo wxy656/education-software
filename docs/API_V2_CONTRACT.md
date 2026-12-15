@@ -16,7 +16,7 @@
 
 ## V02 学科首页
 
-**GET /subjects/:subjectId/home**　如 `/subjects/english/home?learnerId=lin`。没有保存过歌单时，按目录顺序展示最多五套在学资料。保存后以歌单为准。一次性优先标记在实际学习后消耗，其后按 lastStudiedAt 倒序。优先聚焦还有待学内容的资料。
+**GET /subjects/:subjectId/home**　如 `/subjects/english/home?learnerId=lin`。没有保存过待学列表时，按目录顺序展示最多五套在学资料。保存后以待学列表为准。一次性优先标记在实际学习后消耗，其后按 lastStudiedAt 倒序。优先聚焦还有待学内容的资料。
 
 ```json
 {
@@ -47,7 +47,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 **POST /subjects/:subjectId/mastery/human-pass**　请求 `{"conceptId":"cat","skillDimension":"decoding_reading","action":"confirm","confirmedBy":"parent","note":"已口头核对"}`。action 默认为 confirm，confirmedBy 和 note 可省略。响应 `{"mastery":{"status":"unstable","humanOverride":{"pauseReviewReminders":true,"confirmedBy":"parent"}}}`。用同一概念和维度提交 `"action":"revoke"` 恢复提醒，保留原始证据和系统状态。
 
-## V04 视频、V05 阅读器、V06 单曲小测
+## V04 视频、V05 阅读器、V06 单条目小测
 
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
@@ -95,7 +95,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | POST /offline/paper-checkin | `{"workId":"a","atomId":"read","stuckConceptIds":["cat"],"stuckPolarity":"hesitation_or_hint"}`，仅 workId 必填。可带 note、completedAt，卡点也可用 confirmed_gap | 201 `{"ok":true,"workId":"a","atomId":"read","recordedStuckCount":1,"companionQuickCheckUrl":"/companion.html?mode=planned&inputKind=camera&workId=a&atomId=read&checkinId=paper-checkin%3A1&title=A&seriesId=raz"}` |
 | POST /offline/external-completed | `{"workId":"video","atomIds":["watch"],"note":"已在线下看完"}`，省略 atomIds 时记录整部作品 | `{"workId":"video","atomIds":["watch"],"status":"external_completed"}` |
 
-未提交为 pending。可写入 completed_ungraded（不产生判分证据）、graded_with_errors（按题号映射并合并错点）或 human_graded_all_correct。外部完成只更新进度及已有歌单，不把未观看视频加入可引用素材池。
+未提交为 pending。可写入 completed_ungraded（不产生判分证据）、graded_with_errors（按题号映射并合并错点）或 human_graded_all_correct。外部完成只更新进度及已有待学列表，不把未观看视频加入可引用素材池。
 
 ## V10 横向学情
 
@@ -105,7 +105,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | GET /subjects/:subjectId/concepts/:conceptId/tristate | `/subjects/english/concepts/cat/tristate?learnerId=lin` | `{"conceptId":"cat","dimensions":[{"skillDimension":"decoding_reading","teachingObjective":{"required":true,"requiredBySeriesIds":["raz"]},"masteryEvidence":{"status":"unstable"},"reviewState":{"pool":"review_queue"}}],"timeline":[{"kind":"lookup","workId":"a","seriesId":"raz","at":"2026-12-15T08:00:00Z","data":{"surfaceText":"Cat"}}]}` |
 | POST /subjects/:subjectId/analytics/generate-targeted-practice | `{"conceptIds":["cat"],"skillDimension":"decoding_reading","title":"读词练习"}`，仅 conceptIds 必填 | `{"bankId":"target-5b07246a-f285-431f-8bf9-eb6f3808287b","title":"读词练习","questionCount":1,"bankUrl":"/api/practice/banks/target-5b07246a-f285-431f-8bf9-eb6f3808287b.json","launchUrl":"/practice/?bankId=target-5b07246a-f285-431f-8bf9-eb6f3808287b"}` |
 
-期间完成按作品去重。覆盖率为有小测的作品数除以完成作品数，独立正确率只计算独立作答，分母为零时返回 null。小测统计从记录单曲作答明细后开始。专项练习使用图谱中有题干、文字选项和答案的可用题目，排除未接触的动画。直接打开 launchUrl 启动练习。
+期间完成按作品去重。覆盖率为有小测的作品数除以完成作品数，独立正确率只计算独立作答，分母为零时返回 null。小测统计从记录单条目作答明细后开始。专项练习使用图谱中有题干、文字选项和答案的可用题目，排除未接触的动画。直接打开 launchUrl 启动练习。
 
 ## V11 设置与开发调试
 
