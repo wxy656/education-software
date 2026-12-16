@@ -57,7 +57,7 @@ export async function prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDi
       ffmpeg ??= resolveFfmpegBinary();
       if (!ffmpeg) throw new Error("ffmpeg unavailable");
       await promisify(execFile)(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", file,
-        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-tune", "animation", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-tune", "animation", "-threads", "4", "-pix_fmt", "yuv420p",
         "-c:a", "copy", "-movflags", "+faststart", temp]);
       await rename(temp, target);
       summary.transcoded++;

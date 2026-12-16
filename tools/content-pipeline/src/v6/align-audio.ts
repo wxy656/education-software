@@ -15,8 +15,9 @@ type Transcript = { words: WordTimestamp[]; durationMs: number };
 const script = `
 import json, sys
 from faster_whisper import WhisperModel
-model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8", local_files_only=True)
-segments, info = model.transcribe(sys.argv[1], language="en", word_timestamps=True)
+model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+segments, info = model.transcribe(sys.argv[1], language="en", beam_size=1, best_of=1,
+    condition_on_previous_text=False, vad_filter=True, word_timestamps=True)
 words = [dict(word=w.word.strip(), startMs=round(w.start*1000), endMs=round(w.end*1000))
          for s in segments for w in s.words or []]
 print(json.dumps(dict(words=words, durationMs=round(info.duration*1000))))
