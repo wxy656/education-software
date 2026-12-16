@@ -68,23 +68,29 @@ export async function enrichReaderPacks(options: EnrichReaderOptions) {
 
     let requested = false;
     if (pending.length) {
-      await cachedTask(stage, "enrich-readers", pack.workId, "book", "v1", {}, pending, value => {
-        if (force) return undefined;
-        const cached = validateSemanticJson(Response, value, pack.workId);
-        merge(cached);
-        return pages.some((_, i) => incomplete(i)) ? undefined : cached;
-      }, async () => {
-        requested = true;
-        const request = stageRequest(stage);
-        const send = () => request({ systemPrompt, userPrompt: JSON.stringify({ pages: pending }),
-          schemaName: "reader_enrichment", schema: Response, jsonObject: true });
-        const result = await send().catch(error => {
-          if (error instanceof TransientOpenAiError) return send();
-          throw error;
+      const chunkSize = 12;
+      for (let offset = 0; offset < pending.length; offset += chunkSize) {
+        const batch = pending.slice(offset, offset + chunkSize);
+        const scope = pending.length <= chunkSize ? "book" : `chunk-${offset}`;
+        const batchPages = new Set(batch.map(p => p.pageNumber));
+        await cachedTask(stage, "enrich-readers", pack.workId, scope, "v1", {}, batch, value => {
+          if (force) return undefined;
+          const cached = validateSemanticJson(Response, value, pack.workId);
+          merge(cached);
+          return pages.some((p, i) => batchPages.has(p.pageNumber) && incomplete(i)) ? undefined : cached;
+        }, async () => {
+          requested = true;
+          const request = stageRequest(stage);
+          const send = () => request({ systemPrompt, userPrompt: JSON.stringify({ pages: batch }),
+            schemaName: "reader_enrichment", schema: Response, jsonObject: true });
+          const result = await send().catch(error => {
+            if (error instanceof TransientOpenAiError) return send();
+            throw error;
+          });
+          merge(result);
+          return result;
         });
-        merge(result);
-        return result;
-      });
+      }
       writeJson(join(readerPacksDir, pack.workId + ".json"), pack);
     }
     if (requested) summary.booksEnriched++;
