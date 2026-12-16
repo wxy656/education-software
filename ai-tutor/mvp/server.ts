@@ -113,6 +113,8 @@ const doubaoRealtimeProxy = createDoubaoRealtimeProxy({
 });
 const preparedRoot = resolveLocalPath(process.env.PREPARED_MEDIA_DIR, path.join(path.dirname(graphDbPath), 'prepared-media'));
 const preparedMediaDir = fs.existsSync(preparedRoot) ? preparedRoot : path.join(learnerDataDir, 'prepared-media');
+const videoCacheRoot = resolveLocalPath(process.env.VIDEO_CACHE_DIR, path.join(path.dirname(graphDbPath), 'video-cache'));
+const videoCacheDir = fs.existsSync(videoCacheRoot) ? videoCacheRoot : path.join(learnerDataDir, 'video-cache');
 
 const profileRegistry = await loadProfileRegistry({ profilesDir: path.join(root, 'profiles'), defaultTutorProfileFile: tutorProfileFile });
 const tutorProfile = profileRegistry.defaultTutorProfile;
@@ -291,7 +293,7 @@ let workspaceApi: Promise<WorkspaceHandler> | undefined;
 function getWorkspaceApi() {
   return workspaceApi ??= import('./workspace-api.js').then(({ createWorkspaceApi }) => createWorkspaceApi({
     getStore, getGraph, practiceBanksDir, mediaRoot, paperTasksFile, reviewMediaDir, jsonBody, send,
-    videoCacheDir: path.join(learnerDataDir, 'video-cache'),
+    videoCacheDir,
     companionHistory: { list: () => getCompanionHistory().list() },
   }));
 }
