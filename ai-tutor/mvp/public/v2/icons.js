@@ -1,5 +1,8 @@
 export function icon(name) {
   const paths = {
+    zoomOut: '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6"/>',
+    maximize: '<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>',
+    minimize: '<path d="M9 3v6H3m12-6v6h6m0 6h-6v6m-6 0v-6H3"/>',
     zoomIn: '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
     arrowUp: '<path d="M12 20V4M5 11l7-7 7 7"/>',
     play: '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>',

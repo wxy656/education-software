@@ -24,13 +24,14 @@ export async function loadStage(id,detail) {
   }
   data.preferences.videoPlaybackMode ??= playbackDefault(data.series)
   let reader
-  if (data.hasReaderPack && (!data.mediaItem || data.lesson?.lessonRole === 'reader_book')) {
+  if (data.hasReaderPack && (!data.mediaItem || ['reader_book','paper_chapter'].includes(data.lesson?.lessonRole))) {
     try { reader = await api.reader(id) }
     catch (error) { if (error.status !== 404) throw error }
   }
   const segments = data.mediaItems.filter(m => ['audio','video'].includes(m.mediaKind))
   const reading = reader?.pack.pages.length || (!segments.length && data.mediaItems.length)
-  const pages = reader?.pack.pages.length ? reader.pack.pages : data.mediaItems.map(m => ({
+  const pages = reader?.pack.pages.length ? reader.pack.pages : data.mediaItems.map((m,i) => ({
+    pageNumber: i+1,
     text: m.sourceAnchor?.quote ?? m.title, tokens: [], sentences: [], media: m
   }))
   const key = JSON.stringify([s.learnerId,data.lesson?.lessonId ?? id])
@@ -51,13 +52,17 @@ export function videoView(t) {
     ${t.lesson && t.lesson.lessonRole !== 'video_episode' ? '' : btn('pref',continuous(t) ? '连续播放 · 手动停止' : '单集精学','videoPlaybackMode')}</div>
     ${t.segments.length > 1 ? `<div class="row">${t.segments.map((x,i) =>
       btn('segment',x.title,i,i === t.segment ? 'primary' : 'outline')).join('')}</div>` : ''}
-    <div class="video-canvas"><video playsinline id="player" data-action="pause" data-focus-id="player" tabindex="0"
+    <div class="video-canvas"><div class="video-frame">
+      <div id="videoLoading" class="video-loading" role="status">正在准备高清画面…</div>
+      <video playsinline id="player" data-action="pause" data-focus-id="player" tabindex="0"
       aria-label="播放或暂停" src="${esc(m.mediaUrl)}">
       ${m.subtitleUrl ? `<track kind="subtitles" src="${esc(m.subtitleUrl)}" srclang="en" default>` : ''}</video>
       <div class="pause-menu row" hidden>${btn('pause','继续','','primary','play')}${btn('rewind','回退 5 秒','','outline','rotateCcw')}
-      ${btn('ask','问老师','','accent','spark')}${btn('back','退出保存')}</div>
-      <div class="row">${btn('pause','播放 / 暂停','bar','outline','pause')}<span id="time"></span>
-      ${btn('replay','重播 (R)','','outline')}</div></div>
+      ${btn('ask','问老师','','accent','spark')}${btn('back','退出保存')}</div></div>
+      <div class="row video-controls">${btn('pause','播放 / 暂停','bar','outline btn-sm','pause')}
+      <input type="range" id="videoSeek" min="0" max="100" step="0.1" value="0" aria-label="播放进度">
+      <span id="time"></span>${btn('replay','重播 (R)','','outline btn-sm')}
+      ${btn('fullscreen','全屏 (F)','video','outline btn-sm','maximize')}</div></div>
     ${btn('finishVideo','完成本节','','primary')}</section>`
 }
 
@@ -75,6 +80,13 @@ export function mountVideo(onEnd) {
   const t = s.stage
   const m = t.segments[t.segment]
   const saved = s.breakpoints[t.key]
+  const loading = document.querySelector('#videoLoading')
+  const seek = document.querySelector('#videoSeek')
+  video.onwaiting = () => loading.hidden = false
+  video.oncanplay = video.onplaying = () => loading.hidden = true
+  seek.oninput = () => {
+    if (Number.isFinite(video.duration)) video.currentTime = video.duration * seek.value / 100
+  }
   let last = -1
   video.onloadedmetadata = () => {
     if (saved?.atomId === m.atomId) video.currentTime = saved.seconds
@@ -82,6 +94,7 @@ export function mountVideo(onEnd) {
     else video.play().catch(() => menu.hidden = false)
   }
   video.ontimeupdate = () => {
+    if (video.duration > 0) seek.value = video.currentTime / video.duration * 100
     document.querySelector('#time').textContent = fmtTime(video.currentTime*1000) + ' / ' + fmtTime(video.duration*1000)
     if (Math.floor(video.currentTime) !== last) {
       last = Math.floor(video.currentTime)
@@ -97,7 +110,10 @@ export function mountVideo(onEnd) {
     menu.hidden = true
     video.focus({ preventScroll:true })
   }
-  video.onerror = () => toast('媒体无法加载，请检查本地文件')
+  video.onerror = () => {
+    loading.hidden = true
+    toast('媒体无法加载，请检查本地文件')
+  }
   video.onended = () => {
     delete s.breakpoints[t.key]
     persist('breakpoints',s.breakpoints)

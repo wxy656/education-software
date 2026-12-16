@@ -80,7 +80,7 @@ test('V08–V10 escape lesson, analytics, settings and proposal data', () => {
   }
   for (const view of html) {
     assert.match(view,/&lt;img/)
-    assert.doesNotMatch(view,/<img|onclick=/)
+    assert.doesNotMatch(view,/<img|onclick\s*=/i)
   }
   state.settings = { category:'debug' }
   state.displayMode = 'tv'
@@ -138,12 +138,13 @@ test('API omits empty query values and empty member IDs but preserves false and 
 import { topbar, subjectHome, paperDrawerView, catalog } from '../../mvp/public/v2/views-home.js'
 import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
 import { loadSet } from '../../mvp/public/v2/exercises.js'
-import { quizView, readerView } from '../../mvp/public/v2/views-stages.js'
+import { pauseReader } from '../../mvp/public/v2/reader.js'
+import { loadStage, playPage, quizView, readerView, videoView } from '../../mvp/public/v2/views-stages.js'
 
 const unsafe = '"><script>alert(1)</script>'
 function escaped(html) {
   assert.match(html,/&lt;script&gt;/)
-  assert.doesNotMatch(html,/<script>|onclick=/)
+  assert.doesNotMatch(html,/<script>|onclick\s*=/i)
 }
 
 test('V02 launches individual lessons and checks in on the book card', () => {
@@ -159,8 +160,64 @@ test('V02 launches individual lessons and checks in on the book card', () => {
   escaped(html)
   assert.match(html,/待学 4 课/)
   assert.match(html,/launchLesson" data-value="aj42"/)
-  assert.match(html,/paperDrawer" data-value="fly"/)
+  assert.match(html,/launch" data-value="fly"[^>]*>[\s\S]*?开始学习<\/button>/)
+  assert.match(html,/paperDrawer" data-value="fly"[^>]*>纸质书 · 记进度<\/button>/)
+  state.subject.activeMaterials[1].completedCount = 1
+  assert.match(subjectHome(),/launch" data-value="fly"[^>]*>[\s\S]*?继续学习<\/button>/)
   escaped(paperDrawerView({ work:{ title:unsafe },concepts:[{ conceptId:unsafe,displayText:unsafe }] }))
+})
+
+test('V04 provides a loading status, playback scrubber and fullscreen control', () => {
+  const html = videoView({ work:{ title:unsafe },preferences:{},segment:0,segments:[{ mediaUrl:unsafe }] })
+  escaped(html)
+  assert.match(html,/id="videoLoading" class="video-loading" role="status">正在准备高清画面…/)
+  assert.match(html,/type="range" id="videoSeek" min="0" max="100" step="0.1" value="0" aria-label="播放进度"/)
+  assert.match(html,/data-action="fullscreen" data-value="video"[\s\S]*全屏 \(F\)/)
+})
+
+test('V05 opens a paper chapter with media on its cover and counts only story pages', async t => {
+  const previous = state.stage
+  t.after(() => { state.stage = previous })
+  const page = { tokens:[],sentences:[],imageRelPath:'fly.jpg' }
+  const pages = [{ ...page,pageNumber:0 },{ ...page,pageNumber:1 }]
+  t.mock.method(api,'reader',async () => ({ pack:{ pages },stuckMarks:[] }))
+  const mediaItem = { mediaKind:'audio' }
+  assert.equal(await loadStage('fly',{ work:{ title:'Fly Guy' },lesson:{ lessonRole:'paper_chapter' },
+    mediaItem,mediaItems:[mediaItem],preferences:{},hasReaderPack:true,quizItems:[] }),'V05')
+  const html = readerView(state.stage)
+  assert.match(html,/>封面<\/span>/)
+  assert.match(html,/data-caption="封面".*alt="封面"/)
+  assert.match(html,/data-action="fullscreen" data-value="reader"[\s\S]*全屏阅读 \(F\)/)
+  state.stage.page = 1
+  assert.match(readerView(state.stage),/第 1 页 \/ 共 1 页/)
+  pages[0] = { ...page,isCover:true }
+  state.stage.page = 0
+  assert.match(readerView(state.stage),/>封面<\/span>/)
+})
+
+test('V05 waits for metadata, cancels stale seeks and plays once at the requested millisecond', t => {
+  const previous = state.stage
+  const starts = []
+  const audio = Object.assign(new EventTarget(),{ readyState:0,currentTime:0,pause() {},play() { starts.push(this.currentTime) } })
+  globalThis.window = {}
+  globalThis.document = { getElementById:() => audio,querySelectorAll:() => [] }
+  t.after(() => {
+    pauseReader()
+    state.stage = previous
+    delete globalThis.document
+    delete globalThis.window
+  })
+  state.stage = { page:0,pages:[{ audioStartMs:12345,audioEndMs:20000,sentences:[{ sentenceIndex:1,startMs:15678,endMs:17200 }] }] }
+  playPage()
+  playPage(undefined,1)
+  assert.equal(audio.currentTime,0)
+  assert.deepEqual(starts,[])
+  audio.readyState = 1
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  assert.deepEqual(starts,[15.678])
+  playPage()
+  assert.deepEqual(starts,[15.678,12.345])
 })
 
 test('V06A groups papers, escapes review values and disallows executable print links', () => {

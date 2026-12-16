@@ -40,30 +40,37 @@ function translation(t,page) {
     .map(c => c.displayText + ' · ' + c.meaningBrief).join('　'))
 }
 
+const isCover = page => page.isCover || page.pageNumber === 0
+
 export function readerView(t) {
   const page = t.pages[t.page]
+  const storyCount = t.pages.filter(p => !isCover(p)).length
+  const caption = isCover(page) ? '封面' : '第 ' + page.pageNumber + ' 页'
+  const counter = isCover(page) ? caption : caption + ' / 共 ' + storyCount + ' 页'
   const mode = readerMode(t.preferences), gloss = t.preferences.showChineseGloss
   const audio = t.reader?.pack.audioUrl ?? page.media?.audioUrl
   return `<section class="stage-shell stack">
-    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)} · ${esc(t.page+1)} / ${esc(t.pages.length)}</h2>
-      ${btn('ask','问 AI 老师','','accent btn-sm','spark')}</div>
+    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>
+      <span class="badge badge-blue">${esc(counter)}</span>
+      <div class="row">${btn('fullscreen','全屏阅读 (F)','reader','outline btn-sm','maximize')}
+      ${btn('ask','问 AI 老师','','accent btn-sm','spark')}</div></div>
     <div class="row-between"><div class="reader-modes" role="group" aria-label="朗读模式">${Object.entries(modes).map(([id,label]) =>
       `<button type="button" data-action="pref" data-value="${esc(id)}" aria-pressed="${mode === id ? 'true' : 'false'}">${esc(label)}</button>`).join('')}</div>
       ${btn('pref','中文释义','showChineseGloss',gloss ? 'primary btn-sm' : 'outline btn-sm')}</div>
     <article class="reader-page">
-      ${page.imageRelPath ? zoomableImg(page.imageRelPath,'第 '+page.pageNumber+' 页') : ''}
+      ${page.imageRelPath ? zoomableImg(page.imageRelPath,caption) : ''}
       ${page.media?.mediaUrl ? `<a href="${safeHref(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
       <div class="reader-sentence">${sentences(t,page)}</div>
       ${gloss ? `<div class="reader-translation stack">${translation(t,page)}</div>` : ''}
       <div id="lookup">${t.selection ? lookupCard(t) : ''}</div>
     </article>
-    <div class="row">${audio ? `<audio id="reader-audio" src="${esc(audio)}" controls></audio>` : ''}
+    <div class="row">${audio ? `<audio id="reader-audio" preload="metadata" src="${esc(audio)}" controls></audio>` : ''}
       ${btn('replay','重读本页 (R)','','outline','volume')}${btn('pauseReader','暂停','','ghost','pause')}</div>
     <div class="row-between">${t.page ? btn('page','上一页',-1) : '<span></span>'}
       ${btn('page',t.page+1 === t.pages.length ? '读完了' : '下一页',1,'primary btn-lg','arrowRight')}</div></section>`
 }
 
-let timer
+let timer, pendingSeek
 function highlight(si) {
   for (const el of document.querySelectorAll('[data-sentence-index]'))
     el.classList.toggle('is-speaking',el.dataset.sentenceIndex === String(si))
@@ -71,6 +78,8 @@ function highlight(si) {
 
 export function pauseReader() {
   clearTimeout(timer)
+  pendingSeek?.abort()
+  pendingSeek = null
   const audio = byId('reader-audio')
   if (audio) {
     audio.onended = audio.ontimeupdate = audio.onpause = audio.onplay = null
@@ -117,18 +126,27 @@ export function playPage(dispatch, index, resume = false) {
     return read(0)
   }
   audio.onplay = null
-  if (!resume || audio.currentTime*1000 < start || audio.currentTime*1000 >= end) audio.currentTime = start/1000
-  audio.ontimeupdate = () => {
-    const ms = audio.currentTime*1000
-    if (ms >= end) return finish()
-    highlight((line ?? page.sentences.find(x => x.startMs <= ms && ms < x.endMs))?.sentenceIndex)
+  function startPlayback() {
+    if (!resume || audio.currentTime*1000 < start || audio.currentTime*1000 >= end) audio.currentTime = start/1000
+    audio.ontimeupdate = () => {
+      const ms = audio.currentTime*1000
+      if (ms >= end) return finish()
+      highlight((line ?? page.sentences.find(x => x.startMs <= ms && ms < x.endMs))?.sentenceIndex)
+    }
+    audio.onended = finish
+    audio.onpause = () => {
+      if (audio.paused && !audio.ended) { clearTimeout(timer); highlight() }
+    }
+    audio.ontimeupdate()
+    if (!resume) return audio.play()
   }
-  audio.onended = finish
-  audio.onpause = () => {
-    if (audio.paused && !audio.ended) { clearTimeout(timer); highlight() }
-  }
-  audio.ontimeupdate()
-  if (!resume) return audio.play()
+  if (audio.readyState >= 1) return startPlayback()
+  pendingSeek = new AbortController()
+  audio.addEventListener('loadedmetadata',() => {
+    pendingSeek = null
+    startPlayback()?.catch(error => { if (error.name !== 'AbortError') toast(error.message) })
+  },{ once:true, signal:pendingSeek.signal })
+  if (audio.networkState === 0) audio.load()
 }
 
 function selectionContext(t) {

@@ -1,5 +1,6 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
+import { icon } from './icons.js'
 import { esc, btn, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
 import { topbar, members, familyHome, subjectHome, explore, catalog, catalogList, bookActions } from './views-home.js'
@@ -26,17 +27,79 @@ const views = {
 }
 
 const lightbox = document.querySelector('#lightbox-root')
-let zoomOpener
+let zoomOpener, zoomAction
 
 function openLightbox(src, caption) {
   if (s.view === 'V05') pauseReader()
   zoomOpener = document.activeElement
   app.inert = drawer.inert = true
   lightbox.innerHTML = `<div class="lightbox" role="dialog" aria-modal="true" aria-label="${esc(caption)}">
-    <div class="row-between"><strong>${esc(caption)}</strong>${btn('closeZoom','关闭','','outline','close')}</div>
-    <div class="lightbox-scroll"><button type="button" data-action="toggleZoom" aria-pressed="false" aria-label="切换两倍放大">
-      <img src="${esc(src)}" alt="${esc(caption)}"></button></div></div>`
-  lightbox.querySelector('button').focus()
+    <div class="row-between"><strong>${esc(caption)}</strong><div class="row">
+      ${btn('zoomOut','缩小 (−)','','outline btn-sm','zoomOut')}
+      <span id="zoomPct" aria-live="polite">适应</span>
+      ${btn('zoomIn','放大 (+)','','outline btn-sm','zoomIn')}
+      ${btn('zoom100','1:1','','outline btn-sm')}${btn('zoomFit','适应屏幕','','outline btn-sm')}
+      ${btn('closeZoom','关闭','','outline btn-sm','close')}</div></div>
+    <div class="lightbox-viewport"><img id="lightboxImg" draggable="false" src="${esc(src)}" alt="${esc(caption)}"></div></div>`
+  const viewport = lightbox.querySelector('.lightbox-viewport')
+  const img = lightbox.querySelector('#lightboxImg')
+  const pct = lightbox.querySelector('#zoomPct')
+  const zoomState = { scale:1, fit:true, tx:0, ty:0, dragging:false, startX:0, startY:0, baseTx:0, baseTy:0 }
+  function transform() {
+    const { tx,ty,scale } = zoomState
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`
+  }
+  function zoom(scale,fit = false) {
+    zoomState.scale = Math.min(4,Math.max(.5,scale))
+    zoomState.fit = fit
+    if (fit) {
+      stopDrag()
+      zoomState.tx = zoomState.ty = 0
+    }
+    img.classList.toggle('is-zoomed',!fit)
+    pct.textContent = fit ? '适应' : Math.round(zoomState.scale*100) + '%'
+    transform()
+  }
+  zoomAction = action => {
+    if (action === 'zoomFit' || action === 'zoom100') zoom(1,action === 'zoomFit')
+    else zoom(zoomState.scale + (action === 'zoomIn' ? .25 : -.25))
+  }
+  viewport.addEventListener('wheel',e => {
+    e.preventDefault()
+    zoom(zoomState.scale - Math.sign(e.deltaY)*.2)
+  },{ passive:false })
+  img.ondblclick = () => zoomState.fit ? zoom(2) : zoom(1,true)
+  img.onpointerdown = e => {
+    if (zoomState.fit || !e.isPrimary || e.button !== 0) return
+    img.setPointerCapture(e.pointerId)
+    Object.assign(zoomState,{ dragging:true, startX:e.clientX, startY:e.clientY, baseTx:zoomState.tx, baseTy:zoomState.ty })
+    img.classList.add('dragging')
+  }
+  img.onpointermove = e => {
+    if (!zoomState.dragging || !img.hasPointerCapture(e.pointerId)) return
+    zoomState.tx = zoomState.baseTx + e.clientX - zoomState.startX
+    zoomState.ty = zoomState.baseTy + e.clientY - zoomState.startY
+    transform()
+  }
+  function stopDrag() {
+    zoomState.dragging = false
+    img.classList.remove('dragging')
+  }
+  img.onpointerup = img.onpointercancel = img.onlostpointercapture = stopDrag
+  const distance = ([a,b]) => Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
+  let pinchStart, pinchScale
+  viewport.addEventListener('touchstart',e => {
+    if (e.touches.length !== 2) return
+    stopDrag()
+    pinchStart = distance(e.touches)
+    pinchScale = zoomState.scale
+  })
+  viewport.addEventListener('touchmove',e => {
+    if (e.touches.length !== 2 || !pinchStart) return
+    e.preventDefault()
+    zoom(pinchScale * distance(e.touches) / pinchStart)
+  },{ passive:false })
+  lightbox.querySelector('[data-action=closeZoom]').focus()
 }
 
 function closeLightbox() {
@@ -45,7 +108,7 @@ function closeLightbox() {
   drawer.inert = false
   app.inert = !!s.drawer
   zoomOpener?.focus({ preventScroll:true })
-  zoomOpener = null
+  zoomOpener = zoomAction = null
   if (s.view === 'V05') mountReader(dispatch)
 }
 
@@ -57,9 +120,12 @@ document.addEventListener('keydown',e => {
     if (!e.repeat) closeLightbox()
   } else if (e.key === 'Tab') {
     e.preventDefault()
-    const [close,image] = lightbox.querySelectorAll('button')
-    if (document.activeElement === close) image.focus()
-    else close.focus()
+    const buttons = [...lightbox.querySelectorAll('button')]
+    const index = buttons.indexOf(document.activeElement)
+    buttons[(index + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus()
+  } else if (['+','=','-','0'].includes(e.key)) {
+    e.preventDefault()
+    zoomAction(e.key === '0' ? 'zoomFit' : e.key === '-' ? 'zoomOut' : 'zoomIn')
   }
 },true)
 
@@ -86,10 +152,44 @@ function closeDrawer() {
   focus.restoreOpener()
 }
 
+const root = document.documentElement
+const fullscreenViews = { V04:'video', V05:'reader' }
+
+function syncFullscreen() {
+  const active = !!root.dataset.fullscreenView
+  for (const button of document.querySelectorAll('[data-action=fullscreen]')) {
+    const label = button.dataset.value === 'reader' ? '全屏阅读 (F)' : '全屏 (F)'
+    button.innerHTML = icon(active ? 'minimize' : 'maximize') + esc(active ? '退出全屏' : label)
+  }
+}
+
+async function toggleFullscreen(value) {
+  if (document.fullscreenElement) return document.exitFullscreen()
+  if (root.dataset.fullscreenView) delete root.dataset.fullscreenView
+  else {
+    root.dataset.fullscreenView = value
+    // Keep the viewport layout when native fullscreen is blocked.
+    try { await root.requestFullscreen?.() } catch {}
+  }
+  syncFullscreen()
+}
+
+document.addEventListener('fullscreenchange',() => {
+  if (!document.fullscreenElement) delete root.dataset.fullscreenView
+  syncFullscreen()
+})
+
+function leaveFullscreen() {
+  if (!root.dataset.fullscreenView) return
+  delete root.dataset.fullscreenView
+  if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {})
+}
+
 function render(view = s.view) {
   closeLightbox()
   closeDrawer()
   const changed = s.view !== view
+  if (changed) leaveFullscreen()
   const id = !changed && document.activeElement?.dataset?.focusId
   tutor.stopSpeech()
   if (s.stage?.set) tutor.stopRecording(s.stage)
@@ -102,6 +202,7 @@ function render(view = s.view) {
   if (s.view === 'V05') pauseReader()
   s.view = view
   app.innerHTML = topbar() + `<main class="main-container stack">${views[view](s.stage)}</main>`
+  if (root.dataset.fullscreenView) syncFullscreen()
   syncHash(s)
   if (changed) window.scrollTo(0,0)
   focus.restore(id)
@@ -205,6 +306,7 @@ const actions = { ...manageActions({ render,openDrawer,ask }), ...settingsAction
   ...bookActions({ openDrawer,ask,subject }), ...paperActions({ render,openDrawer }), ...exerciseActions(render,dispatch) }
 
 async function navigate() {
+  leaveFullscreen()
   closeLightbox()
   if (s.view === 'V05') pauseReader()
   const { view,params } = parseRoute(location.hash)
@@ -270,11 +372,8 @@ async function act(action,value,el) {
   switch (action) {
     case 'zoom': return openLightbox(value,el.dataset.caption)
     case 'closeZoom': return closeLightbox()
-    case 'toggleZoom': {
-      const zoomed = el.classList.toggle('is-zoomed')
-      el.setAttribute('aria-pressed',String(zoomed))
-      return
-    }
+    case 'zoomOut': case 'zoomIn': case 'zoom100': case 'zoomFit': return zoomAction(action)
+    case 'fullscreen': return toggleFullscreen(value)
     case 'retry': return navigate()
     case 'family': return family()
     case 'tv': return toggleTV()
@@ -523,7 +622,7 @@ document.addEventListener('mouseup',e => {
   }
 })
 document.addEventListener('click',e => {
-  if (e.target.matches('.lightbox,.lightbox-scroll')) return closeLightbox()
+  if (e.target.matches('.lightbox,.lightbox-viewport')) return closeLightbox()
   if (e.target.matches('.drawer-backdrop')) return closeDrawer()
   const el = e.target.closest('[data-action]')
   if (el?.dataset.action === 'word') {
@@ -548,6 +647,11 @@ window.addEventListener('pagehide',() => {
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if (e.key.toLowerCase() === 'f' && fullscreenViews[s.view] && !s.drawer && !lightbox.firstChild &&
+      !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !e.target.matches('input,textarea,select,[contenteditable=true]')) {
+    e.preventDefault()
+    if (!e.repeat) dispatch('fullscreen',fullscreenViews[s.view])
+  }
   if ((e.key === ' ' || e.key === 'Enter') && e.target.matches('.word-token')) {
     e.preventDefault()
     if (!e.repeat) e.target.click()

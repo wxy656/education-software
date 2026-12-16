@@ -52,9 +52,9 @@ function material(c, hero) {
     ${btn('catalog','学习包目录 · 待学 ' + c.remainingCount + (textbook ? ' 课' : ''),c.seriesId,'ghost btn-sm')}</div>
     <div><h2>${esc(c.title)}</h2><span class="muted">${esc(c.currentLesson?.title ?? c.currentWork?.title ?? '当前安排已完成')}</span></div>
     <div class="progress-track"><div class="progress-fill" style="width:${esc(fmtPct(ratio))}"></div></div>
-    <div class="row">${id ? c.genre === 'chapter_book' ? btn('paperDrawer','记进度',id,style)
-      : btn(textbook ? 'launchLesson' : 'launch',c.completedCount ? '继续学习' : '开始学习',id,style,'play')
-      : c.extensionSuggestion ? btn('extend','顺延追加下一批',c.seriesId,style) : '<span class="badge badge-green">已完成</span>'}</div></article>`
+    <div class="row">${id ? btn(textbook ? 'launchLesson' : 'launch',c.completedCount ? '继续学习' : '开始学习',id,style,'play')
+      : c.extensionSuggestion ? btn('extend','顺延追加下一批',c.seriesId,style) : '<span class="badge badge-green">已完成</span>'}
+      ${id && c.genre === 'chapter_book' ? btn('paperDrawer','纸质书 · 记进度',id,'outline') : ''}</div></article>`
 }
 
 export function subjectHome() {

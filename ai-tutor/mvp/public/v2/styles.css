@@ -465,7 +465,7 @@ html[data-display="tv"] .focusable:focus-visible {
   background: radial-gradient(circle at top right, #1e293b 0%, #0f172a 70%);
   color: var(--text-inverse);
   border-radius: var(--radius-md);
-  padding: 48px 28px;
+  padding: var(--space-sm);
   text-align: center;
   min-height: 270px;
   display: flex;
@@ -713,9 +713,37 @@ button.card { font: inherit; text-align: left; color: inherit; }
 main :focus { scroll-margin: 120px 0; }
 body:has(.drawer-panel) { overflow: hidden; }
 .drawer-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.video-canvas { position: relative; padding: var(--space-sm); }
-#player { width: 100%; max-height: 60vh; cursor: pointer; }
-.pause-menu { position: absolute; inset: 0 0 70px; justify-content: center; background: #0f172a99; z-index: 12; }
+.video-frame { position: relative; width: 100%; min-height: 0; }
+#player { display: block; width: 100%; max-height: 60vh; cursor: pointer; }
+.video-loading {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  background: #0f172acc; z-index: 1;
+}
+.pause-menu { position: absolute; inset: 0; justify-content: center; overflow: auto; background: #0f172a99; z-index: 12; }
+.video-controls { width: 100%; justify-content: center; flex: none; }
+#videoSeek { flex: 1 1 140px; padding: 0; cursor: pointer; accent-color: #60a5fa; }
+#time { font-size: var(--fs-sm); white-space: nowrap; }
+
+html[data-fullscreen-view] :is(.topbar,#tv-hint-bar),
+html[data-fullscreen-view="video"] .stage-shell > :not(.video-canvas) { display: none; }
+html[data-fullscreen-view] .main-container {
+  width: 100vw; max-width: none; min-height: 100vh; padding: 0;
+}
+html[data-fullscreen-view] .stage-shell {
+  min-height: 100vh; border: 0; border-radius: 0; padding: 0; box-shadow: none;
+}
+html[data-fullscreen-view="video"] .video-canvas {
+  width: 100vw; height: 100vh; border: 0; border-radius: 0; background: black; gap: var(--space-sm);
+}
+html[data-fullscreen-view="video"] .video-frame { flex: 1; display: grid; place-items: center; grid-template-rows: minmax(0,1fr); }
+html[data-fullscreen-view="video"] #player { height: 100%; max-height: calc(100vh - 96px); }
+html[data-fullscreen-view="reader"] .stage-shell { padding: var(--space-md) 4vw; gap: var(--space-sm); }
+html[data-fullscreen-view="reader"] .reader-page { flex: 1; padding: var(--space-md); }
+html[data-fullscreen-view="reader"] .reader-page img { max-height: 60vh; margin-bottom: 0; }
+@media (max-width: 680px) {
+  #videoSeek { order: -1; flex-basis: 100%; }
+  .video-controls { gap: 6px; }
+}
 .reader-page img, .prompt, #camera, #photo {
   display: block; margin: auto; max-width: 100%; max-height: 48vh; border-radius: var(--radius-sm);
 }
@@ -798,7 +826,7 @@ html .drawer-panel:has([data-action=confirmPhotos]) { width: min(64rem,100vw); }
 [data-action=voiceAnswer] { touch-action: none; user-select: none; }
 
 /* Shared image viewer */
-.zoom-trigger, .lightbox-scroll button {
+.zoom-trigger {
   display: block; position: relative; padding: 0; border: 0; background: transparent;
   margin: auto; max-width: 100%; cursor: zoom-in;
 }
@@ -817,10 +845,18 @@ body:has(.lightbox) { overflow: hidden; }
   position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column;
   background: #080f20ef; color: white; padding: var(--space-md);
 }
-.lightbox-scroll { display: flex; overflow: auto; flex: 1; min-height: 0; }
-.lightbox-scroll button { flex: none; }
-.lightbox-scroll img { display: block; max-width: 100%; max-height: 78vh; }
-.lightbox-scroll .is-zoomed { transform: scale(2); transform-origin: top left; margin: 0; cursor: zoom-out; }
+#zoomPct { min-width: 4ch; text-align: center; }
+.lightbox > .row-between { padding-bottom: var(--space-sm); overflow-wrap: anywhere; }
+.lightbox-viewport {
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  flex: 1; min-height: 0; touch-action: none; user-select: none;
+}
+#lightboxImg { flex: none; max-width: 100%; max-height: 100%; cursor: zoom-in; transition: transform .14s ease-out; }
+#lightboxImg.is-zoomed { max-width: none; max-height: none; cursor: grab; }
+#lightboxImg.dragging { cursor: grabbing; transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  #lightboxImg { transition: none; }
+}
 
 /* Unit directory and grading */
 .unit-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,19rem),1fr)); gap: var(--space-md); }
