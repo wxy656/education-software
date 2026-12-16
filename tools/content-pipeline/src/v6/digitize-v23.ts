@@ -1,18 +1,20 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Type, type TSchema } from "@sinclair/typebox";
 import type { ExerciseItem, KnowledgeGraphPackage, LearningAtom } from "@education-software/contracts";
 import {
   buildDefaultLessonsAndExerciseSets, exportKnowledgeGraphPackage, validateElectronicExerciseSets, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
 import { writeMediaAtomically } from "../atoms/media-ffmpeg.js";
 import { outputPath } from "../output-path.js";
+import {
+  executePipelineStep, ITEM_BATCH_SIZE, speechDefaults, type DigitizedItems,
+} from "./pipeline/capabilities/index.js";
 import { writeJson } from "./io.js";
 import { mediaFingerprint } from "./media-render.js";
 import { renderItemIllustration } from "./offline-media-prep.js";
 import type { OpenAiJsonRequester } from "./openai-llm.js";
-import { cachedTask, semanticHash, stageRequest, validateSemanticJson } from "./semantic-cache.js";
+import { semanticHash } from "./semantic-cache.js";
 import type { ResolvedOpenAiConfig } from "./semantic-config.js";
 import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY } from "./task-scheduler.js";
 
@@ -29,21 +31,6 @@ export interface DigitizeV23Options {
   ttsBaseUrl?: string;
   concurrency?: number;
 }
-
-const closed = { additionalProperties: false };
-const text = Type.String({ minLength: 1 });
-const texts = Type.Array(text);
-const nullable = <Schema extends TSchema>(schema: Schema) => Type.Union([schema, Type.Null()]);
-const mapping = Type.Object({ bindings: Type.Array(Type.Object({ atomId: text, conceptIds: Type.Array(text, { minItems: 1 }) }, closed)) }, closed);
-const enrichment = Type.Object({ items: Type.Array(Type.Object({
-  atomId: text, prompt: nullable(text), instruction: nullable(text), audioScript: nullable(text),
-  options: nullable(Type.Array(Type.Object({ optionId: text, text }, closed))),
-  correctOptionIds: nullable(texts),
-  matchingPairs: nullable(Type.Array(Type.Object({ leftId: text, leftText: text, rightId: text, rightText: text }, closed), { minItems: 2 })),
-  wordCards: nullable(Type.Array(text, { minItems: 2 })), expectedSpeechTexts: nullable(Type.Array(text, { minItems: 1 })),
-  oralRubric: nullable(Type.Object({ targetKeywords: texts, targetPatterns: texts, referencePoints: Type.Array(text, { minItems: 1 }),
-    sampleResponse: nullable(text) }, closed)), acceptedAnswers: nullable(Type.Array(text, { minItems: 1 })),
-}, closed)) }, closed);
 
 function addReaderQuizzes(pkg: KnowledgeGraphPackage) {
   const existing = new Set(pkg.atoms.filter(atom => atom.atomType === "reader_quiz_item").map(atom => atom.workId));
@@ -102,9 +89,8 @@ async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string |
 
 async function synthesize(item: ExerciseItem, options: DigitizeV23Options, audioDir: string, inFlight: Map<string, Promise<void>>) {
   if (item.audioAssetId || !options.ttsProvider || options.ttsProvider === "none") return;
-  const doubao = options.ttsProvider === "doubao";
-  const voice = options.ttsVoice ?? (doubao ? "multi_female_tuanzi_v3_uranus_bigtts" : "alloy");
-  const model = doubao ? "doubao-seed-tts-3.0" : "gpt-4o-mini-tts";
+  const provider = options.ttsProvider;
+  const { voice, model } = speechDefaults(provider, options.ttsVoice);
   const input = item.audioScript || item.prompt;
   const hash = semanticHash([model, voice, input]);
   const relative = `prepared-media/pu1-audio/${hash}.mp3`;
@@ -113,25 +99,9 @@ async function synthesize(item: ExerciseItem, options: DigitizeV23Options, audio
   if (!ready) {
     ready = (async () => {
       if (existsSync(output)) return;
-      const baseUrl = options.ttsBaseUrl ?? (doubao ? "https://voice.cn-beijing.volces.com/api/v3"
-        : options.llmConfig?.baseUrl ?? "https://api.openai.com/v1");
-      const key = doubao ? process.env.DOUBAO_TTS_API_KEY || process.env.DOUBAO_ASR_API_KEY
-        : options.llmConfig?.apiKey || process.env.OPENAI_API_KEY;
-      if (!key) throw new Error(`Missing ${options.ttsProvider} TTS API key`);
-      const endpoint = doubao ? `/text-to-speech/${encodeURIComponent(voice)}/streaming` : "/audio/speech";
-      const response = await (options.fetchImpl ?? fetch)(baseUrl.replace(/\/+$/, "") + endpoint, {
-        method: "POST", signal: AbortSignal.timeout(120_000),
-        headers: { "Content-Type": "application/json", [doubao ? "X-Api-Key" : "Authorization"]: doubao ? key : `Bearer ${key}` },
-        body: JSON.stringify(doubao ? { text: input, model_id: model, enable_subtitle: false } : { model, voice, input, response_format: "mp3" }),
-      });
-      if (!response.ok) throw new Error(`TTS HTTP ${response.status} for ${item.atomId}`);
-      const bytes = doubao ? Buffer.concat((await response.text()).split(/\r?\n/).filter(line => line.trim()).flatMap(line => {
-        const event = JSON.parse(line);
-        if (event.event === "error" || event.error) throw new Error(`Doubao TTS failed for ${item.atomId}`);
-        return event.audio ? [Buffer.from(event.audio, "base64")] : [];
-      })) : Buffer.from(await response.arrayBuffer());
-      if (!bytes.length) throw new Error(`Empty TTS audio for ${item.atomId}`);
-      await writeMediaAtomically(output, "speech.mp3", file => writeFile(file, bytes));
+      await executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] }, { speech: { provider, text: input, voice, outputPath: output, fetchImpl: options.fetchImpl,
+        baseUrl: options.ttsBaseUrl ?? (provider === "openai" ? options.llmConfig?.baseUrl : undefined),
+        apiKey: provider === "openai" ? options.llmConfig?.apiKey : undefined } });
     })();
     inFlight.set(relative, ready);
   }
@@ -155,15 +125,14 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   const semantic = { semanticMode: "llm" as const, requestJson, readonlyRoots: [mediaRoot],
     llmConfig: local ? { ...llmConfig, timeoutMs: Math.max(llmConfig.timeoutMs, 300_000) } : llmConfig,
     cacheDir: options.llmCacheDir ?? join(outDir, ".llm-cache") };
-  const ask = <Schema extends TSchema>(scope: string, schemaName: string, schema: Schema, systemPrompt: string,
-    input: unknown, images: string[] = []) => cachedTask(semantic, "v23-digitize", scope, schemaName, systemPrompt,
-    pkg.taxonomies.versions, [input, schema, images], value => validateSemanticJson(schema, value, schemaName),
-    () => limit(() => stageRequest(semantic)({ fetchImpl, schema, schemaName, systemPrompt, userPrompt: JSON.stringify(input), images })));
+  const stage = { ...semantic, runLimited: limit };
+  const common = { stage, stageName: "v23-digitize", taxonomyVersions: pkg.taxonomies.versions, fetchImpl };
 
   const mappedVideoUnits: string[] = [];
   if (llmConfig || requestJson) {
     const mapped = new Set(pkg.appearances.map(link => link.atomId));
-    for (const { workId } of pkg.works.filter(work => work.seriesId === "series:pu1")) {
+    const courses = new Set(pkg.series.filter(s => s.genre === "structured_textbook").map(s => s.seriesId));
+    for (const { workId } of pkg.works.filter(work => courses.has(work.seriesId))) {
       const atoms = pkg.atoms.filter(atom => atom.workId === workId);
       const missing = atoms.filter(atom => ["lecture_segment", "workbook_walkthrough"].includes(atom.atomType) && !mapped.has(atom.atomId));
       if (!missing.length) continue;
@@ -173,8 +142,9 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
         .map(({ conceptId, subtype, displayText, meaningBrief }) => ({ conceptId, subtype, displayText, meaningBrief }));
       if (!concepts.length) throw new Error(`No unit concepts for ${workId}`);
       const videos = missing.map(({ atomId, title, durationMs, sourceAnchor: { printedPage } }) => ({ atomId, title, durationMs, printedPage }));
-      const { bindings } = await ask(workId, "v23_video_map", mapping,
-        "Map every AJ video once to concepts taught on its pages. Use only supplied IDs.", { videos, concepts });
+      const slices = await executePipelineStep({ capabilityIds: ["course_video_mapping"] }, { ...common, scope: workId,
+        schemaName: "v23_video_map", input: { videos, concepts } });
+      const { bindings } = slices.course_video_mapping as { bindings: { atomId: string; conceptIds: string[] }[] };
       const remaining = new Map(missing.map(atom => [atom.atomId, atom]));
       for (const { atomId, conceptIds } of bindings) {
         const atom = remaining.get(atomId);
@@ -222,18 +192,17 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
     batches.get(key)!.push(item);
   }
   const jobs = [];
-  for (const [scope, rows] of batches) for (let offset = 0; offset < rows.length; offset += 15) {
-    const batch = rows.slice(offset, offset + 15);
+  for (const [scope, rows] of batches) for (let offset = 0; offset < rows.length; offset += ITEM_BATCH_SIZE) {
+    const batch = rows.slice(offset, offset + ITEM_BATCH_SIZE);
     const images = [...new Set(batch.flatMap(item => item.imageRelPath ? [join(outDir, item.imageRelPath)] : []))].slice(0, 3);
     jobs.push((async () => {
       let result;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          result = await ask(`${scope}:${offset}`, "v23_exercise_items", enrichment,
-            "Restore the original electronic questions using source prompts, page images and keys. Return one entry per atomId. "
-            + "Replace provisional options and answers together. Supply spoken listening scripts, matching pairs, ordered speech targets, "
-            + "oral scoring points or accepted writing answers as appropriate. Use null for unchanged fields. Never invent missing evidence.",
-            { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) }, images);
+          const slices = await executePipelineStep({ capabilityIds: ["digitize_assessment_items"] }, { ...common,
+            schemaName: "v23_exercise_items", scope: `${scope}:${offset}`, images,
+            input: { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) } });
+          result = slices.digitize_assessment_items as DigitizedItems;
           break;
         } catch (error) {
           if (attempt === 1) {

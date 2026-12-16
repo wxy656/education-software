@@ -32,6 +32,20 @@ for key, path in json.load(sys.stdin).items():
 print(json.dumps(result))
 `;
 
+function measure(files: Record<string, string>): Record<string, number> {
+  const probe = spawnSync("python3", ["-c", script], {
+    input: JSON.stringify(files), encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
+  });
+  if (probe.error || probe.status !== 0) {
+    throw new Error(`Media duration probe failed: ${probe.error?.message ?? probe.stderr.trim()}`);
+  }
+  return JSON.parse(probe.stdout);
+}
+
+export function probeDurationMs(path: string) {
+  return measure({ audio: path }).audio;
+}
+
 export function probeDurations(
   assets: readonly ResourceAsset[], mediaRoot: string, outDir: string,
   readonlyRoots: readonly string[] = [mediaRoot],
@@ -47,13 +61,7 @@ export function probeDurations(
     }
   }
   if (pending.size) {
-    const probe = spawnSync("python3", ["-c", script], {
-      input: JSON.stringify(Object.fromEntries(pending)), encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
-    });
-    if (probe.error || probe.status !== 0) {
-      throw new Error(`Media duration probe failed: ${probe.error?.message ?? probe.stderr.trim()}`);
-    }
-    Object.assign(cache, JSON.parse(probe.stdout));
+    Object.assign(cache, measure(Object.fromEntries(pending)));
     writeJson(path, cache, readonlyRoots);
   }
   return new Map(assets.map(asset => [asset.assetId, cache[keyFor(asset)] ?? asset.durationMs!]));

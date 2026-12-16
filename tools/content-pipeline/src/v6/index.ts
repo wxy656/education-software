@@ -20,3 +20,8 @@ export type { AsyncSeriesGraphOptions } from "./step2-llm.js";
 export * from "./step3-llm.js";
 export type { SemanticStageOptions } from "./semantic-cache.js";
 export { alignReaderAudioTimings, buildStructuredReaderPack, loadStructuredReaderPack, tokenizeReaderPage } from "./extract-readers.js";
+export * from "./pipeline/types.js";
+export * from "./pipeline/inspect.js";
+export * from "./pipeline/assembler.js";
+export * from "./pipeline/planner.js";
+export * from "./pipeline/capabilities/index.js";

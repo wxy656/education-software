@@ -6,7 +6,7 @@ import type { GraphConcept, StructuredReaderPack, StructuredReaderPage, Structur
 import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
 import { checkContract } from "../contract.js";
 import { optionalJson, writeJson } from "./io.js";
-import { alignPagesToWordTimestamps, transcribeWordTimestamps } from "./align-audio.js";
+import { alignKnownAudio } from "./pipeline/capabilities/media.js";
 import { renderReaderPages, type PreparedReaderPage } from "./media-render.js";
 import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { baseLexeme, concept, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
@@ -234,9 +234,8 @@ export async function alignReaderAudioTimings(options: TimingOptions) {
 
 async function timeReader({ pages, durationMs, audioPath, cacheDir, alignMode }: TimingOptions) {
   if (alignMode !== "silence" && audioPath && existsSync(audioPath)) {
-    const transcript = await transcribeWordTimestamps(audioPath, { cacheDir });
-    if (transcript) return { durationMs: transcript.durationMs,
-      pages: alignPagesToWordTimestamps(pages, transcript.words, transcript.durationMs) };
+    const aligned = await alignKnownAudio(pages, audioPath, cacheDir);
+    if (aligned) return aligned;
   }
   const audio = await narration(audioPath);
   const duration = durationMs || audio.durationMs;

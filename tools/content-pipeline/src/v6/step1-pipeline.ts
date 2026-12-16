@@ -1,14 +1,21 @@
 import type { TaskLimiter } from "./task-scheduler.js";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Type, type Static, type TSchema } from "@sinclair/typebox";
-import { ENGLISH_KNOWLEDGE_SUBTYPES, type GraphConcept, type GraphWork } from "@education-software/contracts/graph-protocol";
+import type { Static, TObject, UnionToIntersect } from "@sinclair/typebox";
+import type { GraphConcept, GraphWork } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle } from "@education-software/contracts/pipeline-protocols";
 import { DEFAULT_ENGLISH_TAXONOMIES as tables } from "@education-software/knowledge-graph";
 import { canonicalConcept, canonicalSense, normalizePrototype } from "./canonical-key.js";
 import { mediaFingerprint, renderPdfContactSheets, renderVideoStoryboard, type PdfRenderOptions, type VideoStoryboardOptions } from "./media-render.js";
-import { cachedTask, stageRequest, validateSemanticJson, type SemanticStageOptions } from "./semantic-cache.js";
+import type { SemanticStageOptions } from "./semantic-cache.js";
 import type { RawAnchor } from "./source-data.js";
-import { QualityReportCollector, validatedTask, type Table } from "./step1-validator.js";
+import { QualityReportCollector } from "./step1-validator.js";
+import type { Term } from "./step1-schema.js";
+import { runBundledLlmStep } from "./pipeline/assembler.js";
+import type { TeachingCapability } from "./pipeline/capabilities/pedagogy.js";
+import { inspectMaterial } from "./pipeline/inspect.js";
+import { planLlmSteps } from "./pipeline/planner.js";
+
+type BundleRow<C extends TeachingCapability> = UnionToIntersect<C extends TeachingCapability ? Static<TObject<C["schemaFields"]>> : never>;
 
 export type Step1VisualSource =
   | ({ kind: "pdf"; assetId: string } & Omit<PdfRenderOptions, "outDir">)
@@ -21,23 +28,6 @@ export interface Step1Options extends SemanticStageOptions {
   quality?: QualityReportCollector;
   taxonomyVersions?: Record<string, string>;
 }
-
-export const closed = { additionalProperties: false } as const;
-export const text = Type.String({ minLength: 1, pattern: "\\S" });
-export const texts = Type.Array(text);
-export const nullable = Type.Union([text, Type.Null()]);
-export const themes = { primaryThemeId: text, secondaryThemeIds: texts };
-export const story = { storyUniverse: nullable, characters: texts, synopsis: text, storyArcNote: nullable, ...themes };
-export const narrative = Type.Object({ kind: Type.Literal("story"), setting: text, characters: texts,
-  problem: nullable, events: texts, resolution: nullable }, closed);
-export const term = {
-  subtype: Type.String({ enum: [...ENGLISH_KNOWLEDGE_SUBTYPES] }), prototype: text, displayText: text,
-  sense: nullable, meaningBrief: text, taxonomyRuleId: nullable,
-};
-export const instance = { surfaceForm: text, collocationTarget: nullable, contextBrief: text };
-export const pageInstance = { ...instance, pdfPage: Type.Integer(), quote: text };
-const termSchema = Type.Object(term, closed);
-export type Term = Static<typeof termSchema>;
 
 export function node(row: Term, quote?: string): GraphConcept {
   const { subtype, displayText, meaningBrief } = row;
@@ -65,9 +55,8 @@ export function setStory(work: GraphWork, row: {
 export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
   const { mediaRoot, cacheDir, renderImages, quality = new QualityReportCollector() } = options;
   const readonlyRoots = [...(options.readonlyRoots ?? []), ...(mediaRoot ? [mediaRoot] : [])];
-  const ask = stageRequest(options);
   const direct: TaskLimiter = fn => fn();
-  const { runLimited = direct, runMedia = direct } = options;
+  const { runMedia = direct } = options;
   const { workId, title } = bundle.work;
   function path(ref: RawAnchor) {
     if (!mediaRoot) return;
@@ -83,8 +72,11 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
     return pdfPath && /\.pdf$/i.test(pdfPath) && pages.length
       ? [{ kind: "pdf", assetId: ref.assetId, pdfPath, pages, rotations, foldedSpreads: bundle.genre === "graded_reader" }] : [];
   }
-  async function task<S extends TSchema>(taskId: string, prompt: string, schema: S, dependencies: Table[],
-    input: unknown, validate: (result: Static<S>, finalAttempt: boolean) => void, visuals: Step1VisualSource[] = []): Promise<Static<S>> {
+  async function execute<C extends TeachingCapability>(atoms: C[], input: object,
+    validate: (row: BundleRow<C>, final: boolean) => void, visuals: Step1VisualSource[] = []): Promise<BundleRow<C>> {
+    const inspection = await inspectMaterial({ ...bundle.work, genre: bundle.genre,
+      hasVideo: "videos" in input || "dialogue" in input, hasAssessments: "items" in input });
+    const [capabilities] = planLlmSteps(inspection, atoms);
     const sources: Step1VisualSource[] = [];
     const fingerprints = [];
     for (const media of visuals) {
@@ -94,28 +86,30 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
         fingerprints.push(fingerprint);
       }
     }
-    const taxonomy = Object.fromEntries(dependencies.map(key => [key, tables[key]]));
-    const versions = Object.fromEntries(dependencies.map(key => [key, options.taxonomyVersions?.[key] ?? tables.versions[key]]));
-    const hasTerms = JSON.stringify(schema).includes('"prototype"');
-    const systemPrompt = "依据给定原文和图片做少儿英语教研。"
-      + (dependencies.length > 0 ? "仅用给定标尺 ID，未收录的规则保留 displayText，taxonomyRuleId 填 null。" : "")
-      + (hasTerms ? "prototype 用简短英文规范键，lexeme 用词典原形，chunk 用简短短语，grammar / pragmatics / phonics 用简短规则键，映射时与 taxonomyRuleId 一致，不写中文说明。"
-        + "sense 仅为多义 lexeme 填有依据的英文粗义项键（如 sport_game、food、animal），其余填 null，不写中文。" : "")
-      + "释义用中文。无依据的可选集合返回 []，不凑数。" + prompt;
-    const userPrompt = JSON.stringify({ title, taxonomy, input });
-    return cachedTask({ ...options, readonlyRoots }, "step1", workId, taskId, "1", versions,
-      [systemPrompt, schema, userPrompt, sources, fingerprints], value => validateSemanticJson(schema, value, taskId), async () => {
+    const taxonomyVersions = { ...tables.versions, ...options.taxonomyVersions };
+    const systemPrompt = "依据给定原文和图片做少儿英语教研。仅用给定标尺 ID，未收录的规则保留 displayText，taxonomyRuleId 填 null。"
+      + "释义用中文。无依据的可选集合返回 []，不凑数。";
+    const slices = await runBundledLlmStep({
+      capabilities, quality, stage: { ...options, readonlyRoots }, stageName: "step1", scope: workId,
+      baseSystemPrompt: systemPrompt, taxonomyVersions, cacheContext: [sources, fingerprints],
+      inputFor: (missing, cached) => {
+        const keys = new Set(missing.flatMap(c => c.taxonomies ?? []));
+        const taxonomy = Object.fromEntries([...keys].map(key => [key, tables[key]]));
+        const prerequisites = missing.flatMap(c => c.canCoGenerateWith ?? []);
+        return { title, taxonomy, input: Object.assign({}, input, ...prerequisites.map(id => cached[id])) };
+      },
+      validate: (row, final) => validate(row as BundleRow<C>, final),
+      renderImages: async () => {
         const outDir = cacheDir && join(cacheDir, "visuals");
         if (sources.length && !outDir && !renderImages) throw new Error("Step 1 needs cacheDir to render local visual evidence.");
-        const images = !sources.length ? [] : await runMedia(async () => renderImages ? renderImages(sources, outDir)
+        return !sources.length ? [] : runMedia(async () => renderImages ? renderImages(sources, outDir)
           : (await Promise.all(sources.map(media => media.kind === "pdf"
             ? renderPdfContactSheets({ ...media, outDir: outDir!, readonlyRoots })
             : renderVideoStoryboard({ ...media, outDir: outDir!, readonlyRoots })))).flat());
-        return runLimited(() => validatedTask(workId, taskId, quality, feedback => ask({
-          schemaName: taskId, schema, systemPrompt, userPrompt: userPrompt + feedback, images,
-        }), validate));
-      });
+      },
+    });
+    return Object.assign({}, ...Object.values(slices));
   }
-  return { task, pdf, path, quality, runLimited, genre: bundle.genre };
+  return { bundle: execute, pdf, path, quality, genre: bundle.genre };
 }
 export type Pipeline = ReturnType<typeof pipeline>;

@@ -1,8 +1,12 @@
+import { findReaderNarration, inspectGraphCatalog } from "./pipeline/inspect.js";
+import { detectRuntimeCapabilities, formatCatalogPlanSummary, planMaterial } from "./pipeline/planner.js";
+import { DEFAULT_CAPABILITIES } from "./pipeline/capabilities/index.js";
+import type { PipelineGoal } from "./pipeline/types.js";
 import { createTaskScheduler, estimateSeriesWeight, estimateWorkWeight, runWeightedPool } from "./task-scheduler.js";
 import { QualityReportCollector } from "./step1-validator.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { WeeklyDeliveryBundle } from "@education-software/contracts";
@@ -32,6 +36,7 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  plan: ["graph-db", "media-root", "reader-packs", "video-cache", "series", "work-ids", "goals", "force", "json", "config", "semantic-mode", "llm-base-url", "llm-model"],
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
     "tts-provider", "tts-voice", "concurrency"],
   "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force"],
@@ -50,6 +55,8 @@ const commands = {
 } as const;
 const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
 
+  plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
+       [--work-ids <ids>] [--goals <list>] [--force] [--json] [semantic options]
   digitize-v23 --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--llm-base-url <url> --llm-model <model>]
                [--llm-api-key <key>] [--llm-cache-dir <dir>] [--tts-provider doubao|openai|none] [--tts-voice <voice>] [--concurrency <n>]
   enrich-readers --reader-packs <dir> --cache-dir <dir> [--llm-base-url <url> --llm-model <model> --llm-api-key <key>] [--concurrency <n>] [--force]
@@ -141,7 +148,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   }
   if (!Object.hasOwn(commands, command)) throw new Error(`Unknown graph command: ${command}\n${usage}`);
   const { values } = parseArgs({
-    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: key === "force" ? "boolean" : "string" }])),
+    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: key === "force" || key === "json" ? "boolean" : "string" }])),
   });
   const value = (key: string) => typeof values[key] === "string" ? values[key] : undefined;
   const requireArg = (key: string) => {
@@ -149,6 +156,24 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (!arg) throw new Error(`--${key} is required`);
     return arg;
   };
+  const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "plan") {
+    const goals = list("goals") as PipelineGoal[] | undefined;
+    for (const goal of goals ?? []) {
+      if (!DEFAULT_CAPABILITIES.some(c => c.goal === goal)) throw new Error(`Unknown pipeline goal: ${goal}`);
+    }
+    const inspections = await inspectGraphCatalog({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
+      readerPacksDir: value("reader-packs"), videoCacheDir: value("video-cache"),
+      seriesIds: list("series")?.flatMap(id => [id, seriesId(id)]), workIds: list("work-ids") });
+    const baseUrl = value("llm-base-url"), model = value("llm-model");
+    const configured = value("config") || value("semantic-mode") || baseUrl || model;
+    const { llm } = resolvePipelineConfig({ configPath: value("config"), modeOverride: value("semantic-mode"),
+      llmOverride: { baseUrl, model }, defaultMode: baseUrl || model ? "llm" : "rule" });
+    const runtime = detectRuntimeCapabilities(configured && !llm ? { hasLlmText: false, hasLlmVision: false } : { llmConfig: llm });
+    const plans = inspections.map(i => planMaterial(i, { runtime, goals, force: values.force === true }));
+    console.log(values.json ? JSON.stringify(plans) : formatCatalogPlanSummary(plans));
+    return;
+  }
   if (command === "digitize-v23" || command === "enrich-readers") {
     const enrich = command === "enrich-readers";
     const baseUrl = value("llm-base-url"), model = value("llm-model"), apiKey = value("llm-api-key");
@@ -199,7 +224,6 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     semanticMode: semantic.semanticMode, llmConfig, mediaRoot, readonlyRoots,
     cacheDir: llmConfig ? outputPath(value("llm-cache-dir") ?? join(outDir, "llm-cache"), readonlyRoots) : undefined,
   };
-  const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
   const seriesIds = list("series")?.map(seriesId);
   const workIds = list("work-ids");
   const slice = value("slice") ?? "small";
@@ -306,8 +330,6 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       const atomWorks = new Map(atoms.map(a => [a.atomId, a.workId]));
       const byId = new Map(assets.map(a => [a.assetId, a]));
       const byConcept = new Map(concepts.map(c => [c.conceptId, c]));
-      // RAZ pairs PDF and narration by filename, with minor punctuation/spacing differences.
-      const stem = (path: string) => basename(path, extname(path)).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
       const packs = await runWeightedPool(selected, {
         concurrency: scheduler.concurrency, weight: work => work.wordCount ?? 1,
         worker: async ({ workId, seriesId, title, durationMs }) => {
@@ -315,12 +337,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
           const chapter = entries[0]?.atomType === "chapter_reading";
           const book = byId.get(entries[0]?.sourceAnchor.assetId);
           if (!book) throw new Error(`Book PDF missing for ${workId}`);
-          const candidates = assets.filter(a => a.collection === book.collection && a.mediaKind === "audio"
-            && (!chapter || /\.(mp3|m4a)$/i.test(a.localRelPath)));
-          const number = chapter && workId.match(/(\d+)$/)?.[1];
-          const audio = candidates.find(a => stem(a.localRelPath) === stem(book.localRelPath))
-            ?? (number ? candidates.find(a => Number(basename(a.localRelPath).match(/^\d+/)?.[0]) === Number(number)) : undefined)
-            ?? (candidates.length === 1 ? candidates[0] : undefined);
+          const audio = findReaderNarration(assets, book, chapter ? workId : undefined);
           if (!audio) throw new Error(`Narration missing for ${workId}`);
           const data = chapter && prepared ? optionalJson<{ pageText?: PreparedReaderPage[]; author?: string }>(
             join(prepared, "05-flyguy/books", workId + ".json")) : undefined;
@@ -417,13 +434,30 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       if (mediaMode === "real") {
         const graphDb = join(outDir, files.pack), mediaRoot = requireArg("media-root");
         const readerPacksDir = join(outDir, "reader-packs");
-        const count = await extractReaders(graphDb, readerPacksDir);
-        if (count && llmConfig) await enrichReaderPacks({ readerPacksDir, cacheDir, llmConfig, concurrency: scheduler.concurrency });
-        if (graphs.some(g => g.series.genre === "structured_textbook" ||
-          g.atoms.some(a => ["paper_or_oral_item", "unit_assessment", "reader_quiz_item"].includes(a.atomType)))) {
-          await digitizeV23Graph({ graphDb, mediaRoot, outDir, llmConfig, llmCacheDir: semanticOptions.cacheDir, concurrency: scheduler.concurrency });
+        const videoCacheDir = join(outDir, "video-cache");
+        const catalog = await inspectGraphCatalog({ graphDb, mediaRoot, readerPacksDir, videoCacheDir });
+        const runtime = detectRuntimeCapabilities({ hasLlmText: !!llmConfig, hasLlmVision: !!llmConfig });
+        const extract: string[] = [], enrich: string[] = [];
+        const videos = new Set<string>();
+        let digitize = false;
+        for (const inspection of catalog) {
+          const plan = planMaterial(inspection, { runtime, goals: ["reader_pack", "assessment_pack", "media_compat"] });
+          const scheduled = new Set(plan.steps.flatMap(step => step.capabilityIds));
+          // Alignment can fall back to silence timing and digitization can build rule-based sets.
+          const needed = (id: string) => scheduled.has(id) || plan.skippedCapabilities.some(c => c.capabilityId === id);
+          const { workId, hasAudio, readerPackReady, missingListeningAudioCount } = inspection;
+          if (hasAudio && (needed("audio_align_known_text") || (!readerPackReady && needed("translate_sentences")))) extract.push(workId);
+          if ((scheduled.has("translate_sentences") || scheduled.has("extract_word_phrase_gloss")) &&
+            (readerPackReady || hasAudio)) enrich.push(workId);
+          if (needed("digitize_assessment_items") || scheduled.has("tag_assessment_concepts") ||
+            (missingListeningAudioCount && scheduled.has("audio_tts_synthesize"))) digitize = true;
+          if (scheduled.has("video_compat_transcode")) videos.add(inspection.seriesId);
         }
-        console.log(JSON.stringify(await prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDir: join(outDir, "video-cache") })));
+        if (extract.length) await extractReaders(graphDb, readerPacksDir, undefined, extract);
+        if (enrich.length) await enrichReaderPacks({ readerPacksDir, workIds: enrich, cacheDir, llmConfig, concurrency: scheduler.concurrency });
+        if (digitize) await digitizeV23Graph({ graphDb, mediaRoot, outDir, llmConfig,
+          llmCacheDir: semanticOptions.cacheDir, concurrency: scheduler.concurrency });
+        if (videos.size) console.log(JSON.stringify(await prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDir, seriesIds: [...videos] })));
       }
       break;
     }

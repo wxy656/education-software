@@ -488,16 +488,15 @@ test("run-all selects work IDs and records LLM provenance that standalone pack c
     const { response_format } = JSON.parse(Buffer.concat(chunks).toString());
     const name = response_format.json_schema.name;
     requests.push(name);
-    const response = name === "peppa_t1_scenes" ? {
+    const response = {
       storyUniverse: "Peppa Pig", characters: ["Peppa"], synopsis: "Peppa learns to play together.",
       primaryThemeId: "sports_hobbies", secondaryThemeIds: [], storyArcNote: null,
       discourseProfile: { kind: "video_episode", scenes: [], coreEvent: "Playing", punchline: null },
       goldenClips: [1, 2, 3].map(i => ({ startCueIndex: i, endCueIndex: i, listeningSkillId: "audio_visual_mapping",
         listeningFocusNote: `Focus ${i}`, sceneSummary: `Scene ${i}` })),
-    } : name === "peppa_t2_language" ? {
       concepts: [{ subtype: "chunk", displayText: "watch TV", prototype: "watch TV", sense: null, meaningBrief: "看电视",
         taxonomyRuleId: "action_verb_collocations", cueIndex: 1, surfaceForm: "watch TV", collocationTarget: "TV", contextBrief: "看电视" }],
-    } : assert.fail(name);
+    };
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(response) } }] }));
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -510,7 +509,7 @@ test("run-all selects work IDs and records LLM provenance that standalone pack c
   await runGraphCli(["check-llm", "--config", config]);
   await runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media, "--out-dir", out,
     "--config", config, "--work-ids", "peppa_s01e01", "--series", "peppa_s1", "--media-mode", "synthetic", "--llm-model", "override-model"]);
-  assert.deepEqual(requests, ["peppa_t1_scenes", "peppa_t2_language"]);
+  assert.deepEqual(requests, ["bundle_video_scene_clips__video_language_concepts"]);
   assert.equal(JSON.parse(readFileSync(join(out, "quality-report.json"), "utf8")).reviewQueue.length, 3);
   const metadata = JSON.parse(readFileSync(join(out, "build-meta.json"), "utf8"));
   assert.ok(Number.isFinite(Date.parse(metadata.builtAt)));

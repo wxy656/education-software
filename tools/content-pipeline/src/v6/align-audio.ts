@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import type { StructuredReaderPage } from "@education-software/contracts";
 import { optionalJson, writeJson } from "./io.js";
@@ -154,4 +155,54 @@ export function alignPagesToWordTimestamps(pages: readonly StructuredReaderPage[
     cover.audioEndMs = Math.min(available, Math.max(last + 400, Math.min(storyStart - 150, last + 1500)));
   }
   return result;
+}
+
+export type AudioTranscript = Transcript & {
+  text: string;
+  source: "local_whisper" | "remote_asr" | "remote_tts";
+};
+
+export interface AsrConfig {
+  baseUrl: string; apiKey: string; model?: string; cacheDir?: string; fetchImpl?: typeof fetch;
+}
+
+export async function transcribeAudioRemote(audioPath: string, {
+  baseUrl, apiKey, model = "whisper-1", cacheDir, fetchImpl = fetch,
+}: AsrConfig): Promise<AudioTranscript> {
+  const hash = semanticHash([baseUrl, model, await mediaFingerprint(audioPath)]);
+  const path = cacheDir && join(cacheDir, "asr-transcripts", hash + ".json");
+  const cached = path && optionalJson<AudioTranscript>(path);
+  if (cached) return cached;
+
+  const body = new FormData();
+  body.set("file", new Blob([await readFile(audioPath)]), basename(audioPath));
+  body.set("model", model);
+  body.set("response_format", "verbose_json");
+  body.set("timestamp_granularities[]", "word");
+  const response = await fetchImpl(baseUrl.replace(/\/+$/, "") + "/audio/transcriptions", {
+    method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body, signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) throw new Error(`ASR HTTP ${response.status}`);
+  const data = await response.json() as {
+    text: string; duration?: number; words: { word: string; start: number; end: number }[];
+  };
+  if (!data.text?.trim() || !data.words?.length) throw new Error("ASR returned no timed speech");
+  const words = data.words.map(({ word, start, end }) => {
+    if (!word.trim() || !(start >= 0 && end >= start)) throw new Error("Invalid ASR word timing");
+    return { word: word.trim(), startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) };
+  });
+  const durationMs = Math.round((data.duration ?? data.words.at(-1)!.end) * 1000);
+  const result: AudioTranscript = { text: data.text, words, durationMs, source: "remote_asr" };
+  if (path) writeJson(path, result);
+  return result;
+}
+
+export async function resolveAudioTranscript({ audioPath, knownText, hasSubtitles, asrConfig, cacheDir, model }: {
+  audioPath: string; knownText?: string; hasSubtitles?: boolean; asrConfig?: AsrConfig; cacheDir?: string; model?: string;
+}): Promise<AudioTranscript | null> {
+  if (!knownText?.trim() && !hasSubtitles && asrConfig) {
+    return transcribeAudioRemote(audioPath, { ...asrConfig, cacheDir: cacheDir ?? asrConfig.cacheDir });
+  }
+  const local = await transcribeWordTimestamps(audioPath, { cacheDir, model });
+  return local && { ...local, source: "local_whisper", text: knownText?.trim() || local.words.map(w => w.word).join(" ") };
 }

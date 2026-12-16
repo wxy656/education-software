@@ -18,6 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "tsx --test tests/**/*.test.ts",
-    "graph-cli": "tsx src/v6/graph-cli.ts"
+    "graph-cli": "tsx src/v6/graph-cli.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

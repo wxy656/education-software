@@ -1,15 +1,14 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
-import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
+import { resolveFfmpegBinary, writeMediaAtomically } from "../atoms/media-ffmpeg.js";
 import { outputPath } from "../output-path.js";
 import { createLimiter } from "./task-scheduler.js";
 
 // Match ensureBrowserPlayableVideo in workspace-api, including tail moov atoms.
-async function mp4vSource(file: string) {
+async function mp4vSource(file: string, h264Only: boolean) {
   if (!/\.mp4$/i.test(file)) return;
   const source = await open(file, "r");
   try {
@@ -19,10 +18,30 @@ async function mp4vSource(file: string) {
     const head = Math.min(size, chunk), tail = sample.length - head;
     await source.read(sample, 0, head, 0);
     if (tail) await source.read(sample, head, tail, size - tail);
+    if (h264Only) return sample.includes("avc1") || sample.includes("avc3") ? undefined : mtimeMs;
     if (sample.includes("mp4v") && !["avc1", "avc3", "hvc1", "vp09", "av01"].some(tag => sample.includes(tag))) return mtimeMs;
   } finally {
     await source.close();
   }
+}
+
+export function videoCachePath(directory: string, assetId: string) {
+  return join(directory, assetId.replace(/[^a-zA-Z0-9_-]+/g, "_") + ".mp4");
+}
+
+export async function probeVideoCompatibility(filePath: string, h264Only = false) {
+  const sourceMtimeMs = await mp4vSource(filePath, h264Only);
+  return { compatible: sourceMtimeMs === undefined, sourceMtimeMs };
+}
+
+export async function transcodeVideoToH264(sourcePath: string, targetPath: string) {
+  const ffmpeg = resolveFfmpegBinary();
+  if (!ffmpeg) throw new Error("ffmpeg unavailable");
+  await writeMediaAtomically(targetPath, "video.mp4", async temp => {
+    await promisify(execFile)(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", sourcePath,
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-tune", "animation", "-threads", "4", "-pix_fmt", "yuv420p",
+      "-c:a", "copy", "-movflags", "+faststart", temp]);
+  });
 }
 
 export async function prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDir, concurrency = 2, seriesIds, force }: {
@@ -44,27 +63,19 @@ export async function prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDi
   const directory = outputPath(videoCacheDir, [mediaRoot]);
   await mkdir(directory, { recursive: true });
   const limit = createLimiter(concurrency);
-  let ffmpeg: string | undefined;
   await Promise.all(videos.map(({ assetId, localRelPath }) => limit(async () => {
     const file = join(mediaRoot, localRelPath);
-    const target = join(directory, assetId.replace(/[^a-zA-Z0-9_-]+/g, "_") + ".mp4");
-    const temp = target + "." + randomUUID() + ".mp4";
+    const target = videoCachePath(directory, assetId);
     try {
-      const mtime = await mp4vSource(file);
+      const { sourceMtimeMs: mtime } = await probeVideoCompatibility(file);
       if (mtime === undefined) return summary.skippedCompatible++;
       const cached = await stat(target).catch(() => undefined);
       if (!force && cached && cached.size > 0 && cached.mtimeMs >= mtime) return summary.skippedCached++;
-      ffmpeg ??= resolveFfmpegBinary();
-      if (!ffmpeg) throw new Error("ffmpeg unavailable");
-      await promisify(execFile)(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", file,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-tune", "animation", "-threads", "4", "-pix_fmt", "yuv420p",
-        "-c:a", "copy", "-movflags", "+faststart", temp]);
-      await rename(temp, target);
+      await transcodeVideoToH264(file, target);
       summary.transcoded++;
     } catch (error) {
       summary.failed++;
       console.warn(`Cannot prepare ${assetId}: ${error instanceof Error ? error.message : error}`);
-      await rm(temp, { force: true });
     }
   })));
   return summary;

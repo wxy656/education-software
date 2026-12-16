@@ -21,9 +21,9 @@ for key, path in json.load(sys.stdin).items():
 print(json.dumps(result))
 `;
 
-export function extractPdfTexts(paths: string[], outDir: string, readonlyRoots: readonly string[] = []) {
-  const path = join(outDir, "pdf-text-cache.json");
-  const cache = optionalJson<Record<string, PdfTextPage[]>>(path) ?? {};
+export function extractPdfTexts(paths: string[], outDir?: string, readonlyRoots: readonly string[] = []) {
+  const path = outDir && join(outDir, "pdf-text-cache.json");
+  const cache = (path ? optionalJson<Record<string, PdfTextPage[]>>(path) : undefined) ?? {};
   const keys = new Map<string, string>();
   const missing: Record<string, string> = {};
   for (const file of new Set(paths)) {
@@ -37,7 +37,7 @@ export function extractPdfTexts(paths: string[], outDir: string, readonlyRoots: 
     Object.assign(cache, JSON.parse(execFileSync("python3", ["-c", script], {
       input: JSON.stringify(missing), encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
     })));
-    writeJson(path, cache, readonlyRoots);
+    if (path) writeJson(path, cache, readonlyRoots);
   }
   return (file: string): PdfTextPage[] => cache[keys.get(file)!] ?? [];
 }

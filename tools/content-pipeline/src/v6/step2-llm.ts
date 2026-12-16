@@ -1,6 +1,10 @@
 import { Type, type TSchema } from "@sinclair/typebox";
 import type { ConceptAlias, GraphConcept, GraphEdge } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph } from "@education-software/contracts/pipeline-protocols";
+import { runBundledLlmStep } from "./pipeline/assembler.js";
+import { edgeCapabilities } from "./pipeline/capabilities/pedagogy.js";
+import { inspectMaterial } from "./pipeline/inspect.js";
+import { planLlmSteps } from "./pipeline/planner.js";
 import { combinations, confusions, mergeClusters } from "./step2-candidates.js";
 import { scanText } from "./step2-text-scan.js";
 import { unique } from "./profile.js";
@@ -15,8 +19,6 @@ export interface AsyncSeriesGraphOptions extends SemanticStageOptions {
 const closed = { additionalProperties: false } as const;
 const text = Type.String({ minLength: 1 });
 const edgeFields = { fromId: text, toId: text };
-const edge = Type.Object(edgeFields, closed);
-const edges = Type.Object({ edges: Type.Array(edge) }, closed);
 const aliases = Type.Object({ aliases: Type.Array(Type.Object({ aliasKey: text, canonicalKey: text, reason: text }, closed)) }, closed);
 const confirmations = Type.Object({ confirmedHitIds: Type.Array(text) }, closed);
 const stories = Type.Object({ edges: Type.Array(Type.Object({ ...edgeFields, note: text }, closed)) }, closed);
@@ -27,7 +29,7 @@ function task<S extends TSchema>(graph: SeriesGraph, options: AsyncSeriesGraphOp
   const systemPrompt = genre + ". " + prompt + " Use only supplied IDs. Empty arrays are allowed.";
   const request = { systemPrompt, userPrompt: JSON.stringify(input), schemaName, schema };
   const { grammarRules, phonicsRules, pragmaticsFunctions } = graph.taxonomies.versions;
-  const versions: Record<string, string> = schemaName.startsWith("b1_") || schemaName === "b3_story" ? {} : { grammarRules, phonicsRules, pragmaticsFunctions };
+  const versions: Record<string, string> = schemaName === "b0_merge" ? { grammarRules, phonicsRules, pragmaticsFunctions } : {};
   return cachedTask(options, "step2", seriesId, schemaName, "1", versions, request,
     value => validateSemanticJson(schema, value, schemaName), () => {
       const ask = () => stageRequest(options)(request);
@@ -102,25 +104,37 @@ export async function mergeWithLlm(graph: SeriesGraph, options: AsyncSeriesGraph
 }
 
 export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[], options: AsyncSeriesGraphOptions) {
-  const textbook = graph.series.genre === "structured_textbook";
+  const { genre, seriesId } = graph.series;
+  const inspection = await inspectMaterial({ genre, seriesId, workId: seriesId, seriesConceptCount: graph.concepts.length });
+  const [planned = []] = planLlmSteps(inspection, edgeCapabilities);
   const workOrder = new Map(graph.works.map(w => [w.workId, w.order]));
   const atomOrder = new Map(graph.atoms.map(a => [a.atomId, workOrder.get(a.workId)!]));
   const earliest = new Map<string, number>();
   for (const row of graph.appearances) {
     earliest.set(row.conceptId, Math.min(earliest.get(row.conceptId) ?? Infinity, atomOrder.get(row.atomId)!));
   }
-  const progression = async (type: "requires" | "extends", subtypes: string[], prompt: string) => {
+  const progression = (type: "requires" | "extends", subtypes: string[]) => {
     const input = graph.concepts.filter(c => subtypes.includes(c.subtype)).map(c => ({
       conceptId: c.conceptId, subtype: c.subtype, displayText: c.displayText, taxonomyRuleId: c.taxonomyRuleId,
       taxonomyGroupId: c.taxonomyGroupId, earliestWorkOrder: earliest.get(c.conceptId),
       ...(type === "requires" ? { example: c.examples?.[0] } : { meaningBrief: c.meaningBrief }),
     }));
-    if (input.length < 2) return [];
+    return input.length >= 2 ? input : [];
+  };
+  const types = new Set(planned.map(cap => cap.produces[0]));
+  const inputs = {
+    requires: types.has("requires") ? progression("requires", ["grammar", "phonics"]) : [],
+    extends: types.has("extends") ? progression("extends", ["grammar", "pragmatics", "phonics", "chunk"]) : [],
+    combines_with: types.has("combines_with") ? combinations(graph.concepts) : [],
+    confusable_with: types.has("confusable_with") ? confusions(graph) : [],
+  };
+  type Pair = { fromId: string; toId: string };
+  const acceptProgression = (type: "requires" | "extends", edges: Pair[]) => {
+    const input = inputs[type];
     const accepted: GraphEdge[] = [];
     const ids = new Set(input.map(c => c.conceptId));
     const adjacency = new Map<string, Set<string>>();
-    const result = await task(graph, options, "b2_" + type, edges, prompt, input);
-    for (const { fromId, toId } of result.edges) {
+    for (const { fromId, toId } of edges) {
       const neighbors = adjacency.get(fromId) ?? new Set<string>();
       if (!ids.has(fromId) || !ids.has(toId) || neighbors.has(toId) || reachable(adjacency, toId, fromId)) continue;
       neighbors.add(toId);
@@ -129,12 +143,11 @@ export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[],
     }
     return accepted;
   };
-  const confirm = async (type: "combines_with" | "confusable_with", pairs: { fromId: string; toId: string }[], prompt: string) => {
-    if (!pairs.length) return [];
+  const confirm = (type: "combines_with" | "confusable_with", edges: Pair[]) => {
+    const pairs = inputs[type];
     const accepted: GraphEdge[] = [];
-    const result = await task(graph, options, type === "combines_with" ? "b2_combines" : "b2_confusable", edges, prompt, pairs);
     const submitted = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
-    for (const pair of result.edges) {
+    for (const pair of edges) {
       const ids = [pair.fromId, pair.toId];
       if (type === "confusable_with") ids.sort();
       if (submitted.delete(JSON.stringify(ids))) accepted.push({ type, fromId: ids[0], toId: ids[1] });
@@ -157,15 +170,20 @@ export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[],
     }
     return accepted;
   };
-  const academic = textbook || graph.series.genre === "graded_reader";
-  const groups = await Promise.all([
-    textbook ? progression("requires", ["grammar", "phonics"], "Only strictly necessary logical prerequisites, prerequisite → dependent.") : [],
-    academic ? progression("extends", ["grammar", "pragmatics", "phonics", "chunk"],
-      "Knowledge progression, base → extended, e.g. short_i → i_e, present_continuous_statement → present_continuous_wh, be_verb_identity → be_description.") : [],
-    academic ? confirm("combines_with", combinations(graph.concepts),
-      "Confirm only valid rule → instance pairs. Reject pronunciation exceptions like give or live /ɪ/ for i_e and bread for long-e ea.") : [],
-    confirm("confusable_with", confusions(graph), "Keep only genuinely learner-confusable pairs from the supplied channels."),
+  const capabilities = planned.filter(c => inputs[c.produces[0]].length);
+  const { grammarRules, phonicsRules, pragmaticsFunctions } = graph.taxonomies.versions;
+  const [slices, storyEdges] = await Promise.all([
+    runBundledLlmStep({
+      capabilities, stage: options, stageName: "step2", scope: seriesId,
+      baseSystemPrompt: genre + ". Use only supplied IDs for each relation. Empty arrays are allowed.",
+      taxonomyVersions: { grammarRules, phonicsRules, pragmaticsFunctions },
+      inputFor: caps => Object.fromEntries(caps.map(({ produces: [key] }) => [key, inputs[key as keyof typeof inputs]])),
+    }),
     story(),
   ]);
-  for (const group of groups) graph.edges.push(...group);
+  for (const { id, produces: [type] } of capabilities) {
+    const edges = (slices[id] as Record<string, Pair[]>)[type];
+    graph.edges.push(...(type === "requires" || type === "extends" ? acceptProgression(type, edges) : confirm(type, edges)));
+  }
+  graph.edges.push(...storyEdges);
 }
