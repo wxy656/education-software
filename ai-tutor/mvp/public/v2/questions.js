@@ -9,12 +9,12 @@ export function scorable(q) {
 
 export function question(q,d = {}) {
   return `<section class="stack question">
-    ${q.passage ? `<div class="reader-page">${esc(q.passage)}</div>` : ''}
+    ${q.passage ? `<div class="panel panel-pad">${esc(q.passage)}</div>` : ''}
     ${q.instruction ? esc(q.instruction) : ''}
     <h2>${esc(q.atomType === 'golden_audio_clip' && !q.options?.length ? '听一听，回想当时的场景。' : q.prompt ?? q.sourceAnchor?.quote)}</h2>
     ${q.imageUrl ? zoomableImg(q.imageUrl,'题图','prompt-zoom') : ''}
     ${q.audioUrl ? `<audio id="questionAudio" controls src="${esc(q.audioUrl)}"></audio>` : ''}
-    ${q.modality === 'listening' ? btn('replay','重听 (R)','','primary btn-lg','volume') : ''}
+    ${q.modality === 'listening' ? btn('replayMedia','重听 (R)','','primary btn-lg','volume') : ''}
     ${controls(q,d)}</section>`
 }
 
@@ -31,7 +31,7 @@ function controls(q,d) {
   if (q.modality === 'structured_writing') return `${textInput(d)}
     <input hidden type="file" id="handwriting" accept="image/*" capture="environment">
     ${btn('handwriting','拍手写答案核对')}<output id="handwritingResult"></output>`
-  return `<span class="muted">${scorable(q) ? (q.correctOptionIds.length > 1 ? '多选' : '单选') : '自主练习 · 不计分'}</span>
+  return `<span class="tag tag-space">${scorable(q) ? (q.correctOptionIds.length > 1 ? '多选' : '单选') : '自主练习 · 不计分'}</span>
     ${(q.options ?? []).map((o,i) => `<div class="row">
       ${optionWithZoom(o.imageUrl,`<button ${scorable(q) ? '' : 'disabled'} class="quiz-option" aria-pressed="${d.ids?.includes(o.optionId) ? 'true' : 'false'}" data-action="option" data-focus-id="option-${esc(i)}"
         data-value="${esc(o.optionId)}"><span class="option-key">${esc(String.fromCharCode(65+i))}</span>
@@ -43,13 +43,13 @@ function controls(q,d) {
 export function selectOption(q, el) {
   const selected = el.getAttribute('aria-pressed') === 'true'
   if (q.correctOptionIds.length === 1) {
-    for (const other of document.querySelectorAll('.quiz-option')) other.setAttribute('aria-pressed','false')
+    for (const other of document.querySelectorAll(':is(#app:not([inert]), #tutorVariantArea) .quiz-option')) other.setAttribute('aria-pressed','false')
   }
   el.setAttribute('aria-pressed', String(!selected))
 }
 
 export function answer(q) {
-  const ids = [...document.querySelectorAll('.quiz-option[aria-pressed=true]')].map(el => el.dataset.value)
+  const ids = [...document.querySelectorAll(':is(#app:not([inert]), #tutorVariantArea) .quiz-option[aria-pressed=true]')].map(el => el.dataset.value)
   if (!ids.length) return toast('请先选择答案')
   const { conceptIds, interactionFormId, verificationAspect, sourceAnchor } = q
   return { questionId: q.atomId ?? q.itemId, conceptIds, interactionFormId, verificationAspect, sourceAnchor,
@@ -67,24 +67,25 @@ function matcher(pairs,d) {
     return optionWithZoom(src,`<button class="quiz-option" data-action="pair-${esc(key)}" data-value="${esc(id)}"
       data-focus-id="${esc(key+':'+id)}" aria-pressed="${left && d.left === id ? 'true' : 'false'}">
       ${src ? `<img src="${esc(src)}" alt="配对图">` : ''}${esc(row[key+'Text'] ?? id)}
-      ${paired ? `<span class="badge badge-blue">配对 ${esc(n+1)}</span>` : ''}</button>`)
+      ${paired ? `<span class="tag tag-mastered">配对 ${esc(n+1)}</span>` : ''}</button>`)
   }
   return `先选左边，再选右边。重选左边可取消配对。
-    <div class="matching">${pairs.map((p,i) => side(p,'left',i)+side((d.rights ?? pairs)[i],'right',i)).join('')}</div>`
+    <div class="matching"><div class="stack-sm">${pairs.map((p,i) => side(p,'left',i)).join('')}</div>
+      <div class="stack-sm">${(d.rights ?? pairs).map((p,i) => side(p,'right',i)).join('')}</div></div>`
 }
 
 const textInput = d => `<label>你的答案 <input id="response" data-focus-id="response" autocomplete="off" value="${esc(d.text)}"></label>`
 function speech(q,d) {
   const oral = q.modality === 'ai_oral_retell', r = d.evaluation
   const cards = d.cards ?? q.wordCards ?? []
-  return `${oral ? `<p>提示词 · ${esc(q.oralRubric?.targetKeywords.join('、'))}</p>` :
+  return `${oral ? `<p>提示词 · ${esc(q.oralRubric?.targetKeywords?.join('、'))}</p>` :
     `<div class="row">${cards.map((word,i) => d.used?.includes(i) ? '' : btn('wordCard',word,i)).join('')}${btn('resetWords','重新排列','','ghost')}</div>`}
     ${btn('voiceAnswer',oral ? '开始口语复述 · AI 老师听评' : '点击/按住口述整句 (ASR)','','primary btn-lg','mic')}
     ${textInput(d)}${btn('evaluate',r ? '重新听评' : '核对口述')}
     ${r ? `<div class="speech-feedback stack" role="status">
       <strong>${r.passed ? '通过' : '再试试'} · ${esc(r.transcript)}</strong>
       ${oral ? `<p>${esc(r.feedbackZh)}</p>${esc(r.followUpHintZh)}` :
-        `参考 · ${esc(r.expectedText)}<div class="row">${(r.diffTokens ?? []).map(w => `<span class="badge badge-amber">${esc(w)}</span>`).join('')}</div>`}
+        `参考 · ${esc(r.expectedText)}<div class="row">${(r.diffTokens ?? []).map(w => `<span class="tag tag-review">${esc(w)}</span>`).join('')}</div>`}
     </div>` : ''}`
 }
 

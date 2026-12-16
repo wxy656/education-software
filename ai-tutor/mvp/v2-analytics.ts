@@ -124,7 +124,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     return { learnerId, subjectProfile: subjectProfile!, activeMaterials,
       focusMaterial: activeMaterials.find(c => c.remainingCount) ?? activeMaterials[0] ?? null,
       reviewSummary: { targetMinutes: 10, batchCount: batch.batch.length, dueCount: batch.reviewQueue.length,
-        deferredCount: batch.deferredCount, exposedPoolCount: exposed.size },
+        deferredCount: batch.deferredCount, exposedPoolCount: exposed.size, spotCheckCount: batch.pendingSpotChecks.length },
       availablePaperCount: sets.length, completedPaperCount: sets.filter(s => done.has(s.setId)).length };
   }
 
@@ -154,7 +154,10 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     const labels = await Promise.all(conceptIds.map(id => conceptLabel(graph, id)));
     const decisionCards = state.queryCrossMaterialGaps(learnerId, { conceptIds, exposedConceptIds: [...exposedConceptIds],
       conceptLabels: new Map(labels.map(c => [c.conceptId, c.displayText])) });
-    const seriesSummary = cards().map(card => {
+    const materials = cards();
+    const active = new Set(materials.filter(c => c.status === 'active').map(c => c.seriesId));
+    let scored = 0, correct = 0;
+    const seriesSummary = materials.map(card => {
       const { seriesId, title, cursorWorkId } = card;
       const cursorTitle = card.currentLesson?.title ?? card.currentWork?.title ?? null;
       const completions = textbooks.has(seriesId) ? snapshot.atomProgress.filter(r =>
@@ -164,14 +167,88 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       const papers = state.listExerciseSetAttempts(learnerId, { seriesId, setKind: 'unit_paper', status: 'completed' })
         .filter(a => Date.parse(a.completedAt!) >= Date.parse(since));
       const answered = papers.reduce((n, a) => n + a.answeredItems, 0);
-      const quiz = state.quizSummary(learnerId, seriesId, since);
+      const paperCorrect = papers.reduce((n, a) => n + a.correctItems, 0);
+      const { independentItems, independentCorrect, ...quiz } = state.quizSummary(learnerId, seriesId, since);
+      scored += independentItems + answered;
+      correct += independentCorrect + paperCorrect;
       return { seriesId, title, cursorWorkId, cursorTitle, periodCompletions, ...quiz,
         quizCoverage: periodCompletions ? quiz.quizzedWorks / periodCompletions : null,
         activeGapCount: decisionCards.items.filter(c => bySeries.get(seriesId)!.has(c.conceptId)).length,
         completedPaperCount: papers.length,
-        paperAccuracy: answered ? papers.reduce((n, a) => n + a.correctItems, 0) / answered : null };
+        paperAccuracy: answered ? paperCorrect / answered : null };
     });
-    return { window, decisionCards, seriesSummary };
+
+    const profileDims = subjectProfile!.skillDimensions.map(d => d.id);
+    const tracked = snapshot.mastery.filter(m => sources.has(m.conceptId));
+    const dims = unique([...profileDims, ...tracked.map(m => m.skillDimension)]);
+    const mastery = groupBy(tracked.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), m => m.conceptId);
+    const lookups = groupBy(state.listWordLookups(learnerId).filter(l => l.conceptId && sources.has(l.conceptId)), l => l.conceptId!);
+    const selected = new Set([...decisionCards.gapConceptIds, ...mastery.keys()]);
+    for (const [id, events] of lookups) {
+      if (events.some(e => e.createdAt >= since)) selected.add(id);
+    }
+    if (!selected.size) {
+      const preferred = [...details].sort((a, b) => Number(active.has(b.work.seriesId)) - Number(active.has(a.work.seriesId)));
+      for (const { appearances } of preferred) {
+        for (const { conceptId } of appearances) {
+          selected.add(conceptId);
+          if (selected.size === 12) break;
+        }
+        if (selected.size === 12) break;
+      }
+    }
+
+    const ids = [...selected].slice(0, 60);
+    const targets = new Map(ids.map(id => [id, new Set<string>()]));
+    for (const { appearances } of details) {
+      for (const { conceptId, targetSkills } of appearances) {
+        for (const dim of targetSkills ?? []) targets.get(conceptId)?.add(dim);
+      }
+    }
+    const observations = groupBy(state.listObservations(learnerId), o => o.unitKey);
+    const knownLabels = new Map(labels.map(label => [label.conceptId, label]));
+    const sourceSeries = (id: string) => unique([...sources.get(id)!].map(workId => works.get(workId)!.seriesId));
+    const rows = await Promise.all(ids.map(async conceptId => {
+      const records = mastery.get(conceptId) ?? [];
+      const events = lookups.get(conceptId) ?? [];
+      const stuck = events.some(e => e.signalLevel === 'explicit_stuck');
+      const skills = targets.get(conceptId)!;
+      const dimStates: Record<string, 'mastered' | 'unstable' | 'unknown' | 'na'> = {};
+      for (const dim of dims) {
+        const m = records.find(r => r.skillDimension === dim);
+        if (m?.humanOverride?.pauseReviewReminders || m?.status === 'mastered' || m?.status === 'cross_day_extracted_stable') {
+          dimStates[dim] = 'mastered';
+        } else if (m?.status === 'unstable' || m?.status === 'review_due' || (dim === 'decoding_reading' && stuck)) {
+          dimStates[dim] = 'unstable';
+        } else {
+          dimStates[dim] = m || !skills.size || profileDims.includes(dim) || skills.has(dim) ? 'unknown' : 'na';
+        }
+      }
+      const dates = [records[0]?.updatedAt, ...events.map(e => e.createdAt),
+        ...(observations.get(conceptId) ?? []).map(o => o.createdAt)];
+      const label = knownLabels.get(conceptId) ?? await conceptLabel(graph, conceptId);
+      return { ...label, meaningBrief: label.meaningBrief ?? null, seriesCount: sourceSeries(conceptId).length,
+        lastUpdatedAt: dates.sort().filter(Boolean).at(-1) ?? null, dimStates, hasGap: Object.values(dimStates).includes('unstable') };
+    }));
+
+    const candidates = rows.filter(r => r.hasGap && Object.values(r.dimStates).includes('mastered'));
+    const top = candidates[0] ?? rows.find(r => r.conceptId === decisionCards.items[0]?.conceptId);
+    let insight = null;
+    if (top) {
+      const { conceptId, displayText, dimStates, seriesCount } = top;
+      const masteredDim = dims.find(d => dimStates[d] === 'mastered') ?? decisionCards.strongSkillDimension;
+      const gapDim = dims.find(d => dimStates[d] === 'unstable') ?? decisionCards.weakSkillDimension;
+      const sourceIds = sourceSeries(conceptId);
+      const titles = new Map(series.map(s => [s.seriesId, s.title]));
+      const successSeries = (dim: string) => mastery.get(conceptId)?.find(m => m.skillDimension === dim)
+        ?.distinctSuccessWorkIds?.map(id => works.get(id)?.seriesId).find(Boolean);
+      const strong = successSeries(masteredDim) ?? sourceIds[0];
+      const weak = successSeries(gapDim) ?? sourceIds.find(id => id !== strong) ?? strong;
+      insight = { conceptId, displayText, masteredDim, gapDim, masteredSeriesTitle: titles.get(strong) ?? null,
+        gapSeriesTitle: titles.get(weak) ?? null, sourceCount: seriesCount, gapCandidateCount: candidates.length || decisionCards.gapCount };
+    }
+    return { window, decisionCards, seriesSummary, activeMaterialCount: active.size, independentAccuracy: scored ? correct / scored : null,
+      conceptMatrix: { dims, rows }, insight };
   }
 
   async function tristate(conceptId: string) {

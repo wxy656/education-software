@@ -46,8 +46,13 @@ export function resolveLocalFile(root: string, relative: string) {
 export async function serveLibraryMedia(
   req: IncomingMessage, res: ServerResponse, file: string, headers: OutgoingHttpHeaders = {},
 ) {
-  const { size } = await fs.stat(file);
-  headers = { 'Content-Type': mediaTypes[extension(file)] ?? 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', ...headers };
+  const { size, mtimeMs } = await fs.stat(file);
+  const etag = `W/"${size}-${Math.trunc(mtimeMs)}"`;
+  headers = { 'Content-Type': mediaTypes[extension(file)] ?? 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', ETag: etag, ...headers };
+  if (!req.headers.range && req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': headers['Cache-Control'] });
+    return res.end();
+  }
   let start = 0;
   let end = size - 1;
   if (req.headers.range) {

@@ -1,4 +1,4 @@
-const selector = '[data-focusable],button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]'
+const selector = '[data-focusable],.focus-row,summary,button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]'
 const arrows = { ArrowUp: [0,-1], ArrowDown: [0,1], ArrowLeft: [-1,0], ArrowRight: [1,0] }
 
 export function collectFocusable(root = document) {
@@ -27,13 +27,15 @@ export function nearestIndex(rects, index, key) {
   return result
 }
 
-export function shortcut(key, view, drawer) {
-  if (key === 'Escape') return drawer ? 'close' : view === 'V04' ? 'pause' : 'back'
-  if (key.toLowerCase() === 't') return 'tv'
+export function shortcut(key, layer, stageKind, drawer) {
+  if (key === 'Escape') return drawer ? 'closeDrawer' : layer === 'L2' ? 'exitStage' : undefined
+  key = key.toLowerCase()
+  if (key === 't') return 'tv'
   if (drawer) return
-  if (key.toLowerCase() === 'a' && view !== 'V07') return 'ask'
-  if (key.toLowerCase() === 'r' && ['V03','V04','V05','V06B'].includes(view)) return 'replay'
-  if (key.toLowerCase() === 's') return { V03:'skip', V04:'rewind', MATH:'think' }[view]
+  if (key === 'a') return 'openTutor'
+  if (layer !== 'L2') return
+  if (key === 'r') return 'replayMedia'
+  if (key === 's') return { review:'skip',video:'rewind',math:'mathNextStep' }[stageKind]
 }
 
 export function createFocusController(state, dispatch) {
@@ -46,7 +48,7 @@ export function createFocusController(state, dispatch) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
     const current = document.activeElement
     if (current?.matches?.('input:not([type=checkbox]),textarea,select,[contenteditable=true]') && !['Escape','Tab'].includes(e.key)) return
-    const action = shortcut(e.key, state.view, state.drawer)
+    const action = shortcut(e.key, state.layer, state.stageKind, state.drawer)
     if (action) {
       e.preventDefault()
       if (!e.repeat) dispatch(action)
@@ -58,7 +60,8 @@ export function createFocusController(state, dispatch) {
     e.preventDefault()
     const index = items.indexOf(current)
     if (e.key === 'Enter') {
-      if (!e.repeat) (items[index] ?? primary(items)).click()
+      const target = items[index] ?? primary(items)
+      if (!e.repeat) (target.matches('.focus-row:not([data-action])') ? target.querySelector('button') : target)?.click()
     } else if (e.key === 'Tab') {
       items[(index + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus()
     } else {

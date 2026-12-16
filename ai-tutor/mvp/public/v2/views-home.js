@@ -1,177 +1,407 @@
-import { state as s } from './state.js'
-import { esc, btn, fmtPct, statusLabel, genreLabel, toast, byId } from './dom.js'
+import { state, subjectIds } from './state.js'
+import { esc, btn, fmtPct, materialGenreLabel, toast, byId, checked, check, options,
+  resourceThumb, spaceConfig, FUTURE_SPACES_PREVIEW } from './dom.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
 
-export function topbar() {
-  const family = s.view === 'V01', home = s.view === 'V02'
-  const member = s.home.learner.displayName
-  const label = s.subject?.subjectProfile.label
-  const left = family ? '<span class="brand-mark"><span class="brand-dot"></span>家庭学习空间</span>'
-    : btn('back', home ? label : s.view === 'V04' ? '退出并保存断点' : '返回', '', 'ghost', 'arrowLeft')
-  return `<header class="topbar"><div class="topbar-inner"><div class="topbar-left">${left}
-    ${family || home ? `<button class="btn btn-outline btn-sm" data-action="members" data-focus-id="members">
-      <span class="avatar-circle">${esc(member[0])}</span>${esc(member)} · 切换</button>`
-      : `<span class="badge badge-blue">${esc(label ? member + ' · ' + label : member)}</span>`}</div>
-    <div class="topbar-right">${home ? btn('ask','问助教／拍题','','accent','spark') +
-      btn('papers','试卷与刷题') + btn('explore','自由探索','','outline','compass') +
-      btn('manage','规划与管理','','outline','sliders') : ''}
-    ${btn('tv',s.displayMode === 'tv' ? '标准字号' : '大屏字号','','outline btn-sm','tv')}
-    ${family || home ? btn('settings','设置与资源维护','','ghost btn-sm','settings') : ''}
-    </div></div></header>`
+const currentLearner = () => state.home.learner
+const currentSpace = () => spaceConfig(state.spaceId)
+const enabledSpaces = () => currentLearner().enabledSubjects.map(spaceConfig)
+
+export async function loadLearn() {
+  if (state.spaceId === 'all') return api.home()
+  const sid = state.spaceId
+  const [home, lists] = await Promise.all([api.subjectHome(sid),api.playlists({},sid)])
+  return { ...home, lists }
 }
 
-export function members() {
-  return s.members.map(m => btn('member',m.displayName,m.learnerId,m.learnerId === s.learnerId ? 'primary' : 'outline')).join('')
+function spaceHome(id) {
+  if (id === 'all') return { totalDue:enabledSpaces().reduce((n,sp) => n + spaceHome(sp.spaceId).totalDue,0) }
+  const summary = state.home.subjects.find(x => x.subjectId === id)
+  const current = state.spaceId === id ? state.subject : null
+  const home = current ?? state.spaceHomes[id] ?? summary
+  const dueCount = home?.reviewSummary?.dueCount ?? summary?.pendingReviewCount ?? 0
+  const spotCount = home?.reviewSummary?.spotCheckCount ?? summary?.pendingSpotCheckCount ?? 0
+  return { ...home, dueCount, spotCount, totalDue:dueCount + spotCount,
+    activeCount:home?.activeMaterials?.length ?? summary?.activeMaterialCount, activeMaterials:home?.activeMaterials ?? [] }
 }
 
-export function familyHome() {
-  const { learner, subjects } = s.home
-  const codes = { english:'EN', math:'MATH', classical_poetry:'诗' }
-  return `<div><div class="eyebrow">Workspace · ${esc(learner.role)}</div>
-    <h1>${esc(learner.displayName)}的学习空间</h1><div class="muted">选择成员和学科，继续上次的学习。</div></div>
-    <section class="row">${members()}</section>
-    <section class="grid-3">${subjects.map(x => `<button class="card card-clickable stack" data-action="subject" ${x.subjectId === s.subjectId ? 'data-primary' : ''}
-      data-value="${esc(x.subjectId)}" data-focus-id="subject:${esc(x.subjectId)}">
-      <span class="row-between"><strong><span class="badge badge-blue">${esc(codes[x.subjectId])}</span> ${esc(x.label)}</strong>
-      <span class="badge">${esc(x.activeMaterialCount)} 套在学</span></span>
-      <span class="muted">当前进度 · ${esc(x.focusMaterial?.currentLesson?.title ?? x.focusMaterial?.currentWork?.title ?? x.focusMaterial?.title ?? '尚未开始')}</span>
-      <span class="row-between card-foot">${x.pendingReviewCount ? `<span class="badge badge-violet">待巩固 ${esc(x.pendingReviewCount)} 项</span>`
-        : '<span class="badge badge-green">当前无待巩固项</span>'}
-      <span class="btn btn-primary btn-sm">进入${esc(x.label)} ${icon('arrowRight')}</span></span></button>`).join('')}</section>`
+function focusTaskMeta(item) {
+  const duration = item.currentLesson?.durationMs ?? item.currentWork?.durationMs
+  const mode = { chapter_book:'实体书 · 线下阅读 / 电子阅读', structured_textbook:'视频课 + 随堂练',
+    graded_reader:'绘本精读', authentic_video:'视听课 + 随堂练' }[item.genre]
+  const task = item.subjectId === 'math' ? '阶梯解题' : item.subjectId === 'classical_poetry' ? '古诗精读 + 背诵' : mode ?? '专题学习'
+  return duration ? `${task} · 约 ${Math.ceil(duration / 60000)} 分钟` : task
 }
 
-function material(c, hero) {
-  const textbook = c.genre === 'structured_textbook'
-  const id = textbook ? c.currentLesson?.lessonId ?? c.cursorAtomId ?? c.cursorWorkId : c.cursorWorkId
-  const ratio = c.completedCount / (c.remainingCount + c.completedCount || 1)
-  const style = hero ? 'primary btn-lg' : 'outline'
-  return `<article class="${hero ? 'hero-card' : 'card'} stack">
-    <div class="row-between"><span class="badge badge-blue">${esc(genreLabel(c.genre))}</span>
-    ${c.nextPriority ? '<span class="badge badge-amber">下次优先</span>' : ''}
-    ${btn('catalog','学习包目录 · 待学 ' + c.remainingCount + (textbook ? ' 课' : ''),c.seriesId,'ghost btn-sm')}</div>
-    <div><h2>${esc(c.title)}</h2><span class="muted">${esc(c.currentLesson?.title ?? c.currentWork?.title ?? '当前安排已完成')}</span></div>
-    <div class="progress-track"><div class="progress-fill" style="width:${esc(fmtPct(ratio))}"></div></div>
-    <div class="row">${id ? btn(textbook ? 'launchLesson' : 'launch',c.completedCount ? '继续学习' : '开始学习',id,style,'play')
-      : c.extensionSuggestion ? btn('extend','顺延追加下一批',c.seriesId,style) : '<span class="badge badge-green">已完成</span>'}
-      ${id && c.genre === 'chapter_book' ? btn('paperDrawer','纸质书 · 记进度',id,'outline') : ''}</div></article>`
+function seriesTrigger(m, content) {
+  return `<button type="button" class="series-title-trigger" data-action="openQueueEditor" data-value="${esc(m.seriesId)}" aria-label="${esc(m.title)} · 目录与编排">${content}</button>`
 }
 
-export function subjectHome() {
-  const { focusMaterial, activeMaterials, reviewSummary, subjectProfile } = s.subject
-  const others = activeMaterials.filter(c => c.seriesId !== focusMaterial?.seriesId)
-  return `${['math_interactive_workbench','primary_math_board'].includes(subjectProfile.stagePluginId) ? btn('math','进入数学讲练舞台','','primary btn-lg') : ''}
-    ${focusMaterial ? material(focusMaterial,true) : '<div class="card">暂无在学资料，可从自由探索中选择。</div>'}
-    ${others.length ? `<h2 class="section-title">其他在学资料</h2><section class="grid-3">${others.map(c => material(c,false)).join('')}</section>` : ''}
-    <section class="review-card review-entry row-between"><div><h2 class="section-title">${icon('layers')} 复习与巩固
-    <span class="badge badge-violet">约 10 分钟</span></h2><div class="muted">到期 ${esc(reviewSummary.dueCount)} 项 · 本轮 ${esc(reviewSummary.batchCount)} 项</div></div>
-    ${btn('review','开始巩固',10,'accent btn-lg')}</section>`
+function launchButtons(item, label, style) {
+  const lesson = item.currentLesson?.lessonId
+  const id = lesson ?? item.cursorWorkId ?? item.currentWork?.workId
+  if (!id) return item.extensionSuggestion ? btn('extendSeries','顺延追加下一批',item.seriesId,style)
+    : '<span class="tag tag-mastered">本轮已全部过关</span>'
+  if (item.genre === 'chapter_book') return btn('openOfflineCheckin','打卡记进度',item.cursorWorkId ?? item.currentLesson?.workId ?? id,style,'check')
+    + btn(lesson ? 'launchLesson' : 'launchWork','电子阅读',id,'outline btn-sm','book')
+  return btn(lesson ? 'launchLesson' : 'launchWork',label,id,style,'play')
 }
 
-export function explore({ active, paused, available }) {
-  const sections = [['可加入的新资料',available],['当前在学',active],['暂停挂起',paused]].filter(([,list]) => list?.length)
-  if (!sections.length) return '<p class="muted">暂无可用资料</p>'
-  return sections.map(([label,list]) => `<section class="stack"><h3>${esc(label)} (${esc(list.length)})</h3>
-    ${list.map(c => `<article class="card stack"><div class="row-between"><strong>${esc(c.title)}</strong>
-      <span class="badge badge-blue">${esc(genreLabel(c.genre))}</span></div>
-      <div class="muted">${esc(c.currentLesson?.title ?? c.currentWork?.title ?? '待学 '+c.remainingCount+' 项')}</div>
-      <div class="row">${btn('catalog','浏览目录',c.seriesId,'outline btn-sm')}
-      ${c.cursorWorkId ? btn(c.currentLesson ? 'launchLesson' : 'launch','直接打开',c.currentLesson?.lessonId ?? c.cursorWorkId,'primary btn-sm') : ''}</div></article>`).join('')}</section>`).join('')
+function renderReviewLauncher(label = "开始本轮巩固") {
+  const selected = Number(state.reviewMinutesDraft) || 5
+  return `<div class="stack-sm">
+    <div class="review-duration-options" role="group" aria-label="选择本轮复习时长">
+      ${[3, 5, 10].map((m) => `<button type="button" class="review-duration-option" data-action="selectReviewDuration" data-value="${m}" aria-pressed="${selected === m}"><strong>${m}</strong><span>分钟</span></button>`).join("")}
+    </div>
+    <div class="review-start-row"><span class="muted">先选择时长，再开始本轮巩固</span>${btn("startReviewSelected", label, "", "primary btn-sm", "play")}</div>
+  </div>`
 }
+export function renderHeader() {
+  const learner = currentLearner()
+  const space = currentSpace()
 
-function isDone(status) { return status === 'completed' || status === 'external_completed' }
-
-export function catalogList(data, { query = '', status = 'all' } = {}) {
-  const { catalogWorks = [], catalogLessons = [], playlist } = data
-  const cursor = playlist?.cursorAtomId ?? playlist?.cursorWorkId
-  const q = query.trim().toLowerCase()
-  const match = item => {
-    if (status === 'pending' && isDone(item.status)) return false
-    if (status === 'done' && !isDone(item.status)) return false
-    if (q && !`${item.title ?? ''} ${item.unitTitle ?? ''}`.toLowerCase().includes(q)) return false
-    return true
-  }
-  if (catalogLessons.length) {
-    const byUnit = new Map()
-    for (const l of catalogLessons.filter(match)) {
-      const k = l.unitId || 'unit'
-      if (!byUnit.has(k)) byUnit.set(k,{ title:l.unitTitle || k, items:[] })
-      byUnit.get(k).items.push(l)
+  if (state.layer === "L2") {
+    const isSettings = state.stageKind === "settings"
+    const backLabel = isSettings ? "返回学习空间" : state.stageKind === "video" ? "退出并保存断点" : "退出任务"
+    const stageTitles = {
+      video: state.stage?.lesson?.title ?? state.stage?.work?.title ?? "视频课堂",
+      reader: state.stage?.work?.title ?? "沉浸阅读",
+      math: state.stage?.work?.title ? `数学阶梯解题 · ${state.stage.work.title}` : "数学阶梯讲练",
+      quiz: state.stage?.set?.title ?? state.stage?.work?.title ?? "随堂检测",
+      review: `定时记忆复习 · ${state.review?.targetMinutes ?? state.reviewMinutesDraft} 分钟`,
+      settings: "系统与资源维护"
     }
-    if (!byUnit.size) return '<p class="muted">没有匹配的课节。</p>'
-    let opened = false
-    return [...byUnit.values()].map((group,idx) => {
-      const done = group.items.filter(i => isDone(i.status)).length
-      const hasCursor = group.items.some(i => i.atomId === cursor || i.lessonId === cursor)
-      const open = !!q || hasCursor || (!opened && idx === 0 && !cursor)
-      if (open) opened = true
-      return `<details class="catalog-group"${open ? ' open' : ''}><summary class="row-between"><strong>${esc(group.title)}</strong>
-        <span class="badge">${esc(done)} / ${esc(group.items.length)} 课</span></summary>
-        <div class="queue-list">${group.items.map(l => `<div class="queue-row${l.atomId === cursor ? ' is-current' : ''}">
-          <div class="queue-title"><strong>${esc(l.title)}</strong>
-            <div class="row"><span class="badge badge-blue">${l.lessonRole === 'ab_walkthrough' ? 'AB 讲评' : '正文主课'}</span>
-            <span class="badge">${esc(statusLabel(l.status))}</span></div></div>
-          ${btn('launchLesson','打开',l.lessonId,l.atomId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div></details>`
-    }).join('')
+    const tutorLabel = state.stageKind === "video" ? "问本节" : state.stageKind === "reader" ? "问本页" : "问本题"
+    const stepBadge = state.stageKind === "video" && state.stage?.lesson
+      ? '<span class="tag tag-space">步骤 1/2 · 观看课节</span>'
+      : state.stageKind === "quiz" && state.stage?.set?.setKind === "lesson_practice"
+        ? '<span class="tag tag-space">步骤 2/2 · 随堂巩固</span>'
+        : ""
+    return `<header class="focusbar"><div class="focusbar-inner">
+      <div class="focusbar-center">
+        ${btn("exitStage", backLabel, "", "ghost btn-sm", "arrowLeft")}
+        <strong>${esc(stageTitles[state.stageKind])}</strong>
+        ${stepBadge}
+      </div>
+      <div class="topbar-right">
+        ${["video", "reader"].includes(state.stageKind) ? btn("fullscreen", "全屏 (F)", state.stageKind, "outline btn-sm", "maximize") : ""}
+        ${!isSettings ? btn("openTutor", tutorLabel, "", "soft btn-sm", "spark") : ""}
+        ${btn("tv", state.displayMode === "tv" ? "标准字号" : "客厅大屏", "", "outline btn-sm", "tv")}
+      </div>
+    </div></header>`
   }
-  const items = catalogWorks.filter(match)
-  if (!items.length) return '<p class="muted">暂无作品</p>'
-  if (items.length <= 16 || q) {
-    return `<div class="queue-list">${items.map(w => `<div class="queue-row${w.workId === cursor ? ' is-current' : ''}">
-      <div class="queue-title"><strong>${esc(w.title)}</strong><span class="badge">${esc(statusLabel(w.status))}</span></div>
-      ${btn('launch','打开',w.workId,w.workId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div>`
+
+  const totalDue = spaceHome(state.spaceId).totalDue
+  const navItems = [
+    ["learn", "今日学习", totalDue ? `${totalDue} 待复习` : ""],
+    ["assess", "测评与试卷", ""],
+    ["plan", "规划与图谱", ""]
+  ]
+  return `<header class="topbar"><div class="topbar-inner">
+    <div class="topbar-left anchor-breadcrumb">
+      <button type="button" class="anchor-pill" data-action="openMemberSwitcher" data-focus-id="anchor:member" aria-label="切换学习者档案">
+        <span class="anchor-avatar">${esc(learner.displayName[0])}</span>
+        <span>${esc(learner.displayName)}</span>
+        ${icon("chevronDown")}
+      </button>
+      <span class="anchor-divider" aria-hidden="true">/</span>
+      <button type="button" class="anchor-pill space-pill" data-action="openSpaceSwitcher" data-focus-id="anchor:space" aria-label="切换学习空间">
+        <span class="space-dot"></span>
+        <span>${esc(space.label)}</span>
+        ${icon("chevronDown")}
+      </button>
+    </div>
+    <nav class="primary-nav" aria-label="主功能空间">
+      ${navItems.map(([id, label, badge]) => `
+        <button type="button" data-action="switchTab" data-value="${esc(id)}" data-focus-id="tab:${esc(id)}"
+          aria-current="${state.mainTab === id ? "page" : "false"}">
+          ${esc(label)}${badge ? `<span class="nav-badge">${esc(badge)}</span>` : ""}
+        </button>`).join("")}
+    </nav>
+    <div class="topbar-right">
+      ${btn("openTutor", "AI 助手", "", "soft btn-sm", "spark")}
+      ${btn("tv", state.displayMode === "tv" ? "标准字号" : "客厅大屏", "", "outline btn-sm", "tv")}
+      <button type="button" class="btn btn-ghost btn-icon" data-action="openSettings" data-focus-id="anchor:settings" aria-label="系统与资源维护" title="系统与资源维护">
+        ${icon("settings")}
+      </button>
+    </div>
+  </div></header>`
+}
+
+export function renderMobileTabbar() {
+  if (state.layer !== "L1") return ""
+  const items = [
+    ["learn", "今日学习", "book"],
+    ["assess", "测评与试卷", "fileCheck"],
+    ["plan", "规划与图谱", "grid"]
+  ]
+  return `<nav class="mobile-tabbar" aria-label="底部主导航">
+    ${items.map(([id, label, sym]) => `
+      <button type="button" data-action="switchTab" data-value="${esc(id)}" aria-current="${state.mainTab === id ? "page" : "false"}">
+        ${icon(sym)}<span>${esc(label)}</span>
+      </button>`).join("")}
+  </nav>`
+}
+export function renderLearnView() {
+  const learner = currentLearner()
+  if (state.spaceId === "all") {
+    const allHome = spaceHome("all")
+    return `<div class="stack">
+      <div class="row-between">
+        <div><div class="eyebrow">跨空间总览 · ${esc(learner.displayName)}</div><h1>今日学习总览</h1></div>
+      </div>
+      <section class="panel panel-pad review-launcher"><div class="stack-sm"><span class="eyebrow">记忆巩固与抽查</span><div class="review-kpi"><strong>${esc(allHome.totalDue)}</strong><span class="muted">项待巩固</span></div><p class="muted">跨空间汇总到期复习与待抽查内容。</p></div>${renderReviewLauncher("开始跨空间巩固")}</section>
+      <div class="panel">
+        ${enabledSpaces().map((sp) => {
+          const h = spaceHome(sp.spaceId); const f = h.focusMaterial
+          const curTitle = f?.currentLesson?.title ?? f?.currentWork?.title ?? "当前队列已完成"
+          const launchId = f?.currentLesson?.lessonId ?? f?.cursorWorkId
+          return `<div class="overview-row" data-subject-id="${esc(sp.spaceId)}">
+            <div class="overview-space-tag"><span class="tag tag-space">${esc(sp.code)}</span><span>${esc(sp.label)}</span></div>
+            <div class="overview-material">${resourceThumb(f ?? { subjectId: sp.spaceId, title: sp.label }, "overview")}<div style="min-width:0"><strong>${esc(f?.title ?? "暂无在学资料")}</strong><div class="muted">${esc(curTitle)} · 待复习 ${esc(h.totalDue)} 项</div></div></div>
+            <div class="row">
+              ${launchId && f?.genre === "chapter_book" ? launchButtons(f,"直接续学","primary btn-sm") : launchId ? btn(f.currentLesson ? "launchLesson" : "launchWork", "直接续学", launchId, "primary btn-sm", "play") : ""}
+              ${btn("selectSpace", "进入空间", sp.spaceId, "outline btn-sm", "arrowRight")}
+            </div>
+          </div>`
+        }).join("")}
+      </div>
+      <div class="row-between" style="padding:4px 2px">
+        <span class="muted">当前学习者已启用 ${esc(learner.enabledSubjects.length)} 个课程空间</span>
+        ${btn("openSettingsMembers", "+ 管理或开启更多课程空间 →", "", "ghost btn-sm")}
+      </div>
+    </div>`
   }
-  const chunks = []
-  for (let i = 0; i < items.length; i += 20) chunks.push(items.slice(i,i+20))
-  return chunks.map((chunk,idx) => {
-    const done = chunk.filter(w => isDone(w.status)).length
-    const open = chunk.some(w => w.workId === cursor) || (idx === 0 && !cursor)
-    return `<details class="catalog-group"${open ? ' open' : ''}><summary class="row-between"><strong>第 ${esc(idx*20+1)}–${esc(idx*20+chunk.length)} 项</strong>
-      <span class="badge">${esc(done)} / ${esc(chunk.length)}</span></summary>
-      <div class="queue-list">${chunk.map(w => `<div class="queue-row${w.workId === cursor ? ' is-current' : ''}">
-        <div class="queue-title"><strong>${esc(w.title)}</strong><span class="badge">${esc(statusLabel(w.status))}</span></div>
-        ${btn('launch','打开',w.workId,w.workId === cursor ? 'primary btn-sm' : 'outline btn-sm')}</div>`).join('')}</div></details>`
-  }).join('')
+
+  const space = currentSpace()
+  const home = spaceHome(state.spaceId)
+  const focus = home.focusMaterial
+  const ratio = focus ? focus.completedCount / (focus.remainingCount + focus.completedCount || 1) : 0
+  const otherActive = home.activeMaterials.filter((m) => m.seriesId !== focus?.seriesId)
+  const lists = home.lists
+  const addableCount = lists ? lists.available.length + lists.paused.length : null
+
+  return `<div class="stack">
+    <div class="row-between">
+      <div><div class="eyebrow">${esc(space.label)}空间 · ${esc(learner.displayName)}</div><h1>今日学习</h1></div>
+      <div class="row">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="switchTab" data-value="plan:schedule"><span>管理书桌与计划</span>${lists?.available.length ? `<span class="nav-badge">${esc(lists.available.length)}</span>` : ""}</button>
+      </div>
+    </div>
+
+    ${state.spaceId === "math" && ["primary_math_board","math_interactive_workbench"].includes(home.subjectProfile?.stagePluginId) ? btn("openMathStage","进入数学四步阶梯解题台","","primary btn-lg","play") : ""}
+    <section class="desk-grid">
+      ${focus ? `<article class="hero-focus" data-subject-id="${esc(focus.subjectId ?? state.spaceId)}">
+        <div class="hero-main">
+          ${seriesTrigger(focus, resourceThumb(focus, "hero"))}
+          <div class="stack-sm hero-copy">
+            <div class="row-between">
+              <div class="hero-source">
+                <span class="tag tag-space">${esc(materialGenreLabel(focus.genre))}</span>
+                <span class="tag tag-review">当前主线 · 来自学习计划第 1 位</span>
+                ${btn("openPriorityDrawer", "更换主线", "", "ghost btn-sm")}
+              </div>
+              <span class="muted">剩余 ${esc(focus.remainingCount)} 项</span>
+            </div>
+            <div>
+              <h2 class="hero-focus-title">${seriesTrigger(focus, esc(focus.title))}</h2>
+              <p class="hero-focus-sub">${esc(focus.currentLesson?.title ?? focus.currentWork?.title ?? "当前安排已全部完成")}</p>
+              <p class="hero-task-meta">${esc(focusTaskMeta(focus))}</p>
+            </div>
+          </div>
+        </div>
+        <div class="stack-sm">
+          <div class="row-between"><span class="muted">当前进度</span><strong>${esc(fmtPct(ratio))}</strong></div>
+          <div class="progress-bar"><i style="width:${esc(fmtPct(ratio))}"></i></div>
+          <div class="row" style="margin-top:6px">
+            ${launchButtons(focus, focus.completedCount ? "继续学习" : "开始学习","primary btn-lg")}
+            ${btn("openCatalogDrawer", "查看目录与编排", focus.seriesId, "outline")}
+          </div>
+        </div>
+      </article>` : `<section class="cold-start-panel">
+        <div class="stack-sm"><span class="tag tag-space">从第一套资料开始</span><h2>这间书桌还没有在学资料</h2><p class="muted">先从「全部资料」挑选课节，也可以让 AI 规划顾问帮你安排第一周的学习节奏。</p></div>
+        <div class="cold-start-paths">
+          ${btn("goPlanAvailable", `去「全部资料」选课加入队列${addableCount == null ? "" : `（共 ${esc(addableCount)} 套）`}`, "", "primary btn-lg", "book")}
+          ${btn("goPlanAdvisor", "让 AI 帮我生成初始计划", "", "outline btn-lg", "spark")}
+        </div>
+      </section>`}
+
+      <aside class="review-rail">
+        <div class="stack-sm">
+          <div class="row-between"><span class="eyebrow">记忆巩固与抽查</span>${icon("layers")}</div>
+          <div class="review-kpi"><strong>${esc(home.totalDue)}</strong><span class="muted">项待巩固（到期 ${esc(home.dueCount)} · 抽查 ${esc(home.spotCount)}）</span></div>
+          <p class="muted">含 ${esc(home.dueCount)} 项到期复习、${esc(home.spotCount)} 项待抽查，均来自你学过的资料与错题。</p>
+        </div>
+        ${renderReviewLauncher()}
+      </aside>
+    </section>
+
+    <section class="stack-sm">
+      <div class="row-between"><h3>在学参考资料 (${esc(otherActive.length)})</h3><span class="muted">跨资料进度与能力证据自动关联</span></div>
+      <div class="shelf-list">
+        ${otherActive.map((m) => {
+          const r = m.completedCount / (m.remainingCount + m.completedCount || 1)
+          return `<article class="shelf-item" data-subject-id="${esc(m.subjectId ?? state.spaceId)}">
+            <div class="row-between"><span class="tag">${esc(materialGenreLabel(m.genre))}</span><span class="muted">${esc(fmtPct(r))}</span></div>
+            <div class="shelf-main">${seriesTrigger(m, resourceThumb(m, "shelf"))}<div><strong>${seriesTrigger(m, esc(m.title))}</strong><div class="muted">${esc(m.currentLesson?.title ?? m.currentWork?.title ?? "已完成")}</div></div></div>
+            <div class="progress-bar"><i style="width:${esc(fmtPct(r))}"></i></div>
+            <div class="row-between" style="margin-top:auto">
+              ${launchButtons(m,"打开","outline btn-sm")}
+              ${btn("openCatalogDrawer", "目录与编排", m.seriesId, "ghost btn-sm")}
+            </div>
+          </article>`
+        }).join("")}
+        <button type="button" class="shelf-add-slot" data-action="goPlanAvailable">
+          <strong>+ 添加资料到书桌</strong>
+          <span class="muted">${addableCount == null ? "查看全部资料" : `当前空间还有 ${esc(addableCount)} 套可选或已挂起资料`}</span>
+        </button>
+      </div>
+    </section>
+  </div>`
+}
+export function spaceSwitcherView() {
+  const allDue = spaceHome("all").totalDue
+  return `<div class="stack">
+    <button type="button" class="quiz-option" data-action="selectSpace" data-value="all" aria-pressed="${state.spaceId === "all"}">
+      <span class="option-key">全</span>
+      <div style="flex:1">
+        <strong>全部空间总览</strong>
+        <div class="muted">汇总所有学习空间的今日主线与到期复习（共 ${esc(allDue)} 项）</div>
+      </div>
+    </button>
+    <div class="eyebrow">常用学习空间</div>
+    <div class="stack-sm">
+      ${enabledSpaces().map((sp) => {
+        const h = spaceHome(sp.spaceId)
+        return `<button type="button" class="quiz-option" data-action="selectSpace" data-value="${esc(sp.spaceId)}" aria-pressed="${state.spaceId === sp.spaceId}">
+          <span class="option-key">${esc(sp.code)}</span>
+          <div style="flex:1">
+            <div class="row-between">
+              <strong>${esc(sp.label)}</strong>
+              <span class="tag tag-space">在学 ${esc(h.activeCount)} 套 · 待巩固 ${esc(h.totalDue)}</span>
+            </div>
+            <div class="muted">${esc(sp.desc)}</div>
+          </div>
+        </button>`
+      }).join("")}
+    </div>
+    <div class="eyebrow">更多学习空间</div>
+    <div class="stack-sm">
+      ${FUTURE_SPACES_PREVIEW.map((sp) => `<div class="panel panel-pad" style="opacity:0.78">
+        <div class="row-between"><strong>${esc(sp.label)}</strong><span class="tag">规划中</span></div>
+        <div class="muted" style="margin-top:4px">${esc(sp.desc)}</div>
+      </div>`).join("")}
+    </div>
+  </div>`
+}
+export function prioritySwitcherView() {
+  const { activeMaterials:active, focusMaterial } = spaceHome(state.spaceId)
+  return `<div class="stack"><p class="muted">选择一套在学资料作为当前主线；它会自动排到「今日学习」首屏。</p>
+    <div class="track-list">${active.map((m,idx) => {
+      const current = focusMaterial?.seriesId === m.seriesId
+      return `<div class="track-row"><div class="track-material">${resourceThumb(m)}
+        <div><div class="row"><span class="track-seq">${esc(idx+1)}</span><strong>${esc(m.title)}</strong></div>
+          <div class="muted">${esc(m.currentLesson?.title ?? m.currentWork?.title ?? "已完成")}</div>
+        </div></div>
+        ${current ? '<span class="tag tag-space">当前主线</span>' : btn("setMainline","设为主线",m.seriesId,"primary btn-sm")}
+      </div>`
+    }).join("") || '<div class="panel-pad muted">当前空间暂无在学资料。</div>'}</div>
+    <div>${btn("switchTab", "前往完整学习计划工作台 →", "plan:schedule", "outline")}</div>
+  </div>`
+}
+export function memberSwitcherView() {
+  return `<div class="stack">
+    <p class="muted">多人共用设备或个人多场景自学时，可随时切换当前学习者档案。</p>
+    <div class="stack-sm">
+      ${state.members.map((m) => `<button type="button" class="quiz-option" data-action="switchMember" data-value="${esc(m.learnerId)}" aria-pressed="${m.learnerId === state.learnerId}">
+        <span class="option-key">${esc(m.displayName[0])}</span>
+        <div style="flex:1">
+          <strong>${esc(m.displayName)}</strong>
+          <div class="muted">${esc(m.role)}</div>
+        </div>
+        ${m.learnerId === state.learnerId ? '<span class="tag tag-mastered">当前档案</span>' : ""}
+      </button>`).join("")}
+    </div>
+    <div>${btn("openSettings", "管理成员档案", "", "outline btn-sm", "settings")}</div>
+  </div>`
 }
 
-export function catalog(data, opts = {}) {
-  const { query = '', status = 'all' } = opts
-  return `<div class="drawer-head stack">
-    <input id="catalogSearch" type="search" placeholder="搜索课名 / 书名…" value="${esc(query)}" aria-label="搜索目录">
-    <div id="catalogFilters" class="row">${[['all','全部'],['pending','未学'],['done','已学']].map(([k,label]) =>
-      btn('catalogFilter',label,k,k === status ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div></div>
-    <div id="catalogList" class="stack">${catalogList(data,opts)}</div>`
+export function offlineCheckinDrawerView({ works = [], work, concepts = [] } = {}) {
+  if (!work) return '<p class="muted">当前空间没有可登记的资料。</p>'
+  const chip = c => check('offlineStuck',c.conceptId,c.displayText)
+  return `<div class="stack">
+    <div class="offline-value-note">保存会将本节标为已完成。阅读百分比会写入备注，勾选的卡点将用于后续复习。</div>
+    ${works.length ? `<label class="stack-sm">选择资料条目<select id="offlineWorkSelect">${options(works.map(w =>
+      [w.workId,w.title]),work.workId)}</select></label>` : `<h3>${esc(work.title)}</h3>`}
+    <label class="stack-sm"><span>本次完成进度 <output id="offlinePctLabel">100%</output></span>
+      <input type="range" id="offlinePctRange" min="25" max="100" step="25" value="100"></label>
+    ${concepts.length ? `<div class="stack-sm">标记需巩固的卡点（可选 0–3 个）
+      <div class="row">${concepts.slice(0,12).map(chip).join('')}</div>
+      ${concepts.length > 12 ? `<details class="parent-note"><summary>展开更多词汇</summary>
+        <div class="row">${concepts.slice(12).map(chip).join('')}</div></details>` : ''}</div>` : ''}
+    <label class="stack-sm">学习备注（选填）<input id="offlineNote"></label>
+    <footer class="drawer-foot row-between">${btn('closeDrawer','取消','','ghost')}
+      ${btn('saveOfflineCheckin','保存进度记录','','primary','check')}</footer></div>`
 }
 
-export function paperDrawerView({ work, concepts }) {
-  const first = concepts.slice(0,12), rest = concepts.slice(12)
-  const chip = c => btn('stuckWord',c.displayText,c.conceptId,'outline btn-sm')
-  return `<h3>${esc(work.title)}</h3><p>没读顺的词（可选 0–3 个）</p>
-    <div class="row">${first.map(chip).join('')}</div>
-    ${rest.length ? `<details class="parent-note"><summary>展开更多词汇（+${esc(rest.length)}）</summary><div class="row">${rest.map(chip).join('')}</div></details>` : ''}
-    <label>备注（选填） <input id="paperNote" data-focus-id="paperNote"></label>
-    <footer class="drawer-foot">${btn('savePaper','保存记录','','primary')}</footer>`
+async function offlineWorks() {
+  const groups = await Promise.all(subjectIds().map(async sid => {
+    const { active, paused, available } = await api.playlists({},sid)
+    return Promise.all([...active,...paused,...available].map(async c => {
+      const { catalogWorks } = await api.playlist(c.seriesId,sid)
+      return catalogWorks.map(w => ({ ...w, subjectId:sid, title:c.title + ' · ' + w.title }))
+    }))
+  }))
+  return groups.flat(2)
 }
 
-export function bookActions({ openDrawer,ask,subject }) {
-  let book, receipt
+export function bookActions({ openDrawer, ask, refresh, render }) {
+  let receipt, book
+  async function openOfflineCheckin(id, el, works = []) {
+    if (!id) works = await offlineWorks()
+    const workId = id || works[0]?.workId
+    const data = workId ? await api.work(workId) : {}
+    if (el?.id === 'offlineWorkSelect' && (!el.isConnected || el.value !== id)) return
+    openDrawer('offline_checkin','登记线下进度',offlineCheckinDrawerView({ ...data, works }))
+    const select = byId('offlineWorkSelect')
+    if (select) select.onchange = () => {
+      const save = document.querySelector('[data-action="saveOfflineCheckin"]')
+      save.disabled = true
+      openOfflineCheckin(select.value,select,works).catch(error => {
+        select.value = workId
+        save.disabled = false
+        toast(error.message)
+      })
+    }
+    const range = byId('offlinePctRange')
+    if (!range) return
+    range.oninput = () => { byId('offlinePctLabel').value = range.value + '%' }
+    for (const chip of document.getElementsByName('offlineStuck')) chip.onchange = () => {
+      if (checked('offlineStuck').length > 3) {
+        chip.checked = false
+        toast('最多选 3 个卡点')
+      }
+    }
+    book = { ...data.work, subjectId:data.work.subjectId ?? data.series?.subjectId }
+  }
   return {
-    async paperDrawer(id) {
-      book = await api.work(id)
-      openDrawer('paper','10 秒记进度',paperDrawerView(book))
-    },
-    stuckWord(_,el) {
-      const on = el.getAttribute('aria-pressed') === 'true'
-      if (!on && document.querySelectorAll('[data-action=stuckWord][aria-pressed=true]').length >= 3) return toast('最多选 3 个词')
-      el.setAttribute('aria-pressed',String(!on))
-    },
-    async savePaper() {
-      const focusIds = [...document.querySelectorAll('[data-action=stuckWord][aria-pressed=true]')].map(b => b.dataset.value)
-      const result = await api.paper({ workId:book.work.workId, stuckConceptIds:focusIds,
-        stuckPolarity:'hesitation_or_hint',note:byId('paperNote').value.trim() || undefined })
-      receipt = { ...result,focusIds,excerpt:book.work.title }
-      await subject(s.subjectId)
-      openDrawer('paper','已保存记录',btn('quickCheck','开启 3 分钟语音抽查','','primary','mic'))
+    openOfflineCheckin,
+    openSpaceSwitcher:() => openDrawer('space_switcher','切换学习空间',spaceSwitcherView()),
+    openMemberSwitcher:() => openDrawer('member_switcher','切换学习者档案',memberSwitcherView()),
+    openPriorityDrawer:() => openDrawer('priority_switcher','更换主线',prioritySwitcherView()),
+    selectReviewDuration(value) { state.reviewMinutesDraft = Number(value); render() },
+    async saveOfflineCheckin(_,el = document.querySelector('[data-action="saveOfflineCheckin"]')) {
+      const focusIds = checked('offlineStuck')
+      const { workId,title,subjectId } = book
+      const note = ['阅读进度 ' + byId('offlinePctRange').value + '%',byId('offlineNote').value.trim()].filter(Boolean).join(' · ')
+      el.disabled = true
+      try {
+        const result = await api.paper({ workId, stuckConceptIds:focusIds, stuckPolarity:'hesitation_or_hint', note })
+        receipt = { ...result,subjectId,focusIds,excerpt:title }
+        await refresh?.()
+        openDrawer('offline_checkin','已保存记录',btn('quickCheck','开启 3 分钟语音抽查','','primary','mic'))
+      } finally { el.disabled = false }
     },
     quickCheck:() => ask(receipt,'请做一次 3 分钟语音抽查，围绕本次阅读和卡点，每次只问一题。')
   }

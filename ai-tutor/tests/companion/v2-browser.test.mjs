@@ -11,10 +11,16 @@ test('TV navigation uses geometry before document order and respects drawer shor
   assert.equal(nearestIndex(rects,1,'ArrowDown'),2)
   assert.equal(nearestIndex(rects,1,'ArrowRight'),3)
   assert.equal(nearestIndex([{},{}],0,'ArrowRight'),1)
-  assert.equal(shortcut('Escape','V04',true),'close')
-  assert.equal(shortcut('Escape','V04',false),'pause')
-  assert.equal(shortcut('S','V03',false),'skip')
-  assert.equal(shortcut('a','V02',true),undefined)
+  assert.equal(shortcut('Escape','L2','video',true),'closeDrawer')
+  assert.equal(shortcut('Escape','L2','video'),'exitStage')
+  assert.equal(shortcut('Escape','L1'),undefined)
+  for (const [kind,action] of Object.entries({review:'skip',video:'rewind',math:'mathNextStep'})) {
+    assert.equal(shortcut('S','L2',kind),action)
+    assert.equal(shortcut('r','L2',kind),'replayMedia')
+  }
+  assert.equal(shortcut('a','L1',null,true),undefined)
+  assert.equal(shortcut('A','L1'),'openTutor')
+  assert.equal(shortcut('T','L1',null,true),'tv')
 })
 
 test('quiz content is escaped and a clip without an answer key cannot produce a score', () => {
@@ -45,42 +51,60 @@ test('companion SSE handles split records and HTTP errors retain their status', 
 import { createFocusController } from '../../mvp/public/v2/focus-controller.js'
 import { state } from '../../mvp/public/v2/state.js'
 import { parseRoute, syncHash } from '../../mvp/public/v2/router.js'
-import { libraryView, editorView, queuePatch, analyticsView, nodeView } from '../../mvp/public/v2/views-manage.js'
+import { planView, editorView, queuePatch, insightsSubView, nodeView } from '../../mvp/public/v2/views-manage.js'
 import { settingsView } from '../../mvp/public/v2/views-settings.js'
 import { proposalView } from '../../mvp/public/v2/advisor.js'
 import { playbackDefault } from '../../mvp/public/v2/views-stages.js'
 
-test('V08–V10 escape lesson, analytics, settings and proposal data', () => {
+test('Planning and settings escape lesson, analytics, settings and proposal data', () => {
   const x = '"><img src=x onerror=alert(1)>'
   const series = [{ seriesId:x, title:x, genre:x, status:'active' }]
   const lists = { active:series, paused:[], available:[] }
   const draft = { series:series[0],playlist:{ items:[],status:'active' },
-    catalogLessons:['a','b'].map(atomId => ({ atomId,workId:x,unitTitle:x,unitId:x,title:x,status:'pending' })) }
+    catalogLessons:['a','b'].map(atomId => ({ atomId,workId:x,unitTitle:x,unitId:atomId,title:x,status:'pending' })) }
   const editor = editorView(draft)
-  assert.match(editor,/校外已学/)
-  assert.match(editor,/查看本单元试卷/)
+  assert.match(editor,/data-mobile-pane="queue"[\s\S]*id="queuePane"[\s\S]*id="catalogPane"/)
+  assert.equal(editor.match(/<details class="catalog-group"/g).length,2)
+  assert.doesNotMatch(editor,/<details class="catalog-group"[^>]*\sopen\b/)
+  assert.match(editor,/线下已学/)
+  draft.unit = 'a'
+  assert.match(editorView(draft),/本单元试卷[\s\S]*<details class="catalog-group" data-group="a" open>/)
   draft.ids.reverse()
   draft.cursor = 'b'
   assert.deepEqual(queuePatch(draft).reorderItems,[{ workId:x,atomId:'b' },{ workId:x,atomId:'a' }])
   assert.equal(queuePatch(draft).jumpToAtomId,'b')
+  state.manage = { lists }
+  state.planSubTab = 'schedule'
+  const schedule = planView()
+  assert.match(schedule,/planner-split[\s\S]*advisorInput/)
+  state.manage = { spaces:[{ activeMaterialCount:1, gapIds:[x],conceptMatrix:{ dims:['reading'],rows:[
+    { conceptId:x,displayText:x,dimStates:{ reading:'unstable' } }] },seriesSummary:[{ title:x,completedPaperCount:3,paperAccuracy:0.88 }] }] }
   const html = [
-    libraryView({ lists,tracks:[x] }), editor,
+    schedule, editor,
     proposalView({ changes:[{ seriesId:x, added:[{ title:x }] }],issues:[],valid:true }),
-    analyticsView({ window:'7d',decisionCards:{ items:[{ displayText:x,conceptId:x }] },seriesSummary:[{ title:x,completedPaperCount:3,paperAccuracy:0.88 }] }),
+    insightsSubView(),
     nodeView({ dimensions:[], timeline:[{ at:x,kind:'exercise_set',workId:x,data:{ setId:x } }] })
   ]
-  assert.match(html[3],/已完成试卷.*试卷正确率[\s\S]*<td>3<\/td><td>88%/)
+  assert.match(html[3],/insight-banner[\s\S]*matrix-table[\s\S]*dim-square--unstable[\s\S]*已完成试卷.*试卷正确率[\s\S]*<td>3<\/td><td>88%/)
   for (const [category,data] of Object.entries({
     members:{ members:[{ displayName:x }] }, pipeline:{ importableSeries:series,jobs:[] },
     banks:{ papers:{ series:[{ units:[{ papers:[{ title:x,setId:x }] }] }] },preview:{ setId:x,sections:[{ title:x,items:[] }] } },
     providers:Object.fromEntries(['llm','asr','vision','realtime','tts'].map(id => [id,{ model:x }]))
   })) {
     state.settings = { category,data }
-    html.push(settingsView())
+    const view = settingsView()
+    assert.match(view,/settings-layout[\s\S]*settings-nav[\s\S]*学习者档案[\s\S]*资源导入[\s\S]*审校[\s\S]*模型与设备检测[\s\S]*开发调试日志[\s\S]*settings-group/)
+    if (category === 'banks') {
+      assert.match(view,/<details class="unit-section" open>[\s\S]*<details class="catalog-group" open>/)
+      delete data.preview
+      assert.match(settingsView(),/<details class="unit-section">[\s\S]*<details class="catalog-group">/)
+    }
+    if (category === 'providers') assert.match(view,/provider-grid[\s\S]*Realtime[\s\S]*keyEcho/)
+    html.push(view)
   }
   for (const view of html) {
     assert.match(view,/&lt;img/)
-    assert.doesNotMatch(view,/<img|onclick\s*=/i)
+    assert.doesNotMatch(view,/<img src=x|onclick\s*=/i)
   }
   state.settings = { category:'debug' }
   state.displayMode = 'tv'
@@ -90,17 +114,21 @@ test('V08–V10 escape lesson, analytics, settings and proposal data', () => {
 })
 
 test('hash routing decodes context and handles invalid routes', () => {
-  for (const view of ['V01','V02','V03','V04','V05','V06A','V06B','V07','V08','V09','V10','MATH']) {
-    assert.equal(parseRoute('#'+view.toLowerCase()).view,view)
-  }
-  assert.equal(parseRoute('#v06').view,'V06B')
-  assert.equal(parseRoute('#v11').view,'V10')
-  assert.equal(shortcut('R','V06B',false),'replay')
-  assert.deepEqual(parseRoute('#v07?workId=a%2Fb&mode=live&atomId=x&checkinId=1'),{
-    view:'V07',params:{ workId:'a/b',mode:'live',atomId:'x',checkinId:'1' }
+  const paths = ['learn','learn','stage/review','stage/video','stage/reader','stage/quiz','learn','plan','plan','settings','settings']
+  paths.forEach((path,i) => {
+    const route = parseRoute('#v'+String(i+1).padStart(2,'0'))
+    const canonical = parseRoute('#'+path)
+    for (const key of ['mainTab','layer','stageKind']) assert.equal(route[key],canonical[key])
   })
-  assert.equal(parseRoute('#math').view,'MATH')
-  assert.equal(parseRoute('#v12').view,'V01')
+  assert.equal(parseRoute('#v01').space,'all')
+  assert.equal(parseRoute('#v08').sub,'schedule')
+  assert.equal(parseRoute('#v06a').mainTab,'assess')
+  assert.equal(parseRoute('#v06b').stageKind,'quiz')
+  assert.equal(parseRoute('#settings?category=banks').category,'banks')
+  assert.equal(parseRoute('#v07?workId=a%2Fb').params.workId,'a/b')
+  assert.ok(parseRoute('#v07').openTutor)
+  assert.equal(parseRoute('#math').stageKind,'math')
+  assert.equal(parseRoute('#v12').mainTab,'learn')
   assert.equal(playbackDefault({ genre:'authentic_video' }),'continuous_manual_stop')
 })
 
@@ -135,7 +163,7 @@ test('API omits empty query values and empty member IDs but preserves false and 
     ['/api/v2/home',undefined],['/api/v2/offline/paper-checkin','{"workId":"a"}']])
 })
 
-import { topbar, subjectHome, paperDrawerView, catalog } from '../../mvp/public/v2/views-home.js'
+import { renderHeader as topbar, renderLearnView as subjectHome, offlineCheckinDrawerView as paperDrawerView, renderMobileTabbar, spaceSwitcherView, memberSwitcherView, prioritySwitcherView } from '../../mvp/public/v2/views-home.js'
 import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
 import { loadSet } from '../../mvp/public/v2/exercises.js'
 import { pauseReader } from '../../mvp/public/v2/reader.js'
@@ -147,35 +175,42 @@ function escaped(html) {
   assert.doesNotMatch(html,/<script>|onclick\s*=/i)
 }
 
-test('V02 launches individual lessons and checks in on the book card', () => {
+test('Digital desk launches individual lessons and checks in on the book card', () => {
   const focusMaterial = { seriesId:'PU',genre:'structured_textbook',currentLesson:{ lessonId:'aj42',title:unsafe },remainingCount:4 }
-  state.view = 'V02'
-  state.home = { learner:{ displayName:unsafe } }
+  state.layer = 'L1'
+  state.home = { subjects:[],learner:{ displayName:unsafe,enabledSubjects:['english'] } }
   state.subject = { subjectProfile:{ label:'英语' },focusMaterial,reviewSummary:{},ungradedWorksheetCount:5,
     activeMaterials:[focusMaterial,{ genre:'chapter_book',cursorWorkId:'fly' }] }
   escaped(topbar())
-  assert.match(topbar(),/试卷与刷题/)
-  assert.doesNotMatch(topbar(),/规划与管理\s*[（(]/)
+  assert.match(topbar(),/测评与试卷/)
+  assert.match(renderMobileTabbar(),/switchTab/)
   const html = subjectHome()
   escaped(html)
-  assert.match(html,/待学 4 课/)
-  assert.match(html,/launchLesson" data-value="aj42"/)
-  assert.match(html,/launch" data-value="fly"[^>]*>[\s\S]*?开始学习<\/button>/)
-  assert.match(html,/paperDrawer" data-value="fly"[^>]*>纸质书 · 记进度<\/button>/)
-  state.subject.activeMaterials[1].completedCount = 1
-  assert.match(subjectHome(),/launch" data-value="fly"[^>]*>[\s\S]*?继续学习<\/button>/)
+  assert.match(html,/hero-focus" data-subject-id="english"[\s\S]*series-title-trigger" data-action="openQueueEditor" data-value="PU"/)
+  assert.match(html,/shelf-item" data-subject-id="english"[\s\S]*目录与编排/)
+  assert.match(html,/desk-grid[\s\S]*launchLesson" data-value="aj42"/)
+  assert.match(html,/openOfflineCheckin" data-value="fly"[\s\S]*launchWork" data-value="fly"[\s\S]*电子阅读/)
+  state.spaceId = 'all'
+  state.home.subjects = [{ subjectId:'english',focusMaterial,pendingReviewCount:3 }]
+  assert.match(subjectHome(),/今日学习总览[\s\S]*overview-row[\s\S]*直接续学/)
+  state.spaceId = 'english'
   escaped(paperDrawerView({ work:{ title:unsafe },concepts:[{ conceptId:unsafe,displayText:unsafe }] }))
 })
 
-test('V04 provides a loading status, playback scrubber and fullscreen control', () => {
-  const html = videoView({ work:{ title:unsafe },preferences:{},segment:0,segments:[{ mediaUrl:unsafe }] })
+test('Video stage provides a loading status, playback scrubber and fullscreen control', () => {
+  const html = videoView({ work:{ title:unsafe },preferences:{},segment:0,segments:[{ mediaUrl:unsafe,subtitleUrl:unsafe }] })
   escaped(html)
-  assert.match(html,/id="videoLoading" class="video-loading" role="status">正在准备高清画面…/)
+  assert.match(html,/id="videoLoading" class="video-loading" role="status">正在加载高清课程画面…/)
   assert.match(html,/type="range" id="videoSeek" min="0" max="100" step="0.1" value="0" aria-label="播放进度"/)
-  assert.match(html,/data-action="fullscreen" data-value="video"[\s\S]*全屏 \(F\)/)
+  assert.match(html,/video-stage[\s\S]*track kind="subtitles"[\s\S]*带着当前画面问 AI[\s\S]*本课闭环/)
+  state.layer = 'L2'
+  state.stageKind = 'video'
+  assert.match(topbar(),/fullscreen[\s\S]*全屏/)
+  state.layer = 'L1'
+  state.stageKind = null
 })
 
-test('V05 opens a paper chapter with media on its cover and counts only story pages', async t => {
+test('Reader opens a paper chapter with media on its cover and counts only story pages', async t => {
   const previous = state.stage
   t.after(() => { state.stage = previous })
   const page = { tokens:[],sentences:[],imageRelPath:'fly.jpg' }
@@ -187,15 +222,15 @@ test('V05 opens a paper chapter with media on its cover and counts only story pa
   const html = readerView(state.stage)
   assert.match(html,/>封面<\/span>/)
   assert.match(html,/data-caption="封面".*alt="封面"/)
-  assert.match(html,/data-action="fullscreen" data-value="reader"[\s\S]*全屏阅读 \(F\)/)
+  assert.match(html,/reader-surface[\s\S]*reader-spread/)
   state.stage.page = 1
-  assert.match(readerView(state.stage),/第 1 页 \/ 共 1 页/)
+  assert.match(readerView(state.stage),/第 1 \/ 共 1 页/)
   pages[0] = { ...page,isCover:true }
   state.stage.page = 0
   assert.match(readerView(state.stage),/>封面<\/span>/)
 })
 
-test('V05 waits for metadata, cancels stale seeks and plays once at the requested millisecond', t => {
+test('Reader waits for metadata, cancels stale seeks and plays once at the requested millisecond', t => {
   const previous = state.stage
   const starts = []
   const audio = Object.assign(new EventTarget(),{ readyState:0,currentTime:0,pause() {},play() { starts.push(this.currentTime) } })
@@ -220,31 +255,47 @@ test('V05 waits for metadata, cancels stale seeks and plays once at the requeste
   assert.deepEqual(starts,[15.678,12.345])
 })
 
-test('V06A groups papers, escapes review values and disallows executable print links', () => {
+test('Paper list groups papers, escapes review values and disallows executable print links', () => {
   const p = { setId:unsafe,title:unsafe,paperTag:'basic',itemCount:4,printableUrl:'javascript:alert(1)',
     modalityCounts:{ listening:1 },attemptSummary:{ status:'completed',accuracy:0.88 } }
   const series = [{ seriesId:'pu',title:'PU1',currentUnitId:'u7',units:[
     { unitId:'u7',unitTitle:'Unit 7',papers:[p] },
     { unitId:'u8',unitTitle:'Unit 8',papers:[{ ...p,title:'Other paper' }] }
+  ] },{ seriesId:'second',title:'第二系列',currentUnitId:'u2',units:[
+    { unitId:'u1',unitTitle:'Unit 1',papers:Array(10).fill(p) },
+    { unitId:'u2',unitTitle:'Unit 2',papers:[{ ...p,title:'单元测评',attemptSummary:null }] }
   ] }]
   const directory = papersView({ series })
-  assert.match(directory,/unit-grid[\s\S]*selectUnit" data-value="u7"[\s\S]*当前在学[\s\S]*共 4 题[\s\S]*已完成 1 \/ 1 套[\s\S]*平均正确率 88%/)
-  assert.doesNotMatch(directory,/openSet|paper-grid/)
+  assert.match(directory,/series-switcher[\s\S]*selectAssessSeries[\s\S]*setAssessStatusFilter/)
+  assert.equal(directory.match(/resource-thumb--paper/g).length,2)
+  assert.doesNotMatch(directory.slice(directory.indexOf('paper-row')),/resource-thumb/)
+  assert.doesNotMatch(directory,/单元测评|setAssessSpaceFilter|<h3>英语/)
+  const second = papersView({ series,seriesId:'second' })
+  assert.match(second,/data-value="second" aria-pressed="true"[\s\S]*全部单元 \(11\)[\s\S]*单元测评/)
+  assert.equal(second.match(/<details class="unit-section">/g).length,2)
+  assert.doesNotMatch(second,/<details class="unit-section" open/)
+  assert.match(second,/paper-row--completed/)
+  assert.match(directory,/unit-section[\s\S]*paper-row--completed[\s\S]*共 4 题/)
+  state.assessStatusFilter = 'pending'
+  const empty = papersView({ series,unitId:'u7' })
+  state.assessStatusFilter = 'all'
+  assert.match(empty,/当前筛选下暂无匹配试卷。/)
+  assert.doesNotMatch(empty,/unit-section|paper-row/)
   const html = papersView({ series,unitId:'u7' })
-  assert.match(html,/← 全部单元[\s\S]*unit-pills[\s\S]*U8[\s\S]*paper-grid/)
+  assert.match(html,/<details class="unit-section" open>/)
+  assert.match(html,/unit-pills[\s\S]*U8[\s\S]*paper-row/)
   assert.doesNotMatch(html,/Other paper/)
   escaped(html)
-  assert.match(html,/PU1[\s\S]*Unit 7[\s\S]*基础 B[\s\S]*听力[\s\S]*已完成 · 88%/)
-  assert.doesNotMatch(html,/javascript:|打卡|记进度|登记/)
-  assert.match(html,/openSet[\s\S]*openPhotoGrade[\s\S]*打印纸质版/)
-  assert.match(photoGradeDrawerView(),/multiple[\s\S]*直接核对题号/)
+  assert.match(html,/PU1[\s\S]*Unit 7[\s\S]*基础 B[\s\S]*已完成 · 正确率 88%[\s\S]*听力/)
+  assert.doesNotMatch(html,/javascript:|打印纸卷</)
+  assert.match(html,/openQuizSet[\s\S]*openPhotoGrade/)
+  assert.match(photoGradeDrawerView(),/multiple[\s\S]*直接人工逐题核对/)
   const review = photoGradeDrawerView({ items:[{ status:'wrong',itemKey:unsafe,expectedAnswer:unsafe,errorReasonZh:unsafe,detectedAnswer:unsafe }] })
   escaped(review)
-  assert.match(review,/全部 \(1\)[\s\S]*错题 \(1\)[\s\S]*未答 \(0\)[\s\S]*全部标为正确[\s\S]*drawer-foot/)
-  assert.match(review,/正确.*错题.*未答[\s\S]*确认入库/)
+  assert.match(review,/grade-split[\s\S]*grade-tri-btns[\s\S]*全部标为正确[\s\S]*确认批改并同步图谱/)
 })
 
-test('V06B renders six modalities safely and grades every pair and normalized writing', () => {
+test('Quiz renders six modalities safely and grades every pair and normalized writing', () => {
   const matchingPairs = [{ leftId:'a',rightId:'b',leftText:unsafe },{ leftId:'c',rightId:'d',rightText:unsafe }]
   for (const [modality,marker] of Object.entries({ listening:'重听',objective:'quiz-option',matching:'pair-right',
     asr_speech:'wordCard',ai_oral_retell:'口语复述',structured_writing:'handwriting' })) {
@@ -263,20 +314,20 @@ test('V06B renders six modalities safely and grades every pair and normalized wr
   assert.equal(scoreItem({ modality:'structured_writing',answerKey:'a book' },{ text:' A   Book ' }).isCorrect,true)
 })
 
-test('V06B resumes after photo answers and retains lesson continuation', async t => {
+test('Quiz resumes after photo answers and retains lesson continuation', async t => {
   const sections = ['1','2'].map(sectionNo => ({ sectionNo,title:unsafe,items:[{ sectionNo,itemKey:sectionNo,prompt:unsafe }] }))
   t.mock.method(api,'exerciseSet',async () => ({ set:{ sections,title:unsafe },attempt:{ itemOutcomes:{ 1:{} } } }))
   await loadSet('x',{ nextItem:{ lessonId:'aj43' } })
   const html = quizView(state.stage)
   escaped(html)
-  assert.match(html,/总进度 1 \/ 2 题[\s\S]*\(1\/1\)[\s\S]*\(0\/1\)/)
+  assert.match(html,/\(1\/1\)[\s\S]*\(0\/1\)[\s\S]*进度 1 \/ 2 题/)
   assert.match(html,/goItem" data-value="1"/)
   assert.doesNotMatch(html,/goItem" data-value="0"/)
   state.stage.completion = { outcome:'passed_silently' }
-  assert.match(quizView(state.stage),/下一课/)
+  assert.match(quizView(state.stage),/继续下一项/)
 })
 
-test('V2.3 API encodes ids and supplies exercise POST bodies', async t => {
+test('V3 exercise API encodes ids and supplies exercise POST bodies', async t => {
   const calls = []
   t.mock.method(globalThis,'fetch',async (url,init) => {
     calls.push([url,init.method,init.body])
@@ -297,11 +348,13 @@ test('syncHash emits only the active view context and normalizes legacy settings
   globalThis.location = { hash:'#v11' }
   globalThis.history = { replaceState:(_,__,hash) => { location.hash = hash } }
   try {
+    const assess = { layer:'L1',mainTab:'assess',spaceId:'english',assessSeriesId:'series:pu',assessUnitFilter:'u7' }
+    assert.deepEqual(parseRoute(syncHash(assess)).params,{ space:'english',seriesId:'series:pu',unitId:'u7' })
+    assert.equal(syncHash({ ...assess,assessSeriesId:'',assessUnitFilter:'' }),'#assess?space=english')
     const stage = { lesson:{ lessonId:'aj/42' },work:{ workId:'book' },set:{ setId:'a:b' } }
-    const papers = { seriesId:'PU',unitId:'7' }
-    for (const [view,hash] of Object.entries({ V04:'#v04?lessonId=aj%2F42',V05:'#v05?workId=book',
-      V06A:'#v06a?seriesId=PU&unitId=7',V06B:'#v06b?setId=a%3Ab',V09:'#v09',V10:'#v10' })) {
-      syncHash({ view,stage,papers })
+    for (const [stageKind,hash] of Object.entries({ video:'#stage/video?lessonId=aj%2F42',reader:'#stage/reader?workId=book',
+      quiz:'#stage/quiz?setId=a%3Ab',settings:'#settings?category=banks' })) {
+      syncHash({ layer:'L2',stageKind,stage,settings:{ category:'banks' } })
       assert.equal(location.hash,hash)
     }
   } finally {
@@ -313,9 +366,10 @@ test('syncHash emits only the active view context and normalizes legacy settings
 test('coaching is optional and cannot replace the paper return or queue extension', () => {
   const stage = { completion:{ outcome:'needs_ai_coaching',coachingContext:{ focusConceptIds:[unsafe] } },
     work:{ title:unsafe }, set:{ setKind:'unit_paper' }, extensionSuggestion:{} }
+  state.returnTab = 'assess'
   const html = quizView(stage)
   escaped(html)
-  assert.match(html,/返回试卷库[\s\S]*AI 助教讲练[\s\S]*确认过关/)
+  assert.match(html,/返回测评与试卷[\s\S]*针对卡点问 AI 助手[\s\S]*确认过关/)
   stage.set.setKind = 'lesson_practice'
   assert.match(quizView(stage),/顺延追加下一批/)
   stage.nextItem = { lessonId:'aj43' }
@@ -334,7 +388,7 @@ test('question and matching images zoom independently of answer buttons', () => 
   }
 })
 
-test('V05 renders sentence translations, playback modes and contextual phrase actions', () => {
+test('Reader renders sentence translations, playback modes and contextual phrase actions', () => {
   const tokens = ['a','big','cat'].map((text,tokenIndex) => ({ text,tokenIndex,sentenceIndex:3,isWord:true }))
   const page = { tokens,pageNumber:1,imageRelPath:unsafe,sentences:[{ sentenceIndex:3,text:'a big cat',translationZh:'一只大猫' }] }
   const t = { work:{ title:unsafe },page:0,pages:[page],marks:new Map(),preferences:{ autoPlayAudio:true,showChineseGloss:true },
@@ -342,44 +396,327 @@ test('V05 renders sentence translations, playback modes and contextual phrase ac
     lookup:{ meaningBrief:'大的',relatedPhrases:[{ phrase:'big cat',glossZh:unsafe }] } }
   const html = readerView(t)
   escaped(html)
-  assert.match(html,/问 AI 老师[\s\S]*单页停顿[\s\S]*auto_turn" aria-pressed="true">自动连读翻页[\s\S]*本页循环复读/)
+  assert.match(html,/seg-control[\s\S]*单页停顿[\s\S]*aria-pressed="true" data-action="pref" data-value="auto_turn"[^>]*>自动连读翻页[\s\S]*本页循环复读/)
   assert.match(html,/zoom-trigger[\s\S]*reader-sent" data-sentence-index="3"[\s\S]*sentence" data-value="3"[\s\S]*reader-zh-line" data-sentence-index="3">一只大猫/)
   assert.doesNotMatch(html,/猫咪/)
   assert.match(html,/is-selected[\s\S]*big · 大的[\s\S]*加上前词[\s\S]*加上后词[\s\S]*big cat[\s\S]*explainPhrase[\s\S]*听发音[\s\S]*没读顺[\s\S]*收起/)
   t.preferences.readerPlaybackMode = 'manual'
   delete page.sentences[0].translationZh
-  assert.match(readerView(t),/manual" aria-pressed="true"[\s\S]*猫咪/)
+  assert.match(readerView(t),/aria-pressed="true" data-action="pref" data-value="manual"[\s\S]*猫咪/)
 })
 
-test('V08 tabs, dual-tab queue drawer, V02 catalog accordion and V09 cursorTitle avoid flat lists', () => {
+test('Schedule tabs show all series and only offer explicit selection for available materials', () => {
   const lists = {
-    active: [{ seriesId:'pu1', title:'Power Up 1', genre:'structured_textbook', remainingCount:62, currentLesson:{ title:'42--p82.mp4' } }],
-    paused: [{ seriesId:'p1', title:'Paused Course', genre:'authentic_video', remainingCount:5 }],
-    available: [{ seriesId:'a1', title:'Available Course', genre:'graded_reader', remainingCount:10 }]
+    active:[{ seriesId:'pu1',status:'active',title:'Power Up 1',nextPriority:{},remainingCount:62 }],
+    paused:[{ seriesId:'p1',status:'paused',title:'Paused Course',remainingCount:5 }],
+    available:[{ seriesId:'a1',status:'available',title:'Available Course',remainingCount:10 }]
   }
-  const activeHtml = libraryView({ lists, tracks:['structured_textbook'], track:'', group:'active' })
-  assert.match(activeHtml,/在学 \(1\)[\s\S]*暂停挂起 \(1\)[\s\S]*可用资料库 \(1\)/)
-  assert.match(activeHtml,/Power Up 1/)
-  assert.doesNotMatch(activeHtml,/Paused Course|Available Course/)
+  state.manage = { lists }
+  state.planSubTab = 'schedule'
+  state.scheduleGroup = 'active'
+  const active = planView()
+  assert.match(active,/在学队列 \(1\)[\s\S]*已挂起 \(1\)[\s\S]*全部资料 \(3\)/)
+  assert.match(active,/Power Up 1/)
+  assert.doesNotMatch(active,/完整目录树|catalog-tree|Paused Course|Available Course/)
+  state.scheduleGroup = 'all'
+  const all = planView()
+  assert.match(all,/Power Up 1[\s\S]*在学中 · 主线[\s\S]*Paused Course[\s\S]*已挂起[\s\S]*恢复在学[\s\S]*Available Course[\s\S]*未在学/)
+  assert.match(all,/data-action="openQueueEditor" data-value="a1"[^>]*>选课加入队列/)
+  assert.doesNotMatch(all,/data-action="toggleSeriesLifecycle" data-value="a1"|完整目录树/)
+  state.scheduleGroup = 'available'
+  assert.equal(planView(),all)
+  state.scheduleGroup = 'paused'
+  lists.paused[0].remainingCount = 0
+  assert.doesNotMatch(planView(),/恢复在学/)
+  assert.match(planView(),/选课加入队列/)
+  state.scheduleGroup = 'active'
+})
 
+test('Split editor keeps completed lessons selectable and syncs queue positions and versions', async t => {
   const draft = {
-    series:{ seriesId:'pu1', title:'Power Up 1', genre:'structured_textbook' },
-    playlist:{ items:[{ workId:'u7', atomId:'a1' }], status:'active', version:1, cursorAtomId:'a1' },
+    series:{ seriesId:'pu1',title:'Power Up 1',genre:'structured_textbook' },
+    playlist:{ subjectId:'english',items:[],status:'available',version:0 },
     catalogLessons:[
-      { atomId:'a1', lessonId:'a1', workId:'u7', unitId:'u7', unitTitle:'Unit 7', title:'42--p82.mp4', status:'pending' },
-      { atomId:'a2', lessonId:'a2', workId:'u8', unitId:'u8', unitTitle:'Unit 8', title:'48--p94.mp4', status:'pending' }
+      { atomId:'a1',lessonId:'l1',workId:'u7',unitId:'u7',title:'Lesson 1',status:'external_completed' },
+      { atomId:'a2',lessonId:'l2',workId:'u8',unitId:'u8',title:'Lesson 2',status:'completed' }
     ]
   }
-  const ed = editorView(draft)
-  assert.match(ed,/当前待学队列 \(1\)[\s\S]*资料目录 · 可添加 \(1\)/)
-  assert.match(ed,/queueUnit[\s\S]*drawer-foot[\s\S]*保存待学队列/)
-  assert.doesNotMatch(ed,/48--p94\.mp4/)
+  const nodes = {}
+  const node = id => nodes[id] ??= { querySelectorAll:() => [],querySelector:() => null,
+    classList:{ add(){},remove(){} },parentElement:{ dataset:{} },value:'episode_intensive' }
+  node('queueMobileTabs').querySelector = () => node('mobileCount')
+  globalThis.document = { getElementById:node,getElementsByName:() => [] }
+  globalThis.CSS = { escape:id => id }
+  state.mainTab = 'plan'
+  state.planSubTab = 'schedule'
+  t.after(() => { delete globalThis.document; delete globalThis.CSS; state.mainTab = 'learn' })
+  let version = 0, patch
+  t.mock.method(api,'playlist',async () => version ? { playlist:{ version } } : draft)
+  t.mock.method(api,'playlists',async () => ({ active:[],available:[],paused:[] }))
+  t.mock.method(api,'patch',async (_,body) => { patch = body })
+  const external = t.mock.method(api,'external',async () => { version++ })
+  const actions = manageActions({ render(){},openDrawer(name,title,html,wide) {
+    assert.equal(name,'queue_editor')
+    assert.equal(wide,true)
+    assert.match(title,/资料目录与队列编排/)
+    assert.match(html,/id="queueMobileTabs"[\s\S]*data-value="queue"[\s\S]*data-value="catalog"/)
+    assert.match(html,/data-mobile-pane="catalog"[\s\S]*当前待学队列 \(0\)[\s\S]*待学队列为空。请在右侧[\s\S]*id="catalogPane"[\s\S]*完整资料目录/)
+    assert.doesNotMatch(html.slice(html.indexOf('catalog-queue-split')),/resource-thumb/)
+    assert.match(html,/✓ 线下已学[\s\S]*\+ 加入队列[\s\S]*✓ 已完成[\s\S]*\+ 加入队列/)
+  } })
+  await actions.openCatalogDrawer('pu1')
+  await actions.saveList()
+  assert.equal(patch,undefined)
+  actions.addWork('a1')
+  actions.addWork('a1')
+  assert.match(nodes.catalogList.innerHTML,/✓ 队列 #1/)
+  assert.match(nodes.queue.innerHTML,/is-current is-flash[\s\S]*Lesson 1/)
+  assert.equal(nodes.mobileCount.textContent,'待学队列 (1)')
+  await actions.toggleExternal('a1')
+  assert.deepEqual(external.mock.calls[0].arguments[0],{ workId:'u7',atomIds:['a1'],completed:false })
+  assert.equal(draft.rows.get('a1').status,'not_started')
+  await actions.toggleExternal('a1')
+  assert.equal(external.mock.calls[1].arguments[0].completed,true)
+  assert.equal(draft.rows.get('a1').status,'external_completed')
+  actions.addWork('a2')
+  actions.jump('a2')
+  actions.top('a2')
+  assert.deepEqual(draft.ids,['a2','a1'])
+  assert.match(nodes.catalogList.innerHTML,/✓ 队列 #2/)
+  actions.queueFilter('u8','Lesson')
+  assert.doesNotMatch(nodes.catalogList.innerHTML,/Lesson 1/)
+  assert.match(nodes.unitPaper.innerHTML,/本单元试卷/)
+  await Promise.all([actions.toggleExternal('a1'),actions.saveList()])
+  assert.equal(patch.expectedVersion,3)
+  assert.equal(patch.jumpToAtomId,'a2')
+  assert.equal(patch.status,'active')
+  assert.deepEqual(patch.addItems.map(w => w.atomId),['a2','a1'])
+})
 
-  const catHtml = catalog(draft)
-  assert.match(catHtml,/<details class="catalog-group" open>[\s\S]*Unit 7[\s\S]*<details class="catalog-group">[\s\S]*Unit 8/)
-
-  const anHtml = analyticsView({ window:'7d', decisionCards:{ gapCount:0, items:[] },
-    seriesSummary:[{ title:'Power Up 1', cursorWorkId:'pu1_u7', cursorTitle:'42--p82.mp4', periodCompletions:2, completedPaperCount:1, paperAccuracy:0.8, activeGapCount:0 }] })
+test('Insights show the cursor title instead of an internal id', () => {
+  state.manage = { spaces:[{ activeMaterialCount:1,gapIds:[],conceptMatrix:{ dims:[],rows:[] },
+    seriesSummary:[{ title:'Power Up 1', cursorWorkId:'pu1_u7', cursorTitle:'42--p82.mp4', periodCompletions:2, completedPaperCount:1, paperAccuracy:0.8, activeGapCount:0 }] }] }
+  const anHtml = insightsSubView()
   assert.match(anHtml,/42--p82\.mp4/)
   assert.doesNotMatch(anHtml,/pu1_u7/)
+})
+
+import { readFileSync, readdirSync } from 'node:fs'
+import { safeHref, thumbUrlFor, resourceThumb } from '../../mvp/public/v2/dom.js'
+import { mathView, loadLesson } from '../../mvp/public/v2/views-stages.js'
+import { coachView } from '../../mvp/public/v2/reader.js'
+import { openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
+import { loadReview, reviewView, advanceReview } from '../../mvp/public/v2/views-review.js'
+import { manageActions } from '../../mvp/public/v2/views-manage.js'
+import { bookActions } from '../../mvp/public/v2/views-home.js'
+import { settingsActions } from '../../mvp/public/v2/views-settings.js'
+import { paperActions } from '../../mvp/public/v2/views-papers.js'
+import { exerciseActions } from '../../mvp/public/v2/exercises.js'
+
+test('all emitted actions resolve to shell cases or registered feature actions', () => {
+  const root = new URL('../../mvp/public/v2/',import.meta.url)
+  const source = file => readFileSync(new URL(file,root),'utf8')
+  const handlers = new Set([...source('app.js').matchAll(/case '([^']+)'/g)].map(m => m[1]))
+  for (const factory of [manageActions,bookActions,paperActions,settingsActions,exerciseActions])
+    for (const key of Object.keys(factory({}))) handlers.add(key)
+  const emitted = new Set(['mark','revoke','launchWork','launchLesson','pair-left','pair-right','goLearnTab'])
+  for (const file of readdirSync(root).filter(f => f.endsWith('.js'))) {
+    for (const match of source(file).matchAll(/(?:data-action=|(?:btn|tabs|pills|spacePills)\()['"]([\w-]+)['"]/g)) emitted.add(match[1])
+  }
+  assert.ok(emitted.size > 100)
+  assert.deepEqual([...emitted].filter(key => !handlers.has(key)),[])
+})
+
+test('thumbnail selection, URL validation and L1 switchers escape supplied content', () => {
+  for (const href of [null,undefined,'',{},'javascript:alert(1)']) assert.equal(safeHref(href),'#')
+  assert.equal(safeHref('/print?a=1&b=2'),'/print?a=1&amp;b=2')
+  assert.equal(thumbUrlFor({seriesId:'series:pu1'},'paper'),'/v2/thumbs/paper-pu1.webp')
+  assert.match(thumbUrlFor({seriesId:'series:flyguy'}),/series-flyguy/)
+  assert.match(thumbUrlFor({subjectId:'math'}),/space-math/)
+  escaped(resourceThumb({title:unsafe,thumbnailUrl:unsafe},'review'))
+  state.members = [{ displayName:unsafe,learnerId:unsafe }]
+  state.home = { learner:{ enabledSubjects:[unsafe] },subjects:[] }
+  state.subject = { activeMaterials:[{ title:unsafe,seriesId:unsafe }] }
+  for (const view of [memberSwitcherView,spaceSwitcherView,prioritySwitcherView]) escaped(view())
+  state.manage = null
+  escaped(proposalView({ changes:[{seriesId:unsafe}] }))
+})
+
+test('reader poetry, coach and quiz summaries use contextual layouts and escaped content', () => {
+  const page = { sentences:[],tokens:[],text:unsafe,pageNumber:1 }
+  const t = { work:{subjectId:'classical_poetry'},page:0,pages:[page],preferences:{} }
+  escaped(readerView(t))
+  assert.match(readerView(t),/译文夹注[\s\S]*poetry-scroll[\s\S]*背诵与诗意核对/)
+  t.work.subjectId = 'english'
+  assert.match(readerView(t),/reader-spread--single/)
+  const coach = coachView({ examples:[unsafe],kidPrompt:unsafe,parentHintZh:unsafe })
+  escaped(coach)
+  assert.match(coach,/panel panel-pad[\s\S]*coachFollowup/)
+  const quiz = { questions:[{prompt:unsafe}],questionIndex:0 }
+  escaped(quizView(quiz))
+  assert.match(quizView(quiz),/随堂检验[\s\S]*查看提示[\s\S]*speech-feedback[\s\S]*跳过检测/)
+  state.returnTab = 'plan'
+  quiz.completion = { syncedConceptNames:[unsafe],attempt:{ accuracy:0.5,correctItems:1,totalItems:2 } }
+  quiz.work = {}
+  escaped(quizView(quiz))
+  assert.match(quizView(quiz),/50%[\s\S]*1 \/ 2[\s\S]*跨资料能力联动[\s\S]*返回规划与图谱/)
+})
+
+test('math track unlocks verification and transfer in order', () => {
+  const first = mathView({ step:1 })
+  assert.match(first,/math-workbench[\s\S]*math-chairs.webp[\s\S]*math-steps-track[\s\S]*自主试算/)
+  assert.doesNotMatch(first,/mathAnswerInput|mathVariantInput/)
+  const verify = mathView({ step:2,value:unsafe })
+  escaped(verify)
+  assert.match(verify,/mathAnswerInput[\s\S]*分步提示[\s\S]*纯计算偶错/)
+  assert.match(mathView({ step:3,correct:true }),/对照数量关系[\s\S]*理解了/)
+  assert.match(mathView({ step:4,correct:true }),/mathVariantInput[\s\S]*mathVariantFeedback[\s\S]*类似题/)
+})
+
+test('cross-space review routes evidence and graduation to the source subject', async t => {
+  state.home = { learner:{enabledSubjects:['english','math']} }
+  state.spaceId = 'all'
+  const calls = []
+  globalThis.document = {getElementById:() => ({})}
+  t.mock.timers.enable({apis:['setTimeout']})
+  t.after(() => { delete globalThis.document; state.spaceId = 'english'; state.review = null })
+  t.mock.method(api,'batch',async (minutes,sid) => {
+    calls.push([minutes,sid])
+    return { reviewQueue:[{}],pendingSpotChecks:[],deferredCount:1,
+      batch:[{ conceptId:'c',skillDimension:'reading',source:{title:unsafe},displayText:unsafe,imageUrl:'/word.webp',meaningBrief:unsafe,state:{unpromptedStreakCount:2} }] }
+  })
+  t.mock.method(api,'submit',async (body,sid) => { calls.push([body.evidenceSource,sid]); return { mastery:{ status:'mastered' } } })
+  t.mock.method(api,'humanPass',async (body,sid) => { calls.push([body.confirmedBy,sid]) })
+  await loadReview(3)
+  escaped(reviewView())
+  assert.match(reviewView(),/到期复习 2[\s\S]*review-progress[\s\S]*2\/3[\s\S]*review-flash-content[\s\S]*独立想起来了/)
+  assert.doesNotMatch(reviewView(),/resource-thumb|封面插图|word.webp/)
+  state.review.flipped = true
+  assert.doesNotMatch(reviewView(),/resource-thumb|封面插图/)
+  assert.match(reviewView(),/prompt-zoom[\s\S]*word\.webp/)
+  assert.match(reviewView(),/记住了[\s\S]*还需再练/)
+  await advanceReview('rate','yes')
+  await advanceReview('pass')
+  assert.match(reviewView(),/本轮巩固完成[\s\S]*剩余 2 项/)
+  assert.deepEqual(calls,[[3,'english'],[3,'math'],['self_rating','english'],['parent','math']])
+  api.batch.mock.mockImplementation(async () => ({ batch:[{estimatedSeconds:100},{estimatedSeconds:60}] }))
+  await loadReview(3)
+  assert.equal(state.review.batch.length,2)
+  assert.equal(state.review.deferredCount,2)
+  api.batch.mock.mockImplementation(async (minutes,sid) => { calls.push([minutes,sid]); return { batch:[{}] } })
+  state.spaceId = 'math'
+  await loadReview(5)
+  assert.equal(state.review.batch.length,1)
+  assert.deepEqual(calls.at(-1),[5,'math'])
+})
+
+test('Copilot captures stage context, connects once, and releases streams on close', async t => {
+  state.stageKind = 'reader'
+  state.stage = {work:{ title:unsafe,workId:'book' },pages:[{text:unsafe,imageRelPath:unsafe}],page:0}
+  globalThis.document = {getElementById:() => null}
+  globalThis.window = {}
+  t.after(() => { delete globalThis.window; delete globalThis.document; state.stageKind = state.stage = null })
+  let closed = false
+  const events = { close(){ closed = true } }
+  const session = t.mock.method(api,'tutor',async () => ({ sessionId:'sid' }))
+  t.mock.method(api,'events',() => events)
+  openTutorDrawer((name,title,html) => {
+    assert.equal(name,'ai_copilot')
+    escaped(html)
+    for (const token of ['tutor-context-card','tutor-quick-asks','tutorBoardArea','camera','photo','chat','tutorVariantArea','dialogue','tutorInput'])
+      assert.ok(html.includes(token))
+  })
+  const u = state.tutor
+  await Promise.all([connect(u),connect(u)])
+  assert.equal(session.mock.callCount(),1)
+  assert.equal(session.mock.calls[0].arguments[0].workId,'book')
+  closeTutor()
+  assert.ok(closed && u.controller.signal.aborted)
+  assert.equal(state.tutor,null)
+})
+
+test('RAZ practice replaces legacy quiz and textbook work resolves its lesson', async t => {
+  const data = {work:{workId:'w'},preferences:{},mediaItems:[],quizItems:[{}],series:{genre:'graded_reader'}}
+  t.mock.method(api,'work',async () => data)
+  t.mock.method(api,'lesson',async lessonId => ({ ...data,lesson:{lessonId},practiceSet:{setId:'p'},mediaItem:{mediaKind:'video'} }))
+  t.mock.method(api,'playlist',async () => ({ catalogLessons:[{workId:'w',lessonId:'lesson'}] }))
+  await loadStage('w')
+  assert.equal(state.stage.questions.length,0)
+  data.series.genre = 'structured_textbook'
+  await loadStage('w')
+  assert.equal(state.stage.lesson.lessonId,'lesson')
+  assert.equal(await loadLesson('lesson'),'V04')
+})
+
+test('shell opens legacy Copilot over learn, closes cleanly and returns from a paper to assess', async t => {
+  const learner = { learnerId:'student',displayName:'Student',enabledSubjects:['english'] }
+  const listeners = {}
+  const root = {dataset:{}}
+  const app = {}, drawer = {replaceChildren(){ this.innerHTML = '' }}
+  const elements = {'#app':app,'#drawer-root':drawer,'#lightbox-root':{}}
+  const globals = {
+    location:{ hash:'#v07?workId=book' },history:{replaceState:(_,__,hash) => { location.hash = hash }},
+    scrollX:0,scrollY:0,scrollTo(){},
+    window:{ addEventListener(){},scrollTo(){} },
+    document:{ documentElement:root,addEventListener:(name,fn) => { listeners[name] = fn },
+      querySelector:selector => elements[selector] ?? null,querySelectorAll:() => [],getElementById:() => null }
+  }
+  const previous = { ...state }
+  Object.assign(globalThis,globals)
+  t.after(() => {
+    for (const name in globals) delete globalThis[name]
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  })
+  t.mock.method(api,'members',async () => ({ members:[learner],activeLearnerId:'student' }))
+  t.mock.method(api,'home',async () => ({ learner,subjects:[] }))
+  t.mock.method(api,'subjectHome',async () => ({ activeMaterials:[] }))
+  t.mock.method(api,'playlists',async () => ({ active:[],paused:[],available:[] }))
+  t.mock.method(api,'papers',async () => ({ series:['first','second'].map(seriesId => ({
+    seriesId,title:seriesId,units:[{ unitId:'u1',unitTitle:'Unit 1',papers:[
+      { setId:'paper',title:'待作答试卷' },{ setId:'done',title:'已作答试卷',attemptSummary:{status:'completed'} }
+    ] }]
+  })) }))
+  t.mock.method(api,'exerciseSet',async setId => ({ set:{setId,title:'Paper',sections:[{title:'Unit',items:[{ itemKey:'q',prompt:'Question' }]}]} }))
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  async function click(action,value) {
+    listeners.click({target:{matches:() => false,closest:() => ({dataset:{action,value}})}})
+    await tick()
+  }
+  await import('../../mvp/public/v2/app.js')
+  await tick()
+  assert.equal(state.drawer,'ai_copilot')
+  assert.equal(app.inert,true)
+  assert.match(drawer.innerHTML,/tutorInput/)
+  assert.equal(state.tutor.workId,'book')
+  await click('closeDrawer')
+  assert.equal(state.tutor,null)
+  assert.equal(app.inert,false)
+  assert.match(app.innerHTML,/main-container[\s\S]*mobile-tabbar/)
+  await click('switchTab','assess')
+  await click('selectUnit','u1')
+  await click('setAssessStatusFilter','pending')
+  assert.doesNotMatch(app.innerHTML,/已作答试卷/)
+  await click('selectAssessSeries','second')
+  assert.match(app.innerHTML,/data-value="second" aria-pressed="true"[\s\S]*已作答试卷/)
+  assert.equal(location.hash,'#assess?space=english&seriesId=second')
+  await click('setAssessStatusFilter','completed')
+  assert.doesNotMatch(app.innerHTML,/待作答试卷/)
+  await click('setAssessStatusFilter','all')
+  await click('openQuizSet','paper')
+  assert.equal(state.returnTab,'assess')
+  assert.match(location.hash,/^#stage\/quiz.*setId=paper/)
+  assert.match(app.innerHTML,/暂存并退出/)
+  await click('exitStage')
+  assert.equal(location.hash,'#assess?space=english&seriesId=second')
+  assert.equal(root.dataset.space,'english')
+  assert.equal(root.dataset.display,'desktop')
+})
+
+test('partial online progress only sends scored answers without completing the paper', async t => {
+  const outcome = { itemKey:'first',isCorrect:true,learnerResponse:'A' }
+  state.stage = { set:{setId:'paper'},results:new Map([['first',outcome]]) }
+  const submit = t.mock.method(api,'submitOnline',async () => ({}))
+  await exerciseActions().saveProgress()
+  assert.deepEqual(submit.mock.calls[0].arguments,['paper',{ outcomes:[outcome],markCompleted:false }])
 })

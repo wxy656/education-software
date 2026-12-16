@@ -68,10 +68,11 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.match(page.headers.get('content-type') ?? '', /^text\/html/);
     assert.match(await page.text(), /id="app"/);
   }
-  const shell = [/id="app"/, /\/v2\/app.js/, /\/v2\/styles.css/, /V2\.3/];
+  const shell = [/id="app"/, /\/v2\/app.js/, /\/v2\/styles.css/, /V3\.1/];
   const routes = [
     ['/', 'text/html', shell], ['/v2', 'text/html', shell], ['/v2/', 'text/html', shell],
     ['/legacy/companion.html', 'text/html', [/id="tutorProfileSelect"/, /id="languagePolicySelect"/, /id="lessonFocus"/], ['/', '/companion.html', '/practice/', '/parent', '/classroom', '/library.html']],
+    ['/v2/thumbs/series-pu1.webp', 'image/webp'],
     ['/workspace-ui.css', 'text/css'],
     ['/workspace-labels.js', 'text/javascript'],
     ['/quick-log.js', 'text/javascript'],
@@ -82,6 +83,7 @@ test('W3 pages, navigation and capture payloads work through the MVP HTTP routes
     assert.ok(response.headers.get('content-type')?.startsWith(type), route);
     const body = await response.text();
     for (const hook of hooks) assert.match(body, hook, route);
+    if (route === '/v2/thumbs/series-pu1.webp') assert.equal(response.headers.get('cache-control'), 'public, max-age=86400');
     if (route === '/') assert.doesNotMatch(body, /本周 7 天一览/);
     if (type === 'text/html') assert.doesNotMatch(body, /name="(?:unitKey|curriculumId|trapId)"/, route);
     for (const href of links) assert.ok(body.includes(`href="${href}"`), `${route}: ${href}`);

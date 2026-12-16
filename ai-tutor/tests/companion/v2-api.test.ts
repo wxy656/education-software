@@ -142,6 +142,19 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(subjects.find((s: { subjectId: string }) => s.subjectId === 'math').activeMaterialCount, 0);
     assert.equal(subjects[0].activeMaterialCount, 3);
     assert.equal(subjects[0].tasks, undefined);
+    assert.equal(subjects[0].pendingSpotCheckCount, 0);
+    const { conceptMatrix, activeMaterialCount, independentAccuracy, insight } = await call(en + 'analytics');
+    assert.equal(activeMaterialCount, 3);
+    assert.equal(independentAccuracy, null);
+    assert.equal(insight, null);
+    assert.ok(conceptMatrix.dims.includes(skillDimension));
+    assert.equal(conceptMatrix.rows.length, 2);
+    for (const row of conceptMatrix.rows) {
+      assert.deepEqual(Object.keys(row.dimStates), conceptMatrix.dims);
+      assert.ok(Object.values(row.dimStates).every(value => value === 'unknown'));
+      assert.equal(row.hasGap, false);
+      assert.equal(row.lastUpdatedAt, null);
+    }
   });
 
   const list = en + 'playlists/raz';
@@ -194,7 +207,12 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(reader.quizItems[0].atomId, 'q');
     const image = await fetch(origin + reader.pack.pages[0].imageRelPath);
     assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.equal(image.headers.get('cache-control'), 'private, max-age=86400');
+    const etag = image.headers.get('etag');
+    assert.ok(etag);
     assert.equal(await image.text(), 'image');
+    const cached = await fetch(image.url, { headers: { 'If-None-Match': etag } });
+    assert.equal(cached.status, 304);
     assert.equal(await (await fetch(origin + reader.pack.audioUrl)).text(), 'song');
     await call('reader-packs/..%2Flearner.sqlite', undefined, 403);
     await call('reader-packs/missing.png', undefined, 404);
@@ -202,9 +220,16 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
       const lookup = await call('readers/a/word-lookup', { surfaceText: 'Cat', explicitStuck: signalLevel === 'explicit_stuck' });
       assert.equal(lookup.signalLevel, signalLevel);
       assert.equal(lookup.meaningBrief, '猫咪');
-      if (signalLevel === 'lookup_weak_signal') assert.equal((await call(en + 'review/batch')).batch[0].pool, 'pending_spot_check');
+      if (signalLevel === 'lookup_weak_signal') {
+        assert.equal((await call(en + 'review/batch')).batch[0].pool, 'pending_spot_check');
+        assert.equal((await call(en + 'home')).reviewSummary.spotCheckCount, 1);
+        assert.equal((await call('home')).subjects[0].pendingSpotCheckCount, 1);
+      }
     }
     assert.equal((await call('readers/a')).stuckMarks.length, 1);
+    const [stuck] = (await call(en + 'analytics')).conceptMatrix.rows;
+    assert.equal(stuck.dimStates.decoding_reading, 'unstable');
+    assert.equal(stuck.hasGap, true);
     await call('readers/a/word-lookup', { surfaceText: 'Cat', revokeStuck: true });
     assert.equal((await call('readers/a')).stuckMarks.length, 0);
   });
@@ -330,7 +355,17 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   });
 
   await t.test('horizontal metrics, tri-state evidence and downloadable targeted bank', async () => {
-    const { decisionCards, seriesSummary } = await call(en + 'analytics?window=all');
+    const { window, decisionCards, seriesSummary, conceptMatrix, independentAccuracy, insight } = await call(en + 'analytics?window=all');
+    assert.equal(window, 'all');
+    assert.equal(independentAccuracy, 0.5);
+    const [dog] = conceptMatrix.rows;
+    assert.equal(dog.conceptId, 'dog');
+    assert.equal(dog.seriesCount, 2);
+    assert.equal(dog.dimStates.decoding_reading, 'mastered');
+    assert.equal(insight.conceptId, 'dog');
+    assert.equal(insight.masteredDim, skillDimension);
+    assert.equal(insight.gapDim, 'listening_comprehension');
+    assert.deepEqual(new Set([insight.masteredSeriesTitle, insight.gapSeriesTitle]), new Set(['RAZ', 'Show']));
     assert.equal(decisionCards.items[0].displayText, 'dog');
     assert.equal(decisionCards.items[0].inExposedPool, false);
     await call('items/complete', { workId: 'video', skippedQuiz: true });
@@ -381,6 +416,13 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     await call('offline/external-completed', { workId: ab.workId, atomIds: [ab.atomId] });
     const external = (await call(queue)).playlist.items;
     assert.deepEqual(external.map((i: { status: string }) => i.status), ['completed', 'external_completed']);
+    const cleared = await call(`works/${ab.workId}/external-completion`, { completed: false });
+    assert.equal(cleared.status, 'not_started');
+    assert.equal(evidence.getAtomProgress(learnerId, main.atomId)?.status, 'completed');
+    assert.equal(evidence.getAtomProgress(learnerId, ab.atomId)?.status, 'not_started');
+    const restored = (await call(queue)).playlist;
+    assert.deepEqual(restored.items.map((i: { status: string }) => i.status), ['completed', 'not_started']);
+    assert.equal(restored.cursorAtomId, ab.atomId);
     const path = 'exercise-sets/test7';
     const { set } = await call(path);
     assert.equal(set.sections[0].items[0].audioUrl, '/api/assets/audio/media');
@@ -398,7 +440,9 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(attempt.itemOutcomes['3'].source, 'ai_oral_evaluated');
     assert.equal(attempt.answeredItems, 4);
     assert.ok(evidence.getDimensionalMastery(learnerId, 'cat', skillDimension)?.evidenceSources?.includes('offline_photo_graded'));
-    const summary = (await call(en + 'analytics')).seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'pu1');
+    const analytics = await call(en + 'analytics');
+    assert.equal(analytics.independentAccuracy, 5 / 7); // Two reader answers, one practice answer and four paper answers.
+    const summary = analytics.seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'pu1');
     assert.equal(summary.completedPaperCount, 1);
     assert.equal(summary.paperAccuracy, 0.75);
     assert.ok(!('ungradedWorksheetCount' in summary));

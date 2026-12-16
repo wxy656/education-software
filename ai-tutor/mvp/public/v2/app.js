@@ -1,13 +1,13 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
-import { esc, btn, toast } from './dom.js'
+import { esc, btn, byId, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
-import { topbar, members, familyHome, subjectHome, explore, catalog, catalogList, bookActions } from './views-home.js'
+import { renderHeader, renderMobileTabbar, renderLearnView, loadLearn, bookActions } from './views-home.js'
 import { loadReview, reviewView, advanceReview } from './views-review.js'
 import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, mathView } from './views-stages.js'
 import { selectOption, answer, scorable } from './questions.js'
-import { papersView, paperActions } from './views-papers.js'
+import { loadPapers, papersView, paperActions, closePhotoGrade } from './views-papers.js'
 import { loadSet, exerciseActions } from './exercises.js'
 import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
@@ -21,16 +21,16 @@ const drawer = document.querySelector('#drawer-root')
 const focus = createFocusController(s, dispatch)
 const player = () => document.querySelector('#player')
 const views = {
-  V01:familyHome, V02:subjectHome, V03:reviewView, V04:videoView, V05:readerView, V06A:() => papersView(s.papers), V06B:quizView,
-  V08:manageView, V09:manageView, V10:settingsView,
-  V07:() => tutor.tutorView(s.tutor), MATH:() => mathView(s.math)
+  learn:renderLearnView, assess:() => papersView(s.papers), plan:manageView,
+  review:reviewView, video:videoView, reader:readerView, quiz:quizView,
+  settings:settingsView, math:() => mathView(s.math)
 }
 
 const lightbox = document.querySelector('#lightbox-root')
 let zoomOpener, zoomAction
 
 function openLightbox(src, caption) {
-  if (s.view === 'V05') pauseReader()
+  if (s.stageKind === 'reader') pauseReader()
   zoomOpener = document.activeElement
   app.inert = drawer.inert = true
   lightbox.innerHTML = `<div class="lightbox" role="dialog" aria-modal="true" aria-label="${esc(caption)}">
@@ -109,7 +109,7 @@ function closeLightbox() {
   app.inert = !!s.drawer
   zoomOpener?.focus({ preventScroll:true })
   zoomOpener = zoomAction = null
-  if (s.view === 'V05') mountReader(dispatch)
+  if (!s.drawer && s.stageKind === 'reader') mountReader(dispatch)
 }
 
 document.addEventListener('keydown',e => {
@@ -129,20 +129,22 @@ document.addEventListener('keydown',e => {
   }
 },true)
 
-function openDrawer(name,title,html) {
-  if (s.view === 'V05') pauseReader()
+function openDrawer(name,title,html,wide = false) {
+  if (s.drawer && s.drawer !== name) closeDrawer()
+  if (s.stageKind === 'reader') pauseReader()
   if (!s.drawer) focus.saveOpener()
   s.drawer = name
   app.inert = true
-  drawer.innerHTML = `<div class="drawer-backdrop"><aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <div class="row-between"><h2>${esc(title)}</h2>${btn('close','关闭','','ghost','close')}</div>${html}</aside></div>`
+  drawer.innerHTML = `<div class="drawer-backdrop"><aside class="drawer-panel${wide ? ' drawer-panel--wide' : ''}${name === 'queue_editor' ? ' drawer-panel--split' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="drawer-head row-between"><h2>${esc(title)}</h2>${btn('closeDrawer','关闭','','ghost','close')}</div>${html}</aside></div>`
   focus.restore()
 }
 
 function closeDrawer() {
   if (!s.drawer) return
-  if (s.drawer === 'ai_advisor') closeAdvisor()
-  if (s.view === 'V05') {
+  if (s.drawer === 'ai_copilot') tutor.closeTutor()
+  if (s.drawer === 'photo_grade') closePhotoGrade()
+  if (s.stageKind === 'reader') {
     tutor.stopSpeech()
     mountReader(dispatch)
   }
@@ -153,7 +155,7 @@ function closeDrawer() {
 }
 
 const root = document.documentElement
-const fullscreenViews = { V04:'video', V05:'reader' }
+const fullscreenViews = { video:'video', reader:'reader' }
 
 function syncFullscreen() {
   const active = !!root.dataset.fullscreenView
@@ -185,106 +187,129 @@ function leaveFullscreen() {
   if (document.fullscreenElement === root) document.exitFullscreen().catch(() => {})
 }
 
-function render(view = s.view) {
+let rendered
+function render(kind) {
   closeLightbox()
   closeDrawer()
-  const changed = s.view !== view
+  if (kind) {
+    if (s.layer === 'L1') {
+      s.returnTab = s.mainTab
+      closeAdvisor()
+    }
+    s.layer = 'L2'
+    s.stageKind = kind
+  }
+  const view = s.stageKind ?? s.mainTab
+  const changed = rendered !== view
   if (changed) leaveFullscreen()
   const id = !changed && document.activeElement?.dataset?.focusId
   tutor.stopSpeech()
   if (s.stage?.set) tutor.stopRecording(s.stage)
-  document.querySelector('#questionAudio')?.pause()
-  const old = player()
-  if (old) {
+  if (rendered === 'reader') pauseReader()
+  if (player()) {
+    const old = player()
     old.onpause = old.ontimeupdate = old.onended = old.onloadedmetadata = null
     old.pause()
   }
-  if (s.view === 'V05') pauseReader()
-  s.view = view
-  app.innerHTML = topbar() + `<main class="main-container stack">${views[view](s.stage)}</main>`
+  root.dataset.space = s.spaceId
+  root.dataset.display = s.displayMode
+  const bodyHtml = views[view](s.stage)
+  app.innerHTML = `${renderHeader()}<main class="main-container">${bodyHtml}</main>${renderMobileTabbar()}`
+  rendered = view
   if (root.dataset.fullscreenView) syncFullscreen()
   syncHash(s)
   if (changed) window.scrollTo(0,0)
   focus.restore(id)
-  if (view === 'V04') mountVideo(continuous => dispatch('ended',continuous))
-  if (view === 'V05') {
+  if (view === 'video') mountVideo(continuous => dispatch('ended',continuous))
+  if (view === 'reader') {
     mountReader(dispatch)
-    if (readerMode(s.stage.preferences) !== 'manual') dispatch('replay')
+    if (readerMode(s.stage.preferences) !== 'manual') dispatch('replayMedia')
   }
 }
 
 async function loadFamily(learnerId = s.learnerId) {
   const { members, activeLearnerId } = await api.members()
   s.members = members
-  const learner = members.find(m => m.learnerId === learnerId) ?? members.find(m => m.learnerId === activeLearnerId)
+  const learner = members.find(m => m.learnerId === learnerId) ?? members.find(m => m.learnerId === activeLearnerId) ?? members[0]
   persist('learnerId',learner.learnerId)
   s.home = { learner, subjects:[] }
-  s.stage = s.review = s.subject = s.papers = null
+  s.spaceHomes = {}
+  s.stage = s.review = s.subject = s.papers = s.manage = null
   try { s.home = await api.home() }
   catch (error) {
     if (error.status !== 503) throw error
     toast('学习图谱尚未就绪，可在设置中导入资源')
   }
-  if (!learner.enabledSubjects.includes(s.subjectId)) persist('subjectId',learner.enabledSubjects[0] ?? 'english')
+  if (s.spaceId !== 'all' && !learner.enabledSubjects.includes(s.spaceId)) persist('spaceId',learner.enabledSubjects[0] ?? 'all')
 }
 
-async function family() {
-  await loadFamily()
-  render('V01')
+async function switchTab(value,params) {
+  const [tab,sub] = value.split(':')
+  if (sub) s.planSubTab = sub
+  if (tab !== 'plan' || s.planSubTab !== 'schedule') closeAdvisor()
+  if (tab === 'learn') {
+    if (s.spaceId === 'all') s.home = await loadLearn()
+    else s.subject = await loadLearn()
+  } else if (tab === 'plan') s.manage = await loadManage()
+  else s.papers = await loadPapers(params)
+  if (s.stage) tutor.stopRecording(s.stage)
+  s.mainTab = tab
+  s.layer = 'L1'
+  s.stageKind = s.stage = s.review = null
+  render()
 }
 
-async function subject(id) {
-  persist('subjectId',id)
-  s.subject = await api.subjectHome()
-  s.stage = s.review = null
-  render('V02')
-}
-
-async function launch(id,lesson = false) {
+async function launch(id,lesson = false,quiz = false) {
   const view = lesson ? await loadLesson(id) : await loadStage(id)
+  closeDrawer()
   s.review = null
-  render(view)
+  if (!quiz && s.stage.series?.subjectId === 'math' && !s.stage.reader && !s.stage.segments.length && !s.stage.questions.length)
+    return openMath()
+  render(quiz ? 'quiz' : { V04:'video',V05:'reader',V06B:'quiz' }[view])
 }
 
 function ask(route,prompt) {
-  if (s.view === 'V07' || !s.home) return
+  if (s.tutor || !s.home) return
   savePosition()
-  if (s.view === 'MATH') s.math.helped = true
-  if (s.view === 'V06B' && !s.stage.completion) {
+  byId('questionAudio')?.pause()
+  if (s.stageKind === 'math' && !s.math.correct) s.math.hinted = true
+  if (s.stageKind === 'quiz' && !s.stage.completion) {
     const t = s.stage
     if (t.set) t.drafts[t.questionIndex].assisted = true
     else t.assisted = true
   }
-  if (s.view === 'V03') {
-    s.review.flipped = true
+  if (s.review) {
     s.review.assisted = true
+    if (!s.review.q && !s.review.flipped) {
+      s.review.flipped = true
+      render()
+    }
   }
-  tutor.startTutor(route)
-  render('V07')
-  if (prompt) return tutor.sendTurn(prompt)
-  if (s.tutor.context) return tutor.sendTurn('请从刚才的卡点开始，一步一步带我想。')
+  return tutor.openTutorDrawer(openDrawer,{ ...route,prompt })
 }
 
 async function complete(skippedQuiz = false, continuous = false) {
   const t = s.stage
   const explicitStuckConceptIds = [...new Set([...t.marks.values()].map(m => m.conceptId).filter(Boolean))]
   const workId = t.work.workId, seriesId = t.work.seriesId
-  const result = await api.complete(t.lesson ? { workId,seriesId,atomId:t.lesson.primaryAtomId,
-    ...(explicitStuckConceptIds.length ? { explicitStuckConceptIds } : {}) } :
-    { workId,seriesId,atomId:t.segments[t.segment]?.atomId ?? t.mediaItems[0]?.atomId,
-      quizResults:t.results.filter(Boolean), skippedQuiz, explicitStuckConceptIds })
+  const result = await api.complete({
+    subjectId:t.work.subjectId ?? t.series?.subjectId,workId,seriesId,explicitStuckConceptIds,
+    atomId:t.lesson?.primaryAtomId ?? t.segments[t.segment]?.atomId ?? t.mediaItems[0]?.atomId,
+    ...(!t.lesson && { quizResults:t.results.filter(Boolean),skippedQuiz })
+  })
+  if (s.stage !== t) return
   const { nextItem,extensionSuggestion } = result
   t.completion = result
   Object.assign(t,{ nextItem,extensionSuggestion })
-  if (t.lesson) {
+  if (t.key) {
     delete s.breakpoints[t.key]
     persist('breakpoints',s.breakpoints)
   }
   if (result.shouldPromptPractice && result.practiceSetId) {
-    try { await loadSet(result.practiceSetId,{ nextItem,extensionSuggestion }) }
-    catch (error) { render('V06B'); throw error }
+    try { await loadSet(result.practiceSetId,{ concepts:t.concepts,nextItem,extensionSuggestion }) }
+    catch (error) { render('quiz'); throw error }
   } else if (continuous && nextItem) return launchNext(nextItem)
-  render('V06B')
+  render('quiz')
 }
 
 function launchNext(item) {
@@ -292,82 +317,91 @@ function launchNext(item) {
 }
 
 function finish(continuous = false) {
-  if (!continuous && s.stage.questions.length) return render('V06B')
+  if (!continuous && s.stage.questions.length) return render('quiz')
   return complete(continuous,continuous)
 }
 
-async function manage(view = 'V08') {
-  s.manage = await loadManage(view)
-  s.stage = s.review = null
-  render(view)
+const actions = {
+  ...manageActions({ render,openDrawer,closeDrawer,ask }),
+  ...settingsActions(render,loadFamily),
+  ...bookActions({ openDrawer,ask,refresh:() => switchTab(s.mainTab),render }),
+  ...paperActions({ render,openDrawer,closeDrawer }),
+  ...exerciseActions(render,dispatch)
 }
 
-const actions = { ...manageActions({ render,openDrawer,ask }), ...settingsActions(render),
-  ...bookActions({ openDrawer,ask,subject }), ...paperActions({ render,openDrawer }), ...exerciseActions(render,dispatch) }
+function openMath() {
+  s.math = { step:1,value:'',variantVal:'' }
+  render('math')
+}
+
+function resetAssessFilters(seriesId = '') {
+  s.assessSeriesId = seriesId
+  s.assessUnitFilter = undefined
+  s.assessStatusFilter = 'all'
+}
 
 async function navigate() {
   leaveFullscreen()
   closeLightbox()
-  if (s.view === 'V05') pauseReader()
-  const { view,params } = parseRoute(location.hash)
   savePosition()
+  if (s.stageKind === 'reader') pauseReader()
   if (s.stage) tutor.stopRecording(s.stage)
-  if (s.tutor) tutor.closeTutor()
   closeDrawer()
+  closeAdvisor()
   tutor.stopSpeech()
   app.textContent = '正在加载学习空间…'
+  const { params,space,mainTab,sub,stageKind,category,openTutor } = parseRoute(location.hash)
   try {
     await loadFamily(params.learnerId)
-    if (view === 'V01') return render(view)
-    if (view === 'V10') return await actions.category()
-    const { workId,subjectId } = params
-    if (subjectId || view === 'MATH') persist('subjectId',subjectId || 'math')
-    s.subject = await api.subjectHome()
-    s.view = 'V02'
-    if (view === 'V03') await loadReview(Number(params.minutes) || 10)
-    if (view === 'V06A') return await actions.unitPapers(params)
-    if (view === 'V06B' && params.setId) await loadSet(params.setId)
-    else if (['V04','V05','V06B'].includes(view)) {
-      const focus = s.subject.focusMaterial
-      const lesson = params.lessonId || (!workId && focus?.currentLesson?.lessonId)
-      const id = workId || focus?.cursorWorkId
-      if (view === 'V04' && lesson) {
-        try { return await launch(lesson,true) }
-        catch (error) { if (error.status !== 404) throw error }
-        return await launch(lesson)
+    s.layer = 'L1'
+    s.mainTab = mainTab ?? (params.setId ? 'assess' : 'learn')
+    s.stageKind = null
+    if (space || stageKind === 'math') persist('spaceId',space || 'math')
+    if (location.hash.toLowerCase().split('?')[0] === '#v02' && s.spaceId === 'all') persist('spaceId',s.subjectId)
+    if (mainTab) {
+      if (mainTab === 'assess') {
+        s.assessSpaceFilter = 'all'
+        resetAssessFilters()
       }
-      if (!id) return render('V02')
-      const stage = await loadStage(id)
-      return render(view === 'V06B' ? view : stage)
+      if (sub) s.planSubTab = sub
+      await switchTab(mainTab,params)
+      if (openTutor) await ask(params)
+    } else if (stageKind === 'settings') await actions.category(category)
+    else if (stageKind === 'math') openMath()
+    else if (stageKind === 'review') await act('review',params.minutes || 5)
+    else if (params.setId) await act('openQuizSet',params.setId)
+    else {
+      const focus = !params.workId && !params.lessonId && (await api.subjectHome()).focusMaterial
+      const lesson = params.lessonId || focus?.currentLesson?.lessonId
+      const id = params.workId || focus?.cursorWorkId
+      if (!lesson && !id) return await switchTab('learn')
+      try { await launch(lesson || id,!!lesson,stageKind === 'quiz') }
+      catch (error) {
+        if (!lesson || error.status !== 404) throw error
+        await launch(id || lesson,false,stageKind === 'quiz')
+      }
     }
-    if (view === 'V07') return ask(params)
-    if (['V08','V09'].includes(view)) return await manage(view)
-    if (view === 'MATH') s.math = {}
-    render(view)
   } catch (error) {
-    app.innerHTML = `<main class="main-container stack">${esc(error.message)}${btn('retry','重新加载','','primary')}${btn('family','家庭首页')}</main>`
+    app.innerHTML = `<main class="main-container stack">${esc(error.message)}${btn('retry','重新加载','','primary')}${btn('family','家庭首页')}${btn('openSettings','设置')}</main>`
   }
 }
 
 function toggleTV() {
   if (s.drawer === 'debug') closeDrawer()
   persist('displayMode',s.displayMode === 'tv' ? 'desktop' : 'tv')
-  document.documentElement.dataset.display = s.displayMode
-  if (s.view === 'V10' && s.settings.category === 'debug') return render()
-  if (!document.querySelector('.topbar')) return
-  const id = document.activeElement?.dataset?.focusId
-  document.querySelector('.topbar').outerHTML = topbar()
-  const traces = document.querySelector('[data-action=traces]')
+  root.dataset.display = s.displayMode
+  if (s.stageKind === 'settings' && s.settings.category === 'debug' && !s.drawer) return render()
+  const bar = app.querySelector('header')
+  if (bar) bar.outerHTML = renderHeader()
+  const traces = drawer.querySelector('[data-action=traces]')
   if (traces) traces.hidden = s.displayMode === 'tv'
-  else if (s.tutor && s.debugDrawerEnabled && s.displayMode === 'desktop') {
-    document.querySelector('main [data-action=back]').insertAdjacentHTML('beforebegin', btn('traces','Debug Traces'))
-  }
-  focus.restore(id)
+  focus.restore()
 }
 
 async function act(action,value,el) {
   const t = s.stage, r = s.review, u = s.tutor, m = s.math
   const video = player()
+  if (action === 'extendSeries' && s.layer === 'L2') action = 'extend'
   if (Object.hasOwn(actions,action)) return actions[action](value,el)
   switch (action) {
     case 'zoom': return openLightbox(value,el.dataset.caption)
@@ -375,61 +409,58 @@ async function act(action,value,el) {
     case 'zoomOut': case 'zoomIn': case 'zoom100': case 'zoomFit': return zoomAction(action)
     case 'fullscreen': return toggleFullscreen(value)
     case 'retry': return navigate()
-    case 'family': return family()
+    case 'family': persist('spaceId','all'); history.replaceState(null,'','#learn'); return navigate()
     case 'tv': return toggleTV()
-    case 'close': return closeDrawer()
-    case 'back':
-      if (u) {
-        tutor.closeTutor()
-        return render(u.returnView)
-      }
-      if (s.view === 'V01') return
-      if (t?.set) tutor.stopRecording(t)
-      if (t?.set?.setKind === 'unit_paper') return actions.unitPapers(t.set)
-      if (s.view === 'V02' || s.view === 'V10') return family()
+    case 'closeDrawer': return closeDrawer()
+    case 'switchTab': return switchTab(value)
+    case 'goLearnTab': byId('toast').hidden = true; return switchTab('learn')
+    case 'setAssessSpaceFilter':
+      s.assessSpaceFilter = value
+      resetAssessFilters()
+      return render()
+    case 'selectAssessSeries':
+      resetAssessFilters(value)
+      return render()
+    case 'selectUnit':
+      s.assessUnitFilter = value
+      return render()
+    case 'setAssessStatusFilter':
+      s.assessStatusFilter = value
+      return render()
+    case 'selectSpace':
+      persist('spaceId',value)
+      s.assessSpaceFilter = s.insightsSpaceFilter = 'all'
+      resetAssessFilters()
+      s.papers = s.subject = null
+      return switchTab(s.mainTab)
+    case 'switchMember':
+      await loadFamily(value)
+      return switchTab('learn')
+    case 'exitStage':
       savePosition()
-      return subject(s.subjectId)
-    case 'settings': return actions.category()
-    case 'members': return openDrawer('members','切换成员',members())
-    case 'member': persist('learnerId',value); return family()
-    case 'subject': return subject(value)
-    case 'manage': return manage(value || 'V08')
-    case 'openSet':
+      video?.pause()
+      await actions.saveProgress()
+      return switchTab(s.returnTab)
+    case 'openSettings': case 'openSettingsMembers': return actions.category()
+    case 'openQuizSet':
       await loadSet(value,t?.completion ? { nextItem:t.nextItem,extensionSuggestion:t.extensionSuggestion } : {})
-      return render('V06B')
-    case 'returnPapers':
-      tutor.stopRecording(t)
-      return actions.unitPapers(t.set)
+      return render('quiz')
     case 'continueStage':
       tutor.stopRecording(t)
       if (t.nextItem) return launchNext(t.nextItem)
       if (t.extensionSuggestion) return act('extend',t.work.seriesId)
-      return subject(s.subjectId)
+      return switchTab(s.returnTab)
     case 'launchLesson': return launch(value,true)
-    case 'explore': return openDrawer('free_explore','自由探索',explore(await api.playlists()))
-    case 'catalog': {
-      const data = await api.playlist(value)
-      s.catalogState = { data, query:'', status:'all' }
-      return openDrawer('catalog',data.series.title,catalog(data,s.catalogState))
-    }
-    case 'catalogFilter': {
-      if (!s.catalogState) return
-      s.catalogState.status = value
-      const listEl = document.querySelector('#catalogList')
-      if (listEl) listEl.innerHTML = catalogList(s.catalogState.data,s.catalogState)
-      for (const b of document.querySelectorAll('#catalogFilters button')) {
-        b.className = 'btn btn-' + (b.dataset.value === value ? 'primary btn-sm' : 'outline btn-sm')
-      }
-      return
-    }
+    case 'launchWork': return launch(value)
     case 'extend': {
-      const { playlist,catalogLessons } = await api.extend(value)
+      const { playlist,catalogLessons } = await api.extend(value,{},t.work.subjectId ?? t.series?.subjectId)
       const next = playlist.items.find(item => item.status === 'pending')
       const lesson = catalogLessons?.find(l => l.atomId === next?.atomId)
-      return next ? launch(lesson?.lessonId ?? next.workId,!!lesson) : subject(s.subjectId)
+      return next ? launch(lesson?.lessonId ?? next.workId,!!lesson) : switchTab(s.returnTab)
     }
-    case 'launch': return launch(value)
-    case 'review': await loadReview(+value); return render('V03')
+    case 'startReviewSelected': case 'review':
+      await loadReview(Number(value) || s.reviewMinutesDraft)
+      return render('review')
     case 'flip': r.flipped = true; return render()
     case 'rate': case 'verified': case 'recall': case 'practice': case 'skip': case 'pass':
       if (!r.batch[r.index]) return
@@ -439,18 +470,23 @@ async function act(action,value,el) {
       pauseReader()
       return mountReader(dispatch)
     case 'speak':
-      if (s.view === 'V05') { pauseReader(); mountReader(dispatch) }
+      if (s.stageKind === 'reader' && !s.drawer) { pauseReader(); mountReader(dispatch) }
       return tutor.speak(value)
-    case 'replay':
+    case 'replayMedia':
+      if (u) return tutor.speak(u.variant?.prompt ?? u.excerpt)
       if (video) { video.currentTime = 0; return video.play() }
-      if (s.view === 'V05') return playPage(dispatch)
-      if (t?.set && !t.completion) {
+      if (s.stageKind === 'reader') return playPage(dispatch)
+      if (t && !t.completion && t.questions[t.questionIndex]) {
         const q = t.questions[t.questionIndex], audio = document.querySelector('#questionAudio')
         if (!audio) return tutor.speak(q.audioScript || q.prompt)
         audio.currentTime = 0
         return audio.play()
       }
-      if (r?.q?.audioUrl) return document.querySelector('.question audio').play()
+      if (r?.q?.audioUrl) {
+        const audio = byId('questionAudio')
+        audio.currentTime = 0
+        return audio.play()
+      }
       if (r?.batch?.[r.index]) {
         if (!r.q && !r.flipped) {
           r.flipped = true
@@ -479,20 +515,25 @@ async function act(action,value,el) {
         ? t.preferences[value] === 'continuous_manual_stop' ? 'episode_intensive' : 'continuous_manual_stop'
         : !t.preferences[value]
       const id = t.work.seriesId
-      const { playlist:current, catalogWorks } = await api.playlist(id)
+      const sid = t.work.subjectId ?? t.series?.subjectId
+      const { playlist:current, catalogWorks, catalogLessons } = await api.playlist(id,sid)
       const preferences = ['manual','auto_turn','repeat_page'].includes(value)
         ? { readerPlaybackMode:value,autoPlayAudio:value !== 'manual' } : { [value]:next }
       const patch = { preferences, expectedVersion:current.version }
       // The first preference write materializes the implicit playlist. Preserve its queue.
       if (!current.version) {
         patch.status = current.status
-        if (current.status === 'active') patch.addWorkIds = catalogWorks.filter(w => w.status === 'pending').map(w => w.workId)
+        if (current.status === 'active') {
+          const pending = row => !['completed','external_completed'].includes(row.status)
+          if (catalogLessons?.length) patch.addItems = catalogLessons.filter(pending).map(({ workId,atomId }) => ({ workId,atomId }))
+          else patch.addWorkIds = catalogWorks.filter(pending).map(w => w.workId)
+        }
       }
-      const { playlist } = await api.patch(id,patch)
+      const { playlist } = await api.patch(id,patch,sid)
       t.preferences = playlist.preferences
-      if (s.stage !== t || s.drawer || s.view === 'V07') return
+      if (s.stage !== t || s.drawer || s.tutor) return
       if (video) {
-        el.textContent = next === 'continuous_manual_stop' ? '连续播放 · 手动停止' : '单集精学'
+        el.textContent = next === 'continuous_manual_stop' ? '播放模式：连续连播' : '播放模式：单集精学'
         return
       }
       return render()
@@ -509,7 +550,10 @@ async function act(action,value,el) {
     case 'mark': case 'revoke': case 'dismiss': return lookup(action,value)
     case 'option':
       selectOption(u?.variant ?? r?.q ?? t.questions[t.questionIndex],el)
-      if (!u && t?.set) t.drafts[t.questionIndex].ids = [...document.querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
+      if (!u) {
+        const draft = t?.set ? t.drafts[t.questionIndex] : ((r ?? t).singleDraft ??= {})
+        draft.ids = [...app.querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
+      }
       return
     case 'hint': {
       t.assisted = true
@@ -525,6 +569,7 @@ async function act(action,value,el) {
         t.results[t.questionIndex] = { ...result, assisted:!!t.assisted, attemptId:crypto.randomUUID() }
       }
       if (t.questionIndex + 1 === t.questions.length) return complete()
+      t.singleDraft = {}
       t.questionIndex++
       t.assisted = false
       render()
@@ -532,7 +577,8 @@ async function act(action,value,el) {
     }
     case 'skipQuiz': return complete(true)
     case 'finish': return complete()
-    case 'ask': return ask()
+    case 'openTutor': return ask(undefined,value)
+    case 'sendTutor': return tutor.sendTurn(byId('tutorInput').value.trim())
     case 'traces':
       if (!s.debugDrawerEnabled || s.displayMode === 'tv') return
       await tutor.connect(u)
@@ -540,7 +586,7 @@ async function act(action,value,el) {
       if (u === s.tutor && s.displayMode !== 'tv') openDrawer('debug','Debug Traces',`<pre>${esc(JSON.stringify(traces,null,2))}</pre>`)
       return
     case 'parent':
-      await api.humanPass({ conceptId:u.target.conceptId, skillDimension:u.target.skillDimension, confirmedBy:'parent' })
+      await api.humanPass({ conceptId:u.target.conceptId, skillDimension:u.target.skillDimension, confirmedBy:'parent' },u.subjectId)
       return toast('已确认本项过关')
     case 'camera': return tutor.camera(el)
     case 'clearPhoto': return tutor.setPhoto()
@@ -551,27 +597,34 @@ async function act(action,value,el) {
     case 'showVariant': return tutor.showVariant()
     case 'requestVariant': return tutor.sendTurn('请出一道可以作答的同类变式题。')
     case 'followup': return tutor.checkVariant()
-    case 'math': s.math = {}; return render('MATH')
-    case 'think': m.ready = true; return render()
-    case 'check':
-      m.value = document.querySelector('#math').value
+    case 'openMathStage': return openMath()
+    case 'mathNextStep':
+      if (m.step === 1 || m.step === 3) { m.step++; render() }
+      return
+    case 'checkMathAnswer':
       m.correct = Number(m.value) === 24
-      if (!m.correct) m.helped = true
+      if (m.correct) m.step = 3
+      else {
+        m.hinted = m.showHint = true
+        toast('得数还差一点，先看分步提示再试试')
+      }
       return render()
-    case 'slip': m.slip = true; return render()
-    case 'solution': m.solution = true; return render()
-    case 'variant':
-      document.querySelector('#feedback').textContent = +document.querySelector('#variant').value === 23 ? '答对了 · 23 本' : '试试 3 × 6 + 5'
+    case 'toggleMathHint': m.hinted = true; m.showHint = !m.showHint; return render()
+    case 'slip': m.slip = !m.slip; return render()
+    case 'checkMathVariant':
+      m.solved = Number(m.variantVal) === 23
+      m.feedback = m.solved ? '答对了 · 23 本' : '试试 3 × 6 + 5'
+      return render()
   }
 }
 
 const pending = new Set()
-const latestOnly = new Set(['category', 'track', 'period', 'word', 'expand', 'dragWords', 'related', 'replay', 'sentence'])
+const latestOnly = new Set(['category', 'word', 'expand', 'dragWords', 'related', 'replayMedia', 'sentence'])
 async function dispatch(action,value,el) {
   if (!latestOnly.has(action) && pending.has(action)) return
-  if (['savePaper','saveAnswer','confirmPhotos','analyzePhotos','manualPhotos','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip']
-      .some(key => pending.has(key)) && action !== 'replay') return
-  if (s.view === 'V05' && ['back','family','member','settings','page','pref','ask','subject'].includes(action)) pauseReader()
+  if (['exitStage','saveAnswer','confirmPhotoGrade','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip']
+      .some(key => pending.has(key)) && action !== 'replayMedia') return
+  if (s.stageKind === 'reader' && ['exitStage','page','pref','openTutor'].includes(action)) pauseReader()
   pending.add(action)
   try { await act(action,value,el) }
   catch (error) { if (error.name !== 'AbortError') toast(error.message) }
@@ -580,10 +633,10 @@ async function dispatch(action,value,el) {
 document.addEventListener('input',e => {
   if (e.target.id === 'response') s.stage.drafts[s.stage.questionIndex].text = e.target.value
   if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
-  if (e.target.id === 'catalogSearch' && s.catalogState) {
-    s.catalogState.query = e.target.value
-    const listEl = document.querySelector('#catalogList')
-    if (listEl) listEl.innerHTML = catalogList(s.catalogState.data,s.catalogState)
+  if (e.target.id === 'mathAnswerInput') s.math.value = e.target.value
+  if (e.target.id === 'mathVariantInput') {
+    s.math.variantVal = e.target.value
+    byId('mathVariantFeedback').textContent = ''
   }
 })
 document.addEventListener('pointerdown',e => {
@@ -633,26 +686,30 @@ document.addEventListener('click',e => {
 })
 document.addEventListener('submit',e => {
   e.preventDefault()
-  tutor.sendTurn(document.querySelector('#message').value.trim())
+  if (e.target.id === 'dialogue') dispatch('sendTutor')
 })
 document.addEventListener('change',e => {
   if (e.target.id === 'queueUnit') actions.queueFilter(e.target.value,undefined)
-  if (e.target.matches('[data-photo-index]')) actions.photoStatus(e.target)
+  if (e.target.id === 'advisorSubject') dispatch('advisorSubject')
   if (e.target.id === 'handwriting' && e.target.files.length) dispatch('checkWriting','',e.target)
   if (e.target.id === 'file' && e.target.files.length) tutor.upload(e.target.files[0]).catch(error => toast(error.message))
 })
 window.addEventListener('pagehide',() => {
   savePosition()
-  if (s.view === 'V05') pauseReader()
+  if (s.stageKind === 'reader') pauseReader()
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
-  if (e.key.toLowerCase() === 'f' && fullscreenViews[s.view] && !s.drawer && !lightbox.firstChild &&
+  if (e.key === 'Enter' && !e.isComposing && ['advisorInput','tutorInput'].includes(e.target.id)) {
+    e.preventDefault()
+    if (!e.repeat) dispatch(e.target.id === 'advisorInput' ? 'advisorSend' : 'sendTutor')
+  }
+  if (e.key.toLowerCase() === 'f' && fullscreenViews[s.stageKind] && !s.drawer && !lightbox.firstChild &&
       !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !e.target.matches('input,textarea,select,[contenteditable=true]')) {
     e.preventDefault()
-    if (!e.repeat) dispatch('fullscreen',fullscreenViews[s.view])
+    if (!e.repeat) dispatch('fullscreen',fullscreenViews[s.stageKind])
   }
-  if ((e.key === ' ' || e.key === 'Enter') && e.target.matches('.word-token')) {
+  if (e.key === ' ' && e.target.matches('.word-token')) {
     e.preventDefault()
     if (!e.repeat) e.target.click()
   }

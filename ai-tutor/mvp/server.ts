@@ -439,9 +439,10 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse) {
   if (!moduleFile && !file.startsWith(publicDir + path.sep)) return send(res, 403, { error: 'forbidden' });
   try {
     const data = await fsp.readFile(file);
-    const ext = path.extname(file).toLowerCase();
-    const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': fileContentType(file),
+      ...(relative.startsWith('v2/thumbs/') && { 'Cache-Control': 'public, max-age=86400' }),
+    });
     // Give the shared media module a browser URL for its package import.
     res.end(file === browserMediaModule
       ? data.toString('utf8').replace('from "@education-software/contracts/companion"', 'from "/companion-contract.js"')
@@ -862,7 +863,7 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       const file = resolveLocalFile(preparedMediaDir, relative);
       if (file === null) throw requestError('Invalid media path', 403);
       if (!file || !/\.(mp3|webp|png|jpe?g|m4a|wav)$/i.test(file)) throw requestError('Media not found', 404);
-      return await serveLibraryMedia(req, res, file);
+      return await serveLibraryMedia(req, res, file, { 'Cache-Control': 'private, max-age=86400' });
     }
     if (requestUrl.pathname === '/api/companion/bootstrap' && req.method === 'GET') {
       return send(res, 200, await (await getCompanionService()).bootstrap());

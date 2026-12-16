@@ -1,5 +1,5 @@
 import { state as s } from './state.js'
-import { btn, esc, toast, zoomableImg } from './dom.js'
+import { btn, esc, thumbUrlFor, spaceConfig, toast, zoomableImg } from './dom.js'
 import { api } from './api.js'
 import { question, scorable, answer } from './questions.js'
 
@@ -49,68 +49,70 @@ function capture(source) {
   return canvas.toDataURL('image/jpeg',0.85)
 }
 
-export function startTutor(route) {
-  if (route) {
-    const { workId, atomId, checkinId, mode, focusIds, excerpt } = route
-    s.tutor = { returnView:s.view, history:[], controller:new AbortController(),
-      workId, atomId, checkinId, mode, focusIds, excerpt:excerpt || (mode === 'homework_photo'
-        ? '请拍摄或上传题目，再告诉我哪里需要帮助。' : mode === 'live' ? '可以用语音和我对话。' : '') }
-    return
-  }
-  const t = s.stage
+export function openTutorDrawer(openDrawer, routeOrOpts = {}) {
+  const opts = typeof routeOrOpts === 'string' ? { prompt:routeOrOpts } : routeOrOpts
+  const t = s.stage, kind = s.stageKind
+  const review = s.review?.batch[s.review.index]
   const player = el('player')
-  if (player) {
-    player.pause()
-    t.paused = true
+  player?.pause()
+  let photo
+  if (player?.videoWidth) {
+    try { photo = capture(player) } catch { toast('无法截取当前画面，可上传图片') }
   }
   const context = t?.completion?.coachingContext
-  const focus = context?.focusConceptIds[0]
-  const q = context ? t.questions.find(x => x.conceptIds.includes(focus))
-    : s.view === 'V06B' && !t.completion ? t.questions[t.questionIndex] : null
-  const review = s.review?.batch[s.review.index]
-  const conceptId = focus ?? q?.conceptIds[0]
-  const target = review ?? (conceptId ? {
-    conceptId,
-    skillDimension:q?.skillDimensionIds?.[0] ?? t.work.skillDimensionIds?.[0] ?? 'decoding_reading'
-  } : null)
-  const page = s.view === 'V05' && t.pages[t.page]
-  const excerpt = [t?.work.title, page?.text, q?.prompt, review?.displayText,
-    context && JSON.stringify(context), player && '播放至第 ' + Math.floor(player.currentTime) + ' 秒',
-    s.view === 'MATH' && '4 排各 5 把椅子，另有 4 把，求总数。'].filter(Boolean).join('\n')
-  s.tutor = { returnView:s.view, context, target, excerpt, history:[], controller:new AbortController(),
-    workId:t?.work.workId, atomId:q?.atomId ?? t?.segments[t.segment]?.atomId ?? t?.mediaItems[0]?.atomId,
-    photo:player?.videoWidth ? capture(player) : undefined,
-    variant:t?.questions.find(x => x !== q && scorable(x) && x.conceptIds.includes(target?.conceptId)) }
+  const focus = context?.focusConceptIds?.[0]
+  const q = review ? s.review.q : context ? t.questions?.find(x => x.conceptIds?.includes(focus))
+    : kind === 'quiz' && !t.completion ? t.questions[t.questionIndex] : null
+  const conceptId = focus ?? q?.conceptIds?.[0]
+  const target = review ?? (conceptId ? { conceptId,skillDimension:q?.skillDimension ?? q?.skillDimensionIds?.[0] ?? 'decoding_reading' } : null)
+  const page = kind === 'reader' ? t.pages[t.page] : null
+  const subjectId = opts.subjectId ?? review?.subjectId ?? t?.work?.subjectId ?? t?.series?.subjectId ?? s.subjectId
+  const excerpt = [opts.excerpt,t?.work?.title,page?.text || page?.sentences?.map(line => line.text).join(' '),q?.prompt,review?.displayText,context?.focusConceptIds?.length && '卡点：'+context.focusConceptIds.join('、'),
+    page && '第 '+page.pageNumber+' 页', player && '播放至第 ' + Math.floor(player.currentTime) + ' 秒',
+    kind === 'math' && '4 排各 5 把椅子，另有 4 把，求总数。'+(s.math.step === 4 ? '变式：3 层各放 6 本书，另有 5 本。' : '')]
+    .filter(Boolean).join('\n') || spaceConfig(subjectId).label+' · '+(opts.workId ?? '学习空间')
+  const u = s.tutor = { mode:opts.mode,checkinId:opts.checkinId,subjectId,context,target,excerpt,photo,history:[],controller:new AbortController(),
+    thumb:photo ?? page?.imageRelPath ?? q?.imageUrl ?? (kind === 'math' ? '/v2/thumbs/math-chairs.webp' :
+      thumbUrlFor({ subjectId,seriesId:t?.work?.seriesId ?? review?.source?.seriesId })),
+    focusIds:Array.isArray(opts.focusIds) ? opts.focusIds : context?.focusConceptIds ?? (conceptId ? [conceptId] : undefined),
+    workId:opts.workId ?? review?.source?.workId ?? t?.work?.workId,
+    atomId:opts.atomId ?? q?.atomId ?? t?.segments?.[t.segment]?.atomId ?? t?.mediaItems?.[0]?.atomId,
+    variant:t?.questions?.find(x => x !== q && scorable(x) && x.conceptIds?.includes(target?.conceptId)) }
+  openDrawer('ai_copilot','AI 助手',tutorView(u))
+  el('tutorInput')?.focus({ preventScroll:true })
+  if (opts.prompt) return sendTurn(opts.prompt)
 }
 
 export function tutorView(u) {
-  return `<div class="row-between"><h1>AI 助教</h1><div class="row">
-    ${u.target ? btn('parent','确认本项过关','','outline','shield') : ''}
-    ${s.debugDrawerEnabled && s.displayMode !== 'tv' ? btn('traces','Debug Traces') : ''}
-    ${btn('back','结束对话')}</div></div>
-    <div class="tutor-grid"><section class="stage-shell stack">
-    <div class="eyebrow">学习黑板</div><div id="board" class="reader-page">${esc(u.context ? '一起看看刚才的卡点' : u.excerpt || '输入问题，或拍下题目一起看。')}</div>
+  const asks = { video:['讲讲当前画面','解释刚才的对白'],reader:['带我精读本页','用简单英文举例'],
+    math:['帮我检查列式','给我分步提示'],quiz:['给我一点提示','这题考什么？'],review:['帮我回忆这个知识点','换个例子考考我'] }
+  const prompts = u.subjectId === 'classical_poetry' ? ['解释诗句的意思','带我背诵'] : asks[s.stageKind] ?? asks[u.subjectId] ?? ['带我复习','帮我理解这道题']
+  return `<div class="tutor-context-card"><img class="tutor-context-thumb" src="${esc(u.thumb ?? thumbUrlFor(u))}" alt="当前学习内容缩略图">
+      <div class="tutor-context-copy">${esc(u.excerpt)}</div></div>
+    <div class="tutor-quick-asks">${prompts.map(p => btn('say',p,p,'outline btn-sm')).join('')}</div>
+    <div class="panel panel-pad stack-sm" id="tutorBoardArea"></div>
     <video id="camera" autoplay playsinline muted hidden></video>
     <div id="photo" ${u.photo ? '' : 'hidden'}>${u.photo ? zoomableImg(u.photo,'提问画面') : ''}</div>
-    <div class="row">${btn('camera','打开相机','','outline','camera')}${btn('upload','上传照片')}
-    <input type="file" id="file" accept="image/*" hidden>${btn('clearPhoto','清除画面','','ghost')}</div>
-    <div id="followup">${u.variant ? btn('showVariant','做一道变式题') : btn('requestVariant','请出一道变式题')}</div>
-    </section><section class="stage-shell stack">
-    <div class="row-between"><strong>实时对话</strong>${btn('readReply','朗读回复','','ghost','volume')}</div>
+    <div class="row">${btn('camera','打开相机','','outline btn-sm','camera')}${btn('upload','上传照片')}
+      <input type="file" id="file" accept="image/*" hidden>${btn('clearPhoto','清除画面','','ghost')}</div>
     <div id="chat" role="log"></div>
-    <form class="stack" id="dialogue"><textarea id="message" aria-label="问题" placeholder="哪里没弄懂？" rows="3"></textarea>
-    <div class="row">${btn('mic','语音输入','','outline','mic')}<button class="btn btn-primary" data-focus-id="send">发送</button></div></form>
-    </section></div>`
+    <div id="tutorVariantArea">${u.variant ? btn('showVariant','做一道变式题') : btn('requestVariant','请出一道变式题')}</div>
+    <div class="row">${btn('readReply','朗读回复','','ghost','volume')}
+      ${u.target ? btn('parent','确认本项过关','','outline btn-sm','shield') : ''}
+      ${s.debugDrawerEnabled && s.displayMode !== 'tv' ? btn('traces','Debug Traces') : ''}</div>
+    <form class="drawer-foot row" id="dialogue"><input id="tutorInput" aria-label="问题" placeholder="哪里没弄懂？">
+      ${btn('mic','语音输入','','outline btn-sm','mic')}<button type="submit" class="btn btn-primary" data-focus-id="send">发送</button></form>`
 }
 
 function stageEvent(u,event) {
+  if (s.tutor !== u) return
   const { card, clip, item } = event
   if (event.type === 'blackboard') {
-    el('board').innerHTML = `<strong>${esc(card.title)}</strong><p>${esc(card.body)}</p>
+    el('tutorBoardArea').innerHTML = `<strong>${esc(card.title)}</strong><p>${esc(card.body)}</p>
       ${card.imageUrl ? zoomableImg(card.imageUrl,'讲解图') : ''}
       ${(card.options ?? []).map(o => btn('say',o.text,o.text)).join('')}`
   } else if (event.type === 'audio_clip') {
-    el('board').innerHTML = `${esc(clip.quote)}<audio controls src="${esc(clip.audioUrl)}"></audio>`
+    el('tutorBoardArea').innerHTML = `${esc(clip.quote)}<audio controls src="${esc(clip.audioUrl)}"></audio>`
   } else if (event.type === 'practice_item' && scorable(item)) {
     u.variant = item
     showVariant()
@@ -118,7 +120,7 @@ function stageEvent(u,event) {
 }
 
 export function showVariant() {
-  el('followup').innerHTML = question(s.tutor.variant) + btn('followup','核对变式题','','primary')
+  el('tutorVariantArea').innerHTML = question(s.tutor.variant) + btn('followup','核对变式题','','primary')
 }
 
 export async function checkVariant() {
@@ -127,13 +129,13 @@ export async function checkVariant() {
   if (!result) return
   await connect(u)
   await api.followup({ ...result, sessionId:u.sessionId, atomId:u.variant.atomId, assisted:true })
-  el('followup').textContent = result.isCorrect ? '答对了 · 已记录辅导后表现' : '还需要练习 · 已记录辅导后表现'
+  if (s.tutor === u) el('tutorVariantArea').textContent = result.isCorrect ? '答对了 · 已记录辅导后表现' : '还需要练习 · 已记录辅导后表现'
 }
 
 export async function connect(u,questionText) {
   if (u.sessionId) return
   u.kind = u.workId ? 'lesson_bound' : u.photo || u.mode === 'homework_photo' ? 'homework_photo' : 'free_ask'
-  u.session ??= api.tutor({ sessionKind:u.kind, workId:u.workId, atomId:u.atomId,
+  u.session ??= api.tutor({ subjectId:u.subjectId, sessionKind:u.kind, workId:u.workId, atomId:u.atomId,
     photoDataUrl:u.photo, questionText, checkinId:u.checkinId, activeFocusUnitKeys:u.focusIds ?? u.context?.focusConceptIds })
     .catch(error => { u.session = null; throw error })
   const session = await u.session
@@ -154,16 +156,17 @@ function bubble(role,text) {
 
 export async function sendTurn(text) {
   const u = s.tutor
-  if (!text || u.busy) return
+  if (!text || !u || u.busy) return
   u.busy = true
   const send = el('dialogue').querySelector('.btn-primary')
   send.disabled = true
-  el('message').value = ''
+  el('tutorInput').value = ''
   bubble('user',text)
   const reply = bubble('assistant','正在思考…')
   let response = ''
   try {
     await connect(u,text)
+    u.controller.signal.throwIfAborted()
     await api.turns({ sessionId:u.sessionId, mode:u.workId ? 'web_player' : 'camera', text,
       imageDataUrls:u.photo ? [u.photo] : [], history:u.history.slice(-10), lessonExcerpt:u.excerpt },
     event => {
@@ -178,7 +181,7 @@ export async function sendTurn(text) {
   } catch (error) {
     if (!u.controller.signal.aborted) {
       reply.textContent = error.message
-      if (!el('message').value) el('message').value = text
+      if (!el('tutorInput').value) el('tutorInput').value = text
     }
   } finally {
     send.disabled = false
@@ -189,6 +192,8 @@ export async function sendTurn(text) {
 const stop = stream => stream?.getTracks().forEach(track => track.stop())
 export function closeTutor() {
   const u = s.tutor
+  if (!u) return
+  stopSpeech()
   u.controller.abort()
   u.events?.close()
   stop(u.camera)
@@ -249,7 +254,7 @@ function setTranscript(input,text,accept) {
   if (accept) accept(text)
 }
 
-export async function record(button,u = s.tutor,input = el('message'),accept) {
+export async function record(button,u = s.tutor,input = el('tutorInput'),accept) {
   delete button.dataset.released
   const label = button.textContent
   if (u.recorder?.state === 'recording') return u.recorder.stop()

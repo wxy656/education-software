@@ -380,7 +380,7 @@ export type MaterialPreference = Static<typeof MaterialPreferenceSchema>;
 export const MaterialPlaylistItemSchema = Type.Object({
   workId: Text, atomId: Type.Optional(Text), order: Count,
   status: Type.Optional(Type.Union([
-    Type.Literal("pending"), Type.Literal("in_progress"), Type.Literal("completed"),
+    Type.Literal("pending"), Type.Literal("not_started"), Type.Literal("in_progress"), Type.Literal("completed"),
     Type.Literal("external_completed"), Type.Literal("skipped"),
   ])),
   addedAt: Type.Optional(IsoDateTime),

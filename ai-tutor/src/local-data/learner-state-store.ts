@@ -161,10 +161,17 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   quizSummary(learnerId: string, seriesId: string, since: string) {
+    // Paper outcomes also enter the quiz log as [setId, itemKey, submittedAt, source].
+    // Keep the legacy series average, but count papers only at completion in the overall score.
     return this.database.prepare(`
-      SELECT count(DISTINCT work_id) AS quizzedWorks, avg(correct) FILTER (WHERE independent) AS independentAccuracy
-      FROM series_quiz_outcomes WHERE learner_id=? AND series_id=? AND julianday(submitted_at)>=julianday(?)
-    `).get(learnerId, seriesId, since) as { quizzedWorks: number; independentAccuracy: number | null };
+      SELECT count(DISTINCT q.work_id) AS quizzedWorks, avg(correct) FILTER (WHERE independent) AS independentAccuracy,
+        count(*) FILTER (WHERE independent AND p.set_id IS NULL) AS independentItems,
+        count(*) FILTER (WHERE independent AND correct AND p.set_id IS NULL) AS independentCorrect
+      FROM series_quiz_outcomes q LEFT JOIN exercise_set_attempts p
+        ON p.learner_id=q.learner_id AND p.set_kind='unit_paper'
+        AND p.set_id=CASE WHEN json_valid(q.attempt_id) THEN json_extract(q.attempt_id, '$[0]') END
+      WHERE q.learner_id=? AND q.series_id=? AND julianday(q.submitted_at)>=julianday(?)
+    `).get(learnerId, seriesId, since) as { quizzedWorks: number; independentAccuracy: number | null; independentItems: number; independentCorrect: number };
   }
 
   recordExternalCompletion(learnerId: string, { workId, seriesId }: QuizOrigin, atomIds: string[], note?: string) {
@@ -174,6 +181,28 @@ export class LearnerStateStore implements EvidenceProtocolClient {
         learnerId, seriesId, workId, atomId, status: "external_completed", note, updatedAt,
       });
       this.#advancePlaylist(learnerId, seriesId, workId, atomIds, "external_completed");
+    });
+  }
+
+  clearExternalCompletion(learnerId: string, { workId, seriesId }: QuizOrigin, atomIds: string[]) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const updatedAt = new Date().toISOString();
+      for (const atomId of atomIds) {
+        const current = this.getAtomProgress(learnerId, atomId);
+        if (current?.status === "external_completed")
+          this.#writeProgress({ learnerId, seriesId, workId, atomId, status: "not_started", updatedAt });
+      }
+      const list = this.getMaterialPlaylist(learnerId, seriesId);
+      if (!list) return;
+      const matches = list.items.filter(i => i.status === "external_completed" && i.workId === workId && (!i.atomId || atomIds.includes(i.atomId)));
+      if (!matches.length) return;
+      for (const match of matches) match.status = "not_started";
+      if (!list.items.some(i => i.workId === list.cursorWorkId && i.atomId === list.cursorAtomId && pending(i))) {
+        const next = list.items.find(pending);
+        list.cursorWorkId = next?.workId;
+        list.cursorAtomId = next?.atomId;
+      }
+      this.#writePlaylist(list, list.version);
     });
   }
 

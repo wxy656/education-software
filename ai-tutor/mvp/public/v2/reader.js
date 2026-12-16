@@ -1,7 +1,7 @@
 import { icon } from './icons.js'
 import { api } from './api.js'
 import { state as s } from './state.js'
-import { btn, byId, esc, safeHref, toast, zoomableImg } from './dom.js'
+import { btn, tabs, byId, esc, safeHref, toast, zoomableImg } from './dom.js'
 import { speak, stopSpeech } from './tutor.js'
 
 const modes = { manual:'单页停顿', auto_turn:'自动连读翻页', repeat_page:'本页循环复读' }
@@ -36,7 +36,7 @@ function translation(t,page) {
     `<p class="reader-zh-line" data-sentence-index="${esc(line.sentenceIndex)}">${esc(line.translationZh)}</p>`).join('')
   const ids = new Set(page.tokens.map(x => x.conceptId).filter(Boolean))
   const words = new Set(page.tokens.map(x => x.text.toLowerCase()))
-  return esc(t.concepts.filter(c => (ids.has(c.conceptId) || words.has(c.displayText.toLowerCase())) && c.meaningBrief)
+  return esc((t.concepts ?? []).filter(c => (ids.has(c.conceptId) || words.has(c.displayText.toLowerCase())) && c.meaningBrief)
     .map(c => c.displayText + ' · ' + c.meaningBrief).join('　'))
 }
 
@@ -46,28 +46,28 @@ export function readerView(t) {
   const page = t.pages[t.page]
   const storyCount = t.pages.filter(p => !isCover(p)).length
   const caption = isCover(page) ? '封面' : '第 ' + page.pageNumber + ' 页'
-  const counter = isCover(page) ? caption : caption + ' / 共 ' + storyCount + ' 页'
+  const counter = isCover(page) ? caption : '第 ' + page.pageNumber + ' / 共 ' + storyCount + ' 页'
   const mode = readerMode(t.preferences), gloss = t.preferences.showChineseGloss
   const audio = t.reader?.pack.audioUrl ?? page.media?.audioUrl
-  return `<section class="stage-shell stack">
-    <div class="row-between"><h2>${esc(t.lesson?.title ?? t.work.title)}</h2>
-      <span class="badge badge-blue">${esc(counter)}</span>
-      <div class="row">${btn('fullscreen','全屏阅读 (F)','reader','outline btn-sm','maximize')}
-      ${btn('ask','问 AI 老师','','accent btn-sm','spark')}</div></div>
-    <div class="row-between"><div class="reader-modes" role="group" aria-label="朗读模式">${Object.entries(modes).map(([id,label]) =>
-      `<button type="button" data-action="pref" data-value="${esc(id)}" aria-pressed="${mode === id ? 'true' : 'false'}">${esc(label)}</button>`).join('')}</div>
-      ${btn('pref','中文释义','showChineseGloss',gloss ? 'primary btn-sm' : 'outline btn-sm')}</div>
-    <article class="reader-page">
-      ${page.imageRelPath ? zoomableImg(page.imageRelPath,caption) : ''}
-      ${page.media?.mediaUrl ? `<a href="${safeHref(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
-      <div class="reader-sentence">${sentences(t,page)}</div>
-      ${gloss ? `<div class="reader-translation stack">${translation(t,page)}</div>` : ''}
-      <div id="lookup">${t.selection ? lookupCard(t) : ''}</div>
-    </article>
-    <div class="row">${audio ? `<audio id="reader-audio" preload="metadata" src="${esc(audio)}" controls></audio>` : ''}
-      ${btn('replay','重读本页 (R)','','outline','volume')}${btn('pauseReader','暂停','','ghost','pause')}</div>
-    <div class="row-between">${t.page ? btn('page','上一页',-1) : '<span></span>'}
-      ${btn('page',t.page+1 === t.pages.length ? '读完了' : '下一页',1,'primary btn-lg','arrowRight')}</div></section>`
+  const poetry = (t.work?.subjectId ?? t.series?.subjectId ?? s.subjectId) === 'classical_poetry'
+  const end = poetry ? '读完了 · 进入背诵与诗意核对' : '读完了 · 完成阅读小测'
+  const layout = poetry ? 'poetry-scroll' : page.imageRelPath ? 'reader-spread' : 'reader-spread reader-spread--single'
+  return `<section class="stack">
+    <div class="row-between">${tabs('pref',modes,mode)}
+      <div class="row">${btn('pref',(gloss ? '隐藏' : '显示')+(poetry ? '译文夹注' : '中文释义'),'showChineseGloss',gloss ? 'soft btn-sm' : 'outline btn-sm')}
+      <span class="tag tag-space">${esc(counter)}</span></div></div>
+    <article class="reader-surface"><div class="${layout}">
+      ${page.imageRelPath ? zoomableImg(page.imageRelPath,caption,poetry ? 'poetry-media-thumb' : '') : ''}
+      <div class="reader-text-col">
+        ${page.media?.mediaUrl ? `<a href="${safeHref(page.media.mediaUrl)}" target="_blank" rel="noopener">打开原文</a>` : ''}
+        <div class="reader-sentence">${sentences(t,page)}</div>
+        ${gloss ? `<div class="reader-translation">${translation(t,page)}</div>` : ''}
+        <div id="lookup">${t.selection ? lookupCard(t) : ''}</div>
+        <div class="row">${audio ? `<audio id="reader-audio" preload="metadata" src="${esc(audio)}" controls></audio>` : ''}
+          ${btn('replayMedia','朗读本页 (R)','','outline btn-sm','volume')}${btn('pauseReader','暂停','','ghost btn-sm','pause')}</div>
+      </div></div></article>
+    <div class="row-between">${t.page ? btn('page','上一页',-1) : '<button class="btn btn-outline" disabled>上一页</button>'}
+      ${btn('page',t.page+1 === t.pages.length ? end : '下一页',1,'primary btn-lg','arrowRight')}</div></section>`
 }
 
 let timer, pendingSeek
@@ -108,14 +108,15 @@ export function playPage(dispatch, index, resume = false) {
     mountReader(dispatch)
     if (index != null) return
     const mode = readerMode(t.preferences)
-    if (mode === 'repeat_page') timer = setTimeout(() => dispatch('replay'),600)
+    if (mode === 'repeat_page') timer = setTimeout(() => dispatch('replayMedia'),600)
     else if (mode === 'auto_turn' && t.page+1 < t.pages.length) timer = setTimeout(() => dispatch('page','1'),800)
     else {
       if (mode === 'auto_turn') toast('本书已读完，点击「读完了」进入小测')
-      else document.querySelector('[data-action=replay]').classList.add('reader-ready')
+      else document.querySelector('[data-action=replayMedia]').classList.add('reader-ready')
       document.querySelector('[data-action=page][data-value="1"]').classList.add('reader-ready')
     }
   }
+  if (isCover(page) && !page.text && !page.sentences.length && page.audioEndMs == null) return finish()
   if (!audio || (index != null && (line?.startMs == null || line.endMs == null))) {
     mountReader(dispatch)
     const lines = line ? [line] : page.sentences.length ? page.sentences : [page]
@@ -172,7 +173,7 @@ export function lookupCard(t) {
       ${words[last+1] ? btn('expand','加上后词 →',words[last+1].tokenIndex,'outline btn-sm') : ''}
       ${(result.relatedPhrases ?? []).map(p => btn('related',p.phrase+' · '+p.glossZh,p.phrase,'outline btn-sm')).join('')}
     </div><div class="row">
-      ${btn('explainPhrase','AI 老师用英文讲（举例造句）','','accent','spark')}
+      ${btn('explainPhrase','AI 老师用英文讲（举例造句）','','soft','spark')}
       ${btn('speak','听发音',phrase,'outline','volume')}
       ${btn(stuck ? 'revoke' : 'mark',stuck ? '撤销标记' : '没读顺','','outline')}
       ${btn('dismiss','收起',t.selection.start,'ghost')}</div></div>`
@@ -224,7 +225,7 @@ export async function lookup(action,value) {
   if (action === 'revoke') t.marks.delete(key)
   if (s.stage !== t || range !== t.selection || page !== t.pages[t.page]) return
   t.lookup = result
-  if (s.view === 'V05') refreshLookup(t)
+  if (s.stageKind === 'reader') refreshLookup(t)
 }
 
 export function draggedWords(root,from,to) {
@@ -248,11 +249,11 @@ export function draggedWords(root,from,to) {
 
 export function coachView({ simpleEnglishExplain,examples,kidPrompt,parentHintZh }) {
   const listen = (text,label) => `<div class="row-between"><span lang="en">${esc(text)}</span>${btn('speak',label,text,'outline btn-sm','volume')}</div>`
-  return `<section class="stack"><h3>Simple English Explanation</h3>${listen(simpleEnglishExplain,'听英文讲解')}</section>
-    <section class="stack"><h3>Example Sentences</h3><ol class="stack">${examples.map(x => `<li>${listen(x,'听例句')}</li>`).join('')}</ol></section>
-    <section class="stack"><h3>Try Saying It!</h3>${listen(kidPrompt,'听提问')}</section>
+  return `<section class="panel panel-pad stack-sm"><h3>Simple English Explanation</h3>${listen(simpleEnglishExplain,'听英文讲解')}</section>
+    <section class="panel panel-pad stack-sm"><h3>Example Sentences</h3><ol class="stack">${examples.map(x => `<li>${listen(x,'听例句')}</li>`).join('')}</ol></section>
+    <section class="panel panel-pad stack-sm"><h3>Try Saying It!</h3>${listen(kidPrompt,'听提问')}</section>
     <details class="parent-note"><summary>家长中文参考（点击展开）</summary><p>${esc(parentHintZh)}</p></details>
-    <footer class="drawer-foot row">${btn('coachFollowup','继续向 AI 老师追问','','accent','spark')}${btn('close','回到绘本继续读')}</footer>`
+    <footer class="drawer-foot row">${btn('coachFollowup','继续向 AI 老师追问','','soft','spark')}${btn('closeDrawer','回到绘本继续读')}</footer>`
 }
 
 export async function explainPhrase(openDrawer) {

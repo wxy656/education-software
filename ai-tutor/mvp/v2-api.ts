@@ -207,7 +207,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       const prefix = '/api/v2/reader-packs/';
       if (req.method === 'GET' && raw.startsWith(prefix)) {
         const file = readerFile(readerPacksDir, decode(raw.slice(prefix.length)));
-        return await serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(file) });
+        return await serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(file), 'Cache-Control': 'private, max-age=86400' });
       }
       const route = req.method + ' ' + pathname.slice('/api/v2/'.length);
       if (route === 'POST offline/paper-checkin') return await offlineCheckinApi(req, res, url);
@@ -265,7 +265,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           const view = await subjectView(graph, state, learnerId, subjectId);
           const { subjectProfile, activeMaterials, focusMaterial, reviewSummary, completedPaperCount, availablePaperCount } = await view.home();
           return { subjectId, label: subjectProfile.label, activeMaterialCount: activeMaterials.length, focusMaterial,
-            pendingReviewCount: reviewSummary.dueCount, completedPaperCount, availablePaperCount, stagePluginId: subjectProfile.stagePluginId };
+            pendingReviewCount: reviewSummary.dueCount, pendingSpotCheckCount: reviewSummary.spotCheckCount,
+            completedPaperCount, availablePaperCount, stagePluginId: subjectProfile.stagePluginId };
         }));
         return reply({ learner, subjects });
       }
@@ -322,8 +323,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           stuckMarks: wordLookups.filter(l => l.signalLevel === 'explicit_stuck'),
           quizItems: detail.atoms.filter(a => ['reader_quiz_item', 'objective_item', 'controlled_adaptation'].includes(a.atomType)) });
       }
-      if (route === 'POST items/complete' || route === 'POST offline/external-completed') {
-        const workId = required(input.workId, 'workId');
+      const external = route.match(/^POST works\/([^/]+)\/external-completion$/);
+      if (external || route === 'POST items/complete' || route === 'POST offline/external-completed') {
+        const workId = external ? decode(external[1]) : required(input.workId, 'workId');
         if (route === 'POST items/complete') {
           if (!Value.Check(Type.Object({ seriesId: optional, subjectId: optional, quizResults: Type.Optional(Type.Array(quiz)), skippedQuiz: flag, atomId: optional,
             explicitStuckConceptIds: Type.Optional(ids), completedAt: optional }), input)) throw requestError('Invalid completion');
@@ -335,6 +337,10 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         const atomIds = input.atomIds ?? detail.atoms.map(a => a.atomId);
         if (!isTextList(atomIds) || !atomIds.length || atomIds.some(id => !detail.atoms.some(a => a.atomId === id)))
           throw requestError('Invalid atomIds');
+        if (input.completed === false) {
+          state.clearExternalCompletion(learnerId, detail.work, atomIds);
+          return reply({ workId, atomIds, status: 'not_started' });
+        }
         state.recordExternalCompletion(learnerId, detail.work, atomIds, isText(input.note) ? input.note : undefined);
         return reply({ workId, atomIds, status: 'external_completed' });
       }

@@ -40,7 +40,7 @@ export interface PlaylistMutation {
 }
 
 export const pending = (item: MaterialPlaylist['items'][number]) =>
-  !item.status || item.status === 'pending' || item.status === 'in_progress';
+  !item.status || item.status === 'pending' || item.status === 'not_started' || item.status === 'in_progress';
 
 // The store hands us a freshly decoded playlist. Only explicit item edits change its contents.
 export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {

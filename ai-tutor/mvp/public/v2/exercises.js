@@ -61,6 +61,11 @@ export function exerciseActions(render,dispatch) {
     render()
   }
   return {
+    async saveProgress() {
+      const t = s.stage
+      if (t?.set && !t.completion && t.results.size)
+        await api.submitOnline(t.set.setId,{ outcomes:[...t.results.values()],markCompleted:false })
+    },
     goItem:go, goSection:go, resetWords, evaluate,
     'pair-left'(id) {
       const d = current()
@@ -109,8 +114,8 @@ export function exerciseActions(render,dispatch) {
       return submitOnline()
     },
     async confirmConcept(id,el) {
-      const q = s.stage.questions.find(q => q.conceptIds.includes(id))
-      await api.humanPass({ conceptId:id, skillDimension:q?.skillDimensionIds?.[0] ?? 'decoding_reading', confirmedBy:'parent' })
+      const q = s.stage.questions.find(q => q.conceptIds?.includes(id))
+      await api.humanPass({ conceptId:id, skillDimension:q?.skillDimensionIds?.[0] ?? 'decoding_reading', confirmedBy:'parent' },s.stage.work.subjectId ?? s.stage.series?.subjectId)
       el.textContent = '已确认过关'
       el.disabled = true
     }

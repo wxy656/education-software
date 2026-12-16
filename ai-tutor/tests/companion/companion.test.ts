@@ -298,7 +298,7 @@ test('compiled server serves the workbench and preserves wrap-ups and mastery ac
   localStore.close();
   const { call, stop } = await startServer(context, directory);
   const assets = [
-    ['/companion', 'text/html', /V2\.3/], ['/legacy/companion.html', 'text/html', /\/companion\.js/],
+    ['/companion', 'text/html', /V3\.1/], ['/legacy/companion.html', 'text/html', /\/companion\.js/],
     ['/companion.css', 'text/css', /\.blackboard/], ['/companion.js', 'text/javascript', /api\/companion\/align/],
     ['/browser-media-sources.js', 'text/javascript', /from "\/companion-contract\.js"/],
     ['/visual-buffer.js', 'text/javascript', /createVisualContextBuffer/],

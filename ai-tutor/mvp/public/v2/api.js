@@ -2,10 +2,10 @@ import { state } from './state.js'
 
 const enc = encodeURIComponent
 const v2 = '/api/v2/'
-const subject = path => v2 + 'subjects/' + enc(state.subjectId) + '/' + path
+const subject = (path, sid = state.subjectId) => v2 + 'subjects/' + enc(sid) + '/' + path
 const session = id => '/api/companion/sessions/' + enc(id)
 const member = body => (state.learnerId ? { learnerId: state.learnerId, ...body } : { ...body })
-const context = body => member({ subjectId: state.subjectId, ...body })
+const context = (body, sid = body?.subjectId ?? state.subjectId) => member({ ...body, subjectId: sid })
 
 async function request(url, method, data, signal) {
   const options = { method, signal }
@@ -54,19 +54,19 @@ export const api = {
   members: () => json(v2 + 'members'),
   saveMember: body => json(v2 + 'members', 'POST', body),
   home: () => get(v2 + 'home'),
-  subjectHome: () => get(subject('home')),
-  playlists: filters => get(subject('playlists'), filters),
-  playlist: id => get(subject('playlists/' + enc(id))),
-  patch: (id, body) => json(subject('playlists/' + enc(id)), 'PATCH', member(body)),
-  extend: (id, body) => post(subject('playlists/' + enc(id) + '/extend'), body),
+  subjectHome: (sid) => get(subject('home', sid)),
+  playlists: (filters, sid) => get(subject('playlists', sid), filters),
+  playlist: (id, sid) => get(subject('playlists/' + enc(id), sid)),
+  patch: (id, body, sid) => json(subject('playlists/' + enc(id), sid), 'PATCH', member(body)),
+  extend: (id, body, sid) => post(subject('playlists/' + enc(id) + '/extend', sid), body),
   work: id => get(v2 + 'works/' + enc(id)),
   reader: id => get(v2 + 'readers/' + enc(id)),
   lookup: (id, body) => post(v2 + 'readers/' + enc(id) + '/word-lookup', body),
   explainPhrase: (id, body) => post(v2 + 'readers/' + enc(id) + '/explain-phrase', body),
   complete: body => post(v2 + 'items/complete', context(body)),
-  batch: minutes => get(subject('review/batch'), { minutes }),
-  submit: body => post(subject('review/submit'), body),
-  humanPass: body => post(subject('mastery/human-pass'), body),
+  batch: (minutes, sid) => get(subject('review/batch', sid), { minutes }),
+  submit: (body, sid) => post(subject('review/submit', sid), body),
+  humanPass: (body, sid) => post(subject('mastery/human-pass', sid), body),
   tutor: body => post(v2 + 'tutor/sessions', context(body)),
   followup: body => post(v2 + 'tutor/followup-attempt', body),
   turns: (body, receive, signal) => stream('/api/companion/turns', body, receive, signal),
@@ -74,11 +74,11 @@ export const api = {
   frame: (id, imageDataUrl) => json(session(id) + '/frame', 'POST', { imageDataUrl }),
   speak: text => sound('/api/speak', text),
   transcribe: blob => json('/api/transcribe', 'POST', blob),
-  advisor: (body, receive, signal) => stream(v2 + 'advisor/chat', context(body), receive, signal),
-  proposal: sessionId => get(v2 + 'advisor/proposal', context({ sessionId })),
-  apply: body => post(v2 + 'advisor/apply', context(body)),
+  advisor: (body, receive, signal, sid) => stream(v2 + 'advisor/chat', context(body, sid), receive, signal),
+  proposal: (sessionId, sid) => get(v2 + 'advisor/proposal', context({ sessionId }, sid)),
+  apply: (body, sid) => post(v2 + 'advisor/apply', context(body, sid)),
   lesson: id => get(v2 + 'lessons/' + enc(id)),
-  papers: () => get(subject('papers')),
+  papers: (sid) => get(subject('papers', sid)),
   exerciseSet: id => get(v2 + 'exercise-sets/' + enc(id)),
   evaluateSpeech: (id, body) => post(v2 + 'exercise-sets/' + enc(id) + '/evaluate-speech', body),
   submitOnline: (id, body) => post(v2 + 'exercise-sets/' + enc(id) + '/submit-online', body),
@@ -86,9 +86,9 @@ export const api = {
   photoConfirm: (id, body) => post(v2 + 'exercise-sets/' + enc(id) + '/photo-grade/confirm', body),
   paper: body => post(v2 + 'offline/paper-checkin', body),
   external: body => post(v2 + 'offline/external-completed', body),
-  analytics: window => get(subject('analytics'), { window }),
-  tristate: id => get(subject('concepts/' + enc(id) + '/tristate')),
-  practice: body => post(subject('analytics/generate-targeted-practice'), body),
+  analytics: (window, sid) => get(subject('analytics', sid), { window }),
+  tristate: (id, sid) => get(subject('concepts/' + enc(id) + '/tristate', sid)),
+  practice: (body, sid) => post(subject('analytics/generate-targeted-practice', sid), body),
   providers: () => json(v2 + 'settings/providers'),
   saveProviders: body => json(v2 + 'settings/providers', 'PUT', body),
   preview: text => sound(v2 + 'settings/tts-preview', text),
