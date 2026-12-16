@@ -6,7 +6,8 @@ import type { GraphConcept, StructuredReaderPack, StructuredReaderPage, Structur
 import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
 import { checkContract } from "../contract.js";
 import { optionalJson, writeJson } from "./io.js";
-import { renderReaderPages } from "./media-render.js";
+import { alignPagesToWordTimestamps, transcribeWordTimestamps } from "./align-audio.js";
+import { renderReaderPages, type PreparedReaderPage } from "./media-render.js";
 import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { baseLexeme, concept, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
 import { detectNames, normalizeOptions, type ProfileBuilder, unique, wordsIn } from "./profile.js";
@@ -222,12 +223,24 @@ async function narration(audioPath?: string) {
   return { pauses, durationMs };
 }
 
-export async function alignReaderAudioTimings({ pages, durationMs, audioPath }: {
+type TimingOptions = {
+  cacheDir?: string; alignMode?: "whisper" | "silence";
   pages: StructuredReaderPage[]; durationMs?: number; audioPath?: string;
-}) {
+};
+
+export async function alignReaderAudioTimings(options: TimingOptions) {
+  return (await timeReader(options)).pages;
+}
+
+async function timeReader({ pages, durationMs, audioPath, cacheDir, alignMode }: TimingOptions) {
+  if (alignMode !== "silence" && audioPath && existsSync(audioPath)) {
+    const transcript = await transcribeWordTimestamps(audioPath, { cacheDir });
+    if (transcript) return { durationMs: transcript.durationMs,
+      pages: alignPagesToWordTimestamps(pages, transcript.words, transcript.durationMs) };
+  }
   const audio = await narration(audioPath);
   const duration = durationMs || audio.durationMs;
-  if (!duration) return pages;
+  if (!duration) return { pages, durationMs };
   const weights = pages.map(page => {
     const counts = page.sentences.map(() => 0);
     for (const token of page.tokens) if (token.isWord) counts[token.sentenceIndex]++;
@@ -261,11 +274,30 @@ export async function alignReaderAudioTimings({ pages, durationMs, audioPath }: 
     }
     start = end;
   }
-  return pages;
+  return { pages, durationMs: duration };
+}
+
+function restoreEnrichment(pages: StructuredReaderPage[], previous: StructuredReaderPage[]) {
+  const translations = new Map(previous.flatMap(p => p.sentences.filter(s => s.translationZh)
+    .map(s => [normalizePrototype(s.text), s.translationZh] as const)));
+  for (const page of pages) {
+    const old = previous.find(p => p.pdfPage === page.pdfPage && p.half === page.half)
+      ?? previous.find(p => page.text && normalizePrototype(p.text) === normalizePrototype(page.text));
+    if (old?.wordGlosses) page.wordGlosses = old.wordGlosses;
+    if (old?.phraseGlosses) page.phraseGlosses = old.phraseGlosses;
+    for (const sentence of page.sentences) {
+      const key = normalizePrototype(sentence.text);
+      const zh = old?.sentences.find(s => normalizePrototype(s.text) === key)?.translationZh ?? translations.get(key);
+      if (zh) sentence.translationZh = zh;
+    }
+  }
 }
 
 export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPath, audioAssetId, audioRelPath,
-  audioPath, durationMs, concepts = [], outDir, readonlyRoots = [] }: Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & {
+  audioPath, durationMs, concepts = [], outDir, readonlyRoots = [], includeCover, coverText, preExtractedPages,
+  cacheDir = join(outDir, ".cache"), alignMode, preserveEnrichment = true }: Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & {
+    includeCover?: boolean; coverText?: string; preExtractedPages?: PreparedReaderPage[];
+    cacheDir?: string; alignMode?: "whisper" | "silence"; preserveEnrichment?: boolean;
     pdfPath: string; audioPath?: string; outDir: string; readonlyRoots?: readonly string[];
     concepts?: readonly Pick<GraphConcept, "conceptId" | "prototype" | "displayText" | "lemma">[];
   }): Promise<StructuredReaderPack> {
@@ -273,11 +305,15 @@ export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPa
   for (const c of concepts) {
     for (const form of [c.prototype, c.displayText, c.lemma]) if (form) index.set(normalizePrototype(form), c.conceptId);
   }
-  const images = await renderReaderPages({ pdfPath, workId, outDir, readonlyRoots });
-  if (!images.length) throw new Error(`No story pages found in ${pdfPath}`);
-  const pages = await alignReaderAudioTimings({ durationMs, audioPath,
+  const images = await renderReaderPages({ pdfPath, workId, outDir, readonlyRoots,
+    includeCover, coverFallbackText: coverText ?? title, preExtractedPages });
+  if (!images.some(p => !p.isCover)) throw new Error(`No story pages found in ${pdfPath}`);
+  const timing = await timeReader({ durationMs, audioPath, cacheDir, alignMode,
     pages: images.map(page => ({ ...page, ...tokenizeReaderPage(page.text, index) })) });
-  durationMs = pages.at(-1)?.audioEndMs;
+  const { pages } = timing;
+  const previous = preserveEnrichment && loadStructuredReaderPack(outDir, workId);
+  if (previous) restoreEnrichment(pages, previous.pages);
+  durationMs = timing.durationMs;
   const pack: StructuredReaderPack = { workId, seriesId, title, pages, pageCount: pages.length,
     ...(audioAssetId && { audioAssetId }), ...(audioRelPath && { audioRelPath }),
     ...(durationMs && { durationMs }), generatedAt: new Date().toISOString() };

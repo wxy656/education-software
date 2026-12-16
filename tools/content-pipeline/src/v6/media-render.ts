@@ -122,7 +122,21 @@ const readerScript = pythonBase + String.raw`
 import re
 import pypdfium2
 
-pdf_path, out_dir, folder, key, width, quality = json.loads(sys.argv[1])
+pdf_path, out_dir, folder, key, width, quality, cover, fallback, prepared = json.loads(sys.argv[1])
+
+def cover_text(raw):
+    lines = []
+    for line in raw.splitlines():
+        line = re.sub(r"(?:www\.|readinga-z\.com|©|all rights reserved|•\s*level\b).*", "", line, flags=re.I)
+        lines.append(line)
+    value = " ".join(" ".join(lines).split())
+    value = re.sub(r"\b(?:a\s+)?leveled (?:book|reader)\b(?:\s*[•·-]?\s*[a-z]\b)?|^level\s+[a-z]\b", "", value, flags=re.I)
+    value = " ".join(value.replace("•", " ").split())
+    # Some PDFs store the credits before the title, or draw the title as art.
+    if fallback and re.match(r"(written|illustrated) by ", value, re.I):
+        title = re.search(re.escape(fallback).replace("'", "['’]") + r"[.!?]*$", value, re.I)
+        value = (title.group() + " " + value[:title.start()].strip()) if title else fallback + " " + value
+    return value or fallback
 
 def clean(raw):
     if re.search(r"readinga-z\.com|©|all rights reserved|leveled book|written by|illustrated by|table of contents", raw, re.I):
@@ -167,19 +181,25 @@ def letters(value):
 outputs = []
 previous = ""
 with pypdfium2.PdfDocument(pdf_path) as pdf:
-    for n, page in enumerate(pdf, 1):
-        text = page.get_textpage()
-        pieces = parts(page, text)
-        text.close()
+    story = {row["pdfPage"]: row["text"] for row in prepared} if prepared is not None else None
+    numbers = story if story is not None else range(2, len(pdf)+1)
+    for n in ([1] if cover else []) + list(numbers):
+        page = pdf[n-1]
+        if story is not None:
+            pieces = [(None, fallback if n == 1 else story[n])]
+        else:
+            text = page.get_textpage()
+            pieces = [(None, cover_text(text.get_text_bounded(*page.get_cropbox())))] if n == 1 else parts(page, text)
+            text.close()
         content = " ".join(value for _, value in pieces if value)
         duplicate = content == previous or (page.get_rotation() == 180 and letters(content) == letters(previous))
         previous = content
         image = None
-        if not content or not duplicate:
+        if story is not None or n <= 2 or not content or not duplicate:
             for i, (half, value) in enumerate(pieces):
-                if value is None or (not value and not any(page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_IMAGE]))):
+                if value is None or (story is None and n != 1 and not value and not any(page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_IMAGE]))):
                     continue
-                number = len(outputs) + 1
+                number = len(outputs) + int(not cover)
                 name = f"p{number:02}-{key}.jpg"
                 path = os.path.join(out_dir, name)
                 if not cached(path):
@@ -189,6 +209,8 @@ with pypdfium2.PdfDocument(pdf_path) as pdf:
                         bitmap.close()
                     save(image.crop((i*width, 0, (i+1)*width, image.height)), path, quality)
                 record = dict(pageNumber=number, pdfPage=n, text=value, imageRelPath=folder+"/"+name)
+                if n == 1:
+                    record["isCover"] = True
                 if half:
                     record["half"] = half
                 outputs.append(record)
@@ -196,21 +218,35 @@ with pypdfium2.PdfDocument(pdf_path) as pdf:
 print(json.dumps(outputs))
 `;
 
-type ReaderImage = Pick<StructuredReaderPage, "pdfPage" | "pageNumber" | "text" | "half"> & { imageRelPath: string };
+type ReaderImage = Pick<StructuredReaderPage, "pdfPage" | "pageNumber" | "text" | "half" | "isCover"> & { imageRelPath: string };
 
-export async function renderReaderPages({ pdfPath, outDir, workId, maxWidth = 1280, quality = 82, readonlyRoots = [] }:
-  Pick<PdfRenderOptions, "pdfPath" | "outDir" | "maxWidth" | "quality" | "readonlyRoots"> & { workId: string }): Promise<ReaderImage[]> {
+export type PreparedReaderPage = { pdfPage: number; text: string; speechBubbles?: string[]; isChapterOpener?: boolean };
+
+function mergeBubbles({ pdfPage, text, speechBubbles = [] }: PreparedReaderPage) {
+  const key = (s: string) => " " + s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+  for (const bubble of speechBubbles) {
+    if (bubble.trim() && !key(text).includes(key(bubble))) text = text.trim() + " " + bubble.trim();
+  }
+  return { pdfPage, text: text.trim() };
+}
+
+export async function renderReaderPages({ pdfPath, outDir, workId, includeCover = true, coverFallbackText = "",
+  preExtractedPages, maxWidth = 1280, quality = preExtractedPages ? 84 : 82, readonlyRoots = [] }:
+  Pick<PdfRenderOptions, "pdfPath" | "outDir" | "maxWidth" | "quality" | "readonlyRoots"> & {
+    workId: string; includeCover?: boolean; coverFallbackText?: string; preExtractedPages?: PreparedReaderPage[];
+  }): Promise<ReaderImage[]> {
   if (!workId || /[/\\]/.test(workId) || /^\.{1,2}$/.test(workId)) throw new Error(`Invalid reader ID: ${workId}`);
   const fingerprint = await mediaFingerprint(pdfPath);
   if (!fingerprint) throw new Error(`Reader PDF missing: ${pdfPath}`);
   const folder = `images/${workId}`;
   const directory = outputPath(join(outDir, folder), readonlyRoots);
-  const key = semanticHash([readerScript, fingerprint, maxWidth, quality]).slice(0, 16);
+  const options = [maxWidth, quality, includeCover, coverFallbackText, preExtractedPages?.filter(p => p.pdfPage !== 1).map(mergeBubbles)];
+  const key = semanticHash([readerScript, fingerprint, ...options]).slice(0, 16);
   const cache = join(directory, "pages.json");
   const saved = optionalJson<{ key: string; pages: ReaderImage[] }>(cache);
   if (saved?.key === key && saved.pages.every(page => existsSync(join(outDir, page.imageRelPath)))) return saved.pages;
   await mkdir(directory, { recursive: true });
-  const pages = await render<ReaderImage>(readerScript, [resolve(pdfPath), directory, folder, key, maxWidth, quality], pdfPath);
+  const pages = await render<ReaderImage>(readerScript, [resolve(pdfPath), directory, folder, key, ...options], pdfPath);
   writeJson(cache, { key, pages }, readonlyRoots);
   return pages;
 }

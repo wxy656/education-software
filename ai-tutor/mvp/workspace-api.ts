@@ -651,7 +651,7 @@ async function ensureBrowserPlayableVideo(file: string, assetId: string, videoCa
       for (const ffmpeg of [process.env.FFMPEG_PATH, bundledFfmpeg, 'ffmpeg']) {
         if (!ffmpeg) continue;
         try {
-          await runFile(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-i', file, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+          await runFile(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-i', file, '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-tune', 'animation',
             '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tempPath]);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;

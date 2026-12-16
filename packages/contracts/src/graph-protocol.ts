@@ -56,7 +56,7 @@ export type StructuredReaderSentence = Static<typeof StructuredReaderSentenceSch
 
 export const StructuredReaderPageSchema = Type.Object({
   wordGlosses: Type.Optional(Type.Record(Text, Text)), phraseGlosses: Type.Optional(Type.Record(Text, Text)),
-  pageNumber: Limit, pdfPage: Limit, half: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right")])),
+  pageNumber: Count, isCover: Type.Optional(Type.Boolean()), pdfPage: Limit, half: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right")])),
   imageRelPath: Type.Optional(RelativePosixPathSchema), text: Type.String(),
   audioStartMs: Type.Optional(Count), audioEndMs: Type.Optional(Count),
   sentences: Type.Array(StructuredReaderSentenceSchema), tokens: Type.Array(StructuredReaderTokenSchema),

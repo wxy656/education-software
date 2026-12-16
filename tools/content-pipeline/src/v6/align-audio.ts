@@ -1,0 +1,156 @@
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { StructuredReaderPage } from "@education-software/contracts";
+import { optionalJson, writeJson } from "./io.js";
+import { mediaFingerprint } from "./media-render.js";
+import { semanticHash } from "./semantic-cache.js";
+
+export type WordTimestamp = { startMs: number; endMs: number; word: string };
+type Transcript = { words: WordTimestamp[]; durationMs: number };
+
+// Known text + narration stays local in extract-readers. Remote ASR (local fallback
+// only when unconfigured) is for unknown speech. TTS uses measured segment lengths.
+// Translation, contextual glosses and digitization belong to the LLM/Vision stage.
+const script = `
+import json, sys
+from faster_whisper import WhisperModel
+model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8", local_files_only=True)
+segments, info = model.transcribe(sys.argv[1], language="en", word_timestamps=True)
+words = [dict(word=w.word.strip(), startMs=round(w.start*1000), endMs=round(w.end*1000))
+         for s in segments for w in s.words or []]
+print(json.dumps(dict(words=words, durationMs=round(info.duration*1000))))
+`;
+
+export async function transcribeWordTimestamps(audioPath: string, { cacheDir, model = "small.en" }:
+  { cacheDir?: string; model?: string } = {}): Promise<Transcript | null> {
+  const fingerprint = await mediaFingerprint(audioPath);
+  if (!fingerprint) return null;
+  const path = cacheDir && join(cacheDir, "whisper-words", semanticHash([model, fingerprint]) + ".json");
+  const valid = (data?: Transcript) => data && Number.isInteger(data.durationMs) && data.durationMs > 0
+    && Array.isArray(data.words) && data.words.length && data.words.every(w => typeof w?.word === "string"
+      && Number.isInteger(w.startMs) && Number.isInteger(w.endMs) && w.startMs >= 0 && w.endMs >= w.startMs);
+  if (path) {
+    try {
+      const saved = optionalJson<Transcript>(path);
+      if (valid(saved)) return saved!;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  let data: Transcript;
+  try {
+    const { stdout } = await promisify(execFile)("python3", ["-c", script, audioPath, model],
+      { maxBuffer: 32 * 1024 * 1024, timeout: 1800000 });
+    data = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!valid(data)) return null;
+  if (path) writeJson(path, data);
+  return data;
+}
+
+const numbers = "zero one two three four five six seven eight nine ten".split(" ");
+function normalize(word: string) {
+  const token = word.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return /^\d+$/.test(token) ? numbers[Number(token)] ?? token : token;
+}
+
+function similarity(a: string, b: string): number {
+  if (a === b) return 4;
+  if (a.length > b.length) return similarity(b, a);
+  if (a.length >= 3 && b.startsWith(a) && b.length - a.length <= 3) return 3;
+  if (a.length < 4 || b.length - a.length > 1) return 0;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  return a.slice(i + Number(a.length === b.length)) === b.slice(i + 1) ? 2 : 0;
+}
+
+type Sentence = StructuredReaderPage["sentences"][number];
+
+// Weighted longest common subsequence. Skipping speech is free. Prefer adjacent
+// matches so a repeated word in the publisher intro doesn't pull the story forward.
+function match(sentences: Sentence[], words: readonly WordTimestamp[]) {
+  const tokens = sentences.flatMap((s, index) => (s.text.match(/[a-z0-9]+(?:['’][a-z]+)*/gi) ?? [])
+    .map(word => ({ index, token: normalize(word) })));
+  const spoken = words.map(w => normalize(w.word));
+  const width = words.length + 1;
+  const trace = new Uint8Array((tokens.length + 1) * width);
+  let prev = new Int32Array(width), row = new Int32Array(width);
+  for (let i = 1; i <= tokens.length; i++) {
+    for (let j = 1; j < width; j++) {
+      const k = i * width + j;
+      const score = similarity(tokens[i - 1].token, spoken[j - 1]);
+      const adjacent = trace[k - width - 1] === 2;
+      const follows = score && i < tokens.length && j < spoken.length && similarity(tokens[i].token, spoken[j]);
+      const paired = prev[j - 1] + score * 4 + Number(adjacent) + Number(!!follows);
+      row[j] = Math.max(row[j - 1], prev[j]);
+      if (score && paired > row[j]) {
+        trace[k] = 2;
+        row[j] = paired;
+      } else if (prev[j] > row[j - 1]) trace[k] = 1;
+    }
+    [prev, row] = [row, prev];
+  }
+  for (let i = tokens.length, j = words.length; i && j;) {
+    const step = trace[i * width + j];
+    if (step === 2) {
+      const s = sentences[tokens[--i].index], w = words[--j];
+      s.startMs = w.startMs;
+      s.endMs ??= w.endMs;
+    } else if (step) i--;
+    else j--;
+  }
+}
+
+// Fill runs of unmatched sentences between anchors before padding, so short
+// gaps are available to missing lines and illustration-only pages.
+function timeSentences(sentences: Sentence[], duration: number, floor = 0) {
+  for (let i = 0; i < sentences.length;) {
+    if (sentences[i].startMs !== undefined) { i++; continue; }
+    const from = sentences[i - 1]?.endMs ?? floor;
+    let next = i + 1;
+    while (next < sentences.length && sentences[next].startMs === undefined) next++;
+    const step = ((sentences[next]?.startMs ?? duration) - from) / (next - i);
+    const first = i;
+    for (; i < next; i++) {
+      sentences[i].startMs = Math.round(from + step * (i - first));
+      sentences[i].endMs = Math.round(from + step * (i - first + 1));
+    }
+  }
+  let cursor = floor;
+  for (const [i, s] of sentences.entries()) {
+    const limit = Math.min(duration - (sentences.length - 1 - i) * 2, (sentences[i + 1]?.startMs ?? duration + 1) - 1);
+    s.startMs = Math.max(cursor, Math.min(limit - 1, s.startMs! - 100));
+    s.endMs = Math.max(s.startMs + 1, Math.min(limit, s.endMs! + 250));
+    cursor = s.endMs + 1;
+  }
+}
+
+export function alignPagesToWordTimestamps(pages: readonly StructuredReaderPage[], words: readonly WordTimestamp[], durationMs: number) {
+  const result = pages.map(page => ({ ...page, sentences: page.sentences.map(({ startMs, endMs, ...s }): Sentence => s) }));
+  const cover = result.find(p => p.isCover);
+  const storyPages = result.filter(p => !p.isCover);
+  const groups = storyPages.map(p => p.sentences.length ? p.sentences : [{ text: "", sentenceIndex: 0 } as Sentence]);
+  const story = groups.flat();
+  match(story, words);
+  const first = story.find(s => s.startMs !== undefined);
+  const missing = first ? story.indexOf(first) : story.length;
+  const storyStart = Math.floor((first?.startMs ?? durationMs) / (missing + 1));
+  const floor = cover ? Math.max(cover.sentences.length * 2, missing ? storyStart : 0) : 0;
+  timeSentences(story, durationMs, floor);
+  for (const [i, page] of storyPages.entries()) {
+    page.audioStartMs = groups[i][0].startMs;
+    page.audioEndMs = groups[i].at(-1)!.endMs;
+  }
+  if (cover) {
+    const available = story[0]?.startMs ?? durationMs;
+    match(cover.sentences, words.filter(w => w.startMs < storyStart));
+    timeSentences(cover.sentences, available);
+    const last = cover.sentences.at(-1)?.endMs ?? 0;
+    cover.audioStartMs = 0;
+    cover.audioEndMs = Math.min(available, Math.max(last + 400, Math.min(storyStart - 150, last + 1500)));
+  }
+  return result;
+}

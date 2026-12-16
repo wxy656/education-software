@@ -1,3 +1,5 @@
+export * from "./align-audio.js";
+export * from "./prepare-videos.js";
 export * from "./canonical-key.js";
 export * from "./digitize-v23.js";
 export * from "./enrich-readers.js";
@@ -11,7 +13,7 @@ export * from "./tv-practice-adapter.js";
 export * from "./semantic-config.js";
 export * from "./task-scheduler.js";
 export * from "./openai-llm.js";
-export { renderPdfContactSheets, renderPdfPages, renderReaderPages, renderVideoStoryboard, type PdfRenderOptions, type VideoStoryboardOptions } from "./media-render.js";
+export { renderPdfContactSheets, renderPdfPages, renderReaderPages, renderVideoStoryboard, type PreparedReaderPage, type PdfRenderOptions, type VideoStoryboardOptions } from "./media-render.js";
 export { QualityReportCollector } from "./step1-validator.js";
 export { cachedTask } from "./semantic-cache.js";
 export type { AsyncSeriesGraphOptions } from "./step2-llm.js";

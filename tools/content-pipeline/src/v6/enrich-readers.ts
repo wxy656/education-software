@@ -47,8 +47,8 @@ export async function enrichReaderPacks(options: EnrichReaderOptions) {
       words: [...new Set(tokens.filter(t => t.isWord).map(t => (t.normalized ?? t.text).toLowerCase()))],
     }));
     const missing = (i: number) => pages[i].words.filter(word => !pack.pages[i].wordGlosses?.[word]?.trim());
-    const complete = () => pack.pages.every((page, i) =>
-      page.sentences.every(s => s.translationZh?.trim()) && !missing(i).length);
+    const incomplete = (i: number) => pack.pages[i].sentences.some(s => !s.translationZh?.trim()) || missing(i).length;
+    const pending = pages.filter((_, i) => force || incomplete(i));
 
     function merge(result: Static<typeof Response>) {
       for (const [i, page] of pack.pages.entries()) {
@@ -56,26 +56,27 @@ export async function enrichReaderPacks(options: EnrichReaderOptions) {
         if (!data) continue;
         for (const sentence of page.sentences) {
           const zh = data.sentences.find(s => s.sentenceIndex === sentence.sentenceIndex)?.translationZh.trim();
-          if (zh) sentence.translationZh = zh;
+          if (zh && (force || !sentence.translationZh?.trim())) sentence.translationZh = zh;
         }
-        page.wordGlosses = { ...page.wordGlosses, ...glosses(data.wordGlosses, key => pages[i].words.includes(key)) };
+        page.wordGlosses = { ...page.wordGlosses, ...glosses(data.wordGlosses,
+          key => pages[i].words.includes(key) && (force || !page.wordGlosses?.[key]?.trim())) };
         const text = page.text.toLowerCase();
-        page.phraseGlosses = glosses(data.phraseGlosses ?? page.phraseGlosses ?? {},
-          key => /\S+\s+\S+/.test(key) && text.includes(key));
+        page.phraseGlosses = { ...glosses(data.phraseGlosses ?? {},
+          key => /\S+\s+\S+/.test(key) && text.includes(key)), ...(!force && page.phraseGlosses) };
       }
     }
 
     let requested = false;
-    if (force || !complete()) {
-      await cachedTask(stage, "enrich-readers", pack.workId, "book", "v1", {}, pages, value => {
+    if (pending.length) {
+      await cachedTask(stage, "enrich-readers", pack.workId, "book", "v1", {}, pending, value => {
         if (force) return undefined;
         const cached = validateSemanticJson(Response, value, pack.workId);
         merge(cached);
-        return complete() ? cached : undefined;
+        return pages.some((_, i) => incomplete(i)) ? undefined : cached;
       }, async () => {
         requested = true;
         const request = stageRequest(stage);
-        const send = () => request({ systemPrompt, userPrompt: JSON.stringify({ pages }),
+        const send = () => request({ systemPrompt, userPrompt: JSON.stringify({ pages: pending }),
           schemaName: "reader_enrichment", schema: Response, jsonObject: true });
         const result = await send().catch(error => {
           if (error instanceof TransientOpenAiError) return send();

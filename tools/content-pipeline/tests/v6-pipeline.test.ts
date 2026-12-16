@@ -1013,6 +1013,12 @@ def label(page, x, y, value):
     raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
     raw.FPDFPage_InsertObject(page, obj)
 with pdfium.PdfDocument.new() as pdf:
+    page = pdf.new_page(396, 612)
+    label(page, 30, 500, "Dinner")
+    label(page, 30, 450, "Written by Ann")
+    label(page, 30, 50, "www.readinga-z.com")
+    page.gen_content()
+    page.close()
     for rotation in [0, 180]:
         page = pdf.new_page(612, 792)
         page.set_cropbox(0, 396, 612, 792)
@@ -1042,21 +1048,27 @@ with pdfium.PdfDocument.new() as pdf:
 `, pdfPath]);
   await runGraphCli(["run-all", "--prepared-dir", prepared, "--media-root", media, "--out-dir", root,
     "--series", "raz_f", "--slice", "full", "--media-mode", "synthetic"]);
+  mkdirSync(outDir, { recursive: true });
+  const untouched = { workId: "other", relPath: "other.json", pageCount: 7 };
+  writeFileSync(join(outDir, "index.json"), JSON.stringify({ packs: [untouched] }));
   await runGraphCli(["extract-readers", "--graph-db", join(root, "knowledge-graph.sqlite"), "--media-root", media,
     "--out-dir", outDir, "--work-ids", workId, "--concurrency", "1"]);
   assert.equal(loadStructuredReaderPack(outDir, "missing"), null);
   const pack = loadStructuredReaderPack(outDir, workId)!;
   assert.deepEqual(pack.pages.map(p => [p.pageNumber, p.pdfPage, p.half, p.text]), [
-    [1, 1, "left", "They cook."], [2, 1, "right", "Chicken for dinner!"], [3, 3, undefined, "We eat."],
-    [4, 4, undefined, "A single wide page."],
+    [0, 1, undefined, "Dinner Written by Ann"],
+    [1, 2, "left", "They cook."], [2, 2, "right", "Chicken for dinner!"], [3, 4, undefined, "We eat."],
+    [4, 5, undefined, "A single wide page."],
   ]);
-  assert.ok(pack.pages[1].tokens[0].conceptId);
+  assert.ok(pack.pages[2].tokens[0].conceptId);
   assert.equal(pack.audioAssetId, "raz_narration");
-  assert.equal(pack.pages[3].audioEndMs, 1000);
-  assert.equal(JSON.parse(readFileSync(join(outDir, "index.json"), "utf8")).packs[0].pageCount, 4);
-  const cached = await renderReaderPages({ pdfPath, outDir, workId });
+  assert.equal(pack.pages[4].audioEndMs, 1000);
+  const { packs } = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8"));
+  assert.deepEqual(packs[0], untouched);
+  assert.equal(packs[1].pageCount, 5);
+  const cached = await renderReaderPages({ pdfPath, outDir, workId, coverFallbackText: pack.title });
   assert.deepEqual(cached.map(p => p.imageRelPath), pack.pages.map(p => p.imageRelPath));
-  execFileSync("python3", ["-c", "import sys; from PIL import Image; assert [Image.open(p).height > 1280 for p in sys.argv[1:]] == [True, True, True, False]",
+  execFileSync("python3", ["-c", "import sys; from PIL import Image; assert [Image.open(p).height > 1280 for p in sys.argv[1:]] == [True, True, True, True, False]",
     ...cached.map(p => join(outDir, p.imageRelPath))]);
 });
 
