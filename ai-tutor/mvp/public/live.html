@@ -5,40 +5,54 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>实时伴学 · AI 一对一视频课堂</title>
   <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/live-asr.css">
   <link rel="stylesheet" href="/live.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <h1>实时伴学</h1>
-      <nav aria-label="主导航">
-        <a class="text-button" href="/">视频课堂</a>
-        <a class="text-button" href="/library.html">课程库</a>
+      <div class="topbar-title">
+        <span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8m-7-9h1.5l1.5-2.5 2 4 1.2-1.5H17"/></svg></span>
+        <h1>实时伴学</h1>
+      </div>
+      <nav class="topbar-actions" aria-label="主导航">
+        <a class="text-button" href="/"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C9.3 4.5 6 4 3 5.1v13c3-1.1 6.3-.6 9 1.4 2.7-2 6-2.5 9-1.4v-13c-3-1.1-6.3-.6-9 1.4Zm0 0v13M6 9c1.1-.15 2.1 0 3 .4m-3 3c1.1-.15 2.1 0 3 .4m6-3.4c.9-.4 1.9-.55 3-.4"/></svg>视频课堂</a>
+        <details class="parent-menu">
+          <summary class="text-button"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>家长与设备 <span id="deviceSummary" class="device-dot" aria-live="polite">检查中</span></summary>
+          <div class="parent-menu-panel">
+            <div class="capabilities" aria-label="功能状态">
+              <span id="visionBadge" class="badge">视觉讲解：检查中</span>
+              <span id="asrBadge" class="badge">语音识别：检查中</span>
+              <span id="ttsBadge" class="badge">朗读：检查中</span>
+              <span id="realtimeBadge" class="badge">豆包实时语音：检查中</span>
+              <span id="wakeBadge" class="badge">屏幕常亮：未开启</span>
+            </div>
+            <label id="screenAudioOption" class="check"><input id="screenAudio" type="checkbox"> 共享屏幕时捕获系统声音（视浏览器支持情况）</label>
+            <a class="text-button" href="/library.html">课程库管理</a>
+          </div>
+        </details>
       </nav>
     </div>
   </header>
-  <main>
-    <div class="capabilities" aria-label="功能状态">
-      <span id="visionBadge" class="badge">视觉讲解：检查中</span>
-      <span id="asrBadge" class="badge">语音识别：检查中</span>
-      <span id="ttsBadge" class="badge">朗读：检查中</span>
-      <span id="realtimeBadge" class="badge">豆包实时语音：检查中</span>
-      <span id="wakeBadge" class="badge">屏幕常亮：未开启</span>
-    </div>
+  <main class="live-layout">
     <div class="workspace">
       <section class="panel capture" aria-labelledby="captureTitle">
         <h2 id="captureTitle">画面来源</h2>
         <div class="controls sources">
-          <button id="camera" type="button">📷 摄像头拍电视/桌面</button>
-          <button id="screen" type="button" aria-describedby="sourceHint">🖥️ 共享屏幕/窗口</button>
+          <button id="camera" type="button"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6 9.5 4h5L16 6h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3"/></svg>摄像头拍电视/桌面</button>
+          <button id="screen" type="button" aria-describedby="sourceHint"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8m-7-9h1.5l1.5-2.5 2 4 1.2-1.5H17"/></svg>共享屏幕/窗口</button>
           <button id="switchCamera" type="button" hidden>切换前后镜头</button>
-          <button id="stop" type="button" disabled>⏹ 停止画面</button>
+          <button id="stop" type="button" disabled><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>停止画面</button>
         </div>
         <p id="sourceHint" class="hint" hidden></p>
-        <label id="screenAudioOption" class="check"><input id="screenAudio" type="checkbox"> 同时捕获系统声音（视浏览器支持情况）</label>
         <div class="preview">
           <video id="video" autoplay playsinline muted aria-label="实时画面" hidden></video>
-          <div id="previewPlaceholder">打开摄像头或共享屏幕即可预览</div>
+          <div id="previewPlaceholder">
+            <span class="preview-icon"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/><circle cx="12" cy="12" r="3.5"/></svg></span>
+            <strong>等待画面</strong>
+            <span>打开摄像头或共享屏幕即可预览</span>
+          </div>
         </div>
         <p id="sourceStatus" class="status" role="status"></p>
         <div class="frame">
@@ -47,7 +61,7 @@
             <figcaption>最近截图</figcaption>
           </figure>
           <div>
-            <button id="explain" class="primary" type="button" disabled>📸 看一眼当前画面并讲解</button>
+            <button id="explain" class="primary" type="button" disabled><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/><circle cx="12" cy="12" r="3.5"/></svg>看一眼当前画面并讲解</button>
             <p class="hint">拍电视或练习册时，先看看截图上的字是否清晰，再调整角度避开反光。</p>
           </div>
         </div>
@@ -69,15 +83,15 @@
           </div>
         </form>
         <div class="controls">
-          <button id="voice" type="button" disabled>🎙️ 点击说话</button>
+          <button id="voice" class="icon-mic" type="button" disabled>点击说话</button>
           <button id="cancelVoice" type="button" class="hidden">取消录音</button>
-          <button id="realtime" type="button" hidden>豆包实时语音</button>
+          <button id="realtime" class="icon-mic" type="button" hidden>豆包实时语音</button>
           <button id="cancelRealtime" type="button" class="hidden">结束实时语音</button>
-          <button id="mute" type="button" aria-pressed="false">🔇 静音 / 停止朗读</button>
+          <button id="mute" class="icon-mute" type="button" aria-pressed="false">静音 / 停止朗读</button>
         </div>
         <p id="voiceStatus" class="status" role="status"></p>
         <p id="realtimeStatus" class="status" role="status"></p>
-        <div id="voiceReview" class="review hidden">
+        <div id="voiceReview" class="review voice-review hidden">
           <label for="candidate">识别结果，可修改</label>
           <textarea id="candidate" rows="2"></textarea>
           <p id="voiceReasons" class="hint"></p>
@@ -89,7 +103,7 @@
         </div>
         <p id="audioStatus" class="status" role="status"></p>
         <audio id="speechAudio" controls hidden></audio>
-        <button id="readAgain" type="button" hidden>🔊 朗读回答</button>
+        <button id="readAgain" type="button" hidden><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 4a4.2 4.2 0 0 1 0 6m3-9a8.5 8.5 0 0 1 0 12"/></svg>朗读回答</button>
       </section>
     </div>
   </main>

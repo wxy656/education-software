@@ -48,12 +48,36 @@ export interface GradeResult {
   isCorrect: boolean;
 }
 
-export type KeyAction = 'optionA' | 'optionB' | 'optionC' | 'optionD' | 'optionE' | 'optionF'
-  | 'previous' | 'next' | 'replay' | 'submit' | 'scrollUp' | 'scrollDown'
-  | 'optionPrevious' | 'optionNext' | 'optionToggle' | 'back' | 'redo';
+export type KeyAction =
+  | 'optionPrevious'
+  | 'optionNext'
+  | 'optionToggle'
+  | 'submit'
+  | 'previous'
+  | 'next'
+  | 'replay'
+  | 'aiAssist'
+  | 'scrollUp'
+  | 'scrollDown'
+  | 'back'
+  | 'redo';
+
+type LegacyKeyAction =
+  | 'cancel'
+  | 'optionA'
+  | 'optionB'
+  | 'optionC'
+  | 'optionD'
+  | 'optionE'
+  | 'optionF';
+
+export type PracticeTheme = 'light' | 'warm' | 'dark';
 
 export interface Settings {
   fontSize: number;
+  theme: PracticeTheme;
+  soundEnabled: boolean;
+  sessionSize: number;
   autoQuestion: boolean;
   autoExplanation: boolean;
   rate: number;
@@ -62,7 +86,7 @@ export interface Settings {
 }
 
 type SavedSettings = Partial<Omit<Settings, 'keyMap'>> & {
-  keyMap?: Settings['keyMap'] & { cancel?: string | null };
+  keyMap?: Partial<Record<KeyAction | LegacyKeyAction, string | null>>;
 };
 
 export interface QuestionRecord {

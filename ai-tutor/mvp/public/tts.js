@@ -1,5 +1,7 @@
 export function createTTSController({
   remoteAvailable = false,
+  playLabel = '🔊',
+  stopLabel = '⏹',
   fetchImpl = globalThis.fetch?.bind(globalThis),
   AudioType = globalThis.Audio,
   URLRef = globalThis.URL,
@@ -10,8 +12,9 @@ export function createTTSController({
   let current;
   let state = { phase: 'idle', text: '', provider: null };
 
-  function updateControl(run, label, status) {
-    run.button.textContent = label;
+  function showSpeaking(run, status) {
+    run.button.textContent = stopLabel;
+    run.button.title = '停止朗读';
     run.status.textContent = status;
   }
 
@@ -22,7 +25,7 @@ export function createTTSController({
   }
 
   function resetControl(run) {
-    run.button.textContent = '🔊';
+    run.button.textContent = playLabel;
     run.button.title = '朗读这段回答';
     run.button.disabled = false;
   }
@@ -43,7 +46,7 @@ export function createTTSController({
   }
 
   async function playRemote(run, token) {
-    updateControl(run, '⏹', '正在生成语音…');
+    showSpeaking(run, '正在生成语音…');
     const response = await fetchImpl('/api/speak', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -62,7 +65,7 @@ export function createTTSController({
     run.audio = audio;
     run.provider = 'remote_tts';
     state = { phase: 'playing', text: run.text, provider: run.provider };
-    updateControl(run, '⏹', '正在朗读（远端语音）');
+    showSpeaking(run, '正在朗读（远端语音）');
     await new Promise((resolve, reject) => {
       let settled = false;
       const settle = (callback, value) => {
@@ -89,9 +92,8 @@ export function createTTSController({
     utterance.lang = 'zh-CN';
     run.provider = 'browser_tts';
     state = { phase: 'playing', text: run.text, provider: run.provider };
-    updateControl(
+    showSpeaking(
       run,
-      '⏹',
       fallback ? '远端语音不可用，正在使用浏览器朗读' : '正在使用浏览器朗读',
     );
     await new Promise((resolve, reject) => {
@@ -175,7 +177,7 @@ export function createTTSController({
   }
 
   function attach({ button, status, text, textElement }) {
-    button.textContent = '🔊';
+    button.textContent = playLabel;
     button.title = '朗读这段回答';
     button.onclick = () => {
       if (current?.button === button) cancel();

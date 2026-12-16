@@ -29,6 +29,7 @@ export function createRealtimeDialogController({
   AudioContextType = globalThis.AudioContext || globalThis.webkitAudioContext,
   randomUUID = () => globalThis.crypto.randomUUID(),
   idleLabel = '🎙 开始说',
+  stopLabel = '⏹ 停止对话',
   onListeningStarted = () => {},
   onListeningCancelled = () => {},
   onUserText = () => {},
@@ -55,6 +56,10 @@ export function createRealtimeDialogController({
   let lastASRText = '';
   let assistantText = '';
 
+  const setVoiceLabel = label => {
+    elements.voice.textContent = label;
+    elements.voice.classList?.toggle('is-listening', phase === 'listening');
+  };
   const setStatus = text => { elements.status.textContent = text; };
   const hideReview = () => {
     elements.review?.classList.add('hidden');
@@ -100,7 +105,7 @@ export function createRealtimeDialogController({
     socket?.close();
     socket = undefined;
     hideReview();
-    elements.voice.textContent = idleLabel;
+    setVoiceLabel(idleLabel);
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus(message);
@@ -181,7 +186,7 @@ export function createRealtimeDialogController({
     await onListeningCancelled();
     if (token !== generation) return;
     phase = 'idle';
-    elements.voice.textContent = idleLabel;
+    setVoiceLabel(idleLabel);
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus('端到端语音对话完成');
@@ -192,7 +197,7 @@ export function createRealtimeDialogController({
     if (message.type === 'ready') {
       if (phase !== 'starting') return;
       phase = 'listening';
-      elements.voice.textContent = '⏹ 停止对话';
+      setVoiceLabel(stopLabel);
       elements.voice.disabled = false;
       elements.cancelRecording?.classList.remove('hidden');
       setStatus('正在使用豆包端到端语音对话');
@@ -276,7 +281,7 @@ export function createRealtimeDialogController({
   async function stop() {
     if (!['starting', 'listening'].includes(phase)) return;
     phase = 'processing';
-    elements.voice.textContent = '处理中…';
+    setVoiceLabel('处理中…');
     elements.voice.disabled = true;
     const token = generation;
     const remaining = pendingPCM;
@@ -301,7 +306,7 @@ export function createRealtimeDialogController({
     socket = undefined;
     void cleanupInput();
     void cleanupOutput();
-    elements.voice.textContent = idleLabel;
+    setVoiceLabel(idleLabel);
     elements.voice.disabled = false;
     elements.cancelRecording?.classList.add('hidden');
     setStatus('已取消端到端语音对话');

@@ -1,15 +1,33 @@
-.bubble .speak-button {
-  margin-left: 8px;
-  border: 0;
-  background: transparent;
-  color: #396448;
-  cursor: pointer;
-  font-size: 13px;
+.speak-button {
+  --button-icon: var(--icon-sound);
+  --button-border: transparent;
+  --button-bg: var(--accent-soft);
+  --button-text: var(--accent-active);
+  --button-size: 0.8125rem;
+  margin: 0.25rem 0.3rem 0;
+  vertical-align: middle;
 }
 
-.bubble .tts-status {
+.speak-button:hover:not(:disabled) {
+  --button-border: var(--accent-border);
+}
+
+.speak-button:disabled {
+  --button-bg: var(--surface-muted);
+  --button-text: var(--text-muted);
+}
+
+.speak-button[title="停止朗读"] {
+  --button-icon: var(--icon-stop);
+}
+
+.tts-status {
   display: block;
-  margin-top: 4px;
-  color: #7a8880;
-  font-size: 10px;
+  margin-top: 0.3rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.tts-status:empty {
+  display: none;
 }

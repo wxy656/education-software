@@ -1,5 +1,6 @@
 import { findQuestionPosition, loadBank, loadBankIndex, resourceUrl } from '../banks/index';
 import { createAudioPlayer } from '../audio/index';
+import { playSoundCue, type SoundCue } from '../audio/sfx';
 import { gradeQuestion } from '@education-software/learner-engine/grading';
 import { isPracticeBackupSnapshot } from '@education-software/learner-engine/backup';
 import { parseSpokenOptionSelection } from '@education-software/learner-engine/voice-options';
@@ -12,7 +13,7 @@ import { debugLog } from '../debug';
 import { recordLog } from '../log/index';
 import { importBankJson, importBankZip } from '../banks/import';
 import type {
-  Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, Question, QuestionState, Settings, WrongItem,
+  Attempt, AudioKind, BankEntry, KeyAction, LocalBankEntry, PracticeTheme, Question, QuestionState, Settings, WrongItem,
 } from '@education-software/contracts/practice';
 import type { Bank } from '../banks/index';
 import type { AudioState } from '../audio/index';
@@ -23,12 +24,19 @@ interface Draft {
   selectedOptionIds: string[];
 }
 
+export type PracticeMode = 'normal' | 'wrong';
+
 export interface PracticeState {
   banks: BankEntry[];
   bank: Bank | null;
-  screen: 'home' | 'practice' | 'wrongBook';
+  screen: 'home' | 'practice' | 'wrongBook' | 'settings' | 'summary';
+  mode: PracticeMode;
+  queue: number[];
+  queueIndex: number;
   position: number;
   optionCursor: number;
+  optionMoveToken: number;
+  sessionAnswers: Record<string, boolean>;
   results: Map<string, QuestionState>;
   wrong: Map<string, WrongItem>;
   drafts: Record<string, Draft>;
@@ -56,21 +64,55 @@ export interface PracticeState {
 
 export type Practice = ReturnType<typeof createPractice>;
 
+export const defaultKeyMap: Record<KeyAction, string | null> = {
+  optionPrevious: 'ArrowUp',
+  optionNext: 'ArrowDown',
+  optionToggle: 'Space',
+  submit: 'Enter',
+  previous: 'ArrowLeft',
+  next: 'ArrowRight',
+  replay: 'KeyR',
+  aiAssist: 'KeyV',
+  scrollUp: 'PageUp',
+  scrollDown: 'PageDown',
+  back: null,
+  redo: null,
+};
+
 const defaultSettings: Settings = {
   fontSize: 42,
+  theme: 'warm',
+  soundEnabled: true,
+  sessionSize: 10,
   autoQuestion: true,
   autoExplanation: true,
   rate: 1,
   lastBankId: null,
-  keyMap: {
-    optionA: 'KeyA', optionB: 'KeyB', optionC: 'KeyC',
-    optionD: 'KeyD', optionE: 'KeyE', optionF: 'KeyF',
-    previous: 'ArrowLeft', next: 'ArrowRight', replay: 'KeyR',
-    submit: 'Enter',
-    scrollUp: 'ArrowUp', scrollDown: 'ArrowDown',
-    optionPrevious: null, optionNext: null, optionToggle: null,
-  },
+  keyMap: { ...defaultKeyMap },
 };
+
+const VALID_THEMES: PracticeTheme[] = ['light', 'warm', 'dark'];
+const VALID_KEY_ACTIONS = new Set<KeyAction>(Object.keys(defaultKeyMap) as KeyAction[]);
+
+function migrateKeyMap(raw: Record<string, string | null | undefined> | undefined): Partial<Record<KeyAction, string | null>> {
+  if (!raw) return { ...defaultKeyMap };
+  const hasLegacyOptions = ['optionA', 'optionB', 'optionC', 'optionD', 'optionE', 'optionF']
+    .some((key) => raw[key] != null);
+  const hasNewOptionNav = Boolean(raw.optionPrevious || raw.optionNext || raw.optionToggle);
+  const migrated: Partial<Record<KeyAction, string | null>> = { ...defaultKeyMap };
+  for (const action of VALID_KEY_ACTIONS) {
+    if (action in raw) migrated[action] = raw[action] ?? null;
+  }
+  if (hasLegacyOptions && !hasNewOptionNav) {
+    if (migrated.scrollUp === 'ArrowUp') migrated.scrollUp = defaultKeyMap.scrollUp;
+    if (migrated.scrollDown === 'ArrowDown') migrated.scrollDown = defaultKeyMap.scrollDown;
+    migrated.optionPrevious = defaultKeyMap.optionPrevious;
+    migrated.optionNext = defaultKeyMap.optionNext;
+    migrated.optionToggle = defaultKeyMap.optionToggle;
+    if (!migrated.aiAssist) migrated.aiAssist = defaultKeyMap.aiAssist;
+  }
+  return migrated;
+}
 
 function calculateStats(bank: Bank, results: Map<string, QuestionState>) {
   let correct = 0;
@@ -96,10 +138,12 @@ export function createPractice(offline: Offline) {
   const storage = createStorage();
   const listeners = new Set<(state: PracticeState) => void>();
   const state: PracticeState = {
-    banks: [], bank: null, screen: 'home', position: 0, optionCursor: 0,
+    banks: [], bank: null, screen: 'home', mode: 'normal',
+    queue: [], queueIndex: 0, position: 0, optionCursor: 0, optionMoveToken: 0,
+    sessionAnswers: {},
     results: new Map(), wrong: new Map(), drafts: {}, sessionResult: null, stats: null,
     importing: false, importOnline: false, importCount: 0, storageStatus: '',
-    settings: { ...defaultSettings }, loading: false, submitting: false,
+    settings: { ...defaultSettings, keyMap: { ...defaultKeyMap } }, loading: false, submitting: false,
     error: '', notice: '',
     audio: { status: 'idle', kind: null, message: '' },
     offline: { ...offline.state },
@@ -111,6 +155,9 @@ export function createPractice(offline: Offline) {
   let progressWrites = Promise.resolve();
   let settingsWrites = Promise.resolve();
   const notify = () => listeners.forEach((listener) => listener(state));
+  const cue = (kind: SoundCue) => {
+    if (state.settings.soundEnabled) playSoundCue(kind);
+  };
   offline.subscribe((status) => {
     state.offline = status;
     notify();
@@ -126,6 +173,7 @@ export function createPractice(offline: Offline) {
     const draft = question && state.drafts[question.id];
     return draft?.revision === question?.revision ? draft : null;
   };
+  const isHomeOrSettings = () => state.screen === 'home' || state.screen === 'settings';
   const player = createAudioPlayer((details) => {
     if (state.screen !== 'practice' || state.bank?.bankId !== details.bankId ||
         currentQuestion()?.id !== details.questionId) return;
@@ -179,10 +227,16 @@ export function createPractice(offline: Offline) {
   }
 
   function progressSnapshot() {
-    return { bankId: state.bank!.bankId, questionId: currentQuestion()?.id ?? null };
+    return {
+      bankId: state.bank!.bankId,
+      questionId: state.mode === 'wrong'
+        ? (state.savedQuestionId ?? null)
+        : (currentQuestion()?.id ?? null),
+    };
   }
 
   function saveProgress() {
+    if (state.mode === 'wrong' || !state.bank) return;
     const snapshot = progressSnapshot();
     progressWrites = progressWrites.catch(() => {}).then(() => storage.saveProgress(snapshot));
     progressWrites.catch((error) => {
@@ -195,7 +249,7 @@ export function createPractice(offline: Offline) {
     });
   }
 
-  async function loadSelectedBank(entry: BankEntry) {
+  async function loadSelectedBank(entry: BankEntry, keepScreen = false) {
     const bank = await loadBank(entry);
     const saved = await storage.readBankState(entry.bankId);
     state.bank = bank;
@@ -203,10 +257,14 @@ export function createPractice(offline: Offline) {
     state.wrong = new Map(saved.wrong.map((item) => [item.questionId, item]));
     state.drafts = {};
     state.sessionResult = null;
+    state.mode = 'normal';
+    state.queue = [];
+    state.queueIndex = 0;
     state.position = 0;
+    state.sessionAnswers = {};
     state.stats = calculateStats(bank, state.results);
     state.savedQuestionId = saved.progress?.questionId ?? null;
-    state.screen = 'home';
+    if (!keepScreen) state.screen = 'home';
     state.notice = '';
     state.audio = { status: 'idle', kind: null, message: '' };
     offline.selectBank(bank);
@@ -233,11 +291,21 @@ export function createPractice(offline: Offline) {
       ]);
       const banks = [...builtIn.filter((item) => !catalog.some((local) => local.bankId === item.bankId)), ...catalog];
       const savedSettings = settings ?? {};
-      const { cancel, ...savedKeyMap } = savedSettings.keyMap ?? {};
+      const theme = VALID_THEMES.includes(savedSettings.theme as PracticeTheme)
+        ? (savedSettings.theme as PracticeTheme)
+        : defaultSettings.theme;
+      const rawSessionSize = savedSettings.sessionSize;
+      const sessionSize = typeof rawSessionSize === 'number' && Number.isInteger(rawSessionSize) && rawSessionSize >= 0
+        ? rawSessionSize
+        : defaultSettings.sessionSize;
       state.settings = {
-        ...defaultSettings, ...savedSettings,
+        ...defaultSettings,
+        ...savedSettings,
+        theme,
+        soundEnabled: savedSettings.soundEnabled ?? defaultSettings.soundEnabled,
+        sessionSize,
         fontSize: Math.max(32, Math.min(80, savedSettings.fontSize ?? defaultSettings.fontSize)),
-        keyMap: { ...defaultSettings.keyMap, ...savedKeyMap },
+        keyMap: migrateKeyMap(savedSettings.keyMap as Record<string, string | null | undefined> | undefined),
       };
       state.banks = banks;
       const entry = banks.find((bank) => bank.bankId === state.settings.lastBankId) ?? banks[0];
@@ -278,10 +346,22 @@ export function createPractice(offline: Offline) {
     }
   }
 
-  function enterQuestion(position: number) {
-    if (!state.bank?.questions[position] || state.submitting) return;
+  function activeWrongIndices() {
+    if (!state.bank) return [];
+    const indices: number[] = [];
+    for (const [index, question] of state.bank.questions.entries()) {
+      const item = state.wrong.get(question.id);
+      if (item?.active && item.revision === question.revision) indices.push(index);
+    }
+    return indices;
+  }
+
+  function enterQueueIndex(index: number) {
+    const position = state.queue[index];
+    if (position === undefined || !state.bank?.questions[position] || state.submitting) return;
     resetQuestionExtras();
     player.stop();
+    state.queueIndex = index;
     state.position = position;
     state.optionCursor = 0;
     state.screen = 'practice';
@@ -290,11 +370,16 @@ export function createPractice(offline: Offline) {
     state.error = '';
     state.audio = { status: 'idle', kind: null, message: '' };
     const question = currentQuestion()!;
-    state.savedQuestionId = question.id;
-    saveProgress();
+    if (state.mode === 'normal') {
+      state.savedQuestionId = question.id;
+      saveProgress();
+    }
     debugLog('进入题目', {
       bankId: state.bank.bankId,
       version: state.bank.version,
+      mode: state.mode,
+      queueIndex: index,
+      queueLength: state.queue.length,
       questionId: question.id,
       type: question.type,
       selectedOptionIds: [],
@@ -302,6 +387,7 @@ export function createPractice(offline: Offline) {
     });
     recordLog('进入题目', {
       bankId: state.bank.bankId,
+      mode: state.mode,
       questionId: question.id,
       type: question.type,
     });
@@ -309,12 +395,97 @@ export function createPractice(offline: Offline) {
     if (state.settings.autoQuestion) playAudio('question', true);
   }
 
+  function startNormalQueueFrom(startPos: number) {
+    if (!state.bank?.questions.length) return;
+    const total = state.bank.questions.length;
+    const clamped = Math.max(0, Math.min(total - 1, startPos));
+    state.mode = 'normal';
+    state.sessionAnswers = {};
+    if (state.settings.sessionSize > 0) {
+      const end = Math.min(total, clamped + state.settings.sessionSize);
+      state.queue = Array.from({ length: end - clamped }, (_, offset) => clamped + offset);
+      enterQueueIndex(0);
+    } else {
+      state.queue = Array.from({ length: total }, (_, index) => index);
+      enterQueueIndex(clamped);
+    }
+  }
+
   function start() {
     if (!state.bank?.questions.length || state.loading) return;
     const savedPosition = state.bank.positionById.get(state.savedQuestionId!);
     state.notice = state.savedQuestionId && savedPosition === undefined
       ? '上次浏览的题目已移除，已从第一题开始。' : '';
-    enterQuestion(savedPosition ?? 0);
+    startNormalQueueFrom(savedPosition ?? 0);
+  }
+
+  function startWrongPractice(limit?: number) {
+    if (!state.bank || state.loading || state.submitting) return;
+    const indices = activeWrongIndices();
+    if (!indices.length) {
+      state.notice = '目前没有错题。';
+      notify();
+      return;
+    }
+    const queue = limit && limit > 0 ? indices.slice(0, limit) : indices;
+    state.mode = 'wrong';
+    state.queue = queue;
+    state.sessionAnswers = {};
+    state.notice = '';
+    enterQueueIndex(0);
+  }
+
+  function sessionWrongIndices() {
+    if (!state.bank) return [];
+    return state.queue.filter((position) => {
+      const question = state.bank?.questions[position];
+      return question ? state.sessionAnswers[question.id] === false : false;
+    });
+  }
+
+  function startSessionWrongPractice() {
+    const indices = sessionWrongIndices();
+    if (!indices.length || state.loading || state.submitting) return;
+    state.mode = 'wrong';
+    state.queue = indices;
+    state.sessionAnswers = {};
+    state.notice = '';
+    enterQueueIndex(0);
+  }
+
+  function hasMoreAfterGroup() {
+    if (!state.bank || state.mode !== 'normal' || !state.queue.length) return false;
+    return state.queue[state.queue.length - 1] + 1 < state.bank.questions.length;
+  }
+
+  function continueNextGroup() {
+    if (!hasMoreAfterGroup() || state.loading || state.submitting) return;
+    const nextStart = state.queue[state.queue.length - 1] + 1;
+    state.notice = '';
+    startNormalQueueFrom(nextStart);
+  }
+
+  function finishSession() {
+    if (state.submitting) return;
+    resetQuestionExtras();
+    player.stop();
+    if (state.mode === 'normal' && hasMoreAfterGroup() && state.bank) {
+      const nextQuestion = state.bank.questions[state.queue[state.queue.length - 1] + 1];
+      if (nextQuestion) {
+        state.savedQuestionId = nextQuestion.id;
+        progressWrites = progressWrites.catch(() => {}).then(() => storage.saveProgress({
+          bankId: state.bank!.bankId,
+          questionId: nextQuestion.id,
+        }));
+      }
+    }
+    state.screen = 'summary';
+    state.drafts = {};
+    state.sessionResult = null;
+    state.error = '';
+    state.notice = '';
+    cue('complete');
+    notify();
   }
 
   async function resetFromStart() {
@@ -328,10 +499,11 @@ export function createPractice(offline: Offline) {
       state.results = new Map();
       state.drafts = {};
       state.sessionResult = null;
+      state.sessionAnswers = {};
       state.stats = calculateStats(state.bank, state.results);
       state.savedQuestionId = state.bank.questions[0].id;
       state.notice = '';
-      enterQuestion(0);
+      startNormalQueueFrom(0);
     } catch (error) {
       state.error = `从头开始失败：${(error as Error).message}`;
     } finally {
@@ -349,19 +521,28 @@ export function createPractice(offline: Offline) {
       return;
     }
     state.notice = '';
-    enterQuestion(position);
+    startNormalQueueFrom(position);
   }
 
   function move(offset: number) {
     if (state.submitting) return;
-    const position = state.position + offset;
-    if (!state.bank?.questions[position]) {
-      state.notice = offset > 0 ? '已经是最后一题。' : '已经是第一题。';
+    const nextIndex = state.queueIndex + offset;
+    if (nextIndex >= state.queue.length) {
+      if (currentResult()) {
+        finishSession();
+        return;
+      }
+      state.notice = '已经是本组最后一题。';
+      notify();
+      return;
+    }
+    if (nextIndex < 0) {
+      state.notice = '已经是本组第一题。';
       notify();
       return;
     }
     state.notice = '';
-    enterQuestion(position);
+    enterQueueIndex(nextIndex);
   }
 
   function backToBanks() {
@@ -373,20 +554,40 @@ export function createPractice(offline: Offline) {
     state.sessionResult = null;
     state.error = '';
     state.notice = '';
-    saveProgress();
+    if (state.mode === 'normal') saveProgress();
     notify();
   }
 
   function openWrongBook() {
-    if (state.screen !== 'home' || !state.bank || state.loading) return;
+    if (!isHomeOrSettings() || !state.bank || state.loading) return;
     state.screen = 'wrongBook';
     state.error = '';
+    state.notice = '';
     notify();
   }
 
   function closeWrongBook() {
     state.screen = 'home';
     state.error = '';
+    state.notice = '';
+    notify();
+  }
+
+  function openSettings() {
+    if (state.loading || state.submitting) return;
+    resetQuestionExtras();
+    player.stop();
+    state.screen = 'settings';
+    state.error = '';
+    state.notice = '';
+    notify();
+  }
+
+  function closeSettings() {
+    if (state.importing) return;
+    state.screen = 'home';
+    state.error = '';
+    state.notice = '';
     notify();
   }
 
@@ -417,19 +618,29 @@ export function createPractice(offline: Offline) {
       : selected.includes(optionId) ? selected.filter((id) => id !== optionId) : [...selected, optionId];
     setDraftSelection(question, selectedOptionIds, optionId);
     state.voiceHint = '';
+    cue('toggle');
     notify();
   }
 
   function setDraftSelection(question: Question, selectedOptionIds: string[], focusId = selectedOptionIds[0]) {
     state.drafts = { ...state.drafts, [question.id]: { revision: question.revision, selectedOptionIds } };
-    state.optionCursor = Math.max(0, question.options.findIndex((option) => option.id === focusId));
+    if (focusId) {
+      const idx = question.options.findIndex((option) => option.id === focusId);
+      if (idx >= 0) state.optionCursor = idx;
+    }
     state.error = '';
   }
 
   async function listenForOption() {
     const question = currentQuestion();
     if (!voiceSelectionSupported || state.screen !== 'practice' || !question || currentResult()
-        || state.submitting || voiceCapture) return;
+        || state.submitting) return;
+    if (voiceCapture) {
+      stopVoiceCapture();
+      state.voiceHint = '已停止收音。';
+      notify();
+      return;
+    }
     player.stop();
     const controller = new AbortController();
     voiceCapture = controller;
@@ -454,6 +665,7 @@ export function createPractice(offline: Offline) {
       setDraftSelection(question, selection.optionIds);
       const labels = selection.optionIds.map(id => question.options.find(option => option.id === id)?.label ?? id);
       state.voiceHint = `听到「${transcript.trim()}」→ 已选 ${labels.join('、')}，确认后按提交`;
+      cue('toggle');
     } else if (selection.kind === 'submit') {
       if (currentDraft()?.selectedOptionIds.length) return submit();
       state.voiceHint = '请先选答案，再说“提交”。';
@@ -461,12 +673,12 @@ export function createPractice(offline: Offline) {
       setDraftSelection(question, []);
       state.voiceHint = '已清空，请重新选择。';
     } else {
-      state.voiceHint = '没听清你选了哪个，请试着说“选第二个”，或直接点击选项。';
+      state.voiceHint = '没听清你选了哪个，请试着说“选第二个”，或直接按键选择。';
     }
     notify();
   }
 
-  async function explainAnswer() {
+  async function explainAnswer({ autoSpeak = false } = {}) {
     const question = currentQuestion();
     const result = currentResult();
     if (!question || !result || aiRequest || state.aiExplanation) return;
@@ -477,7 +689,7 @@ export function createPractice(offline: Offline) {
     }
     const config = readAiConfig();
     if (!config) {
-      state.aiMessage = '请家长在题库管理页的“AI 讲解设置”中完成配置。';
+      state.aiMessage = '请家长在“家长设置 → AI 讲解设置”中完成配置。';
       notify();
       return;
     }
@@ -486,11 +698,15 @@ export function createPractice(offline: Offline) {
     state.aiLoading = true;
     state.aiMessage = '';
     notify();
+    let loaded = false;
     try {
       const { explanation } = await requestAiExplanation({
         question, selectedOptionIds: result.selectedOptionIds, correctOptionIds: question.correctOptionIds,
       }, config, controller.signal);
-      if (!controller.signal.aborted) state.aiExplanation = explanation;
+      if (!controller.signal.aborted) {
+        state.aiExplanation = explanation;
+        loaded = true;
+      }
     } catch {
       if (!controller.signal.aborted) state.aiMessage = '暂时无法获取 AI 讲解，请检查设置或稍后重试。';
     } finally {
@@ -498,6 +714,7 @@ export function createPractice(offline: Offline) {
         aiRequest = null;
         state.aiLoading = false;
         notify();
+        if (loaded && autoSpeak && explanationSpeechSupported) toggleAiSpeech();
       }
     }
   }
@@ -514,10 +731,31 @@ export function createPractice(offline: Offline) {
     notify();
   }
 
+  function triggerAiAssist() {
+    if (state.screen !== 'practice' || state.submitting) return;
+    if (!currentResult()) {
+      if (!voiceSelectionSupported) {
+        state.voiceHint = '当前浏览器不支持语音选答案。';
+        notify();
+        return;
+      }
+      void listenForOption();
+      return;
+    }
+    if (state.aiLoading) return;
+    if (!state.aiExplanation) void explainAnswer({ autoSpeak: true });
+    else toggleAiSpeech();
+  }
+
   async function submit() {
     const question = currentQuestion();
     const draft = currentDraft();
-    if (!question || !draft?.selectedOptionIds.length || state.submitting) return;
+    if (!question || state.submitting) return;
+    if (!draft?.selectedOptionIds.length) {
+      state.notice = '请先勾选一个选项，再提交。';
+      notify();
+      return;
+    }
     stopVoiceCapture();
     state.voiceHint = '';
     player.stop();
@@ -531,6 +769,7 @@ export function createPractice(offline: Offline) {
     const progress = progressSnapshot();
     state.submitting = true;
     state.error = '';
+    state.notice = '';
     notify();
     debugLog('提交判题', {
       bankId: attempt.bankId,
@@ -548,6 +787,7 @@ export function createPractice(offline: Offline) {
       await storage.saveAttempt(attempt, progress);
       state.drafts = {};
       state.sessionResult = attempt;
+      state.sessionAnswers = { ...state.sessionAnswers, [question.id]: attempt.isCorrect };
       state.results.set(question.id, {
         bankId: attempt.bankId, questionId: question.id, revision: question.revision,
         isCorrect: attempt.isCorrect, submittedAt: attempt.submittedAt,
@@ -576,7 +816,10 @@ export function createPractice(offline: Offline) {
     } finally {
       state.submitting = false;
       notify();
-      if (saved && state.settings.autoExplanation) playAudio('explanation', true);
+      if (saved) {
+        cue(attempt.isCorrect ? 'correct' : 'incorrect');
+        if (state.settings.autoExplanation) playAudio('explanation', true);
+      }
     }
   }
 
@@ -608,8 +851,23 @@ export function createPractice(offline: Offline) {
     updateSettings({ fontSize: Math.max(32, Math.min(80, state.settings.fontSize + delta)) });
   }
 
+  function setTheme(theme: PracticeTheme) {
+    if (!VALID_THEMES.includes(theme)) return;
+    updateSettings({ theme });
+  }
+
+  function setSoundEnabled(soundEnabled: boolean) {
+    updateSettings({ soundEnabled });
+    if (soundEnabled) playSoundCue('toggle');
+  }
+
+  function setSessionSize(sessionSize: number) {
+    if (!Number.isInteger(sessionSize) || sessionSize < 0) return;
+    updateSettings({ sessionSize });
+  }
+
   function setKeyBinding(action: KeyAction, code: string) {
-    if (!(action in defaultSettings.keyMap) && !['back', 'redo'].includes(action)) return;
+    if (!VALID_KEY_ACTIONS.has(action)) return;
     const keyMap = { ...state.settings.keyMap };
     for (const name of Object.keys(keyMap) as KeyAction[]) {
       if (keyMap[name] === code) keyMap[name] = null;
@@ -618,20 +876,35 @@ export function createPractice(offline: Offline) {
     updateSettings({ keyMap });
   }
 
-  function performAction(action: string) {
-    if (state.screen !== 'practice') return;
-    if (action.startsWith('option') && action.length === 7) {
-      const index = action.charCodeAt(6) - 65;
-      const option = currentQuestion()?.options[index];
-      if (option) selectOption(option.id);
+  function clearKeyBinding(action: KeyAction) {
+    if (!VALID_KEY_ACTIONS.has(action)) return;
+    const keyMap = { ...state.settings.keyMap, [action]: null };
+    updateSettings({ keyMap });
+  }
+
+  function resetKeyBindings() {
+    updateSettings({ keyMap: { ...defaultKeyMap } });
+  }
+
+  function performAction(action: KeyAction) {
+    if (state.screen === 'summary') {
+      if (action === 'submit' || action === 'next') {
+        if (hasMoreAfterGroup()) continueNextGroup();
+        else backToBanks();
+      } else if (action === 'back') {
+        backToBanks();
+      }
       return;
     }
+    if (state.screen !== 'practice') return;
     switch (action) {
       case 'optionPrevious':
       case 'optionNext': {
         const length = currentQuestion()?.options.length ?? 0;
         if (!currentResult() && length) {
           state.optionCursor = (state.optionCursor + (action === 'optionNext' ? 1 : length - 1)) % length;
+          state.optionMoveToken += 1;
+          cue('move');
           notify();
         }
         break;
@@ -641,10 +914,14 @@ export function createPractice(offline: Offline) {
         if (option) selectOption(option.id);
         break;
       }
-      case 'submit': submit(); break;
+      case 'submit':
+        if (currentResult()) move(1);
+        else void submit();
+        break;
       case 'previous': move(-1); break;
       case 'next': move(1); break;
       case 'replay': playAudio(currentResult() ? 'explanation' : 'question'); break;
+      case 'aiAssist': triggerAiAssist(); break;
       case 'back': backToBanks(); break;
       case 'redo': redo(); break;
     }
@@ -675,7 +952,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function importBackup(file: Blob) {
-    if (state.screen !== 'home' || state.loading || state.importing) return;
+    if (!isHomeOrSettings() || state.loading || state.importing) return;
     state.loading = true;
     state.error = '';
     state.notice = '';
@@ -686,7 +963,7 @@ export function createPractice(offline: Offline) {
       await progressWrites.catch(() => {});
       await storage.importSnapshot(incoming);
       const entry = state.banks.find((bank) => bank.bankId === state.bank?.bankId);
-      if (entry) await loadSelectedBank(entry);
+      if (entry) await loadSelectedBank(entry, state.screen === 'settings');
       state.notice = '学习备份已导入。';
     } catch (error) {
       state.error = `导入学习备份失败：${(error as Error).message}`;
@@ -697,7 +974,7 @@ export function createPractice(offline: Offline) {
   }
 
   async function installBank(fileOrUrl: Blob | string) {
-    if (state.screen !== 'home' || state.loading || state.importing || state.submitting) return;
+    if (!isHomeOrSettings() || state.loading || state.importing || state.submitting) return;
     state.importing = true;
     state.importOnline = typeof fileOrUrl === 'string';
     state.importCount = 0;
@@ -716,7 +993,7 @@ export function createPractice(offline: Offline) {
       const builtIn = await loadBankIndex().catch(() => []);
       const catalog = await storage.readCatalog();
       state.banks = [...builtIn.filter((item) => !catalog.some((local) => local.bankId === item.bankId)), ...catalog];
-      await loadSelectedBank(entry);
+      await loadSelectedBank(entry, state.screen === 'settings');
       const persisted = await navigator.storage?.persist?.().catch(() => false);
       const estimate = await navigator.storage?.estimate?.().catch(() => null);
       state.storageStatus = `${estimate ? `本机已使用约 ${Math.round((estimate.usage ?? 0) / 1048576)} MiB；` : ''}${persisted
@@ -737,12 +1014,14 @@ export function createPractice(offline: Offline) {
   }
 
   async function deleteLocalBank() {
-    if (!state.bank?.local || state.screen !== 'home' || state.loading || state.importing) return;
+    if (!state.bank?.local || !isHomeOrSettings() || state.loading || state.importing) return;
     const { bankId, cacheName } = state.bank;
+    const onSettings = state.screen === 'settings';
     try {
       await storage.removeCatalog(bankId);
       await caches.delete(cacheName);
       await initialize();
+      if (onSettings) state.screen = 'settings';
       state.notice = '本机题库资源已删除，学习记录仍保留。';
       notify();
     } catch (error) {
@@ -753,15 +1032,17 @@ export function createPractice(offline: Offline) {
 
   return {
     state, subscribe: (listener: (state: PracticeState) => void) => listeners.add(listener), currentQuestion, currentResult, currentDraft,
-    initialize, selectBank, start, resetFromStart, jumpToNumber, move, backToBanks,
-    openWrongBook, closeWrongBook, removeWrong,
-    selectOption, submit, redo, changeFontSize,
-    listenForOption, explainAnswer, toggleAiSpeech,
-    setKeyBinding, performAction,
+    activeWrongIndices, sessionWrongIndices, hasMoreAfterGroup,
+    initialize, selectBank, start, startWrongPractice, startSessionWrongPractice,
+    continueNextGroup, finishSession, resetFromStart, jumpToNumber, move, backToBanks,
+    openWrongBook, closeWrongBook, openSettings, closeSettings, removeWrong,
+    selectOption, submit, redo, changeFontSize, setTheme, setSoundEnabled, setSessionSize,
+    listenForOption, explainAnswer, toggleAiSpeech, triggerAiAssist,
+    setKeyBinding, clearKeyBinding, resetKeyBindings, performAction,
     playQuestion: () => playAudio('question'), playExplanation: () => playAudio('explanation'),
     setAutoPlay, changeRate, installBank, deleteLocalBank, exportBackup, importBackup,
     activateUpdate: () => {
-      if (state.screen === 'home' && !state.submitting) offline.activateUpdate();
+      if (isHomeOrSettings() && !state.submitting) offline.activateUpdate();
     },
   };
 }

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>一对一视频课堂 MVP</title>
   <link href="https://vjs.zencdn.net/8.23.4/video-js.css" rel="stylesheet" />
+  <link href="/tokens.css" rel="stylesheet" />
   <link href="/styles.css" rel="stylesheet" />
   <link href="/live-asr.css" rel="stylesheet" />
   <link href="/tts.css" rel="stylesheet" />
@@ -14,17 +15,44 @@
   <link href="/course-tree.css" rel="stylesheet" />
 </head>
 <body>
-  <header class="topbar"><div><span class="eyebrow">AI一对一视频课堂</span><h1 id="courseTitle">正在加载课程</h1></div><div class="topbar-actions"><button id="toggleCourseTree" class="text-button" aria-controls="courseNavigation" aria-expanded="false">☰ 播放目录</button><a class="text-button" href="/library.html">课程库</a><a class="text-button" href="/live.html">实时伴学</a><div id="modeBadge" class="badge">连接中</div></div></header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-title">
+        <span class="brand-mark"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C9.3 4.5 6 4 3 5.1v13c3-1.1 6.3-.6 9 1.4 2.7-2 6-2.5 9-1.4v-13c-3-1.1-6.3-.6-9 1.4Zm0 0v13M6 9c1.1-.15 2.1 0 3 .4m-3 3c1.1-.15 2.1 0 3 .4m6-3.4c.9-.4 1.9-.55 3-.4"/></svg></span>
+        <h1 id="courseTitle">正在加载课程</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="toggleCourseTree" class="text-button icon-list" aria-controls="courseNavigation" aria-expanded="false">播放目录</button>
+        <a class="text-button" href="/live.html"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8m-7-9h1.5l1.5-2.5 2 4 1.2-1.5H17"/></svg>实时伴学</a>
+        <details class="parent-menu">
+          <summary class="text-button"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>家长工具</summary>
+          <div class="parent-menu-panel">
+            <div class="parent-menu-row"><span>服务状态</span><div id="modeBadge" class="badge">连接中</div></div>
+            <a class="text-button" href="/library.html">课程库管理</a>
+            <button id="togglePreSession" class="text-button" type="button">查看本课计划</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </header>
   <main class="layout course-navigation-collapsed">
     <section id="preSession" class="pre-session" aria-live="polite">
       <div class="pre-session-head">
-        <div><span class="section-kicker">开始前</span><strong id="preSessionStatus">正在准备本课</strong></div>
-        <div class="pre-session-actions"><button id="preSessionRetry" class="text-button hidden">重新准备</button><button id="preSessionStart" class="send-button" disabled>开始视频</button></div>
+        <div class="pre-session-heading">
+          <span class="pre-session-mark"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C9.3 4.5 6 4 3 5.1v13c3-1.1 6.3-.6 9 1.4 2.7-2 6-2.5 9-1.4v-13c-3-1.1-6.3-.6-9 1.4Zm0 0v13M6 9c1.1-.15 2.1 0 3 .4m-3 3c1.1-.15 2.1 0 3 .4m6-3.4c.9-.4 1.9-.55 3-.4"/></svg></span>
+          <div><h2>课前准备</h2><strong id="preSessionStatus">正在准备本课</strong></div>
+        </div>
+        <div class="pre-session-actions"><button id="preSessionRetry" class="text-button hidden">重新准备</button><button id="preSessionStart" class="send-button" disabled><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg>开始视频</button></div>
       </div>
       <div id="preSessionContent" class="pre-session-content hidden">
-        <div><h2>本课重点</h2><ul id="preSessionFocus"></ul></div>
-        <div><h2>老师会留意</h2><ul id="preSessionInterventions"></ul></div>
-        <div><h2>课后确认</h2><ul id="preSessionPostGoals"></ul></div>
+        <div class="pre-session-focus-block"><h2>本课重点</h2><ul id="preSessionFocus"></ul></div>
+        <details class="pre-session-parent disclosure">
+          <summary>查看教学介入与课后计划（家长）</summary>
+          <div class="pre-session-parent-grid">
+            <div><h2>老师会留意</h2><ul id="preSessionInterventions"></ul></div>
+            <div><h2>课后确认</h2><ul id="preSessionPostGoals"></ul></div>
+          </div>
+        </details>
       </div>
       <div id="preSessionWarmup" class="pre-session-warmup hidden"><h2>先想一想</h2><div id="preSessionWarmupList"></div></div>
     </section>
@@ -36,17 +64,33 @@
     <section class="lesson-column">
       <p id="courseSwitchError" class="course-switch-error hidden" role="alert"></p>
       <p id="mockCourseNote" class="mock-course-note hidden">当前为模拟课程：字幕、知识点和问题均为演示数据，不计入学习记录。</p>
-      <div class="player-shell"><video-js id="player" class="video-js vjs-big-play-centered" controls preload="metadata" playsinline></video-js></div>
-      <div class="timeline-card"><div class="section-title"><span>本节知识点</span><span id="currentTime">00:00:00</span></div><div id="pointList" class="point-list"></div></div>
-      <div class="subtitle-card"><div class="section-title"><span>当前字幕</span><button id="askAtTime" class="text-button">就这里提问</button></div><p id="subtitle">播放后显示当前字幕。</p></div>
+      <div class="player-shell">
+        <div id="playerEmpty" class="player-empty" hidden>
+          <h2>还没有可播放的课程</h2>
+          <p>选择已准备好的视频，或到课程库添加新视频。</p>
+          <div class="player-empty-actions">
+            <button id="openCourseTree" class="text-button" type="button" aria-controls="courseNavigation">打开播放目录</button>
+            <a class="text-button primary" href="/library.html">前往课程库</a>
+          </div>
+        </div>
+        <video-js id="player" class="video-js vjs-big-play-centered" controls preload="metadata" playsinline></video-js>
+      </div>
+      <div class="timeline-card">
+        <div class="section-title"><h2>本节知识点</h2><div class="time-chip"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="currentTime">00:00:00</span></div></div>
+        <div id="pointList" class="point-list"></div>
+      </div>
+      <div class="subtitle-card">
+        <div><h2>当前字幕</h2><p id="subtitle">播放后显示当前字幕。</p></div>
+        <button id="askAtTime" class="text-button"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M7.5 11H9l1.2-2.4 2.2 4.8 1.3-2.4h2.8"/></svg>就这里提问</button>
+      </div>
       <section id="mockQuestion" class="hidden"><p id="mockQuestionText"></p><button id="mockContinue" class="send-button">继续播放</button></section>
     </section>
   </main>
-  <button id="assistantLauncher" class="assistant-launcher" aria-label="打开语音助手" aria-haspopup="dialog" aria-expanded="false" aria-controls="assistantDialog"><span aria-hidden="true">🤖</span><span>问问老师</span></button>
-  <dialog id="assistantDialog" class="assistant-dialog" aria-labelledby="assistantTitle">
+  <button id="assistantLauncher" class="assistant-launcher" aria-label="打开语音助手" aria-haspopup="dialog" aria-expanded="false" aria-controls="assistantDialog"><span class="launcher-mark" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M7.5 11H9l1.2-2.4 2.2 4.8 1.3-2.4h2.8"/></svg></span><span>问问老师</span></button>
+  <dialog id="assistantDialog" class="assistant-dialog" data-page="main" aria-labelledby="assistantTitle">
     <aside class="coach-panel">
-      <div class="coach-head"><div class="avatar" aria-hidden="true">🤖</div><div><h2 id="assistantTitle">小课老师</h2><p id="contextLabel">等待课程开始</p><p id="sessionPhase" class="session-phase">课中状态：pre_session</p></div><button id="assistantClose" class="text-button" aria-label="关闭助手">✕</button></div>
-      <nav class="assistant-nav" aria-label="助手页面"><button id="assistantBack" class="text-button hidden">← 返回</button><button id="questionHistory" class="text-button">历史问题</button><button id="chatHistory" class="text-button">聊天记录</button><button id="assistantMoreButton" class="text-button">更多</button></nav>
+      <div class="coach-head"><div class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 3v-3H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M7.5 11H9l1.2-2.4 2.2 4.8 1.3-2.4h2.8"/></svg></div><div><h2 id="assistantTitle">小课老师</h2><p id="contextLabel">等待课程开始</p><p id="sessionPhase" class="session-phase">课中状态：pre_session</p></div><button id="assistantClose" class="text-button icon-button" aria-label="关闭助手"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+      <nav class="assistant-nav" aria-label="助手页面"><button id="assistantBack" class="text-button hidden"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6 6-6-6 6-6"/></svg>返回</button><button id="questionHistory" class="text-button">历史问题</button><button id="chatHistory" class="text-button">聊天记录</button><button id="assistantMoreButton" class="text-button">家长工具</button></nav>
       <p id="assistantHint" class="assistant-hint">有什么想和老师聊聊？</p>
       <p id="assistantEmpty" class="assistant-empty hidden">这里还没有记录。</p>
       <p id="assistantError" class="interaction-failure hidden" role="alert"></p>
@@ -58,8 +102,11 @@
         <button id="dialogueResolve" class="text-button">这个疑问已解决</button>
         <button id="dialogueDefer" class="text-button">留到本课稍后</button>
       </div>
-      <label for="dialogueHistory">本课未完成的讨论</label>
-      <select id="dialogueHistory"></select><button id="dialogueRestore" class="text-button">继续这段讨论</button>
+      <div class="dialogue-restore">
+        <label for="dialogueHistory">本课未完成的讨论</label>
+        <select id="dialogueHistory"></select>
+        <button id="dialogueRestore" class="text-button">继续这段讨论</button>
+      </div>
       <section id="inSessionInteraction" class="in-session-interaction hidden" aria-live="polite">
         <p id="inSessionText"></p>
         <p id="inSessionFailure" class="interaction-failure hidden">AI 暂时不可用，可以跳过本次互动继续视频。</p>
@@ -93,7 +140,8 @@
       </div>
       <div class="composer">
         <div id="dialogueInputOptions" class="hidden"><label for="inputIntent">这次想说：</label><select id="inputIntent"><option value="message">讨论或追问</option><option value="answer">回答原题</option></select><button id="returnToQuestion" class="text-button">返回原题</button></div>
-        <div class="voice-primary"><button id="voice" class="voice-main" title="语音提问">🎙 开始说</button><button id="voiceCancel" class="text-button hidden">取消录音</button><button id="keyboardToggle" class="text-button" aria-expanded="false" aria-controls="keyboardInput">⌨ 键盘输入</button></div>
+        <div class="voice-primary"><button id="voice" class="voice-main icon-mic" title="语音提问">开始说</button><button id="voiceCancel" class="text-button hidden">取消录音</button><button id="keyboardToggle" class="text-button" aria-expanded="false" aria-controls="keyboardInput"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.75" y="5.75" width="18.5" height="12.5" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01m3.3 0H17"/></svg>键盘输入</button></div>
+        <p class="speech-status listening-hint" role="status">正在听你说，结束后点击停止。</p>
         <p id="speechStatus" class="speech-status" role="status"></p>
         <div id="voiceReview" class="voice-review hidden" aria-live="polite">
           <strong id="voiceStatus">正在准备语音识别</strong>

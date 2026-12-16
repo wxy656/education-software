@@ -1,1 +1,51 @@
-.session-phase{font-size:10px!important;color:#52705f!important}.in-session-interaction{border:1px solid #cfe0d3;background:#f8fbf8;border-radius:12px;padding:12px;margin:4px 0 12px}.in-session-interaction>p{font-size:13px;margin:0 0 9px;white-space:pre-wrap}.interaction-failure{color:#9a4f36}.interaction-practice{display:grid;gap:8px;border-top:1px solid #dce8de;padding-top:9px}.interaction-practice strong{font-size:13px}.interaction-practice textarea{width:100%;resize:vertical;border:1px solid #dbe6dd;border-radius:8px;padding:8px;font:inherit}.interaction-practice>div,.interaction-actions{display:flex;gap:8px;justify-content:flex-end}.interaction-actions{margin-top:9px}@media(max-width:520px){.interaction-actions{align-items:stretch;flex-direction:column}.interaction-actions button{width:100%}}
+.session-phase {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.in-session-interaction {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface-hover);
+}
+
+.in-session-interaction > p {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.interaction-failure {
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-control);
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 0.875rem;
+}
+
+.interaction-practice {
+  display: grid;
+  gap: 0.65rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.interaction-practice strong {
+  overflow-wrap: anywhere;
+}
+
+.interaction-practice > div,
+.interaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.interaction-practice > div {
+  justify-content: flex-end;
+}

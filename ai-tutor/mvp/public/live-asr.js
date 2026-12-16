@@ -59,6 +59,7 @@ export function createLiveASRController({
   SpeechRecognitionType = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition,
   randomUUID = () => globalThis.crypto.randomUUID(),
   idleLabel = '🎙 开始说',
+  stopLabel = '⏹ 停止录音',
   highWeightEvidenceEnabled = false,
   onConfirmed = () => {},
   onListeningStarted = () => {},
@@ -81,6 +82,10 @@ export function createLiveASRController({
   let streamHadResult = false;
 
   const setHidden = (element, hidden) => element?.classList.toggle('hidden', hidden);
+  const setVoiceLabel = label => {
+    elements.voice.textContent = label;
+    elements.voice.classList?.toggle('is-listening', phase === 'listening');
+  };
   const setStatus = message => { elements.status.textContent = message; };
 
   function duckVideo() {
@@ -211,7 +216,7 @@ export function createLiveASRController({
     streamProcessor.connect(silentOutput);
     silentOutput.connect(streamContext.destination);
     phase = 'listening';
-    elements.voice.textContent = '⏹ 停止录音';
+    setVoiceLabel(stopLabel);
     setHidden(elements.cancelRecording, false);
     setHidden(elements.review, false);
     setHidden(elements.actions, true);
@@ -220,7 +225,7 @@ export function createLiveASRController({
 
   function stopDoubaoStreaming() {
     phase = 'processing';
-    elements.voice.textContent = '处理中…';
+    setVoiceLabel('处理中…');
     elements.voice.disabled = true;
     streamProcessor?.disconnect();
     streamSource?.disconnect();
@@ -236,7 +241,7 @@ export function createLiveASRController({
   }
 
   function resetControls() {
-    elements.voice.textContent = idleLabel;
+    setVoiceLabel(idleLabel);
     elements.voice.disabled = false;
     setHidden(elements.cancelRecording, true);
   }
@@ -326,7 +331,7 @@ export function createLiveASRController({
         stopMediaTracks();
         restoreVideo();
         phase = 'processing';
-        elements.voice.textContent = '处理中…';
+        setVoiceLabel('处理中…');
         elements.voice.disabled = true;
         setHidden(elements.cancelRecording, false);
         const type = currentRecorder.mimeType || chunks[0]?.type || 'audio/webm';
@@ -334,7 +339,7 @@ export function createLiveASRController({
       };
       recorder.start(250);
       phase = 'listening';
-      elements.voice.textContent = '⏹ 停止录音';
+      setVoiceLabel(stopLabel);
       setHidden(elements.cancelRecording, false);
       setHidden(elements.review, false);
       setHidden(elements.actions, true);
@@ -397,7 +402,7 @@ export function createLiveASRController({
       else showError('没有识别到完整语音，请重说。');
     };
     phase = 'listening';
-    elements.voice.textContent = '⏹ 停止录音';
+    setVoiceLabel(stopLabel);
     setHidden(elements.cancelRecording, false);
     setHidden(elements.review, false);
     setHidden(elements.actions, true);
@@ -440,7 +445,7 @@ export function createLiveASRController({
     if (phase !== 'listening') return;
     if (streamSocket) return stopDoubaoStreaming();
     phase = 'processing';
-    elements.voice.textContent = '处理中…';
+    setVoiceLabel('处理中…');
     elements.voice.disabled = true;
     if (recorder?.state === 'recording') recorder.stop();
     else recognition?.stop();

@@ -43,7 +43,7 @@ function showAssistantPage(page = 'main') {
   const quiz = automaticDialog;
   $('assistantDialog').dataset.mode = quiz ? 'quiz' : 'discussion';
   $('assistantDialog').dataset.page = page;
-  $('assistantTitle').textContent = main ? (quiz ? '课堂小测' : '和老师聊聊') : ({ questions: '历史问题', chats: '聊天记录', more: '更多操作' }[page]);
+  $('assistantTitle').textContent = main ? (quiz ? '课堂小测' : '和老师聊聊') : ({ questions: '历史问题', chats: '聊天记录', more: '家长工具' }[page]);
   $('assistantBack').classList.toggle('hidden', main);
   $('assistantMore').classList.toggle('hidden', page !== 'more');
   document.querySelector('.assistant-dialog .composer').classList.toggle('hidden', !main);
@@ -104,7 +104,8 @@ function addBubble(role, text, { notice = false, question = false } = {}) {
     if (ttsController) {
       ttsController.attach({ button: speak, status: ttsStatus, text, textElement: content });
     } else {
-      speak.textContent = '🔊';
+      speak.textContent = '朗读';
+      speak.title = '朗读这段回答';
       speak.disabled = true;
       ttsStatus.textContent = '语音尚未就绪';
     }
@@ -169,7 +170,7 @@ function startSpokenAnswer(bubble = addBubble('assistant', '')) {
     onStatus: text => { bubble.status.textContent = text; $('speechStatus').textContent = text === '正在朗读' ? text : ''; },
     onDone: text => ttsController.attach({ button: bubble.button, status: bubble.status, text, textElement: bubble.content }),
   });
-  bubble.button.textContent = '⏹';
+  bubble.button.textContent = '停止朗读';
   bubble.button.title = '停止朗读';
   bubble.button.onclick = () => run.mute();
   spokenAnswer = run;
@@ -312,6 +313,8 @@ function updateTime() {
 
 async function loadCourse(courseId) {
   const generation = ++courseLoadGeneration;
+  const playerEmpty = $('playerEmpty');
+  playerEmpty.hidden = true;
   uiGeneration += 1;
   stopSpeech();
   $('assistantDialog').close();
@@ -328,10 +331,17 @@ async function loadCourse(courseId) {
   speechInputMetadata = undefined;
   const isMock = courseId.startsWith('library:');
   const videoId = isMock ? courseId.slice('library:'.length) : undefined;
-  const response = await fetch(isMock ? `/api/library/preview?id=${encodeURIComponent(videoId)}` : `/api/course?courseId=${encodeURIComponent(courseId)}`);
-  let next = await response.json();
+  let next;
+  try {
+    const response = await fetch(isMock ? `/api/library/preview?id=${encodeURIComponent(videoId)}` : `/api/course?courseId=${encodeURIComponent(courseId)}`);
+    next = await response.json();
+    if (!response.ok) throw new Error(next.error || '课程加载失败');
+  } catch (error) {
+    if (generation !== courseLoadGeneration) return;
+    playerEmpty.hidden = Boolean(player.currentSrc());
+    throw error;
+  }
   if (generation !== courseLoadGeneration) return;
-  if (!response.ok) throw new Error(next.error || '课程加载失败');
   if (isMock) {
     const title = courseTree.find(courseId)?.name || next.inspect.title;
     const extension = title.split('.').pop().toLowerCase();
@@ -416,7 +426,6 @@ function setupVoice(capabilities) {
       answerPending = false;
     }
     if (!postSessionController.state?.verification) await inSessionController.listen('start');
-    $('speechStatus').textContent = '正在听你说，结束后点击停止。';
   };
   const listeningCancelled = async () => {
     if (!closingAssistant && !postSessionController.state?.verification) {
@@ -427,6 +436,8 @@ function setupVoice(capabilities) {
   asrController = createLiveASRController({
     player,
     remoteAvailable: Boolean(capabilities.remoteBuffered),
+    idleLabel: '开始说',
+    stopLabel: '停止录音',
     remoteStreaming: Boolean(capabilities.remoteStreaming),
     highWeightEvidenceEnabled: Boolean(capabilities.highWeightEvidenceEnabled),
     elements,
@@ -442,6 +453,8 @@ function setupVoice(capabilities) {
     realtimeController = createRealtimeDialogController({
       player,
       available: true,
+      idleLabel: '开始说',
+      stopLabel: '停止对话',
       elements,
       onListeningStarted: async () => { realtimeBubble = undefined; await listeningStarted(); },
       onListeningCancelled: listeningCancelled,
@@ -473,7 +486,11 @@ function setupVoice(capabilities) {
 }
 
 function setupTTS(capabilities) {
-  ttsController = createTTSController({ remoteAvailable: Boolean(capabilities.remoteTTS) });
+  ttsController = createTTSController({
+    remoteAvailable: Boolean(capabilities.remoteTTS),
+    playLabel: '朗读',
+    stopLabel: '停止朗读',
+  });
 }
 
 async function boot() {
@@ -481,9 +498,13 @@ async function boot() {
     $('courseNavigation').hidden = !expanded;
     document.querySelector('main.layout').classList.toggle('course-navigation-collapsed', !expanded);
     $('toggleCourseTree').setAttribute('aria-expanded', String(expanded));
-    $('toggleCourseTree').textContent = expanded ? '收起播放目录' : '☰ 播放目录';
+    $('toggleCourseTree').textContent = expanded ? '收起播放目录' : '播放目录';
   };
   $('toggleCourseTree').onclick = () => setCourseNavigation($('courseNavigation').hidden);
+  $('openCourseTree').onclick = () => {
+    setCourseNavigation(true);
+    $('refreshCourseTree').focus();
+  };
   $('collapseCourseTree').onclick = () => {
     setCourseNavigation(false);
     $('toggleCourseTree').focus();
@@ -498,14 +519,18 @@ async function boot() {
     preferFullWindow: true,
     playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 2],
   });
+  const assistantDialog = $('assistantDialog');
+  const assistantLauncher = $('assistantLauncher');
   const syncAssistantFullscreen = () => {
     const host = document.fullscreenElement || document.webkitFullscreenElement || (player.isFullWindow ? player.el() : document.body);
-    host.append($('assistantLauncher'), $('assistantDialog'));
+    if (assistantLauncher.parentElement !== host) host.append(assistantLauncher);
+    if (!assistantDialog.open && assistantDialog.parentElement !== host) host.append(assistantDialog);
   };
   document.addEventListener('fullscreenchange', syncAssistantFullscreen);
   document.addEventListener('webkitfullscreenchange', syncAssistantFullscreen);
   player.on('enterFullWindow', syncAssistantFullscreen);
   player.on('exitFullWindow', syncAssistantFullscreen);
+  assistantDialog.addEventListener('close', syncAssistantFullscreen);
   player.on('timeupdate', updateTime);
   inSessionController = createInSessionController({
     player,
@@ -594,8 +619,18 @@ async function boot() {
   $('questionHistory').onclick = () => showAssistantPage('questions');
   $('chatHistory').onclick = () => showAssistantPage('chats');
   $('assistantMoreButton').onclick = () => showAssistantPage('more');
+  if ($('togglePreSession')) {
+    $('togglePreSession').onclick = () => {
+      $('preSession').classList.toggle('hidden');
+      const menu = $('togglePreSession').closest('details');
+      if (menu) menu.open = false;
+    };
+  }
   $('assistantClose').onclick = () => { void closeAssistant(); };
   $('assistantContinue').onclick = () => { void closeAssistant(true); };
+  assistantDialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') event.stopPropagation();
+  });
   $('assistantDialog').addEventListener('cancel', event => { event.preventDefault(); void closeAssistant(); });
   $('assistantDialog').addEventListener('click', event => {
     if (event.target === $('assistantDialog')) {
@@ -675,6 +710,7 @@ async function boot() {
     player.controls(false);
     $('courseTitle').textContent = '请从课程库添加视频';
     $('assistantLauncher').classList.add('hidden');
+    $('playerEmpty').hidden = false;
   }
 }
 

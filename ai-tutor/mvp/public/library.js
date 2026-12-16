@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const labels = { new: '未分析', copying: '等待复制完成', missing: '文件缺失', queued: '排队中', running: '分析中', ready: '已就绪 · 模拟内容', changed: '视频已变化，需重新分析', failed: '分析失败', cancelled: '已取消' };
+const labels = { new: '未分析', copying: '等待复制完成', missing: '文件缺失', queued: '排队中', running: '分析中', ready: '已分析', changed: '视频已变化，需重新分析', failed: '分析失败', cancelled: '已取消' };
 let current;
 let busy = false;
 let refreshing = false;
@@ -43,14 +43,22 @@ function render(data) {
   $('tree').replaceChildren();
   if (!data.series.length) $('tree').append(element('p', '还没有课程系列。在课程目录里新建文件夹并复制视频后，点击“刷新目录”。', 'empty'));
   for (const series of data.series) {
-    const details = element('details', undefined, 'series');
+    const details = element('details', undefined, 'series disclosure');
     details.dataset.name = series.name;
     details.open = open.get(series.name) ?? true;
-    details.append(element('summary', `${series.name}（${series.videos.length} 节）`));
-    const toolbar = element('div', undefined, 'series-toolbar');
     const counts = {};
     for (const video of series.videos) counts[video.status] = (counts[video.status] || 0) + 1;
-    toolbar.append(element('span', Object.entries(counts).map(([status, count]) => `${labels[status]} ${count}`).join(' · ') || '文件夹内还没有视频'));
+    const summary = element('summary');
+    const heading = element('span', undefined, 'series-heading');
+    heading.append(
+      element('strong', series.name),
+      element('span', `${series.videos.length} 节`, 'badge'),
+      element('span', Object.entries(counts).map(([status, count]) => `${labels[status]} ${count}`).join(' · ')
+        || '文件夹内还没有视频', 'series-status'),
+    );
+    summary.append(heading);
+    details.append(summary);
+    const toolbar = element('div', undefined, 'series-toolbar');
     const actions = element('div', undefined, 'video-actions');
     const eligible = series.videos.some(v => ['new', 'changed', 'failed', 'cancelled'].includes(v.status));
     const analyze = button('批量分析', () => mutate('analyze', { series: series.name }), busy || !eligible);
@@ -64,7 +72,8 @@ function render(data) {
       const info = element('div', undefined, 'video-info');
       info.append(element('strong', video.name, 'video-name'));
       const progress = video.status === 'running' ? ` · ${video.job.label}（${video.job.stage + 1}/${data.stages.length}）` : '';
-      info.append(element('div', labels[video.status] + progress + (video.job?.error ? `：${video.job.error}` : ''), `video-status ${video.status}`));
+      info.append(element('div', labels[video.status] + progress, `video-status ${video.status}`));
+      if (video.job?.error) info.append(element('span', video.job.error, 'video-status-detail'));
       const actions = element('div', undefined, 'video-actions');
       if (video.playable) {
         const play = element('a', '播放', 'text-button');

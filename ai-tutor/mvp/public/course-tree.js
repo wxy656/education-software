@@ -13,6 +13,7 @@ export function createCourseTree({ root, courses, onSelect }) {
     root.replaceChildren();
     for (const [index, series] of entries().entries()) {
       const details = document.createElement('details');
+      details.className = 'disclosure';
       details.dataset.key = `${index}:${series.name}`;
       details.open = expanded.get(details.dataset.key) ?? true;
       const summary = document.createElement('summary');

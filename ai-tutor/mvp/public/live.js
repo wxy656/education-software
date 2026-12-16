@@ -326,7 +326,8 @@ function setupVoice(speech) {
       },
       remoteAvailable: speech.remoteBuffered,
       remoteStreaming: Boolean(speech.remoteStreaming && window.AudioContext && window.WebSocket),
-      idleLabel: '🎙️ 点击说话',
+      idleLabel: '点击说话',
+      stopLabel: '停止录音',
       getMicrophoneStream,
       onListeningStarted() {
         request?.abort();
@@ -359,6 +360,7 @@ function setupVoice(speech) {
     available: true,
     getMicrophoneStream,
     idleLabel: '豆包实时语音',
+    stopLabel: '停止对话',
     elements: {
       voice: realtimeButton, question: questionField,
       status: byId('realtimeStatus'), cancelRecording: byId('cancelRealtime'),
@@ -406,6 +408,11 @@ async function loadCapabilities() {
   badge('asrBadge', `语音识别：${asrAvailable ? '服务已配置' : supportsBrowserASR ? '浏览器识别' : '未开启'}`, asrAvailable || supportsBrowserASR);
   badge('ttsBadge', `朗读：${ttsAvailable ? '服务已配置' : supportsBrowserTTS ? '浏览器朗读' : '未开启'}`, ttsAvailable || supportsBrowserTTS);
   badge('realtimeBadge', `豆包实时语音：${realtimeVoiceAvailable ? '已配置' : '未开启'}`, realtimeVoiceAvailable);
+  const summary = byId('deviceSummary');
+  if (summary) {
+    summary.textContent = unknown ? '连接异常' : visionAvailable ? '已就绪' : '演示';
+    summary.classList.toggle('ready', Boolean(visionAvailable));
+  }
   setupVoice(speech.value || { remoteBuffered: visionAvailable });
 }
 
@@ -434,7 +441,7 @@ questionField.oninput = stopSpeech;
 byId('mute').onclick = () => {
   muted = !muted;
   byId('mute').setAttribute('aria-pressed', String(muted));
-  byId('mute').textContent = muted ? '🔊 恢复朗读' : '🔇 静音 / 停止朗读';
+  byId('mute').textContent = muted ? '恢复朗读' : '静音 / 停止朗读';
   if (muted) stopSpeech();
   realtime?.setMuted(muted);
 };
