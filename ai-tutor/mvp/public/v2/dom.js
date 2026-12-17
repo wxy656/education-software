@@ -31,7 +31,8 @@ export function btn(action, label, value = '', style = 'outline', symbol) {
 
 let toastTimer;
 export function toast(msg, actionObj = null) {
-  const el = document.getElementById("toast");
+  const el = globalThis.document?.getElementById("toast");
+  if (!el) return;
   const actionHtml = actionObj?.action && actionObj?.label
     ? `<button type="button" class="toast-action" data-action="${esc(actionObj.action)}" data-value="${esc(actionObj.value ?? "")}">${esc(actionObj.label)}</button>`
     : "";
@@ -97,9 +98,40 @@ export function resourceThumb(item, size = 'track') {
 
 export function pills(action, pairs, current, label, cls = '') {
   return `<div class="space-filter ${esc(cls)}" role="group" aria-label="${esc(label)}">${pairs.map(([id,text]) =>
-    `<button type="button" class="btn btn-sm btn-outline" data-action="${esc(action)}" data-value="${esc(id)}" aria-pressed="${current === id}">${esc(text)}</button>`
+    `<button type="button" class="btn btn-sm btn-outline" data-action="${esc(action)}" data-value="${esc(id)}" data-focus-id="${esc(action+':'+id)}" aria-pressed="${current === id}">${esc(text)}</button>`
   ).join('')}</div>`
 }
 
 export const spacePills = (action, ids, current) => pills(action,
   [['all','全部空间'], ...ids.map(id => [id,spaceConfig(id).label])], current, '空间筛选')
+
+export const deckSubtitle = id => ({
+  english:'生词本', math:'公式概念本', classical_poetry:'名句实词本'
+})[id] ?? ''
+export function deckLabel(id) {
+  const subtitle = deckSubtitle(id)
+  return subtitle ? '重点速记本（' + subtitle + '）' : '重点速记本'
+}
+export const subtypeLabel = id => ({
+  lexeme:'词汇', chunk:'词块', sight_word:'高频词', grammar:'语法', phonics:'拼读', pragmatics:'语用'
+})[id] ?? ''
+export const evidenceSourceLabel = id => ({
+  self_rating:'翻卡自评', unprompted_recall:'独立回忆', human_verified:'家长核验', validated_quiz:'独立作答',
+  assisted_correct:'提示后答对', tutor_followup:'AI 追问练习', parent_offline_graded:'线下拍照批改', oral_retell:'口语复述'
+})[id] ?? id
+export const timelineKindLabel = kind => ({
+  exercise_set:'电子练习', observation:'学习观察', mastery:'掌握度更新', lookup:'阅读查词'
+})[kind] ?? kind
+export const deckStatusLabel = status => ({ new:'新加入', learning:'巩固中', mastered:'已会' })[status] ?? status
+
+export function fmtDateTime(iso) {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return ''
+  const date = new Date(iso)
+  const pad = n => String(n).padStart(2,'0')
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export function formChips(forms, label = '变形') {
+  return forms?.length ? `<div class="deck-forms">${esc(label)}：${forms.map(form =>
+    `<span class="deck-form-chip">${esc(form)}</span>`).join(' · ')}</div>` : ''
+}

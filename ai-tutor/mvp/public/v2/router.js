@@ -13,6 +13,7 @@ export function parseRoute(hash = '') {
   const route = { params, ...(space && { space }) }
   if (path === 'settings') return { ...route, layer:'L2', stageKind:'settings', category:params.category || 'members' }
   const stage = /^stage\/(video|reader|math|quiz|review)$/.exec(path)
+  if (stage?.[1] === 'review') route.reviewTab = params.tab === 'deck' ? 'deck' : 'course'
   if (stage) return { ...route, layer:'L2', stageKind:stage[1] }
   const mainTab = ['assess','plan'].includes(path) ? path : 'learn'
   if (mainTab === 'plan') route.sub = name === 'v08' || (name !== 'v09' && params.sub === 'schedule') ? 'schedule' : 'insights'
@@ -38,7 +39,10 @@ export function syncHash(s) {
     path = 'stage/' + s.stageKind
     put('space',s.spaceId)
     const stage = s.stage
-    if (s.stageKind === 'review') put('minutes',s.review?.targetMinutes ?? s.reviewMinutesDraft)
+    if (s.stageKind === 'review') {
+      put('minutes',s.review?.targetMinutes ?? s.reviewMinutesDraft)
+      if (s.reviewTab === 'deck') put('tab','deck')
+    }
     else if (s.stageKind === 'quiz' && stage?.set) put('setId',stage.set.setId)
     else if (s.stageKind === 'video' && stage?.lesson) put('lessonId',stage.lesson.lessonId)
     else if (s.stageKind !== 'math') put('workId',stage?.work?.workId)

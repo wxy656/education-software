@@ -5,7 +5,8 @@ import path from 'node:path';
 import { getSubjectProfile, type BankData, type GraphProtocolClient, type PlaylistExtensionSuggestion } from '@education-software/contracts';
 import { evaluateCrossMaterialTriStates, MS_PER_DAY } from '@education-software/learner-engine';
 import type { LearnerStateStore } from '../src/local-data/index.js';
-import { lessonExtension, pending } from '../src/local-data/v22-helpers.js';
+import { lessonExtension, materialGaps, pending } from '../src/local-data/v22-helpers.js';
+import { conceptHeadword, deckKey, normalizeEnglishLemma } from './memory-deck-service.js';
 import { requestError } from './knowledge-api.js';
 import { createLearningView, groupBy, unique } from './learning-view.js';
 import { assetUrl, bankPaths } from './workspace-api.js';
@@ -122,6 +123,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     const sets = await paperSets();
     const done = new Set(state.listExerciseSetAttempts(learnerId, { setKind: 'unit_paper', status: 'completed' }).map(a => a.setId));
     return { learnerId, subjectProfile: subjectProfile!, activeMaterials,
+      memoryDeck: state.memoryDeckSummary(learnerId, subjectId),
       focusMaterial: activeMaterials.find(c => c.remainingCount) ?? activeMaterials[0] ?? null,
       reviewSummary: { targetMinutes: 10, batchCount: batch.batch.length, dueCount: batch.reviewQueue.length,
         deferredCount: batch.deferredCount, exposedPoolCount: exposed.size, spotCheckCount: batch.pendingSpotChecks.length },
@@ -139,21 +141,57 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     })) };
   }
 
+  async function lemmaGroups(ids: string[]) {
+    const links = subjectProfile!.memoryDeck?.normalizeLemma ? await graph.getCrossSubtypeLemmaLinks({ conceptIds: ids }) : [];
+    const aliases = new Map(links.map(l => [l.sightWordConceptId, l.lexemeConceptId]));
+    const canonical = (id: string) => aliases.get(id) ?? id;
+    const grouped = groupBy([...aliases.keys()], canonical);
+    const mergedIds = (id: string) => [id, ...(grouped.get(id) ?? [])];
+    return { canonical, mergedIds };
+  }
+
+  async function matrixLabel(ids: string[], surfaces: (string | undefined)[]) {
+    const concepts = await Promise.all(ids.map(learning.getConcept));
+    const [unit] = concepts;
+    const headword = unit ? conceptHeadword(unit) : ids[0];
+    const forms = new Map<string, string>();
+    for (const form of [...concepts.map(c => c?.displayText), ...surfaces]) {
+      if (form && form.toLowerCase() !== headword.toLowerCase()) forms.set(form.toLowerCase(), form);
+      if (forms.size === 5) break;
+    }
+    const canonicalKey = subjectProfile!.memoryDeck?.normalizeLemma && !unit?.lemma
+      ? normalizeEnglishLemma(headword) : deckKey(headword);
+    return { conceptId: ids[0], displayText: headword, headword, canonicalKey, subtype: unit?.subtype,
+      surfaceForms: [...forms.values()], meaningBrief: concepts.find(c => c?.meaningBrief)?.meaningBrief ?? null };
+  }
+
   async function analytics(window: string) {
     if (!['7d', '30d', 'all'].includes(window)) throw requestError('Invalid window');
     const since = new Date(window === 'all' ? 0 : Date.now() - parseInt(window) * MS_PER_DAY).toISOString();
+    const { canonical, mergedIds } = await lemmaGroups([...sources.keys()]);
     const bySeries = new Map(seriesIds.map(id => [id, new Set<string>()]));
     const exposedConceptIds = new Set<string>();
-    for (const conceptId of conceptIds) {
-      for (const workId of sources.get(conceptId)!) {
-        const id = works.get(workId)!.seriesId;
-        bySeries.get(id)!.add(conceptId);
-        if (video.has(id) && exposed.has(workId)) exposedConceptIds.add(conceptId);
+    const sourceSeries = (id: string) => unique(mergedIds(id).flatMap(key =>
+      [...sources.get(key) ?? []].map(workId => works.get(workId)!.seriesId)));
+    for (const [id, workIds] of sources) {
+      const conceptId = canonical(id);
+      for (const workId of workIds) {
+        const seriesId = works.get(workId)!.seriesId;
+        bySeries.get(seriesId)!.add(conceptId);
+        if (video.has(seriesId) && exposed.has(workId)) exposedConceptIds.add(conceptId);
       }
     }
-    const labels = await Promise.all(conceptIds.map(id => conceptLabel(graph, id)));
-    const decisionCards = state.queryCrossMaterialGaps(learnerId, { conceptIds, exposedConceptIds: [...exposedConceptIds],
-      conceptLabels: new Map(labels.map(c => [c.conceptId, c.displayText])) });
+    const inSubject = (id: string) => mergedIds(canonical(id)).some(key => sources.has(key));
+    const tracked = snapshot.mastery.filter(m => inSubject(m.conceptId))
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    const mastery = groupBy(tracked, m => canonical(m.conceptId));
+    const labels = await Promise.all([...mastery.keys()].map(async id => {
+      const concept = await learning.getConcept(id);
+      return [id, concept ? conceptHeadword(concept) : id] as const;
+    }));
+    const decisionCards = materialGaps([...mastery].flatMap(([unitKey, records]) =>
+      [...groupBy(records, m => m.skillDimension).values()].map(([latest]) => ({ ...latest, unitKey }))),
+      { exposedConceptIds: [...exposedConceptIds], conceptLabels: new Map(labels) });
     const materials = cards();
     const active = new Set(materials.filter(c => c.status === 'active').map(c => c.seriesId));
     let scored = 0, correct = 0;
@@ -179,19 +217,19 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     });
 
     const profileDims = subjectProfile!.skillDimensions.map(d => d.id);
-    const tracked = snapshot.mastery.filter(m => sources.has(m.conceptId));
     const dims = unique([...profileDims, ...tracked.map(m => m.skillDimension)]);
-    const mastery = groupBy(tracked.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)), m => m.conceptId);
-    const lookups = groupBy(state.listWordLookups(learnerId).filter(l => l.conceptId && sources.has(l.conceptId)), l => l.conceptId!);
+    const signals = state.listWordLookups(learnerId).filter(l => l.conceptId && inSubject(l.conceptId));
+    const lookups = groupBy(signals.filter(l => l.signalLevel !== 'quick_lookup'), l => canonical(l.conceptId!));
     const selected = new Set([...decisionCards.gapConceptIds, ...mastery.keys()]);
     for (const [id, events] of lookups) {
       if (events.some(e => e.createdAt >= since)) selected.add(id);
     }
     if (!selected.size) {
+      const quick = new Set(signals.filter(l => l.signalLevel === 'quick_lookup').map(l => canonical(l.conceptId!)));
       const preferred = [...details].sort((a, b) => Number(active.has(b.work.seriesId)) - Number(active.has(a.work.seriesId)));
       for (const { appearances } of preferred) {
         for (const { conceptId } of appearances) {
-          selected.add(conceptId);
+          if (!quick.has(canonical(conceptId))) selected.add(canonical(conceptId));
           if (selected.size === 12) break;
         }
         if (selected.size === 12) break;
@@ -199,24 +237,20 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
     }
 
     const ids = [...selected].slice(0, 60);
-    const targets = new Map(ids.map(id => [id, new Set<string>()]));
-    for (const { appearances } of details) {
-      for (const { conceptId, targetSkills } of appearances) {
-        for (const dim of targetSkills ?? []) targets.get(conceptId)?.add(dim);
-      }
-    }
-    const observations = groupBy(state.listObservations(learnerId), o => o.unitKey);
-    const knownLabels = new Map(labels.map(label => [label.conceptId, label]));
-    const sourceSeries = (id: string) => unique([...sources.get(id)!].map(workId => works.get(workId)!.seriesId));
+    const selectedIds = new Set(ids);
+    const appearances = groupBy(details.flatMap(d => d.appearances.filter(a => selectedIds.has(canonical(a.conceptId)))),
+      a => canonical(a.conceptId));
+    const observations = groupBy(state.listObservations(learnerId), o => canonical(o.unitKey));
     const rows = await Promise.all(ids.map(async conceptId => {
       const records = mastery.get(conceptId) ?? [];
       const events = lookups.get(conceptId) ?? [];
       const stuck = events.some(e => e.signalLevel === 'explicit_stuck');
-      const skills = targets.get(conceptId)!;
+      const seen = appearances.get(conceptId) ?? [];
+      const skills = new Set(seen.flatMap(a => a.targetSkills ?? []));
       const dimStates: Record<string, 'mastered' | 'unstable' | 'unknown' | 'na'> = {};
       for (const dim of dims) {
         const m = records.find(r => r.skillDimension === dim);
-        if (m?.humanOverride?.pauseReviewReminders || m?.status === 'mastered' || m?.status === 'cross_day_extracted_stable') {
+        if ((m?.humanOverride?.pauseReviewReminders && !m.humanOverride.revokedAt) || m?.status === 'mastered' || m?.status === 'cross_day_extracted_stable') {
           dimStates[dim] = 'mastered';
         } else if (m?.status === 'unstable' || m?.status === 'review_due' || (dim === 'decoding_reading' && stuck)) {
           dimStates[dim] = 'unstable';
@@ -226,8 +260,8 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       }
       const dates = [records[0]?.updatedAt, ...events.map(e => e.createdAt),
         ...(observations.get(conceptId) ?? []).map(o => o.createdAt)];
-      const label = knownLabels.get(conceptId) ?? await conceptLabel(graph, conceptId);
-      return { ...label, meaningBrief: label.meaningBrief ?? null, seriesCount: sourceSeries(conceptId).length,
+      const label = await matrixLabel(mergedIds(conceptId), [...seen.map(a => a.surfaceForm), ...events.map(e => e.surfaceText)]);
+      return { ...label, seriesCount: sourceSeries(conceptId).length,
         lastUpdatedAt: dates.sort().filter(Boolean).at(-1) ?? null, dimStates, hasGap: Object.values(dimStates).includes('unstable') };
     }));
 
@@ -251,28 +285,40 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       conceptMatrix: { dims, rows }, insight };
   }
 
-  async function tristate(conceptId: string) {
-    const rows = await matches([conceptId]);
+  async function tristate(requestedId: string) {
+    const { canonical, mergedIds } = await lemmaGroups([requestedId]);
+    const conceptId = canonical(requestedId);
+    const ids = mergedIds(conceptId);
+    const rows = await matches(ids);
     if (!rows.length) throw requestError('Concept not found', 404);
+    const titles = new Map(series.map(s => [s.seriesId, s.title]));
     const requirements = rows.flatMap(({ atom, appearances }) => {
       const work = works.get(atom.workId)!;
       return appearances.flatMap(a => (a.targetSkills ?? atom.skillDimensionIds ?? work.skillDimensionIds)
         .map(skillDimension => ({ seriesId: work.seriesId, skillDimension })));
     });
-    const mastery = state.listDimensionalMastery(learnerId, { unitKey: conceptId });
-    const masteryStates = mastery.map(row => ({ ...row, seriesId: works.get(row.distinctSuccessWorkIds?.at(-1) ?? '')?.seriesId }));
-    const dimensions = evaluateCrossMaterialTriStates({ conceptId, masteryStates, requirements, asOfIso: new Date().toISOString() });
-    const observations = state.listObservations(learnerId, { conceptId });
-    const lookups = state.listWordLookups(learnerId).filter(l => l.conceptId === conceptId && visible(l.workId));
+    const mastery = ids.flatMap(unitKey => state.listDimensionalMastery(learnerId, { unitKey }));
+    const masteryStates = mastery.map(row => ({ ...row, unitKey: conceptId,
+      seriesId: works.get(row.distinctSuccessWorkIds?.at(-1) ?? '')?.seriesId }));
+    const dimensions = evaluateCrossMaterialTriStates({ conceptId, masteryStates, requirements, asOfIso: new Date().toISOString() })
+      .map(({ teachingObjective, ...dim }) => ({ ...dim, teachingObjective: { ...teachingObjective,
+        requiredBySeriesTitles: teachingObjective.requiredBySeriesIds.map(id => titles.get(id) ?? id) } }));
+    const observations = ids.flatMap(conceptId => state.listObservations(learnerId, { conceptId }));
+    const lookups = state.listWordLookups(learnerId).filter(l => l.conceptId && ids.includes(l.conceptId) && visible(l.workId));
     const timeline = [
-      ...state.listExerciseSetAttempts(learnerId).filter(a => Object.values(a.itemOutcomes).some(o => o.conceptIds.includes(conceptId)))
+      ...state.listExerciseSetAttempts(learnerId).filter(a => Object.values(a.itemOutcomes).some(o => o.conceptIds.some(id => ids.includes(id))))
         .map(data => ({ kind: 'exercise_set', at: data.updatedAt, workId: data.workId, data })),
-      ...observations.map(data => ({ kind: 'observation', at: data.createdAt, workId: data.anchor?.unitOrBookId, data })),
+      ...observations.map(data => ({ kind: 'observation', at: data.createdAt, workId: data.anchor?.unitOrBookId,
+        surfaceForm: data.anchor?.quote ?? (data.channel === 'external_app_log' ? data.note : undefined), data })),
       ...mastery.map(data => ({ kind: 'mastery', at: data.updatedAt, workId: data.distinctSuccessWorkIds?.at(-1), data })),
-      ...lookups.map(data => ({ kind: 'lookup', at: data.createdAt, workId: data.workId, data })),
-    ].filter(e => !e.workId || visible(e.workId))
-      .map(e => ({ ...e, seriesId: e.workId && works.get(e.workId)?.seriesId })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-    return { ...await conceptLabel(graph, conceptId), dimensions, timeline };
+      ...lookups.map(data => ({ kind: 'lookup', at: data.createdAt, workId: data.workId, surfaceForm: data.surfaceText, data })),
+    ].filter(e => !e.workId || visible(e.workId)).map(e => {
+      const work = e.workId ? works.get(e.workId) : undefined;
+      return { ...e, seriesId: work?.seriesId, seriesTitle: work && titles.get(work.seriesId), workTitle: work?.title };
+    }).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const label = await matrixLabel(ids, [...rows.flatMap(r => r.appearances.map(a => a.surfaceForm)),
+      ...lookups.filter(l => l.signalLevel !== 'quick_lookup').map(l => l.surfaceText)]);
+    return { ...label, dimensions, timeline, inMemoryDeck: !!state.getMemoryDeckItem(learnerId, subjectId, label.canonicalKey) };
   }
 
   async function practice(dir: string, conceptIds: string[], title = '专项练习', skillDimension?: string) {

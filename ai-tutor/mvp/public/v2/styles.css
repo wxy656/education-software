@@ -1118,3 +1118,35 @@ html[data-display="tv"] .drawer-foot { bottom: 72px; }
   .drawer-panel--split { overflow-y: auto; }
   .catalog-queue-split { min-height: 340px; }
 }
+
+/* 重点速记本与知识点证据 */
+.review-tabs > .seg-control button { flex: 1; white-space: normal; }
+.tag-new, .deck-form-chip { background: var(--space-soft); color: var(--space-ink); }
+.tag-learning { background: var(--sem-review-bg); color: color-mix(in srgb, var(--sem-review) 72%, black); }
+.deck-forms, .deck-add-bar, .deck-item-row, .deck-item-actions, .deck-edit-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+}
+.deck-forms { color: var(--text-secondary); font-size: var(--fs-sm); gap: 5px; }
+.deck-form-chip { padding: 2px 8px; border-radius: var(--radius-sm); font-weight: 600; }
+.deck-context { color: var(--text-secondary); max-width: 62ch; line-height: 1.6; }
+.deck-context, .deck-form-chip, .deck-item-row, .review-flash-content { overflow-wrap: anywhere; }
+.deck-add-bar input, .deck-edit-row input { flex: 1 1 16em; min-width: 0; }
+.deck-add-bar select { width: auto; }
+#deckSearch { width: min(100%, 19em); }
+.deck-item-row { padding-block: var(--space-md); border-top: 1px solid var(--line-hairline); gap: var(--space-sm); }
+.deck-item-row > .stack-sm { flex: 1 1 18em; min-width: 0; }
+.deck-item-row:last-child { padding-bottom: 0; }
+.review-tabs .flash-box .row, .review-tabs .flash-box .deck-forms { justify-content: center; }
+html[data-display="tv"] .review-tabs button { min-height: 48px; }
+@media (max-width: 640px) {
+  .deck-add-bar > * { flex: 1 1 auto; }
+  .deck-add-bar input::placeholder { font-size: var(--fs-sm); }
+  .deck-item-actions, .deck-filters {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%;
+  }
+  .deck-item-actions button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .deck-item-actions button, .deck-filters button { white-space: normal; min-height: 40px; }
+  .deck-add-bar input, #deckSearch { flex-basis: 100%; }
+
+  .review-tabs .flash-box { padding: var(--space-sm); }
+}

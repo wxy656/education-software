@@ -54,7 +54,14 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const store = LocalDataStore.open(db);
   const { learnerId } = store.getOrCreateLocalLearner();
   const evidence = store.learnerState;
-  writeKnowledgeGraphSqlite(graphFile, fixture());
+  const pkg = fixture();
+  for (const [subtype, atomId, surfaceForm] of [['lexeme', 'read2', 'looked'], ['sight_word', 'watch', 'look']] as const) {
+    const conceptId = 'en:' + subtype + ':look';
+    pkg.concepts.push({ conceptId, language: 'en', subtype, prototype: 'look', lemma: 'look', displayText: surfaceForm,
+      meaningBrief: subtype === 'lexeme' ? '看' : undefined });
+    pkg.appearances.push({ ...pkg.appearances[0], atomId, conceptId, surfaceForm });
+  }
+  writeKnowledgeGraphSqlite(graphFile, pkg);
   const graph = SqliteKnowledgeGraphClient.open(graphFile);
   await mkdir(packs);
   await writeFile(join(packs, 'a.json'), JSON.stringify({ workId: 'a', seriesId, title: 'A', audioAssetId: 'audio',
@@ -68,6 +75,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   await writeFile(join(dir, 'a.pdf'), 'sheet');
   const coach = { phrase: 'big cat', simpleEnglishExplain: 'It is a cat that is very big.',
     examples: ['I see a big cat.', 'A big cat sleeps.'], kidPrompt: 'Can you say a sentence with big cat?', parentHintZh: '请孩子指一指大猫。' };
+  let glossCalls = 0;
   const upstream = createServer(async (req, res) => {
     let payload = '';
     for await (const chunk of req) payload += chunk;
@@ -75,6 +83,12 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const body = JSON.parse(payload);
     if (req.url === '/chat/completions' && req.headers.authorization === 'Bearer local-secret') {
       const content = body.messages[0].content;
+      if (typeof content === 'string' && content.includes('meaningZh')) {
+        glossCalls++;
+        if (content.includes('offline')) return res.writeHead(503).end();
+        const gloss = { lemma: 'leap', meaningZh: '跳跃' };
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(gloss) } }] }));
+      }
       if (typeof content === 'string' && content.includes('simpleEnglishExplain')) {
         const reply = content.includes('I see a big cat.') && content.includes('Look here!') ? coach : { ...coach, examples: [] };
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }] }));
@@ -148,7 +162,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(independentAccuracy, null);
     assert.equal(insight, null);
     assert.ok(conceptMatrix.dims.includes(skillDimension));
-    assert.equal(conceptMatrix.rows.length, 2);
+    assert.equal(conceptMatrix.rows.length, 3);
     for (const row of conceptMatrix.rows) {
       assert.deepEqual(Object.keys(row.dimStates), conceptMatrix.dims);
       assert.ok(Object.values(row.dimStates).every(value => value === 'unknown'));
@@ -217,9 +231,22 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     await call('reader-packs/..%2Flearner.sqlite', undefined, 403);
     await call('reader-packs/missing.png', undefined, 404);
     for (const signalLevel of ['quick_lookup', 'lookup_weak_signal', 'explicit_stuck']) {
-      const lookup = await call('readers/a/word-lookup', { surfaceText: 'Cat', explicitStuck: signalLevel === 'explicit_stuck' });
+      const lookup = await call('readers/a/word-lookup', { surfaceText: 'Cat', sentenceText: 'A cat.', explicitStuck: signalLevel === 'explicit_stuck' });
       assert.equal(lookup.signalLevel, signalLevel);
       assert.equal(lookup.meaningBrief, '猫咪');
+      if (signalLevel === 'quick_lookup') {
+        assert.equal(lookup.inMemoryDeck, false);
+        assert.ok(!(await call(en + 'analytics')).conceptMatrix.rows.some((r: { conceptId: string }) => r.conceptId === 'cat'));
+      }
+      if (signalLevel === 'explicit_stuck') {
+        assert.equal(lookup.inMemoryDeck, true);
+        assert.equal(lookup.deckCanonicalKey, 'cat');
+        const [cat] = (await call(en + 'deck')).items;
+        assert.equal(cat.forms[0].sentence, 'A cat.');
+        assert.equal(cat.forms[0].source, 'reader_stuck');
+        assert.equal((await call('home')).subjects[0].memoryDeck.dueCount, 1);
+        assert.equal((await call(en + 'home')).memoryDeck.totalCount, 1);
+      }
       if (signalLevel === 'lookup_weak_signal') {
         assert.equal((await call(en + 'review/batch')).batch[0].pool, 'pending_spot_check');
         assert.equal((await call(en + 'home')).reviewSummary.spotCheckCount, 1);
@@ -273,6 +300,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const revoked = await call(human, { ...target, action: 'revoke' });
     assert.deepEqual(revoked.mastery.evidenceIds, confirmed.mastery.evidenceIds);
     assert.equal(revoked.mastery.status, confirmed.mastery.status);
+    assert.notEqual((await call(en + 'analytics')).conceptMatrix.rows[0].dimStates.decoding_reading, 'mastered');
     assert.equal((await call(en + 'review/batch')).batch.length, 1);
     const review = en + 'review/submit';
     await call(review, { ...target, kind: 'practice', questionId: 'one', isCorrect: false, evidenceSource: 'validated_quiz' });
@@ -376,6 +404,13 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(raz.quizCoverage, 0.5);
     const drill = await call(en + 'concepts/cat/tristate');
     assert.equal(drill.dimensions.length, 2);
+    assert.equal(drill.inMemoryDeck, true);
+    assert.ok(drill.dimensions.some((d: { teachingObjective: { requiredBySeriesTitles: string[] } }) =>
+      d.teachingObjective.requiredBySeriesTitles.includes('RAZ')));
+    const lookup = drill.timeline.find((e: { kind: string }) => e.kind === 'lookup');
+    assert.equal(lookup.seriesTitle, 'RAZ');
+    assert.equal(lookup.workTitle, 'a');
+    assert.equal(lookup.surfaceForm, 'Cat');
     assert.ok(drill.timeline.some((row: { kind: string }) => row.kind === 'lookup'));
     const result = await call(en + 'analytics/generate-targeted-practice', { conceptIds: ['cat'], title: 'Cat quiz' });
     assert.equal(result.questionCount, 1);
@@ -449,6 +484,51 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.ok((await call(en + 'concepts/cat/tristate')).timeline.some((e: { kind: string }) => e.kind === 'exercise_set'));
   });
 
+  await t.test('deck routes share a lemma with the matrix and sync reviews across linked concepts', async () => {
+    const deck = en + 'deck', lexeme = 'en:lexeme:look', sight = 'en:sight_word:look';
+    const first = await call(deck, { surfaceText: 'looked', workId: 'b', source: 'reader_add' }, 201);
+    assert.equal(first.item.canonicalKey, 'look');
+    assert.deepEqual(first.item.linkedConceptIds, [lexeme, sight]);
+    assert.equal(first.item.meaningBrief, '看');
+    assert.equal(first.item.forms[0].seriesTitle, 'RAZ');
+    assert.equal(first.item.forms[0].workTitle, 'b');
+    const merged = await call(deck, { surfaceText: 'looks', conceptId: sight });
+    assert.equal(merged.created, false);
+    assert.equal(merged.item.forms.length, 2);
+    const list = await call(deck + '?q=LOOKED&dueOnly=true&status=new');
+    assert.equal(list.config.subtitle, '生词本');
+    assert.equal(list.items.length, 1);
+    assert.ok((await call('readers/a')).deckKeys.includes('looks'));
+    await call(deck + '/look/review', { rating: 'bad' }, 400);
+    await call(deck + '/look/review', { rating: 'known' });
+    assert.ok(evidence.getDimensionalMastery(learnerId, lexeme, skillDimension)?.evidenceSources?.includes('unprompted_recall'));
+    await call(en + 'review/submit', { conceptId: sight, skillDimension: 'oral_expression', kind: 'flashcard',
+      isCorrect: false, evidenceSource: 'self_rating' });
+    const rows = (await call(en + 'analytics')).conceptMatrix.rows.filter((r: { canonicalKey: string }) => r.canonicalKey === 'look');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].conceptId, lexeme);
+    assert.equal(rows[0].displayText, 'look');
+    assert.equal(rows[0].subtype, 'lexeme');
+    assert.equal(rows[0].seriesCount, 2);
+    assert.ok(rows[0].surfaceForms.includes('looked'));
+    const drill = await call(en + 'concepts/' + sight + '/tristate');
+    assert.equal(drill.inMemoryDeck, true);
+    assert.equal(drill.displayText, 'look');
+    assert.equal(drill.timeline.filter((e: { kind: string }) => e.kind === 'mastery').length, 2);
+    assert.ok(drill.dimensions.some((d: { skillDimension: string }) => d.skillDimension === 'oral_expression'));
+    const patch = await call(deck + '/look', { status: 'mastered', meaningBrief: '观看' }, 200, 'PATCH');
+    assert.equal(patch.item.masteredBy, 'manual');
+    assert.equal(patch.item.meaningBrief, '观看');
+    assert.equal((await call(deck + '/look', {}, 200, 'DELETE')).deleted, true);
+    assert.equal((await call(en + 'concepts/' + lexeme + '/tristate')).inMemoryDeck, false);
+    await call(deck + '/look/review', { rating: 'unknown' }, 404);
+    const batch = await call('subjects/math/deck/batch', { words: ['  A   + B ', 'looks'] }, 201);
+    assert.equal(batch.items[0].canonicalKey, 'a + b');
+    assert.equal(batch.items[0].headword, 'A   + B');
+    assert.equal(batch.items[1].canonicalKey, 'looks');
+    assert.equal((await call('subjects/classical_poetry/deck')).summary.totalCount, 0);
+  });
+
   await t.test('provider settings, redaction and TTS bytes', async () => {
     const preview = 'settings/tts-preview', settings = 'settings/providers';
     await call(preview, { text: '' }, 400);
@@ -473,6 +553,22 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.doesNotMatch(JSON.stringify(seed), /seed-secret/);
     assert.equal(await (await fetch(api + preview, { method: 'POST', body: JSON.stringify({ text: 'Hi' }) })).text(), 'seed');
   });
+  await t.test('deck uses one model call for missing English glosses and survives an outage', async () => {
+    const deck = en + 'deck';
+    const leap = await call(deck, { surfaceText: 'leapt' }, 201);
+    assert.equal(leap.item.headword, 'leap');
+    assert.equal(leap.item.meaningBrief, '跳跃');
+    const lookup = await call('readers/a/word-lookup', { surfaceText: 'Leapt' });
+    assert.equal(lookup.deckCanonicalKey, 'leap');
+    assert.equal(lookup.meaningBrief, '跳跃');
+    await call(deck, { surfaceText: 'looked' }, 201);
+    await call(deck, { surfaceText: 'my phrase', meaningBrief: '我的短语' }, 201);
+    assert.equal(glossCalls, 1);
+    const offline = await call(deck, { surfaceText: 'offline' }, 201);
+    assert.equal(offline.item.meaningBrief, null);
+    assert.equal(glossCalls, 2);
+  });
+
   await t.test('live phrase coach uses page and sentence context and rejects invalid model output', async () => {
     const input = { phrase: 'big cat', pageNumber: 2, sentenceText: 'Look here!' };
     assert.deepEqual(await call(explain, input), { ...coach, source: 'live_llm' });

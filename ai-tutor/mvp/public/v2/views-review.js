@@ -1,6 +1,7 @@
 import { state, subjectIds } from './state.js'
 import { api } from './api.js'
-import { btn, tabs, zoomableImg, esc, skillLabel, statusLabel, toast } from './dom.js'
+import { deckView } from './deck.js'
+import { deckLabel, btn, tabs, zoomableImg, esc, skillLabel, statusLabel, toast } from './dom.js'
 import { question, scorable, answer } from './questions.js'
 
 export async function loadReview(minutes) {
@@ -45,6 +46,11 @@ async function prepareCard() {
 }
 
 export function reviewView() {
+  const switcher = tabs('switchReviewTab',{ course:'课程综合巩固',deck:deckLabel(state.spaceId) },state.reviewTab)
+  return `<div class="stack review-tabs">${switcher}${state.reviewTab === 'deck' ? deckView() : courseView()}</div>`
+}
+
+function courseView() {
   const r = state.review
   const x = r.batch[r.index]
   const header = `<div class="row-between"><div class="row">

@@ -4,6 +4,7 @@ import { icon } from './icons.js'
 import { esc, btn, byId, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
 import { renderHeader, renderMobileTabbar, renderLearnView, loadLearn, bookActions } from './views-home.js'
+import { loadDeck, deckActions, deckSpeech, currentDeckItem, searchDeck, addPlaceholder } from './deck.js'
 import { loadReview, reviewView, advanceReview } from './views-review.js'
 import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, mathView } from './views-stages.js'
 import { selectOption, answer, scorable } from './questions.js'
@@ -13,7 +14,7 @@ import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
 import { settingsView, settingsActions } from './views-settings.js'
 import { closeAdvisor } from './advisor.js'
-import { readerMode, pauseReader, mountReader, explainPhrase, draggedWords } from './reader.js'
+import { toggleReaderDeck, readerMode, pauseReader, mountReader, explainPhrase, draggedWords } from './reader.js'
 import * as tutor from './tutor.js'
 
 const app = document.querySelector('#app')
@@ -234,7 +235,7 @@ async function loadFamily(learnerId = s.learnerId) {
   persist('learnerId',learner.learnerId)
   s.home = { learner, subjects:[] }
   s.spaceHomes = {}
-  s.stage = s.review = s.subject = s.papers = s.manage = null
+  s.stage = s.deck = s.review = s.subject = s.papers = s.manage = null
   try { s.home = await api.home() }
   catch (error) {
     if (error.status !== 503) throw error
@@ -255,7 +256,7 @@ async function switchTab(value,params) {
   if (s.stage) tutor.stopRecording(s.stage)
   s.mainTab = tab
   s.layer = 'L1'
-  s.stageKind = s.stage = s.review = null
+  s.stageKind = s.stage = s.deck = s.review = null
   render()
 }
 
@@ -278,7 +279,7 @@ function ask(route,prompt) {
     if (t.set) t.drafts[t.questionIndex].assisted = true
     else t.assisted = true
   }
-  if (s.review) {
+  if (s.review && s.reviewTab === 'course') {
     s.review.assisted = true
     if (!s.review.q && !s.review.flipped) {
       s.review.flipped = true
@@ -322,6 +323,7 @@ function finish(continuous = false) {
 }
 
 const actions = {
+  ...deckActions({ render,ask }),
   ...manageActions({ render,openDrawer,closeDrawer,ask }),
   ...settingsActions(render,loadFamily),
   ...bookActions({ openDrawer,ask,refresh:() => switchTab(s.mainTab),render }),
@@ -350,7 +352,7 @@ async function navigate() {
   closeAdvisor()
   tutor.stopSpeech()
   app.textContent = '正在加载学习空间…'
-  const { params,space,mainTab,sub,stageKind,category,openTutor } = parseRoute(location.hash)
+  const { params,space,mainTab,sub,stageKind,reviewTab,category,openTutor } = parseRoute(location.hash)
   try {
     await loadFamily(params.learnerId)
     s.layer = 'L1'
@@ -368,7 +370,7 @@ async function navigate() {
       if (openTutor) await ask(params)
     } else if (stageKind === 'settings') await actions.category(category)
     else if (stageKind === 'math') openMath()
-    else if (stageKind === 'review') await act('review',params.minutes || 5)
+    else if (stageKind === 'review') await act(reviewTab === 'deck' ? 'openDeck' : 'review',params.minutes || 5)
     else if (params.setId) await act('openQuizSet',params.setId)
     else {
       const focus = !params.workId && !params.lessonId && (await api.subjectHome()).focusMaterial
@@ -458,11 +460,24 @@ async function act(action,value,el) {
       const lesson = catalogLessons?.find(l => l.atomId === next?.atomId)
       return next ? launch(lesson?.lessonId ?? next.workId,!!lesson) : switchTab(s.returnTab)
     }
+    case 'openDeck':
+      await loadDeck()
+      s.reviewMinutesDraft = Number(value) || s.reviewMinutesDraft
+      s.reviewTab = 'deck'
+      return render('review')
+    case 'switchReviewTab':
+      if (value === s.reviewTab) return
+      if (value === 'deck' && !s.deck) await loadDeck()
+      if (value === 'course' && !r) await loadReview(s.reviewMinutesDraft)
+      s.reviewTab = value
+      return render()
     case 'startReviewSelected': case 'review':
       await loadReview(Number(value) || s.reviewMinutesDraft)
+      s.reviewTab = 'course'
       return render('review')
     case 'flip': r.flipped = true; return render()
     case 'rate': case 'verified': case 'recall': case 'practice': case 'skip': case 'pass':
+      if (action === 'skip' && s.stageKind === 'review' && s.reviewTab === 'deck') return actions.deckSkip()
       if (!r.batch[r.index]) return
       await advanceReview(action,value)
       return render()
@@ -474,6 +489,11 @@ async function act(action,value,el) {
       return tutor.speak(value)
     case 'replayMedia':
       if (u) return tutor.speak(u.variant?.prompt ?? u.excerpt)
+      if (s.stageKind === 'review' && s.reviewTab === 'deck') {
+        const word = deckSpeech()
+        if (word) return tutor.speak(word)
+        return
+      }
       if (video) { video.currentTime = 0; return video.play() }
       if (s.stageKind === 'reader') return playPage(dispatch)
       if (t && !t.completion && t.questions[t.questionIndex]) {
@@ -546,6 +566,7 @@ async function act(action,value,el) {
     case 'sentence': return playPage(dispatch,+value)
     case 'explainPhrase': return explainPhrase(openDrawer)
     case 'coachFollowup': return ask(undefined,t.coachPrompt)
+    case 'addToDeck': case 'removeFromDeck': return toggleReaderDeck(action)
     case 'word': case 'expand': case 'related': case 'dragWords':
     case 'mark': case 'revoke': case 'dismiss': return lookup(action,value)
     case 'option':
@@ -577,7 +598,9 @@ async function act(action,value,el) {
     }
     case 'skipQuiz': return complete(true)
     case 'finish': return complete()
-    case 'openTutor': return ask(undefined,value)
+    case 'openTutor':
+      if (s.stageKind === 'review' && s.reviewTab === 'deck' && currentDeckItem()) return actions.deckAskAi()
+      return ask(undefined,value)
     case 'sendTutor': return tutor.sendTurn(byId('tutorInput').value.trim())
     case 'traces':
       if (!s.debugDrawerEnabled || s.displayMode === 'tv') return
@@ -622,7 +645,9 @@ const pending = new Set()
 const latestOnly = new Set(['category', 'word', 'expand', 'dragWords', 'related', 'replayMedia', 'sentence'])
 async function dispatch(action,value,el) {
   if (!latestOnly.has(action) && pending.has(action)) return
-  if (['exitStage','saveAnswer','confirmPhotoGrade','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip']
+  if (['exitStage','saveAnswer','confirmPhotoGrade','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip',
+    'switchReviewTab','openDeck','review','startReviewSelected','deckAdd','deckRate','deckMarkMastered','deckDelete','deckResume','deckSaveMeaning',
+    'addToDeck','removeFromDeck','mark','revoke']
       .some(key => pending.has(key)) && action !== 'replayMedia') return
   if (s.stageKind === 'reader' && ['exitStage','page','pref','openTutor'].includes(action)) pauseReader()
   pending.add(action)
@@ -631,6 +656,7 @@ async function dispatch(action,value,el) {
   finally { pending.delete(action) }
 }
 document.addEventListener('input',e => {
+  if (e.target.id === 'deckSearch') searchDeck(e.target.value)
   if (e.target.id === 'response') s.stage.drafts[s.stage.questionIndex].text = e.target.value
   if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
   if (e.target.id === 'mathAnswerInput') s.math.value = e.target.value
@@ -689,6 +715,7 @@ document.addEventListener('submit',e => {
   if (e.target.id === 'dialogue') dispatch('sendTutor')
 })
 document.addEventListener('change',e => {
+  if (e.target.id === 'deckAddSubject') byId('deckAddWord').placeholder = addPlaceholder(e.target.value)
   if (e.target.id === 'queueUnit') actions.queueFilter(e.target.value,undefined)
   if (e.target.id === 'advisorSubject') dispatch('advisorSubject')
   if (e.target.id === 'handwriting' && e.target.files.length) dispatch('checkWriting','',e.target)
@@ -700,6 +727,11 @@ window.addEventListener('pagehide',() => {
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if (e.key === 'Enter' && !e.isComposing && ['deckAddWord','deckAddMeaning','deckEditMeaning'].includes(e.target.id)) {
+    e.preventDefault()
+    if (!e.repeat) dispatch(e.target.id === 'deckEditMeaning' ? 'deckSaveMeaning' : 'deckAdd')
+    return
+  }
   if (e.key === 'Enter' && !e.isComposing && ['advisorInput','tutorInput'].includes(e.target.id)) {
     e.preventDefault()
     if (!e.repeat) dispatch(e.target.id === 'advisorInput' ? 'advisorSend' : 'sendTutor')

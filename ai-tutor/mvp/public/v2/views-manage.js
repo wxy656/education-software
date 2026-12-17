@@ -1,6 +1,7 @@
 import { state as s, subjectIds } from './state.js'
 import { api } from './api.js'
 import { btn, esc, byId, tabs, options, check, checked, materialGenreLabel, skillLabel, statusLabel, fmtPct,
+  deckLabel, formChips, subtypeLabel, evidenceSourceLabel, timelineKindLabel, fmtDateTime,
   toast, spacePills, pills, spaceConfig, spaceCode, resourceThumb } from './dom.js'
 import { icon } from './icons.js'
 import { playbackDefault } from './views-stages.js'
@@ -44,7 +45,13 @@ export { planView as manageView }
 const visibleSpaces = () => s.manage.spaces.filter(sp => s.spaceId !== 'all' ||
   s.insightsSpaceFilter === 'all' || sp.subjectId === s.insightsSpaceFilter)
 
-function matrixBlock({ subjectId,conceptMatrix }) {
+function conceptHeading(item, label) {
+  const type = subtypeLabel(item.subtype)
+  return `<div class="row"><strong>${esc(item.displayText)}</strong>${type ? `<span class="tag">${esc(type)}</span>` : ''}</div>
+    ${formChips(item.surfaceForms,label)}<div class="muted">${esc(item.meaningBrief)}</div>`
+}
+
+export function matrixBlock({ subjectId,conceptMatrix }) {
   const { dims,rows } = conceptMatrix
   const filtered = rows.filter(row => s.insightsStatusFilter === 'all' || Object.values(row.dimStates).includes(s.insightsStatusFilter))
   const marks = { mastered:'✓',unstable:'!',unknown:'·',na:'—' }
@@ -55,7 +62,7 @@ function matrixBlock({ subjectId,conceptMatrix }) {
     <div class="matrix-wrap"><table class="matrix-table">
       <thead><tr><th>知识点 / 能力节点</th>${dims.map(d => `<th class="dim-cell">${esc(skillLabel(d))}</th>`).join('')}<th>操作</th></tr></thead>
       <tbody>${filtered.map(row => `<tr class="matrix-row focus-row" tabindex="0" data-action="openNodeDrawer" data-value="${esc(row.conceptId)}">
-        <td><strong>${esc(row.displayText)}</strong><div class="muted">${esc(row.meaningBrief)}</div>
+        <td>${conceptHeading(row)}
           <div class="matrix-meta">关联 ${esc(row.seriesCount)} 套资料 · 最近更新 ${esc(row.lastUpdatedAt?.slice(0,10) ?? '暂无')}</div></td>
         ${dims.map(d => cell(row.dimStates[d])).join('')}
         <td><span class="btn btn-ghost btn-sm">证据与复核 ${icon('arrowRight')}</span></td></tr>`).join('') ||
@@ -93,6 +100,7 @@ export function insightsSubView() {
       <div class="stack-sm"><strong>跨资料能力断层洞察</strong><p>${esc(insight)}</p></div>
       ${i ? `<div class="insight-actions">${btn('openNodeDrawer','查看该节点证据',i.conceptId,'outline btn-sm')}
         ${btn('targeted','针对短板专项练',source.subjectId,'primary btn-sm')}</div>` : ''}</div>
+    <div class="stack-sm"><h2>知识点掌握矩阵</h2><p class="muted">汇总正式练习、复习和标记的卡点，按能力维度展示掌握情况。</p></div>
     ${pills('setInsightsStatusFilter',[['all','全部'],['mastered','✓ 已掌握'],['unstable','! 需巩固'],['unknown','· 待验证']],s.insightsStatusFilter,'掌握状态筛选','legend-filter')}
     ${spaces.map(matrixBlock).join('')}
     <div class="meta-line">点击任意知识点行，可查看跨资料证据时间线并进行人工复核确认过关。</div>
@@ -275,22 +283,37 @@ export function editorView(d) {
       <div class="row">${btn('closeDrawer','关闭','','ghost')}${btn('saveList','保存待学队列','','primary')}</div></footer>`
 }
 
+const polarity = { positive_signal:'正向表现',hesitation_or_hint:'犹豫/卡壳',confirmed_gap:'确认薄弱' }
+
+function timelineCard(e) {
+  const data = e.data ?? {}
+  const surface = e.surfaceForm ?? data.surfaceText
+  const series = e.seriesTitle || (e.seriesId && '关联资料')
+  const work = e.workTitle || (e.workId && '原文')
+  const details = [series,work,statusLabel(data.status),polarity[data.polarity]]
+  if (e.kind === 'exercise_set' && data.totalItems != null) details.push(data.answeredItems+' / '+data.totalItems+' 题',fmtPct(data.accuracy))
+  const summary = details.filter(Boolean).join(' · ')
+  return `<article class="panel panel-pad stack-sm">
+    <small>${esc([fmtDateTime(e.at),timelineKindLabel(e.kind)].filter(Boolean).join(' · '))}</small>
+    ${summary ? `<strong>${esc(summary)}</strong>` : ''}
+    ${surface ? `<div class="deck-context">词形：${esc(surface)}</div>` : ''}
+    <div class="row">${e.workId ? btn('launchWork','打开原文',e.workId) : ''}${btn('nodeTutor','问助教',e.workId)}</div></article>`
+}
+
 export function nodeView(node) {
   const pools = { paused_by_human:'家长暂停', graduated:'已过关', review_queue:'待复习' }
   return `<div class="stack" data-subject-id="${esc(node.subjectId)}">
-    <div><div class="eyebrow">跨资料能力证据</div><p class="muted">${esc(node.meaningBrief)}</p></div>
+    <div class="stack-sm"><div class="eyebrow">跨资料能力证据</div>${conceptHeading(node,'常见变形')}
+      <div>${node.inMemoryDeck ? btn('nodeToggleDeck','已在重点速记本 ✓','','soft','check')
+        : btn('nodeToggleDeck','+ 加入'+deckLabel(node.subjectId),'','outline','book')}</div></div>
     <div class="settings-group">${node.dimensions.map(({ skillDimension, teachingObjective:t, masteryEvidence:m, reviewState:r }) =>
       `<div class="settings-item"><div><strong>${esc(skillLabel(skillDimension))} · ${esc(statusLabel(m.status))}</strong>
-        <div class="muted">${t.required ? '必学' : '拓展'} ${esc(t.requiredBySeriesIds.join('、'))} · ${esc(pools[r.pool] ?? r.pool)}</div>
-        <div class="meta-line">${esc(m.sources?.join('、'))}</div></div>
+        <div class="muted">${t.required ? '必学' : '拓展'} ${esc((t.requiredBySeriesTitles ?? t.requiredBySeriesIds).join('、'))} · ${esc(pools[r.pool] ?? r.pool)}</div>
+        <div class="meta-line">${esc(m.sources?.map(evidenceSourceLabel).join('、'))}</div></div>
         ${btn('humanPass',r.suppressedByHumanOverride ? '撤销复核过关' : '人工复核确认过关',skillDimension,
           r.suppressedByHumanOverride ? 'soft btn-sm' : 'outline btn-sm','shield')}
       </div>`).join('')}</div>
-    <h3>跨资料证据时间线 (${esc(node.timeline.length)})</h3>${node.timeline.map(e => `<article class="panel panel-pad stack-sm"><small>${esc(e.at)} · ${esc(e.kind === 'exercise_set' ? '电子练习' : e.kind)}</small>
-    <strong>${esc(e.seriesId)} ${esc(e.workId)} ${esc(e.kind === 'exercise_set' ?
-      [e.data.setId,statusLabel(e.data.status),e.data.answeredItems+' / '+e.data.totalItems+' 题',fmtPct(e.data.accuracy)].join(' · ') :
-      e.data.surfaceText ?? statusLabel(e.data.status) ?? e.data.polarity)}</strong>
-    <div class="row">${e.workId ? btn('launchWork','打开原文',e.workId) : ''}${btn('nodeTutor','问助教',e.workId)}</div></article>`).join('') || '<p class="muted">暂无该知识点的历史记录</p>'}</div>`
+    <h3>跨资料证据时间线 (${esc(node.timeline.length)})</h3>${node.timeline.map(timelineCard).join('') || '<p class="muted">暂无该知识点的历史记录</p>'}</div>`
 }
 
 export function manageActions({ render, openDrawer, closeDrawer, ask }) {
@@ -426,6 +449,24 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
     setInsightsSpaceFilter(value) { s.insightsSpaceFilter = value; render() },
     setInsightsStatusFilter(value) { s.insightsStatusFilter = value; render() },
     targeted, openNodeDrawer:(id,el) => showNode(id,subjectOf(el)),
+    async nodeToggleDeck() {
+      const target = node
+      if (target.inMemoryDeck) {
+        await api.deleteDeck(target.canonicalKey,target.subjectId)
+        target.inMemoryDeck = false
+        toast('已移出重点速记本')
+      } else {
+        const { item } = await api.addDeck({ surfaceText:target.displayText,conceptId:target.conceptId,
+          meaningBrief:target.meaningBrief,source:'graph_add' },target.subjectId)
+        target.canonicalKey = item.canonicalKey
+        target.inMemoryDeck = true
+        toast('已加入'+deckLabel(target.subjectId)+'：'+item.headword)
+      }
+      if (node === target && s.drawer === 'knowledge_node') {
+        openDrawer('knowledge_node',node.displayText,nodeView(node))
+        document.querySelector('[data-action="nodeToggleDeck"]')?.focus()
+      }
+    },
     nodeTutor:workId => ask({ workId:workId || undefined,subjectId:node.subjectId,focusIds:[node.conceptId],excerpt:node.displayText }),
     async humanPass(skillDimension) {
       const { reviewState } = node.dimensions.find(d => d.skillDimension === skillDimension)

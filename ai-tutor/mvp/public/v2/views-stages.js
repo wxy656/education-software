@@ -37,6 +37,7 @@ export async function loadStage(id,detail) {
   const key = JSON.stringify([s.learnerId,data.lesson?.lessonId ?? id])
   const segment = segments.findIndex(m => m.atomId === s.breakpoints[key]?.atomId)
   s.stage = { ...data, reader, pages, key, segments, segment: Math.max(0,segment), page: 0,
+    deckKeys: new Set(reader?.deckKeys ?? []),
     marks: new Map(reader?.stuckMarks.map(m => [m.surfaceText.toLowerCase(),m])),
     questions: data.quizItems, singleDraft:{ ids:[] }, questionIndex: 0, results: [] }
   return reading ? 'V05' : segments.length ? 'V04' : 'V06B'

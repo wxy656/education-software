@@ -51,6 +51,12 @@ export async function stream(url, body, receive, signal) {
 }
 
 export const api = {
+  deck: (params,sid) => get(subject('deck',sid),params),
+  addDeck: (body,sid) => post(subject('deck',sid),body),
+  addDeckBatch: (body,sid) => post(subject('deck/batch',sid),body),
+  reviewDeck: (key,body,sid) => post(subject('deck/'+enc(key)+'/review',sid),body),
+  patchDeck: (key,body,sid) => json(subject('deck/'+enc(key),sid),'PATCH',member(body)),
+  deleteDeck: (key,sid) => json(subject('deck/'+enc(key),sid),'DELETE',member({})),
   members: () => json(v2 + 'members'),
   saveMember: body => json(v2 + 'members', 'POST', body),
   home: () => get(v2 + 'home'),

@@ -1,5 +1,5 @@
 import { state, subjectIds } from './state.js'
-import { esc, btn, fmtPct, materialGenreLabel, toast, byId, checked, check, options,
+import { deckLabel, esc, btn, fmtPct, materialGenreLabel, toast, byId, checked, check, options,
   resourceThumb, spaceConfig, FUTURE_SPACES_PREVIEW } from './dom.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
@@ -16,13 +16,19 @@ export async function loadLearn() {
 }
 
 function spaceHome(id) {
-  if (id === 'all') return { totalDue:enabledSpaces().reduce((n,sp) => n + spaceHome(sp.spaceId).totalDue,0) }
+  if (id === 'all') {
+    const homes = enabledSpaces().map(sp => spaceHome(sp.spaceId))
+    const sum = key => homes.reduce((n,h) => n + h[key],0)
+    return { totalDue:sum('totalDue'), deckDue:sum('deckDue'), deckTotal:sum('deckTotal') }
+  }
   const summary = state.home.subjects.find(x => x.subjectId === id)
   const current = state.spaceId === id ? state.subject : null
   const home = current ?? state.spaceHomes[id] ?? summary
   const dueCount = home?.reviewSummary?.dueCount ?? summary?.pendingReviewCount ?? 0
   const spotCount = home?.reviewSummary?.spotCheckCount ?? summary?.pendingSpotCheckCount ?? 0
-  return { ...home, dueCount, spotCount, totalDue:dueCount + spotCount,
+  const deckDue = home?.memoryDeck?.dueCount ?? summary?.memoryDeck?.dueCount ?? 0
+  const deckTotal = home?.memoryDeck?.totalCount ?? summary?.memoryDeck?.totalCount ?? 0
+  return { ...home, deckDue, deckTotal, dueCount, spotCount, totalDue:dueCount + spotCount,
     activeCount:home?.activeMaterials?.length ?? summary?.activeMaterialCount, activeMaterials:home?.activeMaterials ?? [] }
 }
 
@@ -48,13 +54,15 @@ function launchButtons(item, label, style) {
   return btn(lesson ? 'launchLesson' : 'launchWork',label,id,style,'play')
 }
 
-function renderReviewLauncher(label = "开始本轮巩固") {
+function renderReviewLauncher({ deckDue,deckTotal }, label = "开始本轮巩固") {
   const selected = Number(state.reviewMinutesDraft) || 5
   return `<div class="stack-sm">
+    <p>${esc(deckLabel(state.spaceId))}待背 ${esc(deckDue)} 项 · 共 ${esc(deckTotal)} 项</p>
     <div class="review-duration-options" role="group" aria-label="选择本轮复习时长">
       ${[3, 5, 10].map((m) => `<button type="button" class="review-duration-option" data-action="selectReviewDuration" data-value="${m}" aria-pressed="${selected === m}"><strong>${m}</strong><span>分钟</span></button>`).join("")}
     </div>
-    <div class="review-start-row"><span class="muted">先选择时长，再开始本轮巩固</span>${btn("startReviewSelected", label, "", "primary btn-sm", "play")}</div>
+    <div class="review-start-row">${btn("startReviewSelected", label, "", "primary btn-sm", "play")}
+      ${btn('openDeck',deckLabel(state.spaceId)+(deckDue ? ' · '+deckDue : ''),'','outline btn-sm','book')}</div>
   </div>`
 }
 export function renderHeader() {
@@ -69,7 +77,7 @@ export function renderHeader() {
       reader: state.stage?.work?.title ?? "沉浸阅读",
       math: state.stage?.work?.title ? `数学阶梯解题 · ${state.stage.work.title}` : "数学阶梯讲练",
       quiz: state.stage?.set?.title ?? state.stage?.work?.title ?? "随堂检测",
-      review: `定时记忆复习 · ${state.review?.targetMinutes ?? state.reviewMinutesDraft} 分钟`,
+      review: state.reviewTab === "deck" ? deckLabel(state.spaceId) : `定时记忆复习 · ${state.review?.targetMinutes ?? state.reviewMinutesDraft} 分钟`,
       settings: "系统与资源维护"
     }
     const tutorLabel = state.stageKind === "video" ? "问本节" : state.stageKind === "reader" ? "问本页" : "问本题"
@@ -151,7 +159,7 @@ export function renderLearnView() {
       <div class="row-between">
         <div><div class="eyebrow">跨空间总览 · ${esc(learner.displayName)}</div><h1>今日学习总览</h1></div>
       </div>
-      <section class="panel panel-pad review-launcher"><div class="stack-sm"><span class="eyebrow">记忆巩固与抽查</span><div class="review-kpi"><strong>${esc(allHome.totalDue)}</strong><span class="muted">项待巩固</span></div><p class="muted">跨空间汇总到期复习与待抽查内容。</p></div>${renderReviewLauncher("开始跨空间巩固")}</section>
+      <section class="panel panel-pad review-launcher"><div class="stack-sm"><span class="eyebrow">记忆巩固与抽查</span><div class="review-kpi"><strong>${esc(allHome.totalDue)}</strong><span class="muted">项待巩固</span></div><p class="muted">跨空间汇总到期复习与待抽查内容。</p></div>${renderReviewLauncher(allHome,"开始跨空间巩固")}</section>
       <div class="panel">
         ${enabledSpaces().map((sp) => {
           const h = spaceHome(sp.spaceId); const f = h.focusMaterial
@@ -233,7 +241,7 @@ export function renderLearnView() {
           <div class="review-kpi"><strong>${esc(home.totalDue)}</strong><span class="muted">项待巩固（到期 ${esc(home.dueCount)} · 抽查 ${esc(home.spotCount)}）</span></div>
           <p class="muted">含 ${esc(home.dueCount)} 项到期复习、${esc(home.spotCount)} 项待抽查，均来自你学过的资料与错题。</p>
         </div>
-        ${renderReviewLauncher()}
+        ${renderReviewLauncher(home)}
       </aside>
     </section>
 
@@ -327,8 +335,9 @@ export function memberSwitcherView() {
   </div>`
 }
 
-export function offlineCheckinDrawerView({ works = [], work, concepts = [] } = {}) {
+export function offlineCheckinDrawerView({ works = [], work, series, concepts = [] } = {}) {
   if (!work) return '<p class="muted">当前空间没有可登记的资料。</p>'
+  const subjectId = work.subjectId ?? series?.subjectId ?? state.subjectId
   const chip = c => check('offlineStuck',c.conceptId,c.displayText)
   return `<div class="stack">
     <div class="offline-value-note">保存会将本节标为已完成。阅读百分比会写入备注，勾选的卡点将用于后续复习。</div>
@@ -340,6 +349,7 @@ export function offlineCheckinDrawerView({ works = [], work, concepts = [] } = {
       <div class="row">${concepts.slice(0,12).map(chip).join('')}</div>
       ${concepts.length > 12 ? `<details class="parent-note"><summary>展开更多词汇</summary>
         <div class="row">${concepts.slice(12).map(chip).join('')}</div></details>` : ''}</div>` : ''}
+    <label class="stack-sm">顺手加入${esc(deckLabel(subjectId))}（选填，多个用空格或逗号分隔）<input id="offlineDeckWords" placeholder="${subjectId === 'english' ? '例如：looked, firefighter' : subjectId === 'math' ? '例如：长方形面积公式' : '例如：床前明月光'}"></label>
     <label class="stack-sm">学习备注（选填）<input id="offlineNote"></label>
     <footer class="drawer-foot row-between">${btn('closeDrawer','取消','','ghost')}
       ${btn('saveOfflineCheckin','保存进度记录','','primary','check')}</footer></div>`
@@ -383,7 +393,7 @@ export function bookActions({ openDrawer, ask, refresh, render }) {
         toast('最多选 3 个卡点')
       }
     }
-    book = { ...data.work, subjectId:data.work.subjectId ?? data.series?.subjectId }
+    book = { ...data.work, subjectId:data.work.subjectId ?? data.series?.subjectId ?? state.subjectId }
   }
   return {
     openOfflineCheckin,
@@ -394,10 +404,17 @@ export function bookActions({ openDrawer, ask, refresh, render }) {
     async saveOfflineCheckin(_,el = document.querySelector('[data-action="saveOfflineCheckin"]')) {
       const focusIds = checked('offlineStuck')
       const { workId,title,subjectId } = book
+      const words = [...new Set(byId('offlineDeckWords').value.trim().split(/[,，、\s]+/).filter(Boolean))]
       const note = ['阅读进度 ' + byId('offlinePctRange').value + '%',byId('offlineNote').value.trim()].filter(Boolean).join(' · ')
       el.disabled = true
       try {
         const result = await api.paper({ workId, stuckConceptIds:focusIds, stuckPolarity:'hesitation_or_hint', note })
+        if (words.length) {
+          try {
+            const { items } = await api.addDeckBatch({ words,workId,source:'offline_checkin' },subjectId)
+            toast('已收录到'+deckLabel(subjectId)+'：'+items.length+' 项')
+          } catch (error) { toast('进度已保存，速记本未全部保存：'+error.message) }
+        }
         receipt = { ...result,subjectId,focusIds,excerpt:title }
         await refresh?.()
         openDrawer('offline_checkin','已保存记录',btn('quickCheck','开启 3 分钟语音抽查','','primary','mic'))

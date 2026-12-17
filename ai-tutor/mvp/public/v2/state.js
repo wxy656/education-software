@@ -12,6 +12,7 @@ export const state = {
   scheduleGroup:'active', scheduleTrack:'', pulseScheduleTab:null, pulseSeriesId:null,
   assessSpaceFilter:'all', assessSeriesId:'', assessUnitFilter:undefined, assessStatusFilter:'all',
   insightsSpaceFilter:'all', insightsStatusFilter:'all', analyticsWindow:'7d',
+  reviewTab:'course', deckMode:'study', deckStatusFilter:'all', deckQuery:'', deckSpaceFilter:'all', deck:null,
   reviewMinutesDraft:5, focusAdvisorInput:false, members:[], home:null, subject:null, spaceHomes:{},
   papers:null, manage:null, stage:null, review:null,
   math:{ step:1, value:'', correct:false, hinted:false, solved:false, slip:false, variantVal:'' },

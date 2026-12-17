@@ -507,6 +507,7 @@ import { mathView, loadLesson } from '../../mvp/public/v2/views-stages.js'
 import { coachView } from '../../mvp/public/v2/reader.js'
 import { openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
 import { loadReview, reviewView, advanceReview } from '../../mvp/public/v2/views-review.js'
+import { deckActions, loadDeck, deckSpeech, searchDeck } from '../../mvp/public/v2/deck.js'
 import { manageActions } from '../../mvp/public/v2/views-manage.js'
 import { bookActions } from '../../mvp/public/v2/views-home.js'
 import { settingsActions } from '../../mvp/public/v2/views-settings.js'
@@ -517,7 +518,7 @@ test('all emitted actions resolve to shell cases or registered feature actions',
   const root = new URL('../../mvp/public/v2/',import.meta.url)
   const source = file => readFileSync(new URL(file,root),'utf8')
   const handlers = new Set([...source('app.js').matchAll(/case '([^']+)'/g)].map(m => m[1]))
-  for (const factory of [manageActions,bookActions,paperActions,settingsActions,exerciseActions])
+  for (const factory of [deckActions,manageActions,bookActions,paperActions,settingsActions,exerciseActions])
     for (const key of Object.keys(factory({}))) handlers.add(key)
   const emitted = new Set(['mark','revoke','launchWork','launchLesson','pair-left','pair-right','goLearnTab'])
   for (const file of readdirSync(root).filter(f => f.endsWith('.js'))) {
@@ -719,4 +720,216 @@ test('partial online progress only sends scored answers without completing the p
   const submit = t.mock.method(api,'submitOnline',async () => ({}))
   await exerciseActions().saveProgress()
   assert.deepEqual(submit.mock.calls[0].arguments,['paper',{ outcomes:[outcome],markCompleted:false }])
+})
+
+import { deckLabel, fmtDateTime } from '../../mvp/public/v2/dom.js'
+import { lookupCard, lookup, toggleReaderDeck } from '../../mvp/public/v2/reader.js'
+import { matrixBlock } from '../../mvp/public/v2/views-manage.js'
+
+test('deck labels, deep links and home counts follow the selected subjects', t => {
+  assert.deepEqual(['english','math','classical_poetry','all'].map(deckLabel),
+    ['重点速记本（生词本）','重点速记本（公式概念本）','重点速记本（名句实词本）','重点速记本'])
+  const previous = { ...state }
+  t.after(() => { Object.assign(state,previous); delete globalThis.location; delete globalThis.history })
+  globalThis.location = { hash:'' }
+  globalThis.history = { replaceState:(_,__,hash) => { location.hash = hash } }
+  Object.assign(state,{ layer:'L2',stageKind:'review',reviewTab:'deck',spaceId:'english',
+    home:{ learner:{ enabledSubjects:['english','math'] },subjects:[
+      { subjectId:'english',memoryDeck:{ dueCount:2,totalCount:3 } },
+      { subjectId:'math',memoryDeck:{ dueCount:4,totalCount:7 } }
+    ] },subject:{ activeMaterials:[] } })
+  assert.equal(parseRoute(syncHash(state)).reviewTab,'deck')
+  assert.match(topbar(),/重点速记本（生词本）/)
+  state.reviewTab = 'course'
+  assert.doesNotMatch(syncHash(state),/tab=deck/)
+  assert.match(subjectHome(),/重点速记本（生词本）待背 2 项 · 共 3 项[\s\S]*data-action="openDeck"/)
+  state.spaceId = 'all'
+  assert.match(subjectHome(),/重点速记本待背 6 项 · 共 10 项/)
+  assert.match(paperDrawerView({ work:{ subjectId:'math' } }),/公式概念本[\s\S]*id="offlineDeckWords"/)
+})
+
+const deckWord = { subjectId:'english',canonicalKey:'look',headword:'look',meaningBrief:'看',status:'new',
+  linkedConceptIds:['lexeme:look'],streakCount:1,forms:[
+    { surface:'looked',workId:'w',workTitle:'Double It',sentence:'She looked inside.' },
+    { surface:'looks',sentence:unsafe }
+  ] }
+
+test('deck study, rating, list counts, editing, and live search use canonical items', async t => {
+  const previous = { ...state }, list = {}, search = { selectionStart:2 }
+  t.after(() => { Object.assign(state,previous); delete globalThis.document })
+  globalThis.document = { querySelector:() => null,getElementById:id => ({ deckList:list,deckSearch:search,
+    deckEditMeaning:{ value:unsafe,focus() {} } })[id] }
+  Object.assign(state,{ reviewTab:'deck',spaceId:'english' })
+  const data = [{ ...deckWord },{ ...deckWord,headword:'fly',canonicalKey:'fly',forms:[],status:'mastered',masteredBy:'manual' },
+    { ...deckWord,headword:'read',canonicalKey:'read',forms:[],status:'learning',nextReviewAt:'2999-01-01T00:00:00Z' }]
+  t.mock.method(api,'deck',async () => ({ items:data,config:{ enableAudio:true } }))
+  t.mock.method(api,'reviewDeck',async (key,body,sid) => {
+    assert.deepEqual([key,body,sid],['look',{ rating:'known' },'english'])
+    return { item:{ ...deckWord,status:'learning',nextReviewAt:'2999-01-01T00:00:00Z' } }
+  })
+  t.mock.method(api,'patchDeck',async (key,body,sid) => {
+    assert.deepEqual([key,body,sid],['look',{ meaningBrief:unsafe },'english'])
+    return { item:{ ...data[0],...body } }
+  })
+  const actions = deckActions({ render() {},ask:opts => opts })
+  await loadDeck()
+  const front = reviewView()
+  for (const label of ['课程综合巩固','重点速记本（生词本）','开始背诵 (1)','词表管理 (3)','标为已会','移出速记本',
+    '跨天连对 1/3','<h1>look</h1>','遇到变形','looked','looks','《Double It》 She looked inside.','看背面释义','deckFlip','replayMedia','deckAskAi','deckSkip'])
+    assert.ok(front.includes(label),label)
+  assert.equal(deckSpeech(),'look')
+  assert.equal(state.deck.flipped,false)
+  assert.deepEqual(actions.deckAskAi(),{ subjectId:'english',workId:'w',focusIds:['lexeme:look'],excerpt:'look' })
+  actions.deckFlip()
+  const back = reviewView()
+  escaped(back)
+  assert.match(back,/data-value="known"[^>]*>认识[\s\S]*data-value="fuzzy"[^>]*>模糊[\s\S]*data-value="unknown"[^>]*>不认识/)
+  await actions.deckRate('known')
+  assert.match(reviewView(),/今日待背已全部完成！共掌握 1 项，巩固中 2 项/)
+  actions.switchDeckMode('list')
+  const html = reviewView()
+  for (const label of ['全部 (3)','今日待背 (0)','巩固中 (2)','已会 (1)','deckSearch','deckAddWord','deckAddMeaning','+ 添加',
+    '标为已会','已会 · 手动','恢复待背','编辑释义','移出','来源：《Double It》']) assert.ok(html.includes(label),label)
+  actions.setDeckStatusFilter('mastered')
+  assert.doesNotMatch(reviewView(),/deckMarkMastered/)
+  actions.setDeckStatusFilter('learning')
+  searchDeck('LOOKED')
+  assert.match(list.innerHTML,/>look</)
+  assert.doesNotMatch(list.innerHTML,/>read</)
+  assert.equal(search.selectionStart,2)
+  actions.deckEditMeaning(JSON.stringify(['english','look']))
+  assert.match(reviewView(),/id="deckEditMeaning"[\s\S]*保存[\s\S]*取消/)
+  await actions.deckSaveMeaning()
+  escaped(reviewView())
+})
+
+test('reader saves the sentence, toggles by canonical key and marks stuck words', async t => {
+  const old = { ...state }, popover = { querySelector:() => null }
+  t.after(() => { Object.assign(state,old); delete globalThis.document })
+  t.mock.timers.enable({ apis:['setTimeout'] })
+  globalThis.document = { getElementById:() => popover,querySelectorAll:() => [] }
+  state.stageKind = 'reader'
+  const stage = state.stage = { work:{ workId:'w',subjectId:'english' },page:0,deckKeys:new Set(),marks:new Map(),
+    pages:[{ pageNumber:1,sentences:[{ sentenceIndex:0,text:'She looked inside.' }],
+      tokens:[{ text:'looked',tokenIndex:1,sentenceIndex:0,isWord:true }] }] }
+  t.mock.method(api,'lookup',async (_,body) => {
+    assert.equal(body.sentenceText,'She looked inside.')
+    return { conceptId:'c',meaningBrief:unsafe,relatedPhrases:[{ phrase:unsafe,glossZh:unsafe }],
+      ...(body.explicitStuck && { signalLevel:'explicit_stuck',inMemoryDeck:true,deckCanonicalKey:'look' }) }
+  })
+  t.mock.method(api,'addDeck',async (body,sid) => {
+    assert.deepEqual(body,{ surfaceText:'looked',conceptId:'c',sentence:'She looked inside.',workId:'w',source:'reader_add',meaningBrief:unsafe })
+    assert.equal(sid,'english')
+    return { item:deckWord }
+  })
+  t.mock.method(api,'deleteDeck',async (...args) => assert.deepEqual(args,['look','english']))
+  await lookup('word','1')
+  escaped(lookupCard(stage))
+  assert.match(lookupCard(stage),/没读顺[\s\S]*\+ 生词本/)
+  await toggleReaderDeck('addToDeck')
+  assert.match(lookupCard(stage),/没读顺[\s\S]*已在生词本 ✓/)
+  assert.equal(stage.lookup.deckHeadword,'look')
+  await toggleReaderDeck('removeFromDeck')
+  assert.match(lookupCard(stage),/\+ 生词本/)
+  await lookup('mark')
+  assert.deepEqual(stage.deckKeys,new Set(['look','looked']))
+  assert.match(lookupCard(stage),/撤销标记[\s\S]*已在生词本 ✓/)
+})
+
+test('matrix and evidence drawer present translated titles, forms and dates safely', () => {
+  const row = { conceptId:'c',displayText:'look',subtype:'lexeme',surfaceForms:['looked',unsafe],meaningBrief:'看',dimStates:{} }
+  const matrix = matrixBlock({ subjectId:'english',conceptMatrix:{ dims:[],rows:[row] } })
+  const node = { ...row,subjectId:'english',dimensions:[{ skillDimension:'meaning',reviewState:{ pool:'review_queue' },
+    masteryEvidence:{ sources:['self_rating','validated_quiz'],status:'mastered' },
+    teachingObjective:{ required:true,requiredBySeriesIds:['series:raw'],requiredBySeriesTitles:['Fly Guy'] } }],
+    timeline:[{ at:'2026-06-01T02:30:00Z',kind:'lookup',surfaceForm:'looked',seriesId:'series:raw',
+      seriesTitle:'Fly Guy',workTitle:'Double It',data:{ polarity:'hesitation_or_hint' } }] }
+  const drawer = nodeView(node)
+  for (const html of [matrix,drawer]) {
+    escaped(html)
+    assert.match(html,/look[\s\S]*词汇[\s\S]*变形：[\s\S]*deck-form-chip">looked/)
+    assert.doesNotMatch(html,/series:|self_rating|lookup|T02:30:00Z|hesitation_or_hint/)
+  }
+  assert.match(drawer,/加入重点速记本（生词本）[\s\S]*Fly Guy[\s\S]*翻卡自评、独立作答[\s\S]*\d{4}-\d\d-\d\d \d\d:\d\d · 阅读查词[\s\S]*Double It · 犹豫\/卡壳[\s\S]*词形：looked/)
+  assert.match(nodeView({ ...node,inMemoryDeck:true }),/已在重点速记本 ✓/)
+  assert.equal(fmtDateTime('bad'),'')
+  assert.equal(fmtDateTime(), '')
+})
+
+test('identical keys in two subjects stay independent across skip, mastery, resume and delete', async t => {
+  const previous = { ...state }
+  t.after(() => Object.assign(state,previous))
+  Object.assign(state,{ spaceId:'all',reviewTab:'deck',home:{ learner:{ enabledSubjects:['english','math'] } } })
+  t.mock.method(api,'deck',async (_,subjectId) => ({ config:{ enableAudio:subjectId === 'english' },
+    items:[{ ...deckWord,subjectId,headword:subjectId === 'math' ? '观察' : 'look' }] }))
+  const calls = []
+  t.mock.method(api,'patchDeck',async (key,{ status },subjectId) => {
+    calls.push([key,status,subjectId])
+    return { item:{ ...deckWord,headword:'观察',status,subjectId } }
+  })
+  t.mock.method(api,'deleteDeck',async (key,sid) => { calls.push([key,'delete',sid]); return { deleted:true } })
+  const actions = deckActions({ render() {} })
+  await loadDeck()
+  assert.match(reviewView(),/setDeckSpaceFilter/)
+  actions.deckSkip()
+  assert.match(reviewView(),/第 2 \/ 2 项[\s\S]*数学[\s\S]*观察/)
+  assert.doesNotMatch(reviewView(),/replayMedia/)
+  const key = JSON.stringify(['math','look'])
+  await actions.deckMarkMastered(key)
+  assert.match(reviewView(),/还有 1 项待背/)
+  actions.switchDeckMode('list')
+  assert.match(reviewView(),/deckAddSubject/)
+  actions.setDeckSpaceFilter('math')
+  await actions.deckResume(key)
+  assert.match(reviewView(),/今日待背 \(1\)/)
+  await actions.deckDelete(key)
+  actions.switchDeckMode('study')
+  assert.match(reviewView(),/重点速记本里还没有内容/)
+  actions.setDeckSpaceFilter('all')
+  assert.equal(deckSpeech(),'look')
+  assert.deepEqual(calls,['mastered','learning','delete'].map(action => ['look',action,'math']))
+})
+
+test('offline check-in batches unique words and reports the canonical count', async t => {
+  const fields = { offlinePctRange:{ value:'75' },offlineNote:{ value:'' },toast:{},
+    offlineDeckWords:{ value:' looked，firefighter、looked  looks, looks ' } }
+  globalThis.document = { getElementById:id => fields[id],getElementsByName:() => [] }
+  t.mock.timers.enable({ apis:['setTimeout'] })
+  t.after(() => { delete globalThis.document })
+  t.mock.method(api,'work',async workId => ({ work:{ workId },series:{ subjectId:'english' } }))
+  t.mock.method(api,'paper',async body => { assert.equal(body.workId,'w'); return {} })
+  t.mock.method(api,'addDeckBatch',async (body,sid) => {
+    assert.deepEqual(body,{ workId:'w',words:['looked','firefighter','looks'],source:'offline_checkin' })
+    assert.equal(sid,'english')
+    return { items:[{},{}] }
+  })
+  const actions = bookActions({ openDrawer() {} })
+  await actions.openOfflineCheckin('w')
+  await actions.saveOfflineCheckin('',{})
+  assert.match(fields.toast.innerHTML,/生词本）：2 项/)
+  fields.offlineDeckWords.value = '  '
+  await actions.saveOfflineCheckin('',{})
+  assert.equal(api.addDeckBatch.mock.callCount(),1)
+})
+
+test('evidence drawer adds the graph concept and removes the returned canonical key', async t => {
+  const previous = state.drawer
+  t.mock.timers.enable({ apis:['setTimeout'] })
+  globalThis.document = { getElementById:() => ({}),querySelector:() => null }
+  t.after(() => { state.drawer = previous; delete globalThis.document })
+  let html
+  const actions = manageActions({ openDrawer(name,_,view) { state.drawer = name; html = view } })
+  t.mock.method(api,'tristate',async conceptId => ({ conceptId,displayText:'look',dimensions:[],timeline:[] }))
+  t.mock.method(api,'addDeck',async (body,sid) => {
+    assert.equal(sid,'english')
+    assert.equal(body.conceptId,'c')
+    assert.equal(body.source,'graph_add')
+    return { item:deckWord }
+  })
+  t.mock.method(api,'deleteDeck',async (...args) => assert.deepEqual(args,['look','english']))
+  await actions.openNodeDrawer('c',{ closest:() => ({ dataset:{ subjectId:'english' } }) })
+  await actions.nodeToggleDeck()
+  assert.match(html,/已在重点速记本 ✓/)
+  await actions.nodeToggleDeck()
+  assert.match(html,/加入重点速记本（生词本）/)
 })

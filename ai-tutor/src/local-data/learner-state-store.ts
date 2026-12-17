@@ -26,7 +26,7 @@ import type {
   WeeklyPlan,
 } from "@education-software/contracts";
 import {
-  applyFlashcardReview, applyHumanPassOverride, revokeHumanPassOverride, buildReviewBatch, isReviewSuppressed,
+  MS_PER_DAY, applyFlashcardReview, applyHumanPassOverride, revokeHumanPassOverride, buildReviewBatch, isReviewSuppressed,
   type FlashcardReviewAttempt, type FlashcardReviewConfig, type ReviewBatchInput,
   applyObjectivePracticeAttempt,
   applyTeachingObservation,
@@ -72,6 +72,50 @@ function dueReviewStates(states: DimensionalMasteryState[], asOfIso: string): Di
       || (repetition.nextReviewAt !== undefined && Date.parse(repetition.nextReviewAt) <= asOf);
   });
   return rankForgettingQueue(due, asOfIso).map(({ state }) => state);
+}
+
+export interface MemoryDeckForm {
+  surface: string;
+  workId?: string;
+  workTitle?: string;
+  seriesId?: string;
+  seriesTitle?: string;
+  sentence?: string;
+  addedAt: string;
+  source: "reader_add" | "reader_stuck" | "offline_checkin" | "graph_add" | "manual";
+}
+
+export interface MemoryDeckItem {
+  learnerId: string;
+  subjectId: string;
+  canonicalKey: string;
+  headword: string;
+  meaningBrief: string | null;
+  linkedConceptIds: string[];
+  forms: MemoryDeckForm[];
+  status: "new" | "learning" | "mastered";
+  masteredBy?: "auto" | "manual";
+  streakCount: number;
+  lastSuccessAt?: string;
+  reviewCount: number;
+  lapseCount: number;
+  stabilityDays: number;
+  lastReviewAt?: string;
+  nextReviewAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function deckDue(item: MemoryDeckItem, asOf: number) {
+  return item.status === "new" || (item.status === "learning" &&
+    (!item.nextReviewAt || Date.parse(item.nextReviewAt) <= asOf));
+}
+
+function resumeDeckItem(item: MemoryDeckItem, at: string) {
+  item.status = "learning";
+  item.masteredBy = undefined;
+  item.streakCount = 0;
+  item.nextReviewAt = at;
 }
 
 export class LearnerStateStore implements EvidenceProtocolClient {
@@ -830,6 +874,119 @@ export class LearnerStateStore implements EvidenceProtocolClient {
       }
       return record;
     });
+  }
+
+  listMemoryDeckItems(learnerId: string, { subjectId, status, q, dueOnly, asOfIso = new Date().toISOString() }: {
+    subjectId?: string; status?: MemoryDeckItem["status"]; q?: string; dueOnly?: boolean; asOfIso?: string;
+  } = {}) {
+    const query = q?.trim().toLowerCase();
+    const asOf = Date.parse(asOfIso);
+    return this.#list<MemoryDeckItem>("memory_deck_items", learnerId,
+      dueOnly ? "next_review_at, updated_at DESC" : "status = 'mastered', updated_at DESC", { subject_id: subjectId, status })
+      .filter(item => (!dueOnly || deckDue(item, asOf)) && (!query ||
+        [item.headword, item.canonicalKey, item.meaningBrief, ...item.forms.map(f => f.surface)]
+          .some(value => value?.toLowerCase().includes(query))));
+  }
+
+  getMemoryDeckItem(learnerId: string, subjectId: string, canonicalKey: string) {
+    return this.#get<MemoryDeckItem>(
+      "SELECT data FROM memory_deck_items WHERE learner_id=? AND subject_id=? AND canonical_key=?",
+      learnerId, subjectId, canonicalKey);
+  }
+
+  #saveDeckItem(item: MemoryDeckItem) {
+    this.database.prepare(`
+      INSERT INTO memory_deck_items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (learner_id, subject_id, canonical_key) DO UPDATE SET headword=excluded.headword,
+        status=excluded.status, next_review_at=excluded.next_review_at, updated_at=excluded.updated_at, data=excluded.data
+    `).run(item.learnerId, item.subjectId, item.canonicalKey, item.headword, item.status, item.nextReviewAt ?? null,
+      item.createdAt, item.updatedAt, JSON.stringify(item));
+    return item;
+  }
+
+  upsertMemoryDeckItem(input: Pick<MemoryDeckItem, "learnerId" | "subjectId" | "canonicalKey" | "headword"> & {
+    form: MemoryDeckForm; linkedConceptIds?: string[]; meaningBrief?: string | null;
+    overwriteMeaning?: boolean; reactivate?: boolean;
+  }) {
+    const { learnerId, subjectId, canonicalKey, headword, form } = input;
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const previous = this.getMemoryDeckItem(learnerId, subjectId, canonicalKey);
+      const now = new Date().toISOString();
+      const item: MemoryDeckItem = previous ?? {
+        learnerId, subjectId, canonicalKey, headword, meaningBrief: null, linkedConceptIds: [], forms: [],
+        status: "new", streakCount: 0, reviewCount: 0, lapseCount: 0, stabilityDays: 0, createdAt: now, updatedAt: now,
+      };
+      item.updatedAt = now;
+      item.linkedConceptIds = [...new Set([...item.linkedConceptIds, ...(input.linkedConceptIds ?? [])])];
+      if (!item.forms.some(f => f.surface.toLowerCase() === form.surface.toLowerCase() &&
+        (f.workId ?? "") === (form.workId ?? "") && (f.sentence ?? "") === (form.sentence ?? ""))) item.forms.push(form);
+      const meaning = input.meaningBrief?.trim();
+      if (meaning && (!item.meaningBrief || input.overwriteMeaning)) item.meaningBrief = meaning;
+      if (item.status === "mastered" && input.reactivate !== false) resumeDeckItem(item, now);
+      return { item: this.#saveDeckItem(item), created: !previous };
+    });
+  }
+
+  reviewMemoryDeckItem(learnerId: string, subjectId: string, canonicalKey: string,
+    rating: "known" | "fuzzy" | "unknown", reviewedAt = new Date().toISOString()) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const item = this.getMemoryDeckItem(learnerId, subjectId, canonicalKey);
+      if (!item) throw new LocalDataError("not_found", "Deck item not found");
+      item.reviewCount++;
+      item.lastReviewAt = item.updatedAt = reviewedAt;
+      const at = Date.parse(reviewedAt);
+      if (rating === "known") {
+        if (!item.lastSuccessAt || at - Date.parse(item.lastSuccessAt) >= MS_PER_DAY) {
+          item.streakCount++;
+          item.lastSuccessAt = reviewedAt;
+        }
+        item.stabilityDays = item.stabilityDays ? Math.min(180, Math.round(item.stabilityDays * 2 * 100) / 100) : 1;
+      } else {
+        if (rating === "unknown") item.lapseCount++;
+        item.streakCount = 0;
+        item.stabilityDays = rating === "unknown" ? 0.5 : 1;
+      }
+      const mastered = item.streakCount >= 3;
+      item.status = mastered ? "mastered" : "learning";
+      item.masteredBy = mastered ? "auto" : undefined;
+      item.nextReviewAt = mastered ? undefined : new Date(at + Math.max(1, item.stabilityDays) * MS_PER_DAY).toISOString();
+      return this.#saveDeckItem(item);
+    });
+  }
+
+  patchMemoryDeckItem(learnerId: string, subjectId: string, canonicalKey: string,
+    patch: { status?: "mastered" | "learning"; meaningBrief?: string | null }, updatedAt = new Date().toISOString()) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const item = this.getMemoryDeckItem(learnerId, subjectId, canonicalKey);
+      if (!item) throw new LocalDataError("not_found", "Deck item not found");
+      if (patch.status === "mastered") {
+        item.status = "mastered";
+        item.masteredBy = "manual";
+        item.nextReviewAt = undefined;
+      } else if (patch.status === "learning") resumeDeckItem(item, updatedAt);
+      if (patch.meaningBrief !== undefined) item.meaningBrief = patch.meaningBrief?.trim() || null;
+      item.updatedAt = updatedAt;
+      return this.#saveDeckItem(item);
+    });
+  }
+
+  deleteMemoryDeckItem(learnerId: string, subjectId: string, canonicalKey: string) {
+    return !!this.database.prepare("DELETE FROM memory_deck_items WHERE learner_id=? AND subject_id=? AND canonical_key=?")
+      .run(learnerId, subjectId, canonicalKey).changes;
+  }
+
+  memoryDeckSummary(learnerId: string, subjectId: string, asOfIso = new Date().toISOString()) {
+    const summary = this.database.prepare(`
+      SELECT count(*) AS totalCount, count(*) FILTER (WHERE status='new') AS newCount,
+        count(*) FILTER (WHERE status='learning') AS learningCount,
+        count(*) FILTER (WHERE status='mastered') AS masteredCount,
+        count(*) FILTER (WHERE status='new' OR (status='learning' AND
+          (next_review_at IS NULL OR julianday(next_review_at) <= julianday(?)))) AS dueCount
+      FROM memory_deck_items WHERE learner_id=? AND subject_id=?
+    `).get(asOfIso, learnerId, subjectId) as {
+      totalCount: number; newCount: number; learningCount: number; masteredCount: number; dueCount: number;
+    };
+    return { ...summary };
   }
 
   listWordLookups(learnerId: string, {

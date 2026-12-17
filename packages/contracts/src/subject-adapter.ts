@@ -106,7 +106,14 @@ export const SourceRoutingRuleSchema = Type.Object({
 });
 export type SourceRoutingRule = Static<typeof SourceRoutingRuleSchema>;
 
+export const SubjectMemoryDeckConfigSchema = Type.Object({
+  enabled: Type.Boolean(), subtitle: Text, itemLabel: Text,
+  normalizeLemma: Type.Boolean(), enableAudio: Type.Boolean(), linkedSkillDimension: Text,
+}, { additionalProperties: false });
+export type SubjectMemoryDeckConfig = Static<typeof SubjectMemoryDeckConfigSchema>;
+
 export const SubjectProfileSchema = Type.Object({
+  memoryDeck: Type.Optional(SubjectMemoryDeckConfigSchema),
   subjectId: Text, label: Text,
   tracks: Type.Array(SubjectTrackSchema),
   skillDimensions: Type.Array(SubjectSkillDimensionSchema),
@@ -131,6 +138,8 @@ function routing(materialCategory: MaterialCategory, enabled: Partial<SourceRout
 export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> = {
   english: {
     subjectId: "english", label: "英语",
+    memoryDeck: { enabled: true, subtitle: "生词本", itemLabel: "生词", normalizeLemma: true,
+      enableAudio: true, linkedSkillDimension: "decoding_reading" },
     tracks: tracks({
       structured_textbook: "体系主课", graded_reader: "分级读物", chapter_book: "章节纸书",
       authentic_video: "视听动画", question_bank: "专项题库",
@@ -153,6 +162,8 @@ export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> 
   },
   math: {
     subjectId: "math", label: "数学", stagePluginId: "primary_math_board",
+    memoryDeck: { enabled: true, subtitle: "公式概念本", itemLabel: "公式概念", normalizeLemma: false,
+      enableAudio: false, linkedSkillDimension: "concept_understanding" },
     tracks: tracks({ math_curriculum: "教材精讲", practice: "习题演练", variants: "错题变式" }),
     skillDimensions: [
       { id: "concept_understanding", label: "概念" }, { id: "calculation", label: "运算" },
@@ -169,6 +180,8 @@ export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> 
   },
   classical_poetry: {
     subjectId: "classical_poetry", label: "古诗文",
+    memoryDeck: { enabled: true, subtitle: "名句实词本", itemLabel: "名句实词", normalizeLemma: false,
+      enableAudio: true, linkedSkillDimension: "recitation" },
     tracks: tracks({ recitation: "篇目精背", question_bank: "专项刷题" }),
     skillDimensions: [
       { id: "recitation", label: "背诵" }, { id: "meaning", label: "释义" },

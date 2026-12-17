@@ -1,7 +1,7 @@
 import { icon } from './icons.js'
 import { api } from './api.js'
 import { state as s } from './state.js'
-import { btn, tabs, byId, esc, safeHref, toast, zoomableImg } from './dom.js'
+import { deckLabel, deckSubtitle, btn, tabs, byId, esc, safeHref, toast, zoomableImg } from './dom.js'
 import { speak, stopSpeech } from './tutor.js'
 
 const modes = { manual:'单页停顿', auto_turn:'自动连读翻页', repeat_page:'本页循环复读' }
@@ -160,9 +160,13 @@ function selectionContext(t) {
   return { words, first, last, phrase, sentenceText }
 }
 
+const readerSubject = t => t.work?.subjectId ?? t.series?.subjectId ?? s.subjectId
+
 export function lookupCard(t) {
   const { words, first, last, phrase } = selectionContext(t)
   const result = t.lookup ?? {}
+  const inDeck = !!result.inMemoryDeck || t.deckKeys?.has(phrase.toLowerCase())
+  const short = deckSubtitle(readerSubject(t)) || '速记本'
   const stuck = t.marks.has(phrase.toLowerCase())
   const level = stuck ? '已标记' : result.signalLevel === 'lookup_weak_signal' ? '多次查阅 · 尚未标记' : '快速查词'
   return `<div class="word-popover stack"><div class="row-between">
@@ -176,6 +180,8 @@ export function lookupCard(t) {
       ${btn('explainPhrase','AI 老师用英文讲（举例造句）','','soft','spark')}
       ${btn('speak','听发音',phrase,'outline','volume')}
       ${btn(stuck ? 'revoke' : 'mark',stuck ? '撤销标记' : '没读顺','','outline')}
+      ${!t.lookup ? '' : inDeck ? btn('removeFromDeck','已在'+short+' ✓',phrase,'soft','check')
+        : btn('addToDeck','+ '+short,phrase,'outline','book')}
       ${btn('dismiss','收起',t.selection.start,'ghost')}</div></div>`
 }
 
@@ -187,6 +193,29 @@ function refreshLookup(t) {
     el.classList.toggle('is-stuck',t.marks.has(token.text.toLowerCase()))
   }
   byId('lookup').innerHTML = t.selection ? lookupCard(t) : ''
+}
+
+export async function toggleReaderDeck(action) {
+  const t = s.stage, range = t.selection, result = t.lookup
+  const { phrase,sentenceText } = selectionContext(t)
+  const sid = readerSubject(t), key = phrase.toLowerCase()
+  if (action === 'removeFromDeck') {
+    await api.deleteDeck(result.deckCanonicalKey ?? key,sid)
+    t.deckKeys.delete(result.deckCanonicalKey)
+    t.deckKeys.delete(key)
+    Object.assign(result,{ inMemoryDeck:false,deckCanonicalKey:null,deckHeadword:null })
+    toast('已移出重点速记本')
+  } else {
+    const { item } = await api.addDeck({ surfaceText:phrase,conceptId:result.conceptId,workId:t.work.workId,
+      sentence:sentenceText,meaningBrief:result.meaningBrief,source:'reader_add' },sid)
+    t.deckKeys.add(item.canonicalKey).add(key)
+    Object.assign(result,{ inMemoryDeck:true,deckCanonicalKey:item.canonicalKey,deckHeadword:item.headword })
+    toast('已加入'+deckLabel(sid)+'：'+item.headword)
+  }
+  if (s.stage === t && range === t.selection) {
+    refreshLookup(t)
+    byId('lookup').querySelector('[data-action="addToDeck"],[data-action="removeFromDeck"]')?.focus()
+  }
 }
 
 export async function lookup(action,value) {
@@ -213,17 +242,22 @@ export async function lookup(action,value) {
       : { start:i,end:i,sentenceIndex }
   }
   const range = t.selection
-  const { words,first,last,phrase } = selectionContext(t)
+  const { words,first,last,phrase,sentenceText } = selectionContext(t)
   if (range !== previous) {
     t.lookup = null
     refreshLookup(t)
   }
+  const request = t.lookupRequest = Symbol()
   const result = await api.lookup(t.work.workId,{ surfaceText:phrase,conceptId:first === last ? words[first].conceptId : undefined,
-    tokenIndex:range.start,pageNumber:page.pageNumber,explicitStuck:action === 'mark',revokeStuck:action === 'revoke' })
+    sentenceText,tokenIndex:range.start,pageNumber:page.pageNumber,explicitStuck:action === 'mark',revokeStuck:action === 'revoke' })
+  if (s.stage !== t || range !== t.selection || page !== t.pages[t.page] || request !== t.lookupRequest) return
   const key = phrase.toLowerCase()
+  if (result.inMemoryDeck) {
+    t.deckKeys.add(result.deckCanonicalKey).add(key)
+    if (action === 'mark') toast('已标记没读顺，并收入'+deckLabel(readerSubject(t)))
+  } else t.deckKeys.delete(key)
   if (result.signalLevel === 'explicit_stuck') t.marks.set(key,result)
   if (action === 'revoke') t.marks.delete(key)
-  if (s.stage !== t || range !== t.selection || page !== t.pages[t.page]) return
   t.lookup = result
   if (s.stageKind === 'reader') refreshLookup(t)
 }

@@ -10,7 +10,7 @@ import {
   type StructuredReaderPack, type ExerciseSetItemOutcome,
 } from '@education-software/contracts';
 import type { PlaylistMutation } from '../src/local-data/v22-helpers.js';
-import { LocalDataError, type LearnerStateStore } from '../src/local-data/index.js';
+import { LocalDataError, type LearnerStateStore, type MemoryDeckItem } from '../src/local-data/index.js';
 import { evaluateAsrSpeech, evaluateAiOralRetell } from './speech-eval-service.js';
 import { analyzePaperPhotos, confirmPaperPhotoGrade } from './paper-grading-service.js';
 import { explainPhrase, phraseInput, readerContext } from './reader-coach-service.js';
@@ -19,7 +19,8 @@ import { listDebugTraces } from './companion-control-plane.js';
 import type { createCompanionService } from './companion-service.js';
 import { fileContentType, resolveLocalFile, serveLibraryMedia } from './course-library/http.js';
 import { type createKnowledgeApi, isText, isTextList, requestError } from './knowledge-api.js';
-import { createLearningView } from './learning-view.js';
+import { deckKey, resolveDeckEntry } from './memory-deck-service.js';
+import { createLearningView, unique } from './learning-view.js';
 import type { createOfflineCheckinApi } from './offline-checkin-api.js';
 import type { createPipelineApi } from './pipeline-api.js';
 import { applyAdvisorPlaylistProposal, managedDraft } from './planner-mcp.js';
@@ -43,6 +44,18 @@ const id = Type.String({ pattern: '\\S' });
 const ids = Type.Array(id, { uniqueItems: true });
 const optional = Type.Optional(id);
 const flag = Type.Optional(Type.Boolean());
+const deckSource = Type.Optional(Type.Union([Type.Literal('manual'), Type.Literal('graph_add'),
+  Type.Literal('reader_add'), Type.Literal('reader_stuck'), Type.Literal('offline_checkin')]));
+const deckMeaning = Type.Optional(Type.Union([Type.String(), Type.Null()]));
+const deckAdd = Type.Object({ surfaceText: id, conceptId: optional, workId: optional,
+  sentence: Type.Optional(Type.String()), meaningBrief: deckMeaning, source: deckSource });
+const deckBatch = Type.Object({ words: Type.Array(id, { minItems: 1 }), workId: optional, source: deckSource });
+const deckReview = Type.Object({ rating: Type.Union([Type.Literal('known'), Type.Literal('fuzzy'), Type.Literal('unknown')]),
+  reviewedAt: optional });
+const deckStatus = Type.Union([Type.Literal('learning'), Type.Literal('mastered')]);
+const deckPatch = Type.Object({ status: Type.Optional(deckStatus), meaningBrief: deckMeaning });
+const deckFilters = Type.Partial(Type.Object({ status: Type.Union([deckStatus, Type.Literal('new')]), q: Type.String(),
+  dueOnly: Type.String({ pattern: '^(true|false|1|0)$' }) }));
 const quiz = Type.Object({
   questionId: id, conceptIds: Type.Array(id, { minItems: 1 }), skillDimension: id, isCorrect: Type.Boolean(),
   assisted: flag, attemptId: optional, interactionFormId: optional, verificationAspect: optional,
@@ -263,9 +276,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         if (!learner) throw requestError('Member not found', 404);
         const subjects = await Promise.all(learner.enabledSubjects.map(async subjectId => {
           const view = await subjectView(graph, state, learnerId, subjectId);
-          const { subjectProfile, activeMaterials, focusMaterial, reviewSummary, completedPaperCount, availablePaperCount } = await view.home();
+          const { subjectProfile, activeMaterials, focusMaterial, reviewSummary, memoryDeck, completedPaperCount, availablePaperCount } = await view.home();
           return { subjectId, label: subjectProfile.label, activeMaterialCount: activeMaterials.length, focusMaterial,
-            pendingReviewCount: reviewSummary.dueCount, pendingSpotCheckCount: reviewSummary.spotCheckCount,
+            memoryDeck, pendingReviewCount: reviewSummary.dueCount, pendingSpotCheckCount: reviewSummary.spotCheckCount,
             completedPaperCount, availablePaperCount, stagePluginId: subjectProfile.stagePluginId };
         }));
         return reply({ learner, subjects });
@@ -297,29 +310,40 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           if (!Value.Check(phraseInput, input)) throw requestError('Invalid phrase');
           return reply(await explainPhrase(input, pack, llm()));
         }
+        const subjectId = (await createLearningView(graph).listSeries()).find(s => s.seriesId === detail.work.seriesId)!.subjectId;
         if (reader[4] === 'word-lookup') {
           const surfaceText = required(input.surfaceText, 'surfaceText').trim().replace(/\s+/g, ' ');
-          const match = detail.appearances.find(a => a.surfaceForm?.toLowerCase() === surfaceText.toLowerCase());
-          const conceptId = isText(input.conceptId) ? await graph.resolveConceptId(input.conceptId) ?? undefined : match?.conceptId ??
-            (await graph.searchConcepts({ text: surfaceText, limit: 8 })).find(c =>
-              (c.displayText ?? c.prototype).toLowerCase() === surfaceText.toLowerCase())?.conceptId;
           const fields = Type.Partial(Type.Object({ pageNumber: Type.Integer({ minimum: 0 }), tokenIndex: Type.Integer({ minimum: 0 }),
-            explicitStuck: Type.Boolean(), revokeStuck: Type.Boolean() }));
+            explicitStuck: Type.Boolean(), revokeStuck: Type.Boolean(), sentenceText: Type.String(), conceptId: id }));
           if (!Value.Check(fields, input)) throw requestError('Invalid lookup');
-          const { explicitStuck, revokeStuck } = input;
+          const { explicitStuck, revokeStuck, sentenceText } = input;
+          const { meaningBrief, relatedPhrases } = readerContext(pack, surfaceText, input.pageNumber);
+          const entry = await resolveDeckEntry({ graph, subjectId, workId, surfaceText, conceptId: input.conceptId,
+            sentence: sentenceText, meaningBrief, source: 'reader_stuck', llm: explicitStuck ? llm() : undefined });
+          const { conceptId } = entry;
           const lookup = state.recordWordLookup({ learnerId, workId, surfaceText, conceptId, explicitStuck, revokeStuck,
             ...(input.pageNumber !== undefined && { pageNumber: input.pageNumber }),
             ...(input.tokenIndex !== undefined && { tokenIndex: input.tokenIndex }) });
           const label = lookup.conceptId ? await conceptLabel(graph, lookup.conceptId) : undefined;
-          const { meaningBrief, relatedPhrases } = readerContext(pack, surfaceText, input.pageNumber);
-          return reply({ ...lookup, ...label, meaningBrief: meaningBrief ?? label?.meaningBrief, relatedPhrases });
+          let deck = explicitStuck && !revokeStuck ? state.upsertMemoryDeckItem({ learnerId, ...entry }).item
+            : state.getMemoryDeckItem(learnerId, subjectId, entry.canonicalKey);
+          // A saved model-supplied lemma may differ from the offline lookup key.
+          if (!deck && !conceptId) {
+            const text = deckKey(surfaceText);
+            deck = state.listMemoryDeckItems(learnerId, { subjectId, q: text })
+              .find(item => item.forms.some(f => deckKey(f.surface) === text)) ?? null;
+          }
+          return reply({ ...lookup, ...label, meaningBrief: entry.meaningBrief ?? label?.meaningBrief ?? deck?.meaningBrief, relatedPhrases,
+            inMemoryDeck: !!deck, deckCanonicalKey: deck?.canonicalKey, deckHeadword: deck?.headword });
         }
         if (!pack) throw requestError('Reader file not found', 404);
         const pages = pack.pages.map(p => ({ ...p, imageRelPath: p.imageRelPath && prefix + p.imageRelPath.split('/').map(encodeURIComponent).join('/') }));
         const audio = pack.audioAssetId && await graph.getResourceAsset(pack.audioAssetId);
         const preferences = { autoPlayAudio: false, showChineseGloss: false, ...state.getMaterialPlaylist(learnerId, pack.seriesId)?.preferences };
         const wordLookups = state.listWordLookups(learnerId, { workId });
-        return reply({ pack: { ...pack, pages, audioUrl: audio ? assetUrl(audio.assetId) : undefined }, preferences, wordLookups,
+        const deckKeys = unique(state.listMemoryDeckItems(learnerId, { subjectId })
+          .flatMap(item => [item.canonicalKey, ...item.forms.map(form => deckKey(form.surface))]));
+        return reply({ deckKeys, pack: { ...pack, pages, audioUrl: audio ? assetUrl(audio.assetId) : undefined }, preferences, wordLookups,
           stuckMarks: wordLookups.filter(l => l.signalLevel === 'explicit_stuck'),
           quizItems: detail.atoms.filter(a => ['reader_quiz_item', 'objective_item', 'controlled_adaptation'].includes(a.atomType)) });
       }
@@ -419,6 +443,58 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       if (!subject) throw requestError('Route not found', 404);
       const subjectId = decode(subject[2]);
       const action = subject[1] + ' ' + subject[3];
+      if (subject[3] === 'deck' || subject[3].startsWith('deck/')) {
+        const config = getSubjectProfile(subjectId)?.memoryDeck;
+        if (!config?.enabled) throw requestError('Deck not found', 404);
+        const summary = () => state.memoryDeckSummary(learnerId, subjectId);
+        if (action === 'GET deck') {
+          if (!Value.Check(deckFilters, input)) throw requestError('Invalid deck filters');
+          const items = state.listMemoryDeckItems(learnerId, { subjectId, status: input.status, q: input.q,
+            dueOnly: input.dueOnly === 'true' || input.dueOnly === '1' });
+          return reply({ config, summary: summary(), items });
+        }
+        if (action === 'POST deck') {
+          if (!Value.Check(deckAdd, input)) throw requestError('Invalid deck entry');
+          const { surfaceText, conceptId, workId, sentence, meaningBrief, source = 'manual' } = input;
+          const entry = await resolveDeckEntry({ graph, subjectId, surfaceText, conceptId, workId, sentence, meaningBrief, source, llm: llm() });
+          const result = state.upsertMemoryDeckItem({ learnerId, ...entry });
+          return reply({ ...result, summary: summary() }, result.created ? 201 : 200);
+        }
+        if (action === 'POST deck/batch') {
+          if (!Value.Check(deckBatch, input)) throw requestError('Invalid deck batch');
+          const { workId, source = 'offline_checkin' } = input;
+          const items = new Map<string, MemoryDeckItem>();
+          const model = llm();
+          for (const surfaceText of input.words) {
+            const entry = await resolveDeckEntry({ graph, subjectId, surfaceText, workId, source, llm: model });
+            items.set(entry.canonicalKey, state.upsertMemoryDeckItem({ learnerId, ...entry }).item);
+          }
+          return reply({ items: [...items.values()], summary: summary() }, 201);
+        }
+        const review = action.match(/^POST deck\/([^/]+)\/review$/);
+        if (review) {
+          if (!Value.Check(deckReview, input) || (input.reviewedAt && !Number.isFinite(Date.parse(input.reviewedAt))))
+            throw requestError('Invalid deck review');
+          const { rating, reviewedAt = timestamp } = input;
+          const item = state.reviewMemoryDeckItem(learnerId, subjectId, decode(review[1]), rating, reviewedAt);
+          const unitKey = item.linkedConceptIds[0];
+          if (unitKey && config.linkedSkillDimension) state.recordFlashcardReview({
+            learnerId, unitKey, skillDimension: config.linkedSkillDimension, attemptId: randomUUID(), submittedAt: reviewedAt,
+            evidenceSource: rating === 'known' ? 'unprompted_recall' : 'self_rating', isCorrect: rating !== 'unknown',
+          });
+          return reply({ item, summary: summary() });
+        }
+        const edit = action.match(/^(PATCH|DELETE) deck\/([^/]+)$/);
+        if (!edit) throw requestError('Deck route not found', 404);
+        const canonicalKey = decode(edit[2]);
+        if (edit[1] === 'DELETE') {
+          if (!state.deleteMemoryDeckItem(learnerId, subjectId, canonicalKey)) throw requestError('Deck item not found', 404);
+          return reply({ deleted: true, summary: summary() });
+        }
+        if (!Value.Check(deckPatch, input) || (input.status === undefined && input.meaningBrief === undefined))
+          throw requestError('Invalid deck patch');
+        return reply({ item: state.patchMemoryDeckItem(learnerId, subjectId, canonicalKey, input), summary: summary() });
+      }
       const view = await subjectView(graph, state, learnerId, subjectId);
       if (action === 'GET home') return reply(await view.home());
       if (action === 'GET playlists') {

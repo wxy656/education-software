@@ -86,6 +86,10 @@ function buildGraphCache(graph?: GraphProtocolClient) {
   }
   const neighborhoods = new Map<string, ReturnType<GraphProtocolClient['getConceptNeighborhood']>>();
   const workDetails = new Map<string, ReturnType<GraphProtocolClient['getWorkDetail']>>();
+  const concepts = new Map(catalog?.concepts.map(c => [c.conceptId, c]));
+  async function getConcept(id: string) {
+    return catalog ? concepts.get(catalog.aliases.get(id) ?? id) : (await neighborhood(id))?.concept;
+  }
   const units = new Map<string, CanonicalKnowledgeUnit | Promise<CanonicalKnowledgeUnit | undefined>>();
   let series: ReturnType<GraphProtocolClient['listSeries']> | undefined;
   const listSeries = () => series ??= graph?.listSeries() ?? Promise.resolve([]);
@@ -183,7 +187,7 @@ function buildGraphCache(graph?: GraphProtocolClient) {
     if (!unit && !catalog) units.set(id, unit = neighborhood(id).then(result => result ? loadUnit(result) : undefined));
     return unit;
   }
-  return { cachedBaseUnits, resolveId, baseUnit, listSeries, listWorks, workDetail, neighborhood, getResourceAsset, listResourceAssets };
+  return { cachedBaseUnits, resolveId, baseUnit, getConcept, listSeries, listWorks, workDetail, neighborhood, getResourceAsset, listResourceAssets };
 }
 
 export function createLearningView(

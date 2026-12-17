@@ -612,6 +612,19 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_exercise_set_attempts_section ON exercise_set_attempts(learner_id, section_group_id);
     `,
   },
+  {
+    version: 12,
+    name: "memory_deck_v12",
+    sql: `
+      CREATE TABLE memory_deck_items (
+        learner_id TEXT NOT NULL, subject_id TEXT NOT NULL, canonical_key TEXT NOT NULL, headword TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('new', 'learning', 'mastered')),
+        next_review_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL,
+        PRIMARY KEY (learner_id, subject_id, canonical_key)
+      ) STRICT;
+      CREATE INDEX idx_memory_deck_due ON memory_deck_items(learner_id, subject_id, status, next_review_at);
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

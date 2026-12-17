@@ -62,7 +62,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   let store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
   );
   assert.deepEqual(store.initializeLearner(fixture.learnerBefore), fixture.learnerBefore);
   store.saveCoursePackage(fixture.coursePackage);
@@ -123,7 +123,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
   );
   assert.deepEqual(store.readLearner(), fixture.learnerAfter);
   assert.deepEqual(

@@ -52,7 +52,7 @@ function capture(source) {
 export function openTutorDrawer(openDrawer, routeOrOpts = {}) {
   const opts = typeof routeOrOpts === 'string' ? { prompt:routeOrOpts } : routeOrOpts
   const t = s.stage, kind = s.stageKind
-  const review = s.review?.batch[s.review.index]
+  const review = s.reviewTab === 'course' ? s.review?.batch[s.review.index] : null
   const player = el('player')
   player?.pause()
   let photo
