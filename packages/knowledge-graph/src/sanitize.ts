@@ -24,6 +24,13 @@ export function isTeacherMetaConcept({ prototype, displayText }: Pick<GraphConce
   });
 }
 
+export function mergeSyllabus(previous: GraphConcept, current: GraphConcept) {
+  const tiers = [previous.syllabusTier, current.syllabusTier];
+  const syllabusTier = tiers.includes("core") ? "core" : tiers.includes("supporting") ? "supporting" : tiers.find(Boolean);
+  const themeIds = [...new Set([...(previous.themeIds ?? []), ...(current.themeIds ?? [])])];
+  return { ...(syllabusTier && { syllabusTier }), ...(themeIds.length && { themeIds }) };
+}
+
 function cleanDisplay(concept: GraphConcept): GraphConcept {
   const text = concept.displayText;
   const label = text?.split(/\s*[｜|：:]\s*(?=\p{Script=Han})/u, 1)[0].trim();

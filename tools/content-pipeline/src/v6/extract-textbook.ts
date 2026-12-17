@@ -1,6 +1,7 @@
-import type { LearningAtom } from "@education-software/contracts/graph-protocol";
+import type { GraphConcept, LearningAtom } from "@education-software/contracts/graph-protocol";
+import type { WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
-import { concept, grammarRuleId, grammarSubtype, normalizePrototype, taxonomyIds, themesFor } from "./canonical-key.js";
+import { concept, grammarRuleId, grammarSubtype, normalizePrototype, phonicsRuleId, taxonomyFields, taxonomyIds, themesFor } from "./canonical-key.js";
 import { detectNames, type ProfileBuilder, unique, wordsIn } from "./profile.js";
 import { lockAnchor, textbookGuideIds, type RawAnchor, type TextbookItem, type TextbookSource } from "./source-data.js";
 import { adaptationDraft, answerKeyText, intrinsicForm, itemPassage, itemPrompt, objectiveOptions } from "./textbook-items.js";
@@ -61,16 +62,118 @@ function knowledgeFrom(row: NonNullable<TextbookSource["legacyKnowledge"]>[numbe
     return vocabularyConcepts(text, row.meaningZh, evidence, row.canonicalExamples, undefined);
   }
   const subtype = row.unitType === "cross_curricular" ? "chunk" : row.unitType;
-  const prototype = subtype === "phonics" && (/^i_e\b|^i_e_/.test(rawKey) || /^i_e\s*→/.test(row.displayText))
-    ? "i_e" : rawKey;
-  const phonicsExamples = subtype === "phonics" ? (row.displayText.match(/\(([^()]+)\)$/)?.[1].split(/,\s*/) ?? []) : [];
-  const concepts = [concept(subtype, row.displayText, { ...options, prototype,
-    examples: unique([...(row.canonicalExamples ?? []), ...phonicsExamples]) })];
-  if (subtype === "phonics" && /\ba_e\b/.test(row.displayText) && prototype !== "a_e") {
-    const examples = row.canonicalExamples?.flatMap(wordsIn).filter(word => /a[^aeiou_]+e$/i.test(word));
-    concepts.push(concept("phonics", "a_e", { examples }));
+  if (subtype !== "phonics") return [concept(subtype, row.displayText, { ...options, prototype: rawKey })];
+  const examples = row.canonicalExamples?.flatMap(line => line.split(/\s*[•,]\s*/));
+  if (rawKey === "ai_a_e_tr") return ["ai", "a_e", "tr"].map(key =>
+    concept("phonics", key, { examples: examples?.filter(word => matchesSpelling(key, word)) }));
+  const prototype = /^i_e_/.test(rawKey) || /^i_e\s*→/.test(row.displayText) ? "i_e" : rawKey;
+  return [concept("phonics", row.displayText, { ...options, prototype, examples })];
+}
+
+function matchesSpelling(key: string, word: string) {
+  return key === "a_e" ? /a[^aeiou]+e/i.test(word) : word.includes(key);
+}
+
+const formulas: Record<string, string> = {
+  be_verb_identity: "介绍身份｜主语 + am/is/are + 名词",
+  be_description: "描述特征｜主语 + be + 形容词",
+  can_ability: "表达能力｜主语 + can/can’t + 动词原形",
+  demonstratives: "指示词｜this/that + 单数名词，these/those + 复数名词",
+  how_old: "询问年龄｜How old + be + 主语?",
+  imperatives: "祈使句｜(Don’t +) 动词原形 + …",
+  suggestions: "提出建议｜Let’s + 动词原形",
+  like_enjoy_ing: "表达爱好｜like/enjoy + 动词-ing",
+  like_questions: "询问喜好｜Do/Does + 主语 + like …?",
+  like_statements: "表达喜好｜主语 + like(s) / don’t like / doesn’t like + …",
+  negative_be: "be 动词否定句｜主语 + am/is/are + not + …",
+  possessive_adjectives: "形容词性物主代词｜my/your/his/her/its/our/their + 名词",
+  possessive_s: "名词所有格｜人名 + ’s + 名词",
+  prepositions_of_place: "地点介词｜主语 + be + in/on/under/next to + 地点",
+  present_continuous: "现在进行时｜主语 + be + 动词-ing",
+  present_continuous_statement: "现在进行时肯定句｜主语 + am/is/are + 动词-ing",
+  present_continuous_wh: "现在进行时特殊疑问句｜疑问词 + be + 主语 + 动词-ing?",
+  present_continuous_yes_no: "现在进行时一般疑问句｜Be + 主语 + 动词-ing?",
+  present_continuous_clothing: "描述穿着｜主语 + be wearing + 衣物",
+  verb_ing_form: "动词的 -ing 形式｜直接加 -ing、去掉不发音的 e 再加 -ing 或双写尾字母再加 -ing",
+  some_any: "不定量｜肯定句用 some，否定句和疑问句常用 any",
+  there_is_are: "表达存在｜There is/are + 名词 + 地点",
+  there_negative: "否定存在｜There isn’t/aren’t + 名词",
+  there_question: "询问是否存在｜Is/Are there + 名词?",
+  short_answers: "简短回答｜Yes, there is/are. / No, there isn’t/aren’t.",
+  want_questions: "询问需求｜Do/Does + 主语 + want …?",
+  want_statements: "表达需求｜主语 + want(s) + 名词或 to + 动词原形",
+  wh_questions: "特殊疑问句｜疑问词 + be/助动词 + 主语 + …?",
+  colour_wh_question: "询问颜色｜What colour + be + 主语?",
+  whose_questions: "询问归属｜Whose + 名词 + be + this/that/these/those?",
+  have_got_possession: "表示拥有｜主语 + have/has got + 名词",
+  have_got_affirmative: "拥有的肯定句｜主语 + have/has got + 名词",
+  have_got_negative: "拥有的否定句｜主语 + haven’t/hasn’t got + 名词",
+  have_got_question: "询问是否拥有｜Have/Has + 主语 + got + 名词?",
+  have_got_plural: "复数主语表示拥有｜We/You/They + have got + 名词",
+  sheep_plural: "单复数同形｜one sheep → two sheep",
+  with_feature: "描述特征｜名词 + with + 特征",
+  plurals_determiners: "单复数搭配｜It is a/an + 单数名词，They are + 复数名词",
+  permission: "询问许可｜Can + 主语 + 动词原形?",
+  requests: "礼貌请求｜Can I have …, please?",
+  offers: "主动提供｜Would you like …? / Here you are.",
+};
+
+const sounds: Record<string, string> = {
+  a_e: "a_e → /eɪ/", ai: "ai → /eɪ/", i_e: "i_e → /aɪ/", ou: "ou → /aʊ/", s: "s → /s/",
+  sion: "sion → /ʒn/", tr: "tr → /tr/", k_spellings: "c / k / ck → /k/", h: "h → /h/",
+  letter_a_food: "a → /æ/，a_e → /eɪ/", names_spelling: "按字母拼读姓名",
+};
+
+function cleanRule(c: GraphConcept) {
+  const phonics = c.subtype === "phonics";
+  const rule = c.taxonomyRuleId ?? (phonics ? phonicsRuleId(c.prototype) : grammarRuleId(c.prototype, c.displayText));
+  Object.assign(c, taxonomyFields(rule));
+  const labels = phonics ? sounds : formulas;
+  const formula = labels[c.prototype] ?? (rule && labels[rule]);
+  if (!formula) return;
+  if (phonics) {
+    const words = c.displayText?.match(/(?:例词[：:]|，如|[（(])\s*([a-z ,、]+)[。)）]?$/i)?.[1];
+    if (words) c.examples = unique([...(c.examples ?? []), ...words.split(/[,、]\s*/)]);
   }
-  return concepts;
+  c.displayText = formula.replace("｜", " · ");
+  c.meaningBrief = c.meaningBrief?.trim() || formula.split("｜")[0];
+}
+
+export function syllabusPrototypes(rows: TextbookSource["legacyKnowledge"] = []) {
+  return unique(rows.flatMap(knowledgeFrom).flatMap(c => [c.prototype, normalizePrototype(c.displayText!)]));
+}
+
+export function curatePu1(profile: WorkProfile, source: TextbookSource) {
+  const core = new Set(source.syllabusPrototypes ?? syllabusPrototypes(source.legacyKnowledge));
+  const categories = new Map<string, string | undefined>();
+  for (const doc of source.documents) {
+    if (doc.kind !== "guide" && doc.kind !== "feedback") continue;
+    for (const { term, displayText, category, meaning } of doc.vocabulary ?? []) {
+      for (const c of vocabularyConcepts(term ?? displayText ?? "", meaning, undefined, undefined, category)) {
+        categories.set(c.prototype, category);
+      }
+    }
+  }
+  const prefix = /^(?:语法句型|拼读规则|语用功能|词块|词汇)\s*[：:]?\s*/;
+  for (const c of profile.concepts) {
+    c.displayText = c.displayText?.replace(prefix, "");
+    c.meaningBrief = c.meaningBrief?.replace(prefix, "");
+    if (["grammar", "pragmatics", "phonics"].includes(c.subtype)) {
+      c.syllabusTier = "core";
+      cleanRule(c);
+      continue;
+    }
+    const text = c.displayText?.split(/[｜|：:]/, 1)[0].trim() ?? c.prototype.replaceAll("_", " ");
+    c.displayText = text;
+    const key = normalizePrototype(text);
+    const fragment = c.subtype === "chunk" && !c.taxonomyRuleId
+      && (wordsIn(text).length >= 3 || detectNames(text, farmNames).length > 0);
+    const required = core.has(c.prototype) || core.has(key) || categories.has(c.prototype) || categories.has(key);
+    c.syllabusTier = required ? "core" : fragment ? "story_fragment" : "supporting";
+    const themes = themesFor(text, c.meaningBrief, categories.get(c.prototype) ?? categories.get(key));
+    const fallback = profile.work.primaryThemeId ?? profile.work.themeIds[0];
+    c.themeIds = themes.length ? themes : fallback ? [fallback] : undefined;
+  }
 }
 
 function textbookItem(
@@ -219,7 +322,11 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
     }
     for (const { spelling, sound, examples } of doc.phonics ?? []) {
       const form = spelling || sound;
-      if (form && normalizePrototype(form)) learn(concept("phonics", form, { meaningBrief: sound, examples }), sourceAtom, sourceAtom.sourceAnchor, role);
+      if (!form || !normalizePrototype(form)) continue;
+      const spellings = form.split(/;\s*/);
+      for (const key of spellings) learn(concept("phonics", key, { meaningBrief: sound,
+        examples: spellings.length === 1 ? examples : examples?.filter(word => matchesSpelling(key, word)) }),
+        sourceAtom, sourceAtom.sourceAnchor, role);
     }
 
   }
@@ -266,4 +373,5 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
   work.themeIds = taxonomyIds("themes", [...(syllabusThemes[work.order] ?? []), ...themesFor(work.title, context)]);
   const objectives = unique(source.documents.flatMap(doc => doc.learningObjectives ?? []));
   work.discourseProfile = { kind: "textbook_unit", topic: work.title, objectives };
+  curatePu1(profile, source);
 }

@@ -16,7 +16,7 @@ test('v12 deck merges forms, schedules reviews, graduates across days and resume
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   applyMigrations(db, LOCAL_DATA_MIGRATIONS.filter(m => m.version <= 11));
-  assert.equal(applyMigrations(db).at(-1)?.name, 'memory_deck_v12');
+  assert.equal(applyMigrations(db).find(m => m.version === 12)?.name, 'memory_deck_v12');
   const state = new LearnerStateStore(db);
   const key = ['a', 'english', 'look'] as const;
   const day = (d: number) => new Date(Date.UTC(2026, 0, d)).toISOString();

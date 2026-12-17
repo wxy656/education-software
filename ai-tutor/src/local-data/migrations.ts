@@ -625,6 +625,26 @@ export const LOCAL_DATA_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_memory_deck_due ON memory_deck_items(learner_id, subject_id, status, next_review_at);
     `,
   },
+  {
+    version: 13,
+    name: "knowledge_atlas_v13",
+    sql: `
+      CREATE TABLE atlas_review_marks (
+        learner_id TEXT NOT NULL, subject_id TEXT NOT NULL, concept_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('unreviewed', 'needs_work', 'reviewed')),
+        mark_source TEXT NOT NULL CHECK (mark_source IN ('manual', 'quick_scan', 'atlas_quiz', 'ai_oral')),
+        round_number INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
+        PRIMARY KEY (learner_id, subject_id, concept_id)
+      ) STRICT;
+      CREATE INDEX idx_atlas_status ON atlas_review_marks(learner_id, subject_id, status);
+      CREATE TABLE atlas_review_rounds (
+        learner_id TEXT NOT NULL, subject_id TEXT NOT NULL, scope_key TEXT NOT NULL,
+        round_number INTEGER NOT NULL DEFAULT 1, last_reset_at TEXT,
+        last_round_lit_count INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+        PRIMARY KEY (learner_id, subject_id, scope_key)
+      ) STRICT;
+    `,
+  },
 ];
 
 export function migrationChecksum(sql: string): string {

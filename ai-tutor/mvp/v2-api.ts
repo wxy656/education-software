@@ -6,6 +6,7 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import {
   DEFAULT_SUBJECT_PROFILES, getSubjectProfile, MaterialLifecycleStatusSchema, MaterialPreferenceSchema,
+  AtlasMarksUpsertRequestSchema, AtlasQuizRequestSchema, AtlasResetRequestSchema,
   SourceAnchorSchema, ExerciseSetItemOutcomeSchema, PhotoGradeItemDraftSchema, ErrorKindSchema,
   type StructuredReaderPack, type ExerciseSetItemOutcome,
 } from '@education-software/contracts';
@@ -26,6 +27,7 @@ import type { createPipelineApi } from './pipeline-api.js';
 import { applyAdvisorPlaylistProposal, managedDraft } from './planner-mcp.js';
 import { conceptLabel, subjectView } from './v2-analytics.js';
 import { assetUrl, matchingAsset } from './workspace-api.js';
+import { atlasSession, knowledgeAtlas, submitAtlasQuiz } from './knowledge-atlas-service.js';
 
 type Body = Record<string, unknown>;
 type Dependencies = Pick<Parameters<typeof createKnowledgeApi>[0], 'send' | 'getStore' | 'practiceBanksDir'> & {
@@ -384,7 +386,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       }
       const exercise = route.match(/^(GET|POST) exercise-sets\/([^/]+)(?:\/(evaluate-speech|submit-online|photo-grade\/(?:analyze|confirm)))?$/);
       if (exercise && (exercise[1] === 'POST') === !!exercise[3]) {
-        const set = await graph.getExerciseSet(decode(exercise[2]));
+        const setId = decode(exercise[2]);
+        const session = setId.startsWith('atlas-quiz:') ? atlasSession(learnerId, setId) : undefined;
+        const set = session ? session.set : await graph.getExerciseSet(setId);
         if (!set) throw requestError('Exercise set not found', 404);
         const action = exercise[3];
         if (!action) {
@@ -394,7 +398,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
             options: i.options?.map(o => ({ ...o, imageUrl: preparedUrl(o.imageRelPath), audioUrl: preparedUrl(o.audioRelPath) })),
           })) }));
           return reply({ set: { ...set, sections, printableUrl: set.printableAssetId && assetUrl(set.printableAssetId) },
-            attempt: state.getExerciseSetAttempt(learnerId, set.setId) });
+            attempt: session ? null : state.getExerciseSetAttempt(learnerId, set.setId) });
         }
         const items = new Map(set.sections.flatMap(s => s.items.map(i => [i.itemKey, i] as const)));
         if (action === 'evaluate-speech') {
@@ -404,6 +408,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           if (item?.modality !== 'ai_oral_retell') throw requestError('Not a speech item');
           return reply(await evaluateAiOralRetell(item, input, { transcribe, model: llm() }));
         }
+        if (session && action !== 'submit-online') throw requestError('Atlas quiz is online only');
         if (action === 'photo-grade/analyze') {
           const model = pipelineApi.providers().vision.ready ? pipelineApi.runtimeModel('vision') : llm();
           return reply(await analyzePaperPhotos(set, { photos: input.photos as string[] }, { model }));
@@ -424,6 +429,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           return { ...o, itemId: item.itemId, atomId: item.atomId, conceptIds: item.conceptIds,
             skillDimension: item.skillDimensionIds[0] ?? 'general', source, submittedAt: o.submittedAt ?? updatedAt };
         });
+        if (session) return reply(submitAtlasQuiz(state, session, outcomes));
         const attempt = state.recordExerciseSetAttempt({ learnerId, set, mode: 'online', outcomes, markCompleted: input.markCompleted, updatedAt });
         const difficult = outcomes.filter(o => !o.isCorrect || o.assisted);
         const aiInterventionNeeded = difficult.length > 0;
@@ -443,6 +449,34 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       if (!subject) throw requestError('Route not found', 404);
       const subjectId = decode(subject[2]);
       const action = subject[1] + ' ' + subject[3];
+      if (subject[3] === 'atlas' || subject[3].startsWith('atlas/')) {
+        const load = (seriesId?: string) => knowledgeAtlas(graph, state, learnerId, subjectId, seriesId,
+          workId => !!resolveLocalFile(readerPacksDir, workId + '.json'));
+        if (action === 'PUT atlas/marks') {
+          if (!Value.Check(AtlasMarksUpsertRequestSchema, input)) throw requestError('Invalid atlas marks');
+          const atlas = await load();
+          if (input.marks.some(m => !atlas.byConcept.has(m.conceptId))) throw requestError('Invalid atlas concept');
+          const marks = state.upsertAtlasMarks(learnerId, subjectId, input.marks.map(m => ({
+            ...m, markSource: m.markSource ?? 'manual',
+          })), { scopeKey: input.scopeKey });
+          return reply({ marks });
+        }
+        if (action === 'POST atlas/reset') {
+          if (!Value.Check(AtlasResetRequestSchema, input)) throw requestError('Invalid atlas reset');
+          return reply((await load(input.seriesId)).reset(input));
+        }
+        if (action === 'POST atlas/quiz') {
+          if (!Value.Check(AtlasQuizRequestSchema, input)) throw requestError('Invalid atlas quiz');
+          return reply(await (await load(input.seriesId)).createAtlasQuiz(input));
+        }
+        const atlas = await load(searchParams.get('seriesId') || 'all');
+        if (action === 'GET atlas') return reply(atlas.overview());
+        const detail = action.match(/^GET atlas\/(modules|nodes)\/([^/]+)$/);
+        if (!detail) throw requestError('Route not found', 404);
+        const id = decode(detail[2]);
+        return reply(detail[1] === 'modules' ? atlas.moduleDetail(id, searchParams.get('groupId') || undefined)
+          : await atlas.getNodeDetail(id));
+      }
       if (subject[3] === 'deck' || subject[3].startsWith('deck/')) {
         const config = getSubjectProfile(subjectId)?.memoryDeck;
         if (!config?.enabled) throw requestError('Deck not found', 404);

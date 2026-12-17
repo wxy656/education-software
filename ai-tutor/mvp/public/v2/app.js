@@ -9,7 +9,8 @@ import { loadReview, reviewView, advanceReview } from './views-review.js'
 import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, mathView } from './views-stages.js'
 import { selectOption, answer, scorable } from './questions.js'
 import { loadPapers, papersView, paperActions, closePhotoGrade } from './views-papers.js'
-import { loadSet, exerciseActions } from './exercises.js'
+import { loadSet, exerciseActions, activeExercise } from './exercises.js'
+import { atlasActions, searchAtlas } from './views-atlas.js'
 import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
 import { settingsView, settingsActions } from './views-settings.js'
@@ -143,6 +144,11 @@ function openDrawer(name,title,html,wide = false) {
 
 function closeDrawer() {
   if (!s.drawer) return
+  if (s.drawer === 'atlas_node') {
+    tutor.stopSpeech()
+    if (s.atlasScan?.quiz) tutor.stopRecording(s.atlasScan.quiz)
+    s.atlasScan = s.atlasReplay = null
+  }
   if (s.drawer === 'ai_copilot') tutor.closeTutor()
   if (s.drawer === 'photo_grade') closePhotoGrade()
   if (s.stageKind === 'reader') {
@@ -232,6 +238,7 @@ async function loadFamily(learnerId = s.learnerId) {
   const { members, activeLearnerId } = await api.members()
   s.members = members
   const learner = members.find(m => m.learnerId === learnerId) ?? members.find(m => m.learnerId === activeLearnerId) ?? members[0]
+  if (s.learnerId !== learner.learnerId) resetAtlas()
   persist('learnerId',learner.learnerId)
   s.home = { learner, subjects:[] }
   s.spaceHomes = {}
@@ -322,13 +329,20 @@ function finish(continuous = false) {
   return complete(continuous,continuous)
 }
 
+function resetAtlas() {
+  Object.assign(s,{ atlasSubjectId:'',atlasSeriesId:'all',atlasModuleId:'',atlasGroupId:'',atlasQuizReturn:null,
+    atlasQuery:'',atlasStatusFilter:'all',atlasZoom:1,atlasNode:null })
+}
+
+const atlas = atlasActions({ render,openDrawer,closeDrawer,switchTab,focus })
 const actions = {
+  ...atlas,
   ...deckActions({ render,ask }),
   ...manageActions({ render,openDrawer,closeDrawer,ask }),
   ...settingsActions(render,loadFamily),
   ...bookActions({ openDrawer,ask,refresh:() => switchTab(s.mainTab),render }),
   ...paperActions({ render,openDrawer,closeDrawer }),
-  ...exerciseActions(render,dispatch)
+  ...exerciseActions(render,dispatch,atlas.atlasShowCard,atlas.atlasScored)
 }
 
 function openMath() {
@@ -352,7 +366,8 @@ async function navigate() {
   closeAdvisor()
   tutor.stopSpeech()
   app.textContent = '正在加载学习空间…'
-  const { params,space,mainTab,sub,stageKind,reviewTab,category,openTutor } = parseRoute(location.hash)
+  const route = parseRoute(location.hash)
+  const { params,space,mainTab,sub,stageKind,reviewTab,category,openTutor } = route
   try {
     await loadFamily(params.learnerId)
     s.layer = 'L1'
@@ -366,12 +381,20 @@ async function navigate() {
         resetAssessFilters()
       }
       if (sub) s.planSubTab = sub
+      if (sub === 'insights') {
+        resetAtlas()
+        Object.assign(s,{ insightsMode:route.view,atlasSubjectId:route.atlasSubject || s.subjectId,
+          atlasSeriesId:route.seriesId || 'all',atlasModuleId:route.module || '',atlasGroupId:route.group || '' })
+      }
       await switchTab(mainTab,params)
       if (openTutor) await ask(params)
     } else if (stageKind === 'settings') await actions.category(category)
     else if (stageKind === 'math') openMath()
     else if (stageKind === 'review') await act(reviewTab === 'deck' ? 'openDeck' : 'review',params.minutes || 5)
-    else if (params.setId) await act('openQuizSet',params.setId)
+    else if (params.setId) {
+      if (params.setId.startsWith('atlas-quiz:')) s.atlasQuizReturn = history.state
+      await act('openQuizSet',params.setId)
+    }
     else {
       const focus = !params.workId && !params.lessonId && (await api.subjectHome()).focusMaterial
       const lesson = params.lessonId || focus?.currentLesson?.lessonId
@@ -430,6 +453,7 @@ async function act(action,value,el) {
       s.assessStatusFilter = value
       return render()
     case 'selectSpace':
+      resetAtlas()
       persist('spaceId',value)
       s.assessSpaceFilter = s.insightsSpaceFilter = 'all'
       resetAssessFilters()
@@ -439,6 +463,7 @@ async function act(action,value,el) {
       await loadFamily(value)
       return switchTab('learn')
     case 'exitStage':
+      if (t?.set?.setId.startsWith('atlas-quiz:')) return atlas.atlasReturn()
       savePosition()
       video?.pause()
       await actions.saveProgress()
@@ -488,6 +513,10 @@ async function act(action,value,el) {
       if (s.stageKind === 'reader' && !s.drawer) { pauseReader(); mountReader(dispatch) }
       return tutor.speak(value)
     case 'replayMedia':
+      if (s.atlasScan?.quiz) {
+        const q = s.atlasScan.quiz.questions[0]
+        return byId('questionAudio') ? byId('questionAudio').play() : tutor.speak(q.audioScript || q.prompt)
+      }
       if (u) return tutor.speak(u.variant?.prompt ?? u.excerpt)
       if (s.stageKind === 'review' && s.reviewTab === 'deck') {
         const word = deckSpeech()
@@ -570,10 +599,11 @@ async function act(action,value,el) {
     case 'word': case 'expand': case 'related': case 'dragWords':
     case 'mark': case 'revoke': case 'dismiss': return lookup(action,value)
     case 'option':
-      selectOption(u?.variant ?? r?.q ?? t.questions[t.questionIndex],el)
+      selectOption(u?.variant ?? r?.q ?? activeExercise().questions[activeExercise().questionIndex],el)
       if (!u) {
-        const draft = t?.set ? t.drafts[t.questionIndex] : ((r ?? t).singleDraft ??= {})
-        draft.ids = [...app.querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
+        const stage = activeExercise()
+        const draft = stage?.set ? stage.drafts[stage.questionIndex] : ((r ?? t).singleDraft ??= {})
+        draft.ids = [...el.closest('.question').querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
       }
       return
     case 'hint': {
@@ -647,7 +677,7 @@ async function dispatch(action,value,el) {
   if (!latestOnly.has(action) && pending.has(action)) return
   if (['exitStage','saveAnswer','confirmPhotoGrade','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip',
     'switchReviewTab','openDeck','review','startReviewSelected','deckAdd','deckRate','deckMarkMastered','deckDelete','deckResume','deckSaveMeaning',
-    'addToDeck','removeFromDeck','mark','revoke']
+    'addToDeck','removeFromDeck','mark','revoke','atlasRate','atlasSingle','atlasReset','atlasMark','atlasTest','atlasPass','atlasAll']
       .some(key => pending.has(key)) && action !== 'replayMedia') return
   if (s.stageKind === 'reader' && ['exitStage','page','pref','openTutor'].includes(action)) pauseReader()
   pending.add(action)
@@ -656,8 +686,9 @@ async function dispatch(action,value,el) {
   finally { pending.delete(action) }
 }
 document.addEventListener('input',e => {
+  if (e.target.id === 'atlasSearch') searchAtlas(e.target.value)
   if (e.target.id === 'deckSearch') searchDeck(e.target.value)
-  if (e.target.id === 'response') s.stage.drafts[s.stage.questionIndex].text = e.target.value
+  if (e.target.id === 'response') activeExercise().drafts[activeExercise().questionIndex].text = e.target.value
   if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
   if (e.target.id === 'mathAnswerInput') s.math.value = e.target.value
   if (e.target.id === 'mathVariantInput') {
@@ -667,7 +698,7 @@ document.addEventListener('input',e => {
 })
 document.addEventListener('pointerdown',e => {
   const button = e.target.closest('[data-action=voiceAnswer]')
-  if (!button || s.stage.recorder?.state === 'recording') return
+  if (!button || activeExercise().recorder?.state === 'recording') return
   const timer = setTimeout(() => {
     if (!button.isConnected) return
     button.dataset.held = 'true'
@@ -676,7 +707,7 @@ document.addEventListener('pointerdown',e => {
   const end = () => {
     clearTimeout(timer)
     if (button.dataset.held) {
-      if (s.stage?.recorder?.state === 'recording') s.stage.recorder.stop()
+      if (activeExercise()?.recorder?.state === 'recording') activeExercise().recorder.stop()
       else button.dataset.released = 'true'
       setTimeout(() => delete button.dataset.held,0)
     }
@@ -727,6 +758,7 @@ window.addEventListener('pagehide',() => {
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if (s.atlasScan?.quiz && e.key.toLowerCase() === 'r' && !e.target.matches('input,textarea')) dispatch('replayMedia')
   if (e.key === 'Enter' && !e.isComposing && ['deckAddWord','deckAddMeaning','deckEditMeaning'].includes(e.target.id)) {
     e.preventDefault()
     if (!e.repeat) dispatch(e.target.id === 'deckEditMeaning' ? 'deckSaveMeaning' : 'deckAdd')

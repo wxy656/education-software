@@ -367,6 +367,8 @@ export const GraphConceptSchema = Type.Object({
   examples: Type.Optional(Type.Array(Text)),
   taxonomyRuleId: Type.Optional(Text),
   taxonomyGroupId: Type.Optional(Text),
+  syllabusTier: Type.Optional(Type.Union([Type.Literal("core"), Type.Literal("supporting"), Type.Literal("story_fragment")])),
+  themeIds: Type.Optional(Ids),
   lemma: Type.Optional(Text),
   lexicalFeature: Type.Optional(Type.Union([
     Type.Literal("function_word"), Type.Literal("spatial_preposition"), Type.Literal("logical_connector"),

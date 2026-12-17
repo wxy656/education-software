@@ -64,7 +64,8 @@ export function openTutorDrawer(openDrawer, routeOrOpts = {}) {
   const q = review ? s.review.q : context ? t.questions?.find(x => x.conceptIds?.includes(focus))
     : kind === 'quiz' && !t.completion ? t.questions[t.questionIndex] : null
   const conceptId = focus ?? q?.conceptIds?.[0]
-  const target = review ?? (conceptId ? { conceptId,skillDimension:q?.skillDimension ?? q?.skillDimensionIds?.[0] ?? 'decoding_reading' } : null)
+  const atlas = opts.mode === 'atlas' || t?.set?.setId.startsWith('atlas-quiz:')
+  const target = atlas ? null : review ?? (conceptId ? { conceptId,skillDimension:q?.skillDimension ?? q?.skillDimensionIds?.[0] ?? 'decoding_reading' } : null)
   const page = kind === 'reader' ? t.pages[t.page] : null
   const subjectId = opts.subjectId ?? review?.subjectId ?? t?.work?.subjectId ?? t?.series?.subjectId ?? s.subjectId
   const excerpt = [opts.excerpt,t?.work?.title,page?.text || page?.sentences?.map(line => line.text).join(' '),q?.prompt,review?.displayText,context?.focusConceptIds?.length && '卡点：'+context.focusConceptIds.join('、'),
@@ -75,7 +76,7 @@ export function openTutorDrawer(openDrawer, routeOrOpts = {}) {
     thumb:photo ?? page?.imageRelPath ?? q?.imageUrl ?? (kind === 'math' ? '/v2/thumbs/math-chairs.webp' :
       thumbUrlFor({ subjectId,seriesId:t?.work?.seriesId ?? review?.source?.seriesId })),
     focusIds:Array.isArray(opts.focusIds) ? opts.focusIds : context?.focusConceptIds ?? (conceptId ? [conceptId] : undefined),
-    workId:opts.workId ?? review?.source?.workId ?? t?.work?.workId,
+    atlas, workId:atlas ? undefined : opts.workId ?? review?.source?.workId ?? t?.work?.workId,
     atomId:opts.atomId ?? q?.atomId ?? t?.segments?.[t.segment]?.atomId ?? t?.mediaItems?.[0]?.atomId,
     variant:t?.questions?.find(x => x !== q && scorable(x) && x.conceptIds?.includes(target?.conceptId)) }
   openDrawer('ai_copilot','AI 助手',tutorView(u))
@@ -100,6 +101,7 @@ export function tutorView(u) {
     <div class="row">${btn('readReply','朗读回复','','ghost','volume')}
       ${u.target ? btn('parent','确认本项过关','','outline btn-sm','shield') : ''}
       ${s.debugDrawerEnabled && s.displayMode !== 'tv' ? btn('traces','Debug Traces') : ''}</div>
+    ${u.mode === 'atlas' ? `<div class="row">${btn('atlasPass','✓ 抽查通过 · 点亮','reviewed','soft')}${btn('atlasPass','◐ 标为需巩固','needs_work')}</div>` : ''}
     <form class="drawer-foot row" id="dialogue"><input id="tutorInput" aria-label="问题" placeholder="哪里没弄懂？">
       ${btn('mic','语音输入','','outline btn-sm','mic')}<button type="submit" class="btn btn-primary" data-focus-id="send">发送</button></form>`
 }
@@ -127,6 +129,10 @@ export async function checkVariant() {
   const u = s.tutor
   const result = answer(u.variant)
   if (!result) return
+  if (u.atlas) {
+    el('tutorVariantArea').textContent = result.isCorrect ? '答对了' : '还需要练习'
+    return
+  }
   await connect(u)
   await api.followup({ ...result, sessionId:u.sessionId, atomId:u.variant.atomId, assisted:true })
   if (s.tutor === u) el('tutorVariantArea').textContent = result.isCorrect ? '答对了 · 已记录辅导后表现' : '还需要练习 · 已记录辅导后表现'

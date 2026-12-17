@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import type { KnowledgeGraphPackage } from '@education-software/contracts';
+import type { AtlasNodeDetailResponse, AtlasOverviewResponse, KnowledgeGraphPackage } from '@education-software/contracts';
 import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
 import { createPlannerDraftStore, runPlannerTool } from '../../mvp/planner-mcp.js';
 import { lessons, paper, practice } from './exercise-fixture.js';
@@ -31,7 +31,7 @@ function fixture(): KnowledgeGraphPackage {
     atomType: l.order ? 'workbook_walkthrough' : 'lecture_segment', sourceAnchor: { assetId: 'movie' + l.order } });
   for (const i of paper.sections[0].items) atoms.push({ ...atoms[2], workId: paper.workId, atomId: i.atomId, order: i.order + 2 });
   return {
-    lessons, exerciseSets: [practice, paper],
+    lessons, exerciseSets: structuredClone([practice, paper]),
     schemaVersion: '1.0.0', generatedAt: date, taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
     resourceAssets: ['pdf', 'audio', 'movie0', 'movie1'].map(assetId => ({ assetId, collection: 'books', mediaKind: assetId.startsWith('movie') ? 'video' : assetId === 'pdf' ? 'pdf' : 'audio',
       localRelPath: assetId.startsWith('movie') ? assetId + '.mp4' : assetId === 'pdf' ? 'a.pdf' : 'a.mp3', trustStatus: 'human_verified' })),
@@ -55,6 +55,21 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const { learnerId } = store.getOrCreateLocalLearner();
   const evidence = store.learnerState;
   const pkg = fixture();
+  for (const set of pkg.exerciseSets!) Object.assign(set.sections[0].items[0], {
+    options: [{ optionId: 'A', text: 'cat' }, { optionId: 'B', text: 'dog' }], correctOptionIds: ['A'],
+  });
+  pkg.atoms.find(a => a.atomId === 'watch2')!.sourceAnchor = { assetId: 'movie1' };
+  pkg.atoms.find(a => a.atomId === 'read')!.sourceAnchor.pdfPage = 1;
+  for (const concept of pkg.concepts) concept.themeIds = ['pets_animals'];
+  for (const concept of [
+    { conceptId: 'bird', subtype: 'lexeme', prototype: 'bird', meaningBrief: '鸟',
+      themeIds: DEFAULT_ENGLISH_TAXONOMIES.themes.filter(t => t.id !== 'pets_animals').slice(0, 10).map(t => t.id) },
+    { conceptId: 'tense', subtype: 'grammar', prototype: 'simple_present', taxonomyRuleId: 'simple_present', taxonomyGroupId: 'tense_aspect' },
+    { conceptId: 'sound', subtype: 'phonics', prototype: 'a_e', taxonomyRuleId: 'a_e', taxonomyGroupId: 'long_vowel_magic_e' },
+  ]) {
+    pkg.concepts.push({ ...concept, language: 'en' });
+    pkg.appearances.push({ ...pkg.appearances[0], atomId: 'read2', conceptId: concept.conceptId });
+  }
   for (const [subtype, atomId, surfaceForm] of [['lexeme', 'read2', 'looked'], ['sight_word', 'watch', 'look']] as const) {
     const conceptId = 'en:' + subtype + ':look';
     pkg.concepts.push({ conceptId, language: 'en', subtype, prototype: 'look', lemma: 'look', displayText: surfaceForm,
@@ -162,7 +177,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(independentAccuracy, null);
     assert.equal(insight, null);
     assert.ok(conceptMatrix.dims.includes(skillDimension));
-    assert.equal(conceptMatrix.rows.length, 3);
+    assert.equal(conceptMatrix.rows.length, 6);
     for (const row of conceptMatrix.rows) {
       assert.deepEqual(Object.keys(row.dimStates), conceptMatrix.dims);
       assert.ok(Object.values(row.dimStates).every(value => value === 'unknown'));
@@ -380,6 +395,76 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(evidence.getAtomProgress(learnerId, 'watch')?.status, 'external_completed');
     assert.equal((await call(en + 'playlists/show')).playlist.items[0].status, 'external_completed');
     assert.ok(!(await evidence.queryLearnerSnapshot({ learnerId })).exposedWorks.some(w => w.workId === 'video'));
+  });
+
+  await t.test('atlas scopes, quota, ordinary clues and isolated quizzes and resets', async () => {
+    const atlas = en + 'atlas';
+    for (const id of ['math', 'classical_poetry']) {
+      const empty: AtlasOverviewResponse = await call('subjects/' + id + '/atlas');
+      assert.equal(empty.modules.length, 4);
+      assert.ok(empty.modules.every(m => !m.nodes.length && m.emptyHint && !m.hasFullPage));
+    }
+    const before = await evidence.queryLearnerSnapshot({ learnerId });
+    const attempts = evidence.listExerciseSetAttempts(learnerId, {});
+    assert.ok(before.mastery.length);
+    const overview: AtlasOverviewResponse = await call(atlas);
+    assert.equal(overview.progress.reviewedCount, 0);
+    const grid = overview.modules[3];
+    assert.equal(grid.displayedNodeCount, 10);
+    assert.equal(grid.overflowCount, 2);
+    assert.equal(grid.hasFullPage, true);
+    assert.ok(grid.nodes.every(n => !['cat', 'dog', 'bird'].includes(n.title)));
+    assert.equal((await call(atlas + '?seriesId=raz')).modules[0].hiddenByGenre, true);
+    assert.equal((await call(atlas + '/modules/vocab_clusters')).nodes.length, 12);
+    const phonics = await call(atlas + '/modules/phonics?groupId=long_vowel_magic_e');
+    assert.equal(phonics.nodes[0].shortSymbol, 'a_e');
+    const pets = atlas + '/nodes/vocab_clusters:pets_animals';
+    const detail: AtlasNodeDetailResponse = await call(pets);
+    assert.match(detail.items.find(i => i.conceptId === 'cat')!.ordinaryClue!, /平时曾查词/);
+    assert.ok(detail.replayAnchors.some(a => a.kind === 'reader_page'));
+    assert.ok(detail.replayAnchors.every(a => a.seriesId !== 'show'));
+    assert.deepEqual((await call(pets + '?seriesId=show')).replayAnchors, []);
+    assert.ok(detail.quizAvailability.electronicItemCount > 1);
+    await call(atlas + '/marks', { marks: [{ conceptId: 'dog', status: 'reviewed' },
+      { conceptId: 'cat', status: 'needs_work', markSource: 'quick_scan' }] }, 200, 'PUT');
+    const progress = (await call(pets)).progress;
+    assert.equal(progress.reviewedRatio, 0.5);
+    assert.equal(progress.needsWorkRatio, 0.5);
+    for (const conceptId of ['tense', 'sound']) {
+      const result = await call(atlas + '/quiz', { conceptIds: [conceptId] });
+      assert.equal(result.available, false);
+      assert.equal(result.set, null);
+      assert.match(result.guidanceHint, /快速过卡.*AI 语音抽查/);
+    }
+    const fallback = (await call(atlas + '/quiz', { conceptIds: ['bird'] })).set;
+    const item = fallback.sections[0].items[0];
+    assert.equal(item.audioScript, 'bird');
+    assert.equal(item.options.length, 4);
+    assert.equal(item.options.find((o: { optionId: string }) => o.optionId === item.correctOptionIds[0]).text, '鸟');
+    const { set } = await call(atlas + '/quiz', { conceptIds: ['cat'], maxItems: 2 });
+    assert.match(set.setId, /^atlas-quiz:/);
+    assert.equal(set.setKind, 'dynamic_practice');
+    const path = 'exercise-sets/' + encodeURIComponent(set.setId);
+    const loaded = await call(path);
+    assert.equal(loaded.attempt, null);
+    assert.equal(loaded.set.sections[0].items[0].audioUrl, '/api/assets/audio/media');
+    const submit = path + '/submit-online';
+    const correct = { itemKey: '1', isCorrect: true };
+    assert.equal((await call(submit, { outcomes: [correct] })).marks[0].status, 'reviewed');
+    for (const result of [{ isCorrect: false }, { isCorrect: true, assisted: true }]) {
+      const { marks } = await call(submit, { outcomes: [{ itemKey: '2', ...result }, correct] });
+      assert.equal(marks[0].status, 'needs_work');
+      assert.equal(marks[0].markSource, 'atlas_quiz');
+    }
+    assert.equal(evidence.getExerciseSetAttempt(learnerId, set.setId), null);
+    const reset = await call(atlas + '/reset', { scope: 'series', seriesId: 'pu1' });
+    assert.equal(reset.round.roundNumber, 2);
+    assert.equal((await call(atlas + '?seriesId=pu1')).round.roundNumber, 2);
+    assert.equal((await call(pets)).progress.reviewedCount, 1);
+    assert.equal((await call(atlas + '/reset', { scope: 'subject' })).previousLitCount, 1);
+    assert.equal((await call(atlas)).progress.reviewedCount, 0);
+    assert.deepEqual(evidence.listExerciseSetAttempts(learnerId, {}), attempts);
+    assert.deepEqual(await evidence.queryLearnerSnapshot({ learnerId }), before);
   });
 
   await t.test('horizontal metrics, tri-state evidence and downloadable targeted bank', async () => {

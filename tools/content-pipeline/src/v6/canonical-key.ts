@@ -184,12 +184,14 @@ export function themesFor(...fields: Array<string | undefined>): string[] {
 }
 
 const rulePatterns: Array<[string, RegExp]> = [
+  ["negative_sentences", /^negative_be$/], ["prepositions_of_place", /^(?:where_questions_with_place|holiday_place|holiday_location$)/],
+  ["wh_questions", /^colour_wh_question$/],
   ["prepositions", /^with_feature$/], ["want_questions", /^want_wants_in_questions/],
   ["dialogue", /^identify_dialogue$/], ["plural_nouns", /^plurals$/],
   ["simple_present", /^present_tense_verbs$/], ["subject_pronouns", /^pronoun_she$/],
   ["proper_nouns", /^proper_nouns_names_of_people$/],
   ["how_old", /^age$|asking_and_stating_age/], ["wh_questions", /^(?:where|who|age_quantity)(?:_|$)/],
-  ["be_verb_identity", /^(?:introduce_others|introducing_yourself|asking_and_stating_a_name)/],
+  ["be_verb_identity", /^(?:introduce_others|introducing_yourself)/], ["wh_questions", /^asking_and_stating_a_name/],
   ["be_description", /^adjectives_with_be/], ["irregular_plurals", /^sheep_plural$/],
   ["whose_questions", /^(?:ask_)?whose_/],
   ["possessive_adjectives", /^possessive_adjectives_/], ["some_any", /^some_(?:food|any)/],
@@ -229,8 +231,10 @@ export function grammarSubtype(prototype: string): "pragmatics" | "grammar" {
   return allowed.pragmaticsFunctions.has(grammarRuleId(prototype) ?? "") ? "pragmatics" : "grammar";
 }
 
-function phonicsRuleId(prototype: string): string | undefined {
+export function phonicsRuleId(prototype: string): string | undefined {
   if (allowed.phonicsRules.has(prototype)) return prototype;
+  if (prototype === "letter_a_food") return "short_a";
+  if (prototype === "silent_e_i" || prototype === "long_i") return "i_e";
   const vowel = prototype.match(/^(?:identify_|discriminate_)?short_(?:vowel_)?([aeiou])\1?(?:_|$)/);
   if (vowel) return `short_${vowel[1]}`;
   const family = prototype.match(/^(?:initial_consonant_|final_)([lnrs]_blends)$/);

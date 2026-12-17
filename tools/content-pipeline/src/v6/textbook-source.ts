@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { CleanSourceBundle } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset, SourceAnchor } from "@education-software/contracts/resource-index";
 import { optionalJson, readJson } from "./io.js";
+import { syllabusPrototypes } from "./extract-textbook.js";
 import { lockAnchor, textbookGuideIds, type RawAnchor, type SourceRef, type TextbookItem, type TextbookSource } from "./source-data.js";
 
 type Video = TextbookSource["videos"][number] & { unitId?: string; duplicateOfAssetId?: string };
@@ -49,7 +50,7 @@ function loadDocuments<T>(dir: string, kind: string, key: string): T[] {
     optionalJson<Record<string, T[]>>(join(dir, folder, file))?.[key] ?? []);
 }
 
-function itemKeys(ref: string, assetId: string): string[] {
+export function itemKeys(ref: string, assetId: string): string[] {
   const parts = ref.split(":");
   if (parts[0] === "t" && parts.length === 4) return [ref, [parts[0], parts[1], parts[3]].join(":")];
   if (parts[0] === "w" && parts.length === 4) return [ref, [parts[0], parts[1], assetId, ...parts.slice(2)].join(":")];
@@ -239,7 +240,8 @@ export function loadTextbookBundles(
       if (conflictNotes[short]) conflictNotes[item.itemRef] = conflictNotes[short];
     }
     const metadata: TextbookSource = { videos, books, documents, items,
-      ...(useCurated && { legacyKnowledge: unit.tier1KnowledgeUnits, legacyTraps: unit.knownTraps }), conflicts: conflictNotes };
+      ...(useCurated ? { legacyKnowledge: unit.tier1KnowledgeUnits, legacyTraps: unit.knownTraps }
+        : { syllabusPrototypes: syllabusPrototypes(unit.tier1KnowledgeUnits) }), conflicts: conflictNotes };
     const offline = textbookGuideIds(metadata);
     for (const knowledge of metadata.legacyKnowledge ?? []) {
       for (const anchor of knowledge.sourceAnchors) if (!offline.has(anchor.assetId)) ids.add(anchor.assetId);

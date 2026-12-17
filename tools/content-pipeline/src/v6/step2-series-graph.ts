@@ -1,7 +1,7 @@
 import { CONTRACT_SCHEMA_VERSION } from "@education-software/contracts";
 import type { GraphConcept, GraphEdge, GraphSeries, GraphTaxonomies, GraphWork } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
-import { assertAcyclicExtends, assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
+import { assertAcyclicExtends, assertAcyclicRequires, DEFAULT_ENGLISH_TAXONOMIES, mergeSyllabus } from "@education-software/knowledge-graph";
 import { checkContract } from "../contract.js";
 import { baseLexeme, grammarRuleId, normalizePrototype, taxonomyFields } from "./canonical-key.js";
 import { unique, wordsIn } from "./profile.js";
@@ -36,7 +36,7 @@ function mergeConcept(previous: GraphConcept, current: GraphConcept): GraphConce
   const rule = current.taxonomyRuleId === preferred && preferred ? preferred : previous.taxonomyRuleId ?? current.taxonomyRuleId;
   return { ...previous, displayText: previous.displayText ?? current.displayText,
     meaningBrief: previous.meaningBrief ?? current.meaningBrief,
-    ...taxonomyFields(rule),
+    ...taxonomyFields(rule), ...mergeSyllabus(previous, current),
     examples: previous.examples || current.examples ? unique([...(previous.examples ?? []), ...(current.examples ?? [])]) : undefined };
 }
 

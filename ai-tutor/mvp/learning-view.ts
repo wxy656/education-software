@@ -187,7 +187,7 @@ function buildGraphCache(graph?: GraphProtocolClient) {
     if (!unit && !catalog) units.set(id, unit = neighborhood(id).then(result => result ? loadUnit(result) : undefined));
     return unit;
   }
-  return { cachedBaseUnits, resolveId, baseUnit, getConcept, listSeries, listWorks, workDetail, neighborhood, getResourceAsset, listResourceAssets };
+  return { catalog, cachedBaseUnits, resolveId, baseUnit, getConcept, listSeries, listWorks, workDetail, neighborhood, getResourceAsset, listResourceAssets };
 }
 
 export function createLearningView(

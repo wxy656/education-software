@@ -1,3 +1,4 @@
+export * from "./atlas-protocol.js";
 export * from "./api.js";
 export * from "./companion.js";
 export * from "./evidence-protocol.js";

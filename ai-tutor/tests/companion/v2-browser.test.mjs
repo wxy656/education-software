@@ -513,12 +513,13 @@ import { bookActions } from '../../mvp/public/v2/views-home.js'
 import { settingsActions } from '../../mvp/public/v2/views-settings.js'
 import { paperActions } from '../../mvp/public/v2/views-papers.js'
 import { exerciseActions } from '../../mvp/public/v2/exercises.js'
+import { atlasActions, atlasView, atlasNodeView, atlasScanView, atlasReplayView } from '../../mvp/public/v2/views-atlas.js'
 
 test('all emitted actions resolve to shell cases or registered feature actions', () => {
   const root = new URL('../../mvp/public/v2/',import.meta.url)
   const source = file => readFileSync(new URL(file,root),'utf8')
   const handlers = new Set([...source('app.js').matchAll(/case '([^']+)'/g)].map(m => m[1]))
-  for (const factory of [deckActions,manageActions,bookActions,paperActions,settingsActions,exerciseActions])
+  for (const factory of [deckActions,manageActions,bookActions,paperActions,settingsActions,exerciseActions,atlasActions])
     for (const key of Object.keys(factory({}))) handlers.add(key)
   const emitted = new Set(['mark','revoke','launchWork','launchLesson','pair-left','pair-right','goLearnTab'])
   for (const file of readdirSync(root).filter(f => f.endsWith('.js'))) {
@@ -932,4 +933,146 @@ test('evidence drawer adds the graph concept and removes the returned canonical 
   assert.match(html,/已在重点速记本 ✓/)
   await actions.nodeToggleDeck()
   assert.match(html,/加入重点速记本（生词本）/)
+})
+
+test('atlas routes push module and subgroup while retaining the single subject and scope', t => {
+  const pushed = []
+  globalThis.location = { hash:'' }
+  globalThis.history = { replaceState:(_,__,url) => { location.hash = url },
+    pushState:(_,__,url) => { pushed.push(url); location.hash = url } }
+  t.after(() => { delete globalThis.history; delete globalThis.location })
+  const s = { mainTab:'plan',layer:'L1',planSubTab:'insights',insightsMode:'atlas',atlasSeriesId:'all' }
+  assert.equal(syncHash(s),'#plan?sub=insights')
+  assert.equal(parseRoute(location.hash).view,'atlas')
+  s.atlasModuleId = 'grammar'
+  syncHash(s,{ push:true })
+  s.atlasGroupId = 'verbs'
+  syncHash(s,{ push:true })
+  assert.deepEqual(pushed,['#plan?sub=insights&module=grammar','#plan?sub=insights&module=grammar&group=verbs'])
+  Object.assign(s,{ spaceId:'all',atlasSubjectId:'english',atlasSeriesId:'book/1' })
+  const route = parseRoute(syncHash(s))
+  assert.deepEqual([route.sub,route.module,route.group,route.seriesId,route.atlasSubject],['insights','grammar','verbs','book/1','english'])
+  s.insightsMode = 'diagnostics'
+  assert.equal(parseRoute(syncHash(s)).view,'diagnostics')
+  assert.doesNotMatch(location.hash,/module|group/)
+})
+
+test('atlas poster quotas, tracks, rings, lanes, empty subjects and full group page', t => {
+  const previous = { ...state }
+  t.after(() => { Object.assign(state,previous); state.spaceId = previous.spaceId })
+  const progress = { totalCount:4,reviewedCount:2,needsWorkCount:1,reviewedRatio:.5,needsWorkRatio:.25 }
+  const nodes = Array.from({ length:13 },(_,i) => ({ nodeId:'n'+i,title:i ? '主题'+i : '<script>',progress,
+    conceptIds:['looseWord'],status:['reviewed','needs_work','unreviewed'][i%3] }))
+  const lanes = [{ label:'请求与建议',nodeIds:nodes.map(n => n.nodeId) }]
+  const modules = ['path_track','medallion_grid','capsule_stream','medallion_grid'].map((kind,i) => ({
+    kind,moduleId:['grammar','vocab_clusters','pragmatics','phonics'][i],title:'模块'+i,totalNodeCount:13,progress,
+    nodes,lanes,edges:[{ fromNodeId:'n0',toNodeId:'n5',kind:'interchange' }],hiddenByGenre:i === 3 }))
+  const a = { subjectLabel:'英语',round:{ roundNumber:1 },scopes:[{ scopeKey:'all',label:'全部英语' }],modules,progress }
+  Object.assign(state,{ spaceId:'english',atlasData:a,atlasModuleId:'',atlasQuery:'',atlasStatusFilter:'all' })
+  const html = atlasView()
+  assert.equal(html.match(/atlas-station /g).length,12)
+  assert.equal(html.match(/atlas-medallion /g).length,10)
+  assert.equal(html.match(/atlas-capsule /g).length,10)
+  assert.match(html,/A32 32[\s\S]*atlas-station reviewed[\s\S]*atlas-station needs_work/)
+  assert.match(html,/stroke-dasharray="4 4"/)
+  assert.match(html,/stroke-dasharray="50 100"[\s\S]*stroke-dashoffset="-50" stroke-dasharray="25 100"/)
+  assert.match(html,/请求与建议[\s\S]*atlas-capsule/)
+  assert.match(html,/展开完整全图 ↗ · 共 13 词簇/)
+  assert.match(html,/&lt;script&gt;/)
+  assert.doesNotMatch(html,/looseWord|<script>|模块3|Unit 1/)
+  state.atlasModuleId = 'grammar'
+  state.atlasModuleData = { ...modules[0],activeScope:a.scopes[0],subgroups:[{ groupId:'verbs',title:'动词' }] }
+  const full = atlasView()
+  assert.match(full,/← 返回知识图鉴[\s\S]*专题测验[\s\S]*动词[\s\S]*未复习[\s\S]*atlasSearch/)
+  assert.equal(full.match(/atlas-station /g).length,13)
+  state.atlasQuery = '主题12'
+  assert.equal(atlasView().match(/atlas-station /g).length,1)
+  state.atlasModuleId = ''
+  for (const sid of ['math','classical_poetry']) {
+    state.spaceId = sid
+    a.subjectLabel = sid
+    a.progress = { ...progress,totalCount:0 }
+    a.modules = modules.map(m => ({ ...m,nodes:[],totalNodeCount:0,hiddenByGenre:false,emptyHint:'暂无资料' }))
+    assert.equal(atlasView().match(/atlas-empty/g).length,4)
+    assert.doesNotMatch(atlasView(),/atlasOpen|展开完整全图/)
+    assert.doesNotMatch(atlasView(),/→ 开启新一轮/)
+  }
+})
+
+test('atlas node, scan and read-only replay keep escaped details separate from lesson controls', () => {
+  const item = { conceptId:'cat',displayText:'cat',meaningBrief:'猫',examples:['A <cat>'],ordinaryClue:'曾查词' }
+  const traps = [{ description:'拼写',exampleWrong:'kat',exampleRight:'cat' }]
+  const anchor = { kind:'video',label:'讲解课 · 课文',mediaUrl:'/v',subtitleUrl:'/sub' }
+  const html = atlasNodeView({ items:[item],traps,ordinarySummaryClue:'曾查词',childGroupId:'animals',
+    progress:{ reviewedRatio:0,needsWorkRatio:0 },replayAnchors:[anchor] })
+  assert.match(html,/快速过卡[\s\S]*刷题检验[\s\S]*AI 语音抽查[\s\S]*进入子簇全屏页/)
+  assert.match(html,/平时参考线索[\s\S]*易错雷区[\s\S]*kat[\s\S]*A &lt;cat&gt;[\s\S]*回看讲解课/)
+  assert.equal(html.match(/data-action="atlasMark"/g).length,3)
+  const scan = { cards:[{ item,traps }],index:0,node:true }
+  assert.match(atlasScanView(scan),/第 1 \/ 1 项[\s\S]*看释义与例句/)
+  assert.doesNotMatch(atlasScanView(scan),/猫/)
+  assert.match(atlasScanView({ ...scan,back:true }),/猫[\s\S]*kat[\s\S]*原地测 1 题/)
+  assert.match(atlasReplayView({ anchor }),/返回知识点详情[\s\S]*<video controls playsinline[\s\S]*<track/)
+  const pdf = { kind:'reader_page',pageNumber:4,mediaUrl:'/book',quote:'<quote>' }
+  assert.match(atlasReplayView({ anchor:pdf }),/book#page=4[\s\S]*&lt;quote&gt;/)
+  assert.match(atlasReplayView({ anchor:pdf,page:{ imageRelPath:'/page',sentences:[{ text:'Hi' }] } }),/<img[\s\S]*Hi[\s\S]*朗读/)
+  assert.match(atlasReplayView({ anchor:{ kind:'audio_clip',audioUrl:'/clip' } }),/<audio/)
+  assert.doesNotMatch(html,/launchWork|launchLesson|finishVideo/)
+})
+
+test('atlas quiz offers pronunciation and a separate settlement', () => {
+  assert.match(question({ modality:'objective',audioScript:'cat' }),/听发音 \(R\)/)
+  const html = quizView({ completion:{ isAtlasQuiz:true,attempt:{ correctItems:1,totalItems:2,accuracy:.5 },
+    marks:[{ status:'reviewed' },{ status:'needs_work' }] } })
+  assert.match(html,/本轮图鉴刷题检验完成[\s\S]*50%[\s\S]*答对 1 \/ 2 题[\s\S]*已点亮 1 项 · 需巩固 1 项[\s\S]*返回知识图鉴/)
+  assert.doesNotMatch(html,/跨资料能力联动已同步|confirmConcept/)
+})
+
+test('atlas scan writes scoped marks, grades one question in place and keeps replay off the lesson stage', async t => {
+  const previous = { ...state }
+  const poster = { isConnected:true }
+  globalThis.window = {}
+  globalThis.document = { querySelector:() => poster,getElementById:() => null }
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.window
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  })
+  const items = ['cat','dog'].map(conceptId => ({ conceptId,displayText:conceptId,examples:[] }))
+  const anchor = { kind:'reader_page',pageNumber:7,workId:'book',mediaUrl:'/pdf' }
+  const node = { nodeId:'animals',items,traps:[],replayAnchors:[anchor] }
+  const breaks = { lesson:123 }
+  Object.assign(state,{ spaceId:'english',atlasSubjectId:'english',atlasSeriesId:'raz',atlasModuleId:'',
+    atlasNode:node,stage:null,drawer:'atlas_node',breakpoints:breaks })
+  const marks = t.mock.method(api,'atlasMarks',async () => ({}))
+  const complete = t.mock.method(api,'complete',async () => ({}))
+  t.mock.method(api,'atlas',async () => ({ subjectLabel:'英语',scopes:[],round:{ roundNumber:1 },modules:[],
+    progress:{ reviewedRatio:0,needsWorkRatio:0 } }))
+  t.mock.method(api,'reader',async () => ({ pack:{ pages:[{ pdfPage:7,sentences:[{ text:'Read only' }] }] } }))
+  const make = t.mock.method(api,'atlasQuiz',async () => ({ available:true,set:{ setId:'atlas-quiz:one' } }))
+  t.mock.method(api,'exerciseSet',async setId => ({ set:{ setId,sections:[{ items:[{ itemKey:'1',modality:'objective',
+    prompt:'Pick one',options:[{ optionId:'a',text:'A' }],correctOptionIds:['a'] }] }] } }))
+  const submit = t.mock.method(api,'submitOnline',async () => ({ attempt:{ correctItems:1 } }))
+  let html
+  const actions = atlasActions({ openDrawer:(_,title,body) => { html = body } })
+  await actions.atlasReplay(0)
+  assert.match(html,/Read only/)
+  await actions.atlasStart('node')
+  actions.atlasFlip()
+  await actions.atlasRate('needs_work')
+  assert.deepEqual(marks.mock.calls[0].arguments,[{ scopeKey:'raz',marks:[
+    { conceptId:'cat',status:'needs_work',markSource:'quick_scan' }] },'english'])
+  assert.match(html,/第 2 \/ 2 项/)
+  actions.atlasFlip()
+  await actions.atlasSingle()
+  assert.deepEqual(make.mock.calls[0].arguments,[{ seriesId:'raz',conceptIds:['dog'],maxItems:1 },'english'])
+  assert.match(html,/Pick one/)
+  state.atlasScan.quiz.drafts[0].ids = ['a']
+  await exerciseActions(null,null,actions.atlasShowCard,actions.atlasScored).saveAnswer()
+  assert.equal(submit.mock.calls[0].arguments[1].outcomes[0].isCorrect,true)
+  assert.match(html,/过卡完成/)
+  assert.equal(state.stage,null)
+  assert.deepEqual(state.breakpoints,{ lesson:123 })
+  assert.equal(complete.mock.callCount(),0)
 })

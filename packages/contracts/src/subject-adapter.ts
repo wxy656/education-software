@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { SubjectKnowledgeAtlasConfigSchema } from "./atlas-protocol.js";
 
 export const BilingualModeSchema = Type.Union([
   Type.Literal("monolingual_primary"),
@@ -113,6 +114,7 @@ export const SubjectMemoryDeckConfigSchema = Type.Object({
 export type SubjectMemoryDeckConfig = Static<typeof SubjectMemoryDeckConfigSchema>;
 
 export const SubjectProfileSchema = Type.Object({
+  knowledgeAtlas: Type.Optional(SubjectKnowledgeAtlasConfigSchema),
   memoryDeck: Type.Optional(SubjectMemoryDeckConfigSchema),
   subjectId: Text, label: Text,
   tracks: Type.Array(SubjectTrackSchema),
@@ -137,6 +139,17 @@ function routing(materialCategory: MaterialCategory, enabled: Partial<SourceRout
 
 export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> = {
   english: {
+    knowledgeAtlas: { modules: [
+      { moduleId: "grammar", title: "语法进阶地铁线", subtitle: "动词、句型与词法",
+        kind: "path_track", sourceKind: "grammarRules", l0Quota: 12,
+        relaxedGenres: ["graded_reader", "chapter_book", "authentic_video"] },
+      { moduleId: "phonics", title: "拼读音形徽章阵", subtitle: "从字母到音节",
+        kind: "medallion_grid", sourceKind: "phonicsRules", l0Quota: 10 },
+      { moduleId: "pragmatics", title: "交际对话胶囊带", subtitle: "日常情景与表达",
+        kind: "capsule_stream", sourceKind: "pragmaticsFunctions", l0Quota: 10 },
+      { moduleId: "vocab_clusters", title: "主题词簇图鉴格", subtitle: "按主题复习词汇与词块",
+        kind: "medallion_grid", sourceKind: "themes", l0Quota: 10 },
+    ] },
     subjectId: "english", label: "英语",
     memoryDeck: { enabled: true, subtitle: "生词本", itemLabel: "生词", normalizeLemma: true,
       enableAudio: true, linkedSkillDimension: "decoding_reading" },
@@ -161,6 +174,16 @@ export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> 
     ],
   },
   math: {
+    knowledgeAtlas: { modules: [
+      { moduleId: "math_numbers", title: "数与运算进阶线", subtitle: "数的认识与计算",
+        kind: "path_track", sourceKind: "math_numbers", l0Quota: 10 },
+      { moduleId: "math_formulas", title: "图形与量公式徽章", subtitle: "图形、度量与公式",
+        kind: "medallion_grid", sourceKind: "math_formulas", l0Quota: 10 },
+      { moduleId: "math_models", title: "经典应用题建模图鉴", subtitle: "数量关系与模型",
+        kind: "medallion_grid", sourceKind: "math_models", l0Quota: 10 },
+      { moduleId: "math_strategies", title: "解题策略与防坑胶囊", subtitle: "方法与易错点",
+        kind: "capsule_stream", sourceKind: "math_strategies", l0Quota: 10 },
+    ] },
     subjectId: "math", label: "数学", stagePluginId: "primary_math_board",
     memoryDeck: { enabled: true, subtitle: "公式概念本", itemLabel: "公式概念", normalizeLemma: false,
       enableAudio: false, linkedSkillDimension: "concept_understanding" },
@@ -179,6 +202,16 @@ export const DEFAULT_SUBJECT_PROFILES: Readonly<Record<string, SubjectProfile>> 
     })],
   },
   classical_poetry: {
+    knowledgeAtlas: { modules: [
+      { moduleId: "poetry_eras", title: "朝代与诗风脉络", subtitle: "诗风演变",
+        kind: "path_track", sourceKind: "poetry_eras", l0Quota: 10 },
+      { moduleId: "poetry_rhetoric", title: "常见修辞手法", subtitle: "诗句中的表达技巧",
+        kind: "medallion_grid", sourceKind: "poetry_rhetoric", l0Quota: 10 },
+      { moduleId: "poetry_themes", title: "主题诗群图鉴", subtitle: "按题材品读",
+        kind: "medallion_grid", sourceKind: "poetry_themes", l0Quota: 10 },
+      { moduleId: "poetry_imagery", title: "高频文化意象胶囊", subtitle: "意象与情感",
+        kind: "capsule_stream", sourceKind: "poetry_imagery", l0Quota: 10 },
+    ] },
     subjectId: "classical_poetry", label: "古诗文",
     memoryDeck: { enabled: true, subtitle: "名句实词本", itemLabel: "名句实词", normalizeLemma: false,
       enableAudio: true, linkedSkillDimension: "recitation" },

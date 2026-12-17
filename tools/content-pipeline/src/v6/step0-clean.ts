@@ -177,6 +177,24 @@ type InventoryAsset = { [K in keyof ResourceAsset]?: ResourceAsset[K] | null } &
   ResourceAsset, "assetId" | "localRelPath" | "collection" | "mediaKind" | "trustStatus"
 >;
 
+export function inventoryAssets(preparedDir: string): GetAssets {
+  const inventory = new Map(readJson<{ assets: InventoryAsset[] }>(join(preparedDir, "01-inventory/resource-assets.json")).assets.map(raw => {
+    const { assetId, localRelPath, collection, mediaKind, trustStatus, sha256, hashScope, sizeBytes, versionTag,
+      durationMs, pageCount, duplicateOfAssetId } = raw;
+    const asset: ResourceAsset = {
+      assetId, localRelPath, collection, mediaKind, trustStatus, sha256, hashScope: hashScope ?? undefined,
+      sizeBytes: sizeBytes ?? undefined, versionTag: versionTag ?? undefined, durationMs: durationMs ?? undefined,
+      pageCount: pageCount && pageCount > 0 ? pageCount : undefined, duplicateOfAssetId: duplicateOfAssetId ?? undefined,
+    };
+    return [assetId, asset];
+  }));
+  return ids => [...new Set(ids)].map(id => {
+    const asset = inventory.get(id);
+    if (!asset) throw new Error(`Inventory asset missing: ${id}`);
+    return asset;
+  });
+}
+
 export function cleanSourceBundles({
   preparedDir, mediaRoot, outDir, slice = "small", seriesIds, workIds, semanticMode = "rule",
 }: {
@@ -195,21 +213,7 @@ export function cleanSourceBundles({
   for (const id of requestedSeries) {
     if (!ENGLISH_SERIES.some(series => series.seriesId === id)) throw new Error(`Unknown series: ${id}`);
   }
-  const inventory = new Map(read<{ assets: InventoryAsset[] }>("01-inventory/resource-assets.json").assets.map(raw => {
-    const { assetId, localRelPath, collection, mediaKind, trustStatus, sha256, hashScope, sizeBytes, versionTag,
-      durationMs, pageCount, duplicateOfAssetId } = raw;
-    const asset: ResourceAsset = {
-      assetId, localRelPath, collection, mediaKind, trustStatus, sha256, hashScope: hashScope ?? undefined,
-      sizeBytes: sizeBytes ?? undefined, versionTag: versionTag ?? undefined, durationMs: durationMs ?? undefined,
-      pageCount: pageCount && pageCount > 0 ? pageCount : undefined, duplicateOfAssetId: duplicateOfAssetId ?? undefined,
-    };
-    return [assetId, asset];
-  }));
-  const getAssets: GetAssets = ids => [...new Set(ids)].map(id => {
-    const asset = inventory.get(id);
-    if (!asset) throw new Error(`Inventory asset missing: ${id}`);
-    return asset;
-  });
+  const getAssets = inventoryAssets(preparedDir);
   // Explicit work lists can target a single genre even when only that genre's fixtures are present.
   const prefixes = ["pu1_", "peppa_s01e", "peppa_s02e", "raz_f", "flyguy_"];
   const bundles = ENGLISH_SERIES.flatMap((series, index) => {

@@ -17,21 +17,36 @@ export function parseRoute(hash = '') {
   if (stage) return { ...route, layer:'L2', stageKind:stage[1] }
   const mainTab = ['assess','plan'].includes(path) ? path : 'learn'
   if (mainTab === 'plan') route.sub = name === 'v08' || (name !== 'v09' && params.sub === 'schedule') ? 'schedule' : 'insights'
+  if (route.sub === 'insights') {
+    route.view = params.view === 'diagnostics' ? 'diagnostics' : 'atlas'
+    for (const key of ['module','group','seriesId','atlasSubject']) if (params[key]) route[key] = params[key]
+  }
   if (name === 'v07') route.openTutor = true
   return { ...route, layer:'L1', mainTab }
 }
 
-export function syncHash(s) {
+export function syncHash(s,{ push = false } = {}) {
   const q = new URLSearchParams()
   const put = (key,value) => { if (value) q.set(key,value) }
   let path = s.mainTab
   if (s.layer === 'L1') {
+    if (path === 'plan') {
+      put('sub',s.planSubTab)
+      if (s.planSubTab === 'insights') {
+        if (s.insightsMode === 'diagnostics') put('view','diagnostics')
+        else if (s.atlasModuleId) {
+          put('module',s.atlasModuleId)
+          put('group',s.atlasGroupId)
+        }
+        if (s.atlasSeriesId !== 'all') put('seriesId',s.atlasSeriesId)
+        if (s.spaceId === 'all') put('atlasSubject',s.atlasSubjectId)
+      }
+    }
     put('space',s.spaceId)
     if (path === 'assess') {
       put('seriesId',s.assessSeriesId)
       if (typeof s.assessUnitFilter === 'string') put('unitId',s.assessUnitFilter)
     }
-    if (path === 'plan') put('sub',s.planSubTab)
   } else if (s.stageKind === 'settings') {
     path = 'settings'
     put('category',s.settings.category)
@@ -48,6 +63,9 @@ export function syncHash(s) {
     else if (s.stageKind !== 'math') put('workId',stage?.work?.workId)
   }
   const hash = '#' + path + (q.size ? '?' + q : '')
-  if (location.hash !== hash) history.replaceState(null,'',hash)
+  if (location.hash !== hash) {
+    const context = q.get('setId')?.startsWith('atlas-quiz:') ? s.atlasQuizReturn : null
+    history[push ? 'pushState' : 'replaceState'](context,'',hash)
+  }
   return hash
 }

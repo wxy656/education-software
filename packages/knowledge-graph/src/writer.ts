@@ -18,7 +18,7 @@ import {
   KNOWLEDGE_GRAPH_SCHEMA, linkColumns, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
 } from "./schema.js";
 import { computeStats, lemmaLinks } from "./derived.js";
-import { sanitizeKnowledgeGraphPackage } from "./sanitize.js";
+import { mergeSyllabus, sanitizeKnowledgeGraphPackage } from "./sanitize.js";
 
 export function assertAcyclicRequires(edges: readonly GraphEdge[]): void {
   assertAcyclic(edges, "requires");
@@ -194,6 +194,13 @@ export function assembleKnowledgeGraphPackage({
     }
   }
 
+  for (const graph of graphs) for (const concept of graph.concepts) {
+    if (!concept.syllabusTier && !concept.themeIds) continue;
+    const id = canonicalId(concept.conceptId);
+    const previous = concepts.get(id)!;
+    const preferred = id === concept.conceptId && concept.syllabusTier === "core" ? concept : previous;
+    concepts.set(id, { ...preferred, ...mergeSyllabus(previous, concept) });
+  }
   const assembledEdges = [...edges.values()];
   assertAcyclicRequires(assembledEdges);
   assertAcyclicExtends(assembledEdges);

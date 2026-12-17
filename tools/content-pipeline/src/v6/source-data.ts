@@ -150,6 +150,7 @@ export interface TextbookSource {
     context?: string[];
   }>;
   items: TextbookItem[];
+  syllabusPrototypes?: string[];
   legacyKnowledge?: Array<{
     unitKey: string; unitType: string; displayText: string; meaningZh: string; canonicalExamples?: string[];
     sourceAnchors: RawAnchor[];

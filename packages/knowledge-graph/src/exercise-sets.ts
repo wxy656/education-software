@@ -235,7 +235,7 @@ export function buildDefaultLessonsAndExerciseSets(pkg: Catalog) {
   return { lessons, exerciseSets };
 }
 
-function interactive(item: ExerciseItem) {
+export function isInteractiveExerciseItem(item: ExerciseItem) {
   switch (item.modality) {
     case "listening":
     case "objective":
@@ -258,7 +258,7 @@ export function validateElectronicExerciseSets(sets: readonly ExerciseSet[]) {
     if (counts.size !== Object.keys(set.modalityCounts).length || [...counts].some(([mode, rows]) => set.modalityCounts[mode] !== rows.length)) {
       errors.push(`${set.setId}: invalid modalityCounts`);
     }
-    for (const item of items) if (!interactive(item)) errors.push(`${set.setId}/${item.itemKey}: incomplete ${item.modality}`);
+    for (const item of items) if (!isInteractiveExerciseItem(item)) errors.push(`${set.setId}/${item.itemKey}: incomplete ${item.modality}`);
   }
   return { ok: !errors.length, errors };
 }

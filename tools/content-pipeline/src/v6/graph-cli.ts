@@ -24,6 +24,7 @@ import type { PreparedReaderPage } from "./media-render.js";
 import { buildStructuredReaderPack } from "./extract-readers.js";
 import { enrichReaderPacks } from "./enrich-readers.js";
 import { digitizeV23Graph } from "./digitize-v23.js";
+import { repairPu1 } from "./repair-pu1.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
 import { extractWorkProfileAsync } from "./step1-extract.js";
@@ -37,6 +38,7 @@ const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "l
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
   plan: ["graph-db", "media-root", "reader-packs", "video-cache", "series", "work-ids", "goals", "force", "json", "config", "semantic-mode", "llm-base-url", "llm-model"],
+  "repair-pu1": ["runtime-dir", "prepared-dir", "media-root", "work-ids", "llm-base-url", "llm-model", "llm-api-key", "concurrency"],
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
     "tts-provider", "tts-voice", "concurrency"],
   "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force"],
@@ -57,6 +59,8 @@ const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <c
 
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
        [--work-ids <ids>] [--goals <list>] [--force] [--json] [semantic options]
+  repair-pu1 --runtime-dir <dir> --prepared-dir <dir> --media-root <dir> [--work-ids <csv>]
+             [--llm-base-url <url> --llm-model <model> [--llm-api-key <key>]] [--concurrency <n>]
   digitize-v23 --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--llm-base-url <url> --llm-model <model>]
                [--llm-api-key <key>] [--llm-cache-dir <dir>] [--tts-provider doubao|openai|none] [--tts-voice <voice>] [--concurrency <n>]
   enrich-readers --reader-packs <dir> --cache-dir <dir> [--llm-base-url <url> --llm-model <model> --llm-api-key <key>] [--concurrency <n>] [--force]
@@ -157,6 +161,14 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return arg;
   };
   const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "repair-pu1") {
+    const baseUrl = value("llm-base-url"), model = value("llm-model");
+    const { llm, concurrency } = resolvePipelineConfig({ defaultMode: baseUrl || model ? "llm" : "rule",
+      concurrencyOverride: value("concurrency"), llmOverride: { baseUrl, model, apiKey: value("llm-api-key") ?? "local-proxy", timeoutMs: 300_000 } });
+    console.log(JSON.stringify(await repairPu1({ runtimeDir: requireArg("runtime-dir"), preparedDir: requireArg("prepared-dir"),
+      mediaRoot: requireArg("media-root"), workIds: list("work-ids"), llmConfig: llm, concurrency })));
+    return;
+  }
   if (command === "plan") {
     const goals = list("goals") as PipelineGoal[] | undefined;
     for (const goal of goals ?? []) {

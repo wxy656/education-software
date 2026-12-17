@@ -3,7 +3,7 @@ import type { PipelineQualityReport, WorkProfile } from "@education-software/con
 import { inferLexicalFeature, normalizePrototype, taxonomyIds } from "./canonical-key.js";
 import { quoteKey, wordsIn } from "./profile.js";
 import { InvalidSemanticJson } from "./semantic-cache.js";
-import type { Cue } from "./source-data.js";
+import type { Cue, TextbookSource } from "./source-data.js";
 
 export type Table = Exclude<keyof GraphTaxonomies, "versions">;
 
@@ -51,6 +51,20 @@ export async function validatedTask<T>(workId: string, taskId: string, quality: 
 
 export function requireValid(value: unknown, message: string): asserts value {
   if (!value) throw new InvalidSemanticJson(message);
+}
+
+export function checkPu1Coverage(guides: TextbookSource["documents"], row: {
+  targets: unknown[]; concepts: { subtype: string; prototype: string }[];
+}) {
+  const count = guides.reduce((n, g) => n + (g.vocabulary?.length ?? 0), 0);
+  if (count >= 10) {
+    const minimum = Math.min(10, Math.ceil(count * 0.4));
+    requireValid(row.targets.length >= minimum, "Expected at least " + minimum + " syllabus targets");
+    requireValid(new Set(row.concepts.map(c => normalizePrototype(c.prototype))).size >= minimum,
+      "Expected at least " + minimum + " distinct normalized concepts");
+  }
+  if (guides.some(g => g.grammar?.length)) requireValid(row.concepts.some(c => c.subtype === "grammar" || c.subtype === "pragmatics"),
+    "Guide grammar requires a grammar or pragmatics concept");
 }
 
 export function checkIds(table: Table, ids: string[]) {

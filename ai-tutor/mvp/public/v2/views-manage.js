@@ -7,6 +7,7 @@ import { icon } from './icons.js'
 import { playbackDefault } from './views-stages.js'
 import { loadLearn } from './views-home.js'
 import { advisorActions, advisorPanel } from './advisor.js'
+import { atlasView, loadAtlas } from './views-atlas.js'
 
 const learnLink = { label:'去学习 →', action:'goLearnTab' }
 const groups = ['active','paused','available']
@@ -19,6 +20,7 @@ const subjectOf = el => el?.closest('[data-subject-id]')?.dataset.subjectId ?? s
 export async function loadManage(subTab = s.planSubTab) {
   const ids = subjectIds()
   if (subTab === 'insights' || subTab === 'V09') {
+    if (s.insightsMode === 'atlas') return loadAtlas()
     const spaces = await Promise.all(ids.map(async subjectId => {
       const data = await api.analytics(s.analyticsWindow,subjectId)
       const gapIds = new Set(data.decisionCards.gapConceptIds)
@@ -34,11 +36,14 @@ export async function loadManage(subTab = s.planSubTab) {
 }
 
 export function planView() {
+  const insights = s.planSubTab === 'insights'
+  if (insights && s.insightsMode === 'atlas' && s.atlasModuleId) return atlasView()
   return `<div class="stack"><div class="row-between">
     <div><div class="eyebrow">${s.spaceId === 'all' ? '全部空间总览' : esc(spaceConfig(s.spaceId).label)+'空间'} · 诊断与排课闭环</div>
       <h1>规划与图谱</h1></div>
-    ${tabs('switchPlanSub',{ insights:'掌握图谱',schedule:'学习计划' },s.planSubTab)}</div>
-    ${s.planSubTab === 'insights' ? insightsSubView() : scheduleSubView()}</div>`
+    ${tabs('switchPlanSub',{ insights:'掌握图谱',schedule:'学习计划' },s.planSubTab)}
+    ${insights ? tabs('atlasMode',{ atlas:'知识图鉴',diagnostics:'跨资料诊断' },s.insightsMode) : ''}</div>
+    ${!insights ? scheduleSubView() : s.insightsMode === 'atlas' ? atlasView() : insightsSubView()}</div>`
 }
 export { planView as manageView }
 

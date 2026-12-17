@@ -1,6 +1,7 @@
 import { Type, type TSchema } from "@sinclair/typebox";
 import type { ConceptAlias, GraphConcept, GraphEdge } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph } from "@education-software/contracts/pipeline-protocols";
+import { mergeSyllabus } from "@education-software/knowledge-graph";
 import { runBundledLlmStep } from "./pipeline/assembler.js";
 import { edgeCapabilities } from "./pipeline/capabilities/pedagogy.js";
 import { inspectMaterial } from "./pipeline/inspect.js";
@@ -69,7 +70,8 @@ function applyAliases(graph: SeriesGraph, clusters: GraphConcept[][], suggestion
     const from = concepts.get(aliasKey)!;
     const to = concepts.get(canonicalKey)!;
     const meaningBrief = unique([to.meaningBrief, from.meaningBrief].filter(Boolean)).join(" / ") || undefined;
-    concepts.set(canonicalKey, { ...to, meaningBrief, examples: unique([...(to.examples ?? []), ...(from.examples ?? [])]) });
+    concepts.set(canonicalKey, { ...to, ...mergeSyllabus(to, from), meaningBrief,
+      examples: unique([...(to.examples ?? []), ...(from.examples ?? [])]) });
     concepts.delete(aliasKey);
   }
   graph.concepts = [...concepts.values()];

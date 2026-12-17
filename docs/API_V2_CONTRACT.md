@@ -1,8 +1,23 @@
-# 家庭 AI 学习平台 V2.3 前端接线
+# 家庭 AI 学习平台 V2.4 前端接线
 
 以下路径均相对 `/api/v2`。同源请求，路径参数用 `encodeURIComponent` 编码。GET 用查询串，写入用 JSON 对象。学习数据请求可带 `learnerId`，省略时使用本机默认成员。成员创建例外，省略 ID 会新建成员。时间用 ISO 8601，版本用整数。成功默认 200。示例展示前端关心的字段，省略部分嵌套字段和长数组，实际 ID 由服务端生成。
 
 错误体如 `{"error":"Playlist version changed"}`。400 表示输入无效，403 表示跨源、文件越界或未打开调试，404 表示路由、资源或可用题目不存在，409 表示版本冲突或导入占用，503 表示图谱或远端服务不可用。413 表示请求过大，422 表示方案无法执行，502 表示语音上游响应异常。遇到 409 时重新读取并让用户确认。
+
+## V2.4 全局知识图鉴与集中复习
+
+下表路径相对 `/api/v2/subjects/:subjectId/atlas`。GET 可传 `seriesId`，默认 `all`。系列 ID 取自 `scopes[].seriesId`，例如 `series:raz_f`。进度按唯一概念统计，比例取值 0 到 1。普通学习记录只用于详情线索和回看筛选。
+
+| 方法与子路径 | 参数 | 返回 |
+|---|---|---|
+| GET 根路径 | 可选系列 | L0 的 `scopes / activeScope / round / progress / modules`。各板块含总数、展示数、溢出数、`hasFullPage` 和配额内节点。收起 `hiddenByGenre` 板块，空板块展示 `emptyHint` |
+| GET /modules/:moduleId | 可选 `groupId`，取自 `subgroups` 或 `childGroupId` | L1 全量或组内节点、轨道、边和进度 |
+| GET /nodes/:nodeId | 节点 ID | L2 的 `items / traps / replayAnchors / quizAvailability`。逐项按 `conceptId` 标记，`ordinaryClue` 只读。未曝光动画不参与回看和电子抽题 |
+| PUT /marks | `{"marks":[{"conceptId":"cat","status":"reviewed","markSource":"quick_scan"}],"scopeKey":"all"}` | `{marks}`。状态为 `unreviewed / needs_work / reviewed`，来源默认 `manual`，轮次按传入范围读取 |
+| POST /reset | `scope` 为 `subject / series / module / node`，后三种分别传 `seriesId / moduleId / nodeId`，板块和节点可同时限定系列 | `{round,resetCount,previousLitCount}`。仅删除范围内图鉴标记并递增该范围轮次。概念在系列间共享标记 |
+| POST /quiz | 传 `conceptIds`、`nodeId` 或 `moduleId`，可选 `seriesId / maxItems`，默认最多 10 题 | `{available,set,guidanceHint?}`。优先电子题，缺题时有足够释义的词汇可生成四选一题，其余返回 `available:false, set:null` |
+
+V06B 沿用 `/api/v2/exercise-sets/:setId`。以 `atlas-quiz:` 开头的动态题组按学习者隔离，内存保留最近 100 套，失效后重新抽题。GET 补齐媒体地址并返回 `attempt:null`。语音题沿用 `POST /evaluate-speech`。调用 `POST /submit-online` 返回 `{attempt:null,marks,aiInterventionNeeded:false,outcome:"completed"}`，正确标记为已复习，同次提交中错题或求助优先标记为需巩固。结算只写 `atlas_review_marks`，不写 `exercise_set_attempts`、`dimensional_mastery` 或 FSRS。重置同样保留所有普通学习记录。
 
 ## V01 家庭首页
 

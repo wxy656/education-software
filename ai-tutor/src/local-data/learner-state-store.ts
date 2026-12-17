@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import type {
+  AtlasReviewMarkRecord, AtlasRoundState, AtlasReviewStatus, AtlasMarkSource,
   ExerciseSet, ExerciseSetAttempt, ExerciseSetItemOutcome,
   MaterialPlaylist, MaterialPreference, PlaylistExtensionSuggestion, WordLookupEvent, WorksheetGradingRecord,
   AtomProgressRecord,
@@ -39,6 +40,7 @@ import {
   pending, editPlaylist, materialGaps, type AdvisorSession, type GapOptions, type LearnerProfile, type PlaylistMutation,
 } from "./v22-helpers.js";
 export type { AdvisorSession, GapOptions, LearnerProfile, PlaylistMutation } from "./v22-helpers.js";
+export type { AtlasReviewMarkRecord, AtlasRoundState, AtlasReviewStatus, AtlasMarkSource };
 
 type PlanningPolicy = StandingPolicy | WeeklyOverride;
 
@@ -873,6 +875,58 @@ export class LearnerStateStore implements EvidenceProtocolClient {
         if (result.misconception) this.recordMisconception(result.misconception);
       }
       return record;
+    });
+  }
+
+  listAtlasMarks(learnerId: string, subjectId: string, conceptIds?: readonly string[]): AtlasReviewMarkRecord[] {
+    return this.database.prepare(`
+      SELECT learner_id AS learnerId, subject_id AS subjectId, concept_id AS conceptId, status,
+        mark_source AS markSource, round_number AS roundNumber, updated_at AS updatedAt
+      FROM atlas_review_marks WHERE learner_id = ? AND subject_id = ?
+        AND (? IS NULL OR concept_id IN (SELECT value FROM json_each(?))) ORDER BY concept_id
+    `).all(learnerId, subjectId, conceptIds ? 1 : null, JSON.stringify(conceptIds ?? [])) as unknown as AtlasReviewMarkRecord[];
+  }
+
+  getAtlasRound(learnerId: string, subjectId: string, scopeKey: string): AtlasRoundState {
+    const row = this.database.prepare(`
+      SELECT scope_key AS scopeKey, round_number AS roundNumber, last_reset_at AS lastResetAt,
+        last_round_lit_count AS lastRoundLitCount FROM atlas_review_rounds
+      WHERE learner_id = ? AND subject_id = ? AND scope_key = ?
+    `).get(learnerId, subjectId, scopeKey) as AtlasRoundState | undefined;
+    return row ?? { scopeKey, roundNumber: 1, lastResetAt: null, lastRoundLitCount: 0 };
+  }
+
+  upsertAtlasMarks(learnerId: string, subjectId: string,
+    entries: Array<{ conceptId: string; status: AtlasReviewStatus; markSource: AtlasMarkSource }>,
+    { scopeKey = "all", updatedAt = new Date().toISOString() }: { scopeKey?: string; updatedAt?: string } = {}) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const { roundNumber } = this.getAtlasRound(learnerId, subjectId, scopeKey);
+      const save = this.database.prepare(`
+        INSERT INTO atlas_review_marks VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (learner_id, subject_id, concept_id) DO UPDATE SET status=excluded.status,
+          mark_source=excluded.mark_source, round_number=excluded.round_number, updated_at=excluded.updated_at
+      `);
+      for (const { conceptId, status, markSource } of entries)
+        save.run(learnerId, subjectId, conceptId, status, markSource, roundNumber, updatedAt);
+      return this.listAtlasMarks(learnerId, subjectId, entries.map(e => e.conceptId));
+    });
+  }
+
+  resetAtlasMarks(learnerId: string, subjectId: string, { scopeKey, conceptIds, updatedAt = new Date().toISOString() }: {
+    scopeKey: string; conceptIds?: readonly string[]; updatedAt?: string;
+  }) {
+    return this.#transaction("BEGIN IMMEDIATE", () => {
+      const removed = this.database.prepare(`
+        DELETE FROM atlas_review_marks WHERE learner_id = ? AND subject_id = ?
+          AND (? = 0 OR concept_id IN (SELECT value FROM json_each(?))) RETURNING status
+      `).all(learnerId, subjectId, conceptIds?.length ?? 0, JSON.stringify(conceptIds ?? []));
+      const previousLitCount = removed.filter(row => row.status === "reviewed").length;
+      this.database.prepare(`
+        INSERT INTO atlas_review_rounds VALUES (?, ?, ?, 2, ?, ?, ?)
+        ON CONFLICT (learner_id, subject_id, scope_key) DO UPDATE SET round_number=round_number+1,
+          last_reset_at=excluded.last_reset_at, last_round_lit_count=excluded.last_round_lit_count, updated_at=excluded.updated_at
+      `).run(learnerId, subjectId, scopeKey, updatedAt, previousLitCount, updatedAt);
+      return { round: this.getAtlasRound(learnerId, subjectId, scopeKey), resetCount: removed.length, previousLitCount };
     });
   }
 

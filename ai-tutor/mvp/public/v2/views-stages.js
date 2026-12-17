@@ -144,6 +144,14 @@ export { readerView, playPage, lookup } from './reader.js'
 
 function summary(t) {
   const r = t.completion, paper = t.set?.setKind === 'unit_paper'
+  if (r.isAtlasQuiz) {
+    const { accuracy,correctItems,totalItems } = r.attempt
+    const lit = r.marks.filter(m => m.status === 'reviewed').length
+    return `<section class="stage-wrap stack stage-summary"><h1>本轮图鉴刷题检验完成</h1>
+      <p>正确率 ${esc(fmtPct(accuracy))}（答对 ${esc(correctItems)} / ${esc(totalItems)} 题）</p>
+      <p>已点亮 ${esc(lit)} 项 · 需巩固 ${esc(r.marks.length-lit)} 项</p>
+      ${btn('atlasReturn','返回知识图鉴','','primary btn-lg')}</section>`
+  }
   const coaching = r.outcome === 'needs_ai_coaching'
   const ids = r.coachingContext?.focusConceptIds ?? []
   const labels = new Map(t.concepts?.map(c => [c.conceptId,c.displayText]))
@@ -185,7 +193,7 @@ function exerciseView(t) {
       btn('goItem',(answered(row) ? '✓ ' : '')+(n+1),indexOf(row),q.itemKey === row.itemKey ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div>
     ${answered(q) ? '<span class="muted">本题已答，重新提交将替换原答案。</span>' : ''}
     ${question(q,d)}
-    <div class="row-between">${btn('exitStage','暂存并退出')}
+    <div class="row-between">${btn('exitStage',d.atlas ? '退出检验' : '暂存并退出')}
       <div class="row">${set.setKind === 'lesson_practice' ? btn('continueStage','跳过练习','','ghost') : ''}
       ${btn('saveAnswer',last ? '提交整卷' : '下一题','','primary btn-lg')}</div></div></section>`
 }

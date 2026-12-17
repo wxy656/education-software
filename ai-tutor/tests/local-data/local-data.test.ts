@@ -17,11 +17,40 @@ import {
 } from "@education-software/contracts";
 import {
   LocalDataError,
+  LearnerStateStore,
   LocalDataStore,
   restoreLocalDataBackup,
   validateLocalDataDatabase,
 } from "../../src/local-data/index.js";
 import type { ReviewSuggestion, TutorRuntimeState } from "../../src/modules/index.js";
+
+test("atlas marks and scoped rounds are isolated from ordinary reviews", t => {
+  const state = LearnerStateStore.open(":memory:");
+  t.after(() => state.close());
+  const learner = "child", subject = "english", scopeKey = "series:raz";
+  state.recordFlashcardReview({ learnerId: learner, unitKey: "cat", skillDimension: "decoding_reading",
+    isCorrect: true, evidenceSource: "unprompted_recall", attemptId: "q", submittedAt: new Date().toISOString() });
+  const before = state.listDimensionalMastery(learner);
+  assert.equal(before.length, 1);
+  assert.deepEqual(state.listAtlasMarks(learner, subject), []);
+  const mark = { conceptId: "cat", status: "reviewed", markSource: "manual" } as const;
+  state.upsertAtlasMarks(learner, subject, [mark, { ...mark, conceptId: "dog" }]);
+  state.upsertAtlasMarks("other", subject, [mark]);
+  state.upsertAtlasMarks(learner, "math", [mark]);
+  assert.equal(state.upsertAtlasMarks(learner, subject, [{ ...mark, status: "needs_work" }])[0].roundNumber, 1);
+  const reset = state.resetAtlasMarks(learner, subject, { scopeKey, conceptIds: ["cat"] });
+  assert.equal(reset.previousLitCount, 0);
+  assert.equal(reset.resetCount, 1);
+  assert.equal(reset.round.roundNumber, 2);
+  assert.equal(state.listAtlasMarks(learner, subject)[0].conceptId, "dog");
+  assert.equal(state.upsertAtlasMarks(learner, subject, [mark], { scopeKey })[0].roundNumber, 2);
+  assert.equal(state.resetAtlasMarks(learner, subject, { scopeKey: "all" }).round.lastRoundLitCount, 2);
+  assert.equal(state.resetAtlasMarks(learner, subject, { scopeKey: "all" }).round.roundNumber, 3);
+  assert.deepEqual(state.listAtlasMarks(learner, subject), []);
+  assert.equal(state.listAtlasMarks("other", subject).length, 1);
+  assert.equal(state.listAtlasMarks(learner, "math").length, 1);
+  assert.deepEqual(state.listDimensionalMastery(learner), before);
+});
 
 interface FixtureBundle {
   coursePackage: CoursePackage;
@@ -62,7 +91,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   let store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
   );
   assert.deepEqual(store.initializeLearner(fixture.learnerBefore), fixture.learnerBefore);
   store.saveCoursePackage(fixture.coursePackage);
@@ -123,7 +152,7 @@ test("local data migrations are repeatable and all Session state survives a rest
   store = LocalDataStore.open(databasePath);
   assert.deepEqual(
     store.appliedMigrations.map(({ version }) => version),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
   );
   assert.deepEqual(store.readLearner(), fixture.learnerAfter);
   assert.deepEqual(

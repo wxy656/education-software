@@ -15,6 +15,7 @@ export function question(q,d = {}) {
     ${q.imageUrl ? zoomableImg(q.imageUrl,'题图','prompt-zoom') : ''}
     ${q.audioUrl ? `<audio id="questionAudio" controls src="${esc(q.audioUrl)}"></audio>` : ''}
     ${q.modality === 'listening' ? btn('replayMedia','重听 (R)','','primary btn-lg','volume') : ''}
+    ${q.modality === 'objective' && q.audioScript ? btn('speak','🔊 听发音 (R)',q.audioScript) : ''}
     ${controls(q,d)}</section>`
 }
 
@@ -28,6 +29,7 @@ function optionWithZoom(src, button) {
 function controls(q,d) {
   if (q.modality === 'matching') return matcher(q.matchingPairs,d)
   if (['asr_speech','ai_oral_retell'].includes(q.modality)) return speech(q,d)
+  if (q.modality === 'structured_writing' && d.atlas) return textInput(d)
   if (q.modality === 'structured_writing') return `${textInput(d)}
     <input hidden type="file" id="handwriting" accept="image/*" capture="environment">
     ${btn('handwriting','拍手写答案核对')}<output id="handwritingResult"></output>`
@@ -43,7 +45,7 @@ function controls(q,d) {
 export function selectOption(q, el) {
   const selected = el.getAttribute('aria-pressed') === 'true'
   if (q.correctOptionIds.length === 1) {
-    for (const other of document.querySelectorAll(':is(#app:not([inert]), #tutorVariantArea) .quiz-option')) other.setAttribute('aria-pressed','false')
+    for (const other of el.closest('.question').querySelectorAll('.quiz-option')) other.setAttribute('aria-pressed','false')
   }
   el.setAttribute('aria-pressed', String(!selected))
 }

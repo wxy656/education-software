@@ -75,7 +75,10 @@ export async function runBundledLlmStep(options: BundleRequest): Promise<Row> {
     outputs[cap.id] = cached;
     return false;
   });
-  if (!missing.length) return outputs;
+  if (!missing.length) {
+    validate?.(Object.assign({}, ...Object.values(outputs)), true);
+    return outputs;
+  }
   const bundle = assembleLlmBundle(missing, options);
   const images = suppliedImages ?? await options.renderImages?.();
   const userPrompt = JSON.stringify(inputFor ? inputFor(missing, outputs) : input);

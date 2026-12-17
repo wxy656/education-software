@@ -16,23 +16,30 @@ function shuffle(items = []) {
   return rows
 }
 
-export async function loadSet(setId,continuation = {}) {
+export async function exerciseStage(setId) {
   const { set,attempt } = await api.exerciseSet(setId)
   const questions = set.sections.flatMap(section => section.items.map(q => ({
     ...q, audioUrl:q.audioUrl ?? section.audioUrl, instruction:q.instruction ?? section.instruction
   })))
   const prior = new Set(Object.keys(attempt?.itemOutcomes ?? {}))
-  const drafts = questions.map(q => ({ pairs:new Map(), cards:shuffle(q.wordCards), rights:shuffle(q.matchingPairs), used:[] }))
-  s.stage = { set, work:set, segments:[], mediaItems:[], questions, drafts, prior, results:new Map(),
-    questionIndex:Math.max(0,questions.findIndex(q => !prior.has(q.itemKey))), ...continuation }
+  const drafts = questions.map(q => ({ atlas:setId.startsWith('atlas-quiz:'), pairs:new Map(), cards:shuffle(q.wordCards), rights:shuffle(q.matchingPairs), used:[] }))
+  return { set, work:set, segments:[], mediaItems:[], questions, drafts, prior, results:new Map(),
+    questionIndex:Math.max(0,questions.findIndex(q => !prior.has(q.itemKey))) }
+}
+
+export async function loadSet(setId,continuation = {}) {
+  s.stage = { ...await exerciseStage(setId), ...continuation }
   s.review = null
 }
 
-export function exerciseActions(render,dispatch) {
-  const current = () => s.stage.drafts[s.stage.questionIndex]
-  const item = () => s.stage.questions[s.stage.questionIndex]
+export const activeExercise = () => s.atlasScan?.quiz ?? s.stage
+
+export function exerciseActions(renderStage,dispatch,showCard,scored) {
+  const render = () => s.atlasScan?.quiz ? showCard() : renderStage()
+  const current = () => activeExercise().drafts[activeExercise().questionIndex]
+  const item = () => activeExercise().questions[activeExercise().questionIndex]
   function go(index) {
-    s.stage.questionIndex = +index
+    activeExercise().questionIndex = +index
     render()
     document.querySelector('.question button,.question input:not([hidden])')?.focus()
   }
@@ -45,17 +52,19 @@ export function exerciseActions(render,dispatch) {
     const transcript = input.value.trim()
     if (!transcript) return toast('请先口述或输入答案')
     d.text = transcript
-    const result = await api.evaluateSpeech(s.stage.set.setId,{ itemKey:item().itemKey,transcript })
+    const result = await api.evaluateSpeech(activeExercise().set.setId,{ itemKey:item().itemKey,transcript })
     if (!input.isConnected || input.value.trim() !== transcript) return
     Object.assign(d,{ evaluation:result,text:result.transcript })
     render()
     if (result.feedbackZh) return speak([result.feedbackZh,result.followUpHintZh].filter(Boolean).join(' '))
   }
   async function submitOnline() {
-    const t = s.stage
+    const t = activeExercise()
     const outcomes = [...t.results.values()]
     if (!outcomes.length) return toast('请先提交一道答案')
     const result = await api.submitOnline(t.set.setId,{ outcomes, markCompleted:true })
+    if (t === s.atlasScan?.quiz) return scored(result)
+    if (t !== s.stage) return
     t.completion = result
     if (!('nextItem' in t)) t.nextItem = result.nextItem
     render()
@@ -63,7 +72,7 @@ export function exerciseActions(render,dispatch) {
   return {
     async saveProgress() {
       const t = s.stage
-      if (t?.set && !t.completion && t.results.size)
+      if (t?.set && !t.set.setId.startsWith('atlas-quiz:') && !t.completion && t.results.size)
         await api.submitOnline(t.set.setId,{ outcomes:[...t.results.values()],markCompleted:false })
     },
     goItem:go, goSection:go, resetWords, evaluate,
@@ -89,7 +98,7 @@ export function exerciseActions(render,dispatch) {
       render()
       document.querySelector('[data-action=wordCard], [data-action=evaluate]')?.focus()
     },
-    voiceAnswer:(_,el) => record(el,s.stage,byId('response'),() => dispatch('evaluate')),
+    voiceAnswer:(_,el) => record(el,activeExercise(),byId('response'),() => dispatch('evaluate')),
     handwriting:() => byId('handwriting').click(),
     async checkWriting(_,el) {
       const q = item(), input = byId('response')
@@ -101,7 +110,7 @@ export function exerciseActions(render,dispatch) {
       input.focus()
     },
     async saveAnswer() {
-      const t = s.stage, q = item(), d = current()
+      const t = activeExercise(), q = item(), d = current()
       if (byId('response')) d.text = byId('response').value
       if (['asr_speech','ai_oral_retell'].includes(q.modality) && d.evaluation?.transcript !== d.text) return evaluate()
       const outcome = scoreItem(q,d)

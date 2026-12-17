@@ -130,6 +130,7 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
         WHERE ${clauses.join(" AND ")}
         ORDER BY ca.series_id, w.work_order, w.work_id, a.atom_order, a.atom_id, ca.appearance_id
       `, ...parameters).filter(a => !this.teacherAssets().has(a.sourceAnchor.assetId)),
+      edges: this.readData<GraphEdge>("SELECT data FROM graph_edges WHERE edge_type IN ('requires', 'extends') ORDER BY edge_id"),
       trapsByConcept, aliases,
       assets: this.readData<ResourceAsset>("SELECT data FROM resource_assets ORDER BY asset_id").filter(a => !isTeacherOnlyAsset(a)),
     };
@@ -157,8 +158,9 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     return this.filteredRows("lessons", { series_id: seriesId, work_id: workId, section_group_id: sectionGroupId });
   }
 
-  async listExerciseSets({ seriesId, workId, unitId, setKind, sectionGroupId }: ListExerciseSetsQuery = {}): Promise<ExerciseSet[]> {
-    if (!this.populated("exercise_sets")) return this.catalogDefaults().exerciseSets.filter(set =>
+  async listExerciseSets({ seriesId, workId, unitId, setKind, sectionGroupId, storedOnly }:
+    ListExerciseSetsQuery & { storedOnly?: boolean } = {}): Promise<ExerciseSet[]> {
+    if (!this.populated("exercise_sets")) return storedOnly ? [] : this.catalogDefaults().exerciseSets.filter(set =>
       (!seriesId || seriesId === set.seriesId) && (!workId || workId === set.workId) && (!unitId || unitId === set.unitId)
       && (!setKind || setKind === set.setKind) && (!sectionGroupId || sectionGroupId === set.sectionGroupId));
     return this.filteredRows("exercise_sets", { series_id: seriesId, work_id: workId, unit_id: unitId,

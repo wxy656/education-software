@@ -1,9 +1,9 @@
-import { extractTextbook, primaryTextbookAtom } from "./extract-textbook.js";
+import { curatePu1, extractTextbook, primaryTextbookAtom } from "./extract-textbook.js";
 import { unique, type ProfileBuilder } from "./profile.js";
 import { textbookGuideIds, type TextbookSource } from "./source-data.js";
 import { courseSyllabus, courseConcepts, courseVideos, courseItems } from "./pipeline/capabilities/pedagogy.js";
 import { node, setStory, type Pipeline } from "./step1-pipeline.js";
-import { checkIds, checkTerms, checkThemes, requireValid } from "./step1-validator.js";
+import { checkIds, checkPu1Coverage, checkTerms, checkThemes, requireValid } from "./step1-validator.js";
 
 function groupBy<T>(rows: T[], key: (row: T) => string) {
   const groups = new Map<string, T[]>();
@@ -15,9 +15,10 @@ function groupBy<T>(rows: T[], key: (row: T) => string) {
   return groups.values();
 }
 
-export async function pu1(builder: ProfileBuilder, source: TextbookSource, { bundle, genre, pdf }: Pipeline) {
+export async function pu1(builder: ProfileBuilder, source: TextbookSource, tasks: Pipeline) {
+  const { bundle, genre, pdf } = tasks;
   extractTextbook(builder, source, false);
-  const { work, atoms, concepts, traps } = builder.profile;
+  const { work, atoms } = builder.profile;
   const guides = source.documents.filter(d => d.kind === "guide" || d.kind === "feedback");
   const sources = new Map(atoms.filter(a => ["feedback", "home_booklet"].includes(a.atomType)
     || a.atomId === work.workId + ":student_book").map(a => [a.sourceAnchor.assetId, a]));
@@ -28,6 +29,7 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { bun
   const pages = sb?.pdfPage ? Array.from({ length: (sb.endPdfPage ?? sb.pdfPage) - sb.pdfPage + 1 }, (_, i) => sb.pdfPage! + i) : [];
   const plan = await bundle([courseSyllabus, courseConcepts],
     { guides, books: source.books.filter(b => sources.has(b.sourceAnchor.assetId)), homePages: source.homePages }, (row, finalAttempt) => {
+      checkPu1Coverage(guides, row);
       for (const target of row.targets) requireValid(sources.has(target.assetId), "Unknown syllabus asset " + target.assetId);
       checkThemes(genre, row, finalAttempt);
       checkTerms(genre, row.concepts, true);
@@ -42,6 +44,12 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, { bun
     builder.learn({ ...node(c), examples: target.examples }, atom, atom.sourceAnchor, "systematic_teach", 1,
       { evidenceOrigin: guideIds.has(target.assetId) || atom.atomType === "feedback" ? "institution_guide" : "official_syllabus" });
   }
+  curatePu1(builder.profile, source);
+  await mapPu1(builder, source, tasks);
+}
+
+export async function mapPu1(builder: ProfileBuilder, source: TextbookSource, { bundle, pdf }: Pipeline) {
+  const { work, atoms, concepts, traps } = builder.profile;
   const byId = new Map(concepts.map(c => [c.conceptId, c]));
   const byAtom = new Map(atoms.map(a => [a.atomId, a]));
   const videos = atoms.filter(a => a.atomType === "lecture_segment" || a.atomType === "workbook_walkthrough");

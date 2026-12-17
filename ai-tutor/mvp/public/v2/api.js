@@ -51,6 +51,12 @@ export async function stream(url, body, receive, signal) {
 }
 
 export const api = {
+  atlas: (params,sid) => get(subject('atlas',sid),params),
+  atlasModule: (id,params,sid) => get(subject('atlas/modules/'+enc(id),sid),params),
+  atlasNode: (id,params,sid) => get(subject('atlas/nodes/'+enc(id),sid),params),
+  atlasMarks: (body,sid) => json(subject('atlas/marks',sid),'PUT',member(body)),
+  atlasReset: (body,sid) => post(subject('atlas/reset',sid),body),
+  atlasQuiz: (body,sid) => post(subject('atlas/quiz',sid),body),
   deck: (params,sid) => get(subject('deck',sid),params),
   addDeck: (body,sid) => post(subject('deck',sid),body),
   addDeckBatch: (body,sid) => post(subject('deck/batch',sid),body),
