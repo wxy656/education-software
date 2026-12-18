@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { dirname, extname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { RawInventory, RawInventoryAsset } from "@education-software/contracts";
 import { checkContract } from "../contract.js";
 
@@ -20,25 +20,25 @@ export async function scanRawInventory(input: Pick<RawInventory, "mediaRoot" | "
   return inventory;
 }
 
-export function assetSummary({ sha256, hashScope, ...summary }: RawInventoryAsset) {
-  return summary;
+export function assetSummary({ assetId, localRelPath, mediaKind, pageCount }: RawInventoryAsset) {
+  return { assetId, relPath: localRelPath, mediaKind, pageCount };
 }
 
 export function probeDirTree(inventory: RawInventory) {
-  const groups = new Map<string, { directories: Set<string>; extension: string; count: number; samples: RawInventoryAsset[] }>();
-  for (const asset of inventory.assets) {
-    const directory = dirname(asset.localRelPath);
-    const extension = extname(asset.localRelPath).toLowerCase();
-    const key = directory.replace(/\d+/g, "#").toLowerCase() + "/" + extension;
-    const group = groups.get(key) ?? { directories: new Set<string>(), extension, count: 0, samples: [] as RawInventoryAsset[] };
-    group.directories.add(directory);
+  type Sample = { name: string; assetId: string; pageCount?: number };
+  const groups = new Map<string, { dir: string; count: number; kinds: Record<string, number>; samples: Sample[] }>();
+  for (const { localRelPath, mediaKind, assetId, pageCount } of inventory.assets) {
+    const dir = dirname(localRelPath);
+    let group = groups.get(dir);
+    if (!group) {
+      group = { dir, count: 0, kinds: {}, samples: [] };
+      groups.set(dir, group);
+    }
     group.count++;
-    if (group.samples.length < 3) group.samples.push(assetSummary(asset));
-    groups.set(key, group);
+    group.kinds[mediaKind] = (group.kinds[mediaKind] ?? 0) + 1;
+    if (group.samples.length < 4) group.samples.push({ name: basename(localRelPath), assetId, pageCount });
   }
-  return [...groups.values()].map(({ directories, ...group }) => ({
-    ...group, directoryCount: directories.size, directories: [...directories].slice(0, 3),
-  }));
+  return [...groups.values()].sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
 export function probePdfPreview(input: { pdfPath: string; pages?: number[]; maxPages?: number; maxCharsPerPage?: number; renderDir?: string }) {

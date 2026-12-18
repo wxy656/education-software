@@ -88,9 +88,16 @@ export async function requestOpenAiJson<T>({
   if (message?.refusal || !text.trim()) {
     throw new SemanticConfigError(`OpenAI did not return JSON content for ${schemaName}.`, 503);
   }
+  const json = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
   try {
-    return JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1")) as T;
+    return JSON.parse(json) as T;
   } catch (cause) {
-    throw new SemanticConfigError(`OpenAI returned invalid JSON content for ${schemaName}.`, 503, { cause });
+    const start = json.search(/[{\[]/);
+    const end = json.lastIndexOf(json[start] === "{" ? "}" : "]");
+    if (start >= 0 && end > start) {
+      try { return JSON.parse(json.slice(start, end + 1)) as T; }
+      catch (error) { cause = error; }
+    }
+    throw new SemanticConfigError(`OpenAI returned invalid JSON content for ${schemaName}. ${(cause as Error).message}`, 503, { cause });
   }
 }

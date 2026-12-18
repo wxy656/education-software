@@ -123,7 +123,7 @@ def scan(mediaRoot, sourceRoots):
                 sourceRoots=sourceRoots, assets=assets)
 
 
-def probe_pdf(pdfPath, pages=None, maxPages=6, maxCharsPerPage=1200, renderDir=None):
+def probe_pdf(pdfPath, pages=None, maxPages=10, maxCharsPerPage=1200, renderDir=None):
     with pdfium.PdfDocument(pdfPath) as doc:
         outline = []
         for bookmark in doc.get_toc():

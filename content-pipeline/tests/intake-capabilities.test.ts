@@ -15,6 +15,7 @@ import { resolveAudioTranscript, transcribeAudioDoubao } from "../src/v6/align-a
 import { enrichReaderPacks } from "../src/v6/enrich-readers.js";
 import { buildStructuredReaderPack } from "../src/v6/extract-readers.js";
 import { readJson } from "../src/v6/io.js";
+import { requestOpenAiJson } from "../src/v6/openai-llm.js";
 
 const llmConfig = { apiKey: "test", baseUrl: "http://localhost", model: "mock", timeoutMs: 5000 };
 
@@ -169,7 +170,7 @@ test("planner probes, corrects unknown asset IDs and persists a validated plan a
     mediaRoot, sourceRoots, llmConfig, requestJson: async ({ userPrompt }) => {
       round++;
       if (round === 1) {
-        id = JSON.parse(userPrompt).tree.find((g: { extension: string }) => g.extension === ".pdf").samples[0].assetId;
+        id = JSON.parse(userPrompt).tree[0].samples.find((s: { name: string }) => s.name === "book.pdf").assetId;
         return { action: "probe", probes: [{ tool: "probe_pdf_preview", target: id }, { tool: "list_dir_files", target: "raw" }] };
       }
       assert.match(userPrompt, /Unit One/);
@@ -186,4 +187,50 @@ test("planner probes, corrects unknown asset IDs and persists a validated plan a
   assert.equal(plan.materialSlots.student_book.status, "missing");
   assert.equal(plan.reviewFlags.length, 3);
   for (const status of ["ready", "fallback_available", "missing_required"]) assert.ok(board.tasks.some(task => task.status === status));
+});
+
+test("planner expands selectors, skips duplicates and warnings and merges work assets into slots", async t => {
+  const mediaRoot = temp(t);
+  for (const dir of ["unit1/extra", "unit1/skip", "unit10"]) mkdirSync(join(mediaRoot, dir), { recursive: true });
+  for (const name of ["one.srt", "other.srt", "one.txt", "extra/one2.srt", "skip/one3.srt"]) {
+    writeFileSync(join(mediaRoot, "unit1", name), name);
+  }
+  writeFileSync(join(mediaRoot, "unit1/one-copy.srt"), "one.srt");
+  writeFileSync(join(mediaRoot, "unit1/one-empty.srt"), "");
+  writeFileSync(join(mediaRoot, "unit10/one.srt"), "outside");
+  const selector = { dirPrefix: "unit1", mediaKinds: ["subtitle"], nameRegex: "^one", excludeDirPrefixes: ["unit1/skip"] };
+  let round = 0;
+  const { inventory, plan } = await scanAndPlanSeries({ mediaRoot, sourceRoots: ["unit1", "unit10"], preparedDir: temp(t),
+    seriesKey: "demo", subjectId: "english", llmConfig, requestJson: async ({ userPrompt }) => {
+      round++;
+      if (round === 2) assert.match(userPrompt, /Invalid regular expression/);
+      if (round === 3) assert.match(userPrompt, /No assets matched selector/);
+      const match = [selector, { ...selector, nameRegex: round === 1 ? "[" : round === 2 ? "^absent" : "^one2" }];
+      return { action: "finalize", title: "Demo", genre: "structured_textbook", collections: ["books"],
+        materialSlots: { subtitles: { status: "partial", match: [{ ...selector, nameRegex: "^one2" }] } },
+        works: [{ workId: "one", title: "One", order: 1, assets: [{ role: "subtitles", match }] }], reviewFlags: [] };
+    } });
+  const ids = ["unit1/extra/one2.srt", "unit1/one-copy.srt"].map(path => inventory.assets.find(a => a.localRelPath === path)!.assetId);
+  assert.equal(round, 3);
+  assert.deepEqual(plan.works[0].assets, [{ role: "subtitles", assetIds: ids }]);
+  assert.deepEqual(plan.materialSlots.subtitles, { status: "partial", assetIds: ids });
+  assert.equal(validateContract("seriesPlan", plan).ok, true);
+});
+
+test("planner retries invalid JSON and schema errors and extracts JSON surrounded by prose", async t => {
+  const mediaRoot = temp(t);
+  mkdirSync(join(mediaRoot, "raw"));
+  writeFileSync(join(mediaRoot, "raw", "notes.txt"), "notes");
+  let calls = 0;
+  const { plan } = await scanAndPlanSeries({ mediaRoot, sourceRoots: ["raw"], preparedDir: temp(t),
+    seriesKey: "demo", subjectId: "english", llmConfig, requestJson: async request => {
+      calls++;
+      if (calls === 2) assert.match(request.userPrompt, /invalid JSON content for intake_decision/);
+      if (calls === 3) assert.match(request.userPrompt, /invalid LLM JSON at .*title/);
+      const content = calls === 1 ? "{bad}" : calls === 2 ? '{"action":"finalize"}' :
+        '计划如下。\n{"action":"finalize","title":"Demo","genre":"structured_textbook","collections":["books"],"materialSlots":{},"works":[],"reviewFlags":[]}\n以上。';
+      return requestOpenAiJson({ ...request, fetchImpl: async () => Response.json({ choices: [{ message: { content } }] }) });
+    } });
+  assert.equal(calls, 3);
+  assert.equal(plan.title, "Demo");
 });

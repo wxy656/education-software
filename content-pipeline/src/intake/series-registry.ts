@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SeriesPlan } from "@education-software/contracts";
 import { checkContract } from "../contract.js";
-import { readJson, writeJson } from "../v6/io.js";
+import { readJson, writeAtomicJson } from "../v6/io.js";
 
 export function seriesPlanPath(preparedDir: string, seriesKey: string): string {
   if (/[/\\]|^\.{1,2}$/.test(seriesKey)) throw new Error(`Invalid seriesKey: ${seriesKey}`);
@@ -20,7 +20,7 @@ export function readSeriesPlan(preparedDir: string, seriesKey: string): SeriesPl
 export function writeSeriesPlan(preparedDir: string, plan: SeriesPlan): string {
   const path = seriesPlanPath(preparedDir, plan.seriesKey);
   checkContract("seriesPlan", plan, path);
-  writeJson(path, plan);
+  writeAtomicJson(path, plan);
   return path;
 }
 

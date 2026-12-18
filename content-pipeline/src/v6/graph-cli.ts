@@ -181,6 +181,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const { llm, concurrency } = resolvePipelineConfig({ configPath, concurrencyOverride: value("concurrency"),
       modeOverride: value("semantic-mode") ?? (value("llm-model") ? "llm" : undefined),
       llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model"), apiKey: value("llm-api-key") } });
+    if (llm && ["127.0.0.1", "localhost"].includes(new URL(llm.baseUrl).hostname)) llm.timeoutMs = Math.max(llm.timeoutMs, 360_000);
     await runLayer0Task({ plan, preparedDir, mediaRoot: requireArg("media-root"), taskId: requireArg("task"),
       runtimeDir: value("runtime-dir") ?? join(preparedDir, "series", key, "runtime"), concurrency,
       llmConfig: llm, asrConfig: resolveLayer0Asr(configPath), force: values.force === true, log: console.log });
@@ -196,8 +197,9 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     }
     const { llm } = resolvePipelineConfig({ configPath: value("config"), modeOverride: "llm",
       llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model"), apiKey: value("llm-api-key") } });
+    if (llm && ["127.0.0.1", "localhost"].includes(new URL(llm.baseUrl).hostname)) llm.timeoutMs = Math.max(llm.timeoutMs, 360_000);
     const { plan, board } = await planSeries({ ...location, llmConfig: llm!, subjectId: value("subject-id") ?? "english",
-      title: value("title"), genreHint: value("genre-hint"), cacheDir: value("cache-dir") });
+      title: value("title"), genreHint: value("genre-hint"), cacheDir: value("cache-dir"), log: console.error });
     console.log(JSON.stringify({ plan, board }));
     return;
   }
