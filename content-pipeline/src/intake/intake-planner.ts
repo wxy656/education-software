@@ -131,6 +131,7 @@ async function planInventory(options: PlanOptions, inventory: RawInventory) {
       slots.set(role, slot);
     }
     const plan: SeriesPlan = { ...data, materialSlots: Object.fromEntries(slots), works: expandedWorks,
+      collections: [seriesKey, ...data.collections.filter(c => c !== seriesKey)],
       schemaVersion: "1.0.0", seriesId: "series:" + seriesKey,
       seriesKey, subjectId, sourceRoots: inventory.sourceRoots };
     const blueprint = getBlueprint(subjectId, plan.genre);

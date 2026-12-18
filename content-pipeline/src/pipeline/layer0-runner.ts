@@ -24,7 +24,7 @@ import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY } from "../v6/task-schedule
 type Options = {
   preparedDir: string; mediaRoot: string; runtimeDir: string; plan: SeriesPlan; taskId: string;
   llmConfig?: ResolvedOpenAiConfig; asrConfig?: AsrConfig; force?: boolean; concurrency?: number;
-  log?: (message: string) => void; requestJson?: OpenAiJsonRequester;
+  log?: (message: string) => void; requestJson?: OpenAiJsonRequester; workIds?: readonly string[];
 };
 export type ExtractedWork = {
   workId: string; books?: Array<{ assetId: string; pages: PdfTextPage[] }>;
@@ -67,7 +67,7 @@ export function resolveWorks(plan: SeriesPlan, inventory: RawInventory, mediaRoo
 }
 
 export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, taskId, llmConfig, asrConfig,
-  force, log, requestJson, concurrency = DEFAULT_PIPELINE_CONCURRENCY }: Options) {
+  force, log, requestJson, workIds, concurrency = DEFAULT_PIPELINE_CONCURRENCY }: Options) {
   const task = getBlueprint(plan.subjectId, plan.genre).tasks.find(t => t.taskId === taskId);
   if (plan.legacyAdapter || !task || task.dependsOn.length || taskId === "confirm_structure") throw new Error("无效抽取任务 " + taskId);
   const decision = plan.fallbackSelections?.[taskId];
@@ -75,15 +75,16 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
   const dir = dirname(seriesPlanPath(preparedDir, plan.seriesKey));
   const target = join(dir, "extracted", taskId + ".json");
   const inventory = readJson<RawInventory>(join(dir, "raw-inventory.json"));
-  const inputs = resolveWorks(plan, inventory, mediaRoot);
+  const inputs = resolveWorks(plan, inventory, mediaRoot).filter(({ work }) => !workIds || workIds.includes(work.workId));
   const limit = createLimiter(concurrency);
   const paths = [...new Set(inputs.flatMap(w => w.files.map(f => f.filePath)))];
   const fingerprints = await Promise.all(paths.map(path => limit(() => mediaFingerprint(path))));
-  const fingerprint = semanticHash([1, taskId, plan, inventory.assets, llmConfig, asrConfig, fingerprints]);
+  const fingerprint = semanticHash([1, taskId, plan, inventory.assets, llmConfig, asrConfig, fingerprints, workIds]);
   const cacheDir = force ? undefined : join(runtimeDir, ".cache", "layer0");
   const videoDir = join(runtimeDir, "video-cache");
   const incompatible = inputs.flatMap(w => w.select("videos")).filter(v => v.asset.videoCompatible === false);
-  if (!force && optionalJson<Extraction>(target)?.fingerprint === fingerprint &&
+  const previous = optionalJson<Extraction>(target);
+  if (!force && previous?.fingerprint === fingerprint &&
     (taskId !== "prepare_videos" || incompatible.every(v => existsSync(videoCachePath(videoDir, v.assetId))))) {
     log?.(taskId + " 命中缓存");
     return;
@@ -101,7 +102,13 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
     switch (taskId) {
       case "extract_core_books":
         result.books = [];
-        for (const book of select("student_book", "activity_book", "home_booklet")) result.books.push(await read(book));
+        for (const book of select("student_book", "activity_book", "home_booklet")) {
+          if (!book.pages && book.asset.pdfTextLayer !== "text" && (book.asset.pageCount ?? 0) > 20) {
+            log?.(workId + " 跳过未划页的扫描大书整本 OCR：" + book.localRelPath);
+            continue;
+          }
+          result.books.push(await read(book));
+        }
         break;
       case "extract_guides":
         result.documents = [];
@@ -114,7 +121,7 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
       case "extract_assessments":
       case "extract_reader_quizzes": {
         const reader = taskId === "extract_reader_quizzes";
-        const sheets = reader ? select("reader_quizzes", "worksheets") : select("assessments", "worksheet", "unit_assessment");
+        const sheets = reader ? select("reader_quizzes", "worksheets") : select("assessments", "worksheet", "worksheets", "unit_assessment");
         const data = await assessmentSheetExtract({ ...options, workId, sheets: sheets.map(f => ({ ...f,
           isAssessment: !["worksheet", "worksheets"].includes(f.role) && f.slot !== "worksheets" && f.options?.isAssessment !== false })),
           answerAssets: select("answer_keys"), audioAssets: select("listening_audio").map(f =>
@@ -187,5 +194,8 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
     }
     return result;
   })));
-  writeAtomicJson(target, { fingerprint, works });
+  if (workIds && previous) {
+    const merged = new Map([...previous.works, ...works].map(work => [work.workId, work]));
+    writeAtomicJson(target, { fingerprint, works: plan.works.flatMap(w => merged.get(w.workId) ?? []) });
+  } else writeAtomicJson(target, { fingerprint, works });
 }

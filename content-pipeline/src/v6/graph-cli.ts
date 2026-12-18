@@ -41,7 +41,7 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
-  "extract-layer0": ["prepared-dir", "media-root", "runtime-dir", "series", "task", "force", "concurrency", "config",
+  "extract-layer0": ["prepared-dir", "media-root", "runtime-dir", "series", "task", "work-ids", "force", "concurrency", "config",
     "llm-base-url", "llm-model", "llm-api-key", "semantic-mode"],
   "intake-scan": ["prepared-dir", "series-key", "media-root", "source-roots"],
   "intake-plan": ["prepared-dir", "series-key", "subject-id", "title", "genre-hint", "config", "llm-base-url", "llm-api-key", "llm-model", "cache-dir"],
@@ -67,7 +67,7 @@ const commands = {
 const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
   intake-scan --prepared-dir <dir> --series-key <key> --media-root <dir> --source-roots <dir1,dir2>
-  extract-layer0 --prepared-dir <dir> --media-root <dir> --series <key> --task <taskId> [--runtime-dir <dir>] [--config <file>] [--force]
+  extract-layer0 --prepared-dir <dir> --media-root <dir> --series <key> --task <taskId> [--work-ids <csv>] [--runtime-dir <dir>] [--config <file>] [--force]
   intake-plan --prepared-dir <dir> --series-key <key> [--subject-id english] [--title <title>] [--genre-hint <genre>] --config <file>
   init-legacy-plans --prepared-dir <dir>
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
@@ -183,7 +183,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model"), apiKey: value("llm-api-key") } });
     if (llm && ["127.0.0.1", "localhost"].includes(new URL(llm.baseUrl).hostname)) llm.timeoutMs = Math.max(llm.timeoutMs, 360_000);
     await runLayer0Task({ plan, preparedDir, mediaRoot: requireArg("media-root"), taskId: requireArg("task"),
-      runtimeDir: value("runtime-dir") ?? join(preparedDir, "series", key, "runtime"), concurrency,
+      runtimeDir: value("runtime-dir") ?? join(preparedDir, "series", key, "runtime"), concurrency, workIds: list("work-ids"),
       llmConfig: llm, asrConfig: resolveLayer0Asr(configPath), force: values.force === true, log: console.log });
     return;
   }
