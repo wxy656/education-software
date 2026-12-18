@@ -233,7 +233,10 @@ test('Reader opens a paper chapter with media on its cover and counts only story
 test('Reader waits for metadata, cancels stale seeks and plays once at the requested millisecond', t => {
   const previous = state.stage
   const starts = []
-  const audio = Object.assign(new EventTarget(),{ readyState:0,currentTime:0,pause() {},play() { starts.push(this.currentTime) } })
+  const audio = Object.assign(new EventTarget(),{ src:'book.mp3',muted:false,readyState:0,currentTime:0,pause() {},async play() {
+    if (this.muted) assert.equal(this.src,'book.mp3')
+    starts.push(this.muted ? 'unlock' : this.currentTime)
+  } })
   globalThis.window = {}
   globalThis.document = { getElementById:() => audio,querySelectorAll:() => [] }
   t.after(() => {
@@ -246,13 +249,15 @@ test('Reader waits for metadata, cancels stale seeks and plays once at the reque
   playPage()
   playPage(undefined,1)
   assert.equal(audio.currentTime,0)
-  assert.deepEqual(starts,[])
+  assert.deepEqual(starts,['unlock'])
+  assert.equal(audio.src,'book.mp3')
+  assert.equal(audio.muted,false)
   audio.readyState = 1
   audio.dispatchEvent(new Event('loadedmetadata'))
   audio.dispatchEvent(new Event('loadedmetadata'))
-  assert.deepEqual(starts,[15.678])
+  assert.deepEqual(starts,['unlock',15.678])
   playPage()
-  assert.deepEqual(starts,[15.678,12.345])
+  assert.deepEqual(starts,['unlock',15.678,12.345])
 })
 
 test('Paper list groups papers, escapes review values and disallows executable print links', () => {
@@ -462,7 +467,7 @@ test('Split editor keeps completed lessons selectable and syncs queue positions 
     assert.match(html,/id="queueMobileTabs"[\s\S]*data-value="queue"[\s\S]*data-value="catalog"/)
     assert.match(html,/data-mobile-pane="catalog"[\s\S]*当前待学队列 \(0\)[\s\S]*待学队列为空。请在右侧[\s\S]*id="catalogPane"[\s\S]*完整资料目录/)
     assert.doesNotMatch(html.slice(html.indexOf('catalog-queue-split')),/resource-thumb/)
-    assert.match(html,/✓ 线下已学[\s\S]*\+ 加入队列[\s\S]*✓ 已完成[\s\S]*\+ 加入队列/)
+    assert.match(html,/✓ 线下已学 · 取消[\s\S]*\+ 加入队列[\s\S]*✓ 已完成[\s\S]*\+ 加入队列/)
   } })
   await actions.openCatalogDrawer('pu1')
   await actions.saveList()
@@ -505,13 +510,13 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { safeHref, thumbUrlFor, resourceThumb } from '../../mvp/public/v2/dom.js'
 import { mathView, loadLesson } from '../../mvp/public/v2/views-stages.js'
 import { coachView } from '../../mvp/public/v2/reader.js'
-import { openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
+import { record, speak, stopSpeech, openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
 import { loadReview, reviewView, advanceReview } from '../../mvp/public/v2/views-review.js'
 import { deckActions, loadDeck, deckSpeech, searchDeck } from '../../mvp/public/v2/deck.js'
 import { manageActions } from '../../mvp/public/v2/views-manage.js'
 import { bookActions } from '../../mvp/public/v2/views-home.js'
 import { settingsActions } from '../../mvp/public/v2/views-settings.js'
-import { paperActions } from '../../mvp/public/v2/views-papers.js'
+import { readPhotos, paperActions } from '../../mvp/public/v2/views-papers.js'
 import { exerciseActions } from '../../mvp/public/v2/exercises.js'
 import { atlasActions, atlasView, atlasNodeView, atlasScanView, atlasReplayView } from '../../mvp/public/v2/views-atlas.js'
 
@@ -804,6 +809,124 @@ test('deck study, rating, list counts, editing, and live search use canonical it
   escaped(reviewView())
 })
 
+import { btn } from '../../mvp/public/v2/dom.js'
+
+test('touch hints wrap only escaped trailing shortcuts', () => {
+  for (const key of 'FRS') {
+    const html = btn('test','<img> ('+key+')')
+    assert.ok(html.includes('&lt;img&gt;<span class="kbd-hint"> ('+key+')</span>'))
+  }
+  assert.doesNotMatch(btn('test','(S) text'),/kbd-hint/)
+})
+
+test('transcription supplies a MIME header even for untyped blobs', async t => {
+  const headers = []
+  t.mock.method(globalThis,'fetch',async (_,options) => {
+    headers.push(options.headers['Content-Type'])
+    return Response.json({ text:'ok' })
+  })
+  await api.transcribe(new Blob(['a']))
+  await api.transcribe(new Blob(['b'],{ type:'audio/webm' }))
+  assert.deepEqual(headers,['audio/mp4','audio/webm'])
+})
+
+test('speech unlocks before fetching and reuses one audio element', async t => {
+  const events = []
+  globalThis.window = {}
+  globalThis.Audio = class {
+    constructor() { events.push('new') }
+    async play() { events.push(this.src.split(':')[0]) }
+    pause() { events.push('pause') }
+  }
+  t.after(() => { stopSpeech(); delete globalThis.Audio; delete globalThis.window })
+  const revoke = t.mock.method(URL,'revokeObjectURL')
+  t.mock.method(api,'speak',async () => { events.push('fetch'); return new Blob(['audio']) })
+  const first = speak('first')
+  assert.deepEqual(events,['new','data','pause','fetch'])
+  await first
+  await speak('second')
+  assert.deepEqual(events,['new','data','pause','fetch','blob','pause','fetch','blob'])
+  assert.equal(revoke.mock.callCount(),1)
+})
+
+test('tap to start and stop records Safari audio even without a recorder MIME', async t => {
+  const button = { dataset:{},textContent:'口述' }, input = { isConnected:true }, u = {}
+  Object.defineProperty(navigator,'mediaDevices',{ configurable:true,value:{
+    getUserMedia:async () => ({ getTracks:() => [] })
+  } })
+  globalThis.MediaRecorder = class {
+    mimeType = ''
+    start() { this.state = 'recording' }
+    stop() { this.ondataavailable({ data:new Blob(['voice']) }); return this.onstop() }
+  }
+  t.after(() => { delete navigator.mediaDevices; delete globalThis.MediaRecorder })
+  const transcribe = t.mock.method(api,'transcribe',async () => ({ text:'ok' }))
+  await record(button,u,input)
+  assert.equal(button.textContent,'停止录音')
+  await record(button,u,input)
+  assert.equal(transcribe.mock.calls[0].arguments[0].type,'audio/mp4')
+  assert.equal(input.value,'ok')
+  assert.equal(button.textContent,'口述')
+})
+
+test('album HEIC and untyped HEIF photos are resized before checking the total size', async t => {
+  const jpeg = 'data:image/jpeg;base64,YQ=='
+  globalThis.Image = class { width = 4000; height = 3000; async decode() {} }
+  globalThis.document = { createElement:tag => {
+    assert.equal(tag,'canvas')
+    return {
+      getContext:() => ({ drawImage(_,x,y,w,h) { assert.deepEqual([x,y,w,h],[0,0,1440,1080]) } }),
+      toDataURL(type,quality) { assert.deepEqual([type,quality],['image/jpeg',0.85]); return jpeg }
+    }
+  } }
+  t.after(() => { delete globalThis.Image; delete globalThis.document })
+  t.mock.method(URL,'createObjectURL',file => 'blob:'+file.name)
+  const revoke = t.mock.method(URL,'revokeObjectURL',() => {})
+  assert.deepEqual(await readPhotos([{ type:'image/heic',name:'a.heic',size:20000000 },
+    { type:'',name:'B.HEIF',size:18000000 }]),[jpeg,jpeg])
+  assert.equal(revoke.mock.callCount(),2)
+  await assert.rejects(readPhotos([{ type:'',name:'x.txt' }]),/请选择照片/)
+})
+
+test('pick end selects a phrase in the same sentence and exits', async t => {
+  const old = { ...state }, popover = {}
+  t.after(() => { Object.assign(state,old); delete globalThis.document })
+  globalThis.document = { getElementById:() => popover,querySelectorAll:() => [] }
+  state.stageKind = 'reader'
+  const tokens = ['look','it','up'].map((text,tokenIndex) => ({ text,tokenIndex,isWord:true,sentenceIndex:0 }))
+  const stage = state.stage = { work:{ workId:'w' },page:0,deckKeys:new Set(),marks:new Map(),
+    pages:[{ tokens,sentences:[{ sentenceIndex:0,text:'look it up' }] }] }
+  const calls = t.mock.method(api,'lookup',async () => ({}))
+  await lookup('word','0')
+  await lookup('pickEnd')
+  assert.match(popover.innerHTML,/点同句另一个词/)
+  await lookup('word','2')
+  assert.deepEqual(stage.selection,{ start:0,end:2,sentenceIndex:0 })
+  assert.equal(stage.pickEnd,false)
+  assert.equal(calls.mock.calls[1].arguments[1].surfaceText,'look it up')
+})
+
+test('iPad home screen metadata references valid standalone app icons', () => {
+  const read = file => readFileSync(new URL('../../mvp/public/v2/'+file,import.meta.url))
+  const html = read('index.html').toString()
+  for (const field of ['viewport-fit=cover','apple-mobile-web-app-capable" content="yes"',
+    'name="mobile-web-app-capable" content="yes"','apple-mobile-web-app-status-bar-style" content="default"',
+    'apple-mobile-web-app-title" content="AI 学习平台"','/v2/apple-touch-icon.png','/v2/manifest.webmanifest'])
+    assert.ok(html.includes(field))
+  const manifest = JSON.parse(read('manifest.webmanifest'))
+  assert.equal(manifest.display,'standalone')
+  assert.equal(manifest.start_url,'/')
+  assert.ok(manifest.name && manifest.short_name)
+  assert.equal(manifest.background_color,'#faf8f4')
+  assert.equal(manifest.theme_color,'#faf8f4')
+  for (const [file,size] of [['apple-touch-icon.png',180],['icon-512.png',512]]) {
+    const png = read(file)
+    assert.equal(png.toString('hex',0,8),'89504e470d0a1a0a')
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[size,size])
+    assert.ok(manifest.icons.some(i => i.src === '/v2/'+file && i.sizes === size+'x'+size && i.type === 'image/png'))
+  }
+})
+
 test('reader saves the sentence, toggles by canonical key and marks stuck words', async t => {
   const old = { ...state }, popover = { querySelector:() => null }
   t.after(() => { Object.assign(state,old); delete globalThis.document })
@@ -1004,7 +1127,8 @@ test('atlas node, scan and read-only replay keep escaped details separate from l
   const traps = [{ description:'拼写',exampleWrong:'kat',exampleRight:'cat' }]
   const anchor = { kind:'video',label:'讲解课 · 课文',mediaUrl:'/v',subtitleUrl:'/sub' }
   const html = atlasNodeView({ items:[item],traps,ordinarySummaryClue:'曾查词',childGroupId:'animals',
-    progress:{ reviewedRatio:0,needsWorkRatio:0 },replayAnchors:[anchor] })
+    progress:{ reviewedRatio:0,needsWorkRatio:0 },replayAnchors:[anchor],paperBookHint:'纸质教材参考：<学生用书> 第 24 页' })
+  assert.match(html,/<p class="atlas-clue">📖 纸质教材参考：&lt;学生用书&gt; 第 24 页<\/p>/)
   assert.match(html,/快速过卡[\s\S]*刷题检验[\s\S]*AI 语音抽查[\s\S]*进入子簇全屏页/)
   assert.match(html,/平时参考线索[\s\S]*易错雷区[\s\S]*kat[\s\S]*A &lt;cat&gt;[\s\S]*回看讲解课/)
   assert.equal(html.match(/data-action="atlasMark"/g).length,3)
@@ -1021,7 +1145,7 @@ test('atlas node, scan and read-only replay keep escaped details separate from l
 })
 
 test('atlas quiz offers pronunciation and a separate settlement', () => {
-  assert.match(question({ modality:'objective',audioScript:'cat' }),/听发音 \(R\)/)
+  assert.match(question({ modality:'objective',audioScript:'cat' }),/听发音<span class="kbd-hint"> \(R\)<\/span>/)
   const html = quizView({ completion:{ isAtlasQuiz:true,attempt:{ correctItems:1,totalItems:2,accuracy:.5 },
     marks:[{ status:'reviewed' },{ status:'needs_work' }] } })
   assert.match(html,/本轮图鉴刷题检验完成[\s\S]*50%[\s\S]*答对 1 \/ 2 题[\s\S]*已点亮 1 项 · 需巩固 1 项[\s\S]*返回知识图鉴/)

@@ -82,7 +82,7 @@ function speech(q,d) {
   const cards = d.cards ?? q.wordCards ?? []
   return `${oral ? `<p>提示词 · ${esc(q.oralRubric?.targetKeywords?.join('、'))}</p>` :
     `<div class="row">${cards.map((word,i) => d.used?.includes(i) ? '' : btn('wordCard',word,i)).join('')}${btn('resetWords','重新排列','','ghost')}</div>`}
-    ${btn('voiceAnswer',oral ? '开始口语复述 · AI 老师听评' : '点击/按住口述整句 (ASR)','','primary btn-lg','mic')}
+    ${btn('voiceAnswer',oral ? '点一下开始口语复述 · 再点结束 · AI 老师听评' : '点一下开始口述 · 再点结束 (ASR)','','primary btn-lg','mic')}
     ${textInput(d)}${btn('evaluate',r ? '重新听评' : '核对口述')}
     ${r ? `<div class="speech-feedback stack" role="status">
       <strong>${r.passed ? '通过' : '再试试'} · ${esc(r.transcript)}</strong>

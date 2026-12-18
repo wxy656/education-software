@@ -621,6 +621,7 @@ const bundledFfmpeg = '/opt/dev-python/lib/python3.11/site-packages/imageio_ffmp
 let warnedMissingFfmpeg = false;
 
 async function ensureBrowserPlayableVideo(file: string, assetId: string, videoCacheDir?: string): Promise<string> {
+  if (/(?:^|[/\\])series[/\\][^/\\]+[/\\]videos[/\\]/.test(file)) return file;
   if (!videoCacheDir || !/\.mp4$/i.test(file)) return file;
   const pending = transcodes.get(assetId);
   if (pending) return pending;

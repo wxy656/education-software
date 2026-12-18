@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -80,30 +82,59 @@ export function remoteCandidateFromResponse(input: unknown, confidenceThreshold 
   };
 }
 
+const bundledFFmpeg = '/opt/dev-python/lib/python3.11/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2';
+
+export function transcodeAudioToWav(bytes: Buffer, contentType: string, ffmpegBin?: string): Promise<Buffer> {
+  const bin = ffmpegBin || process.env.FFMPEG_PATH || (existsSync(bundledFFmpeg) ? bundledFFmpeg : 'ffmpeg');
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, ['-nostdin', '-loglevel', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '16000', '-f', 'wav', 'pipe:1']);
+    const output: Buffer[] = [];
+    let error = '';
+    child.stdout.on('data', chunk => output.push(chunk));
+    child.stderr.on('data', chunk => { error += chunk; });
+    child.on('error', reject);
+    child.stdin.on('error', reject);
+    child.on('close', code => {
+      if (code === 0) resolve(Buffer.concat(output));
+      else reject(new LiveASRHTTPError(422, `${contentType} 转码失败：${error.trim()}`));
+    });
+    child.stdin.end(bytes);
+  });
+}
+
 type BufferedOptions = {
+  transcodeImpl?: typeof transcodeAudioToWav;
   apiKey?: string; baseUrl: string; model: string; language?: string; prompt?: string; fetchImpl: typeof fetch;
   maxBytes?: number; confidenceThreshold?: number;
 };
 
 export async function transcribeAudioBytes(bytes: Buffer<ArrayBuffer>, contentType: string, options: BufferedOptions) {
   if (!options.apiKey) throw new LiveASRHTTPError(503, '未配置远端语音转写 Provider');
-  const blob = new Blob([bytes], { type: contentType });
+  const transcode = options.transcodeImpl ?? transcodeAudioToWav;
+  const type = contentType.split(';', 1)[0].trim().toLowerCase();
+  const ios = ['audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac'].includes(type);
   const form = new FormData();
   const extensions: Record<string, string> = {
-    'audio/mp4': 'm4a', 'audio/aac': 'm4a', 'audio/mpeg': 'mp3',
+    'audio/mpeg': 'mp3',
     'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/webm': 'webm',
   };
-  form.append('file', blob, `learner.${extensions[contentType] || 'audio'}`);
   form.append('model', options.model);
   const language = options.language?.trim().toLowerCase() || 'zh';
   if (language !== 'auto') form.append('language', language.split('-')[0]);
   const prompt = options.prompt?.trim();
   if (prompt) form.append('prompt', prompt.slice(0, 800));
-  const response = await options.fetchImpl(`${options.baseUrl}/audio/transcriptions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${options.apiKey}` },
-    body: form,
-  });
+  async function send(asWav: boolean) {
+    const mime = asWav ? 'audio/wav' : type;
+    const data = asWav ? new Uint8Array(await transcode(bytes, type)) : bytes;
+    form.set('file', new Blob([data], { type: mime }), `learner.${extensions[mime] || 'audio'}`);
+    return options.fetchImpl(`${options.baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${options.apiKey}` },
+      body: form,
+    });
+  }
+  let response = await send(ios);
+  if (!ios && type.startsWith('audio/') && [400, 415, 422].includes(response.status)) response = await send(true);
   if (!response.ok) {
     throw new LiveASRHTTPError(502, `远端语音转写 Provider 返回 ${response.status}`);
   }

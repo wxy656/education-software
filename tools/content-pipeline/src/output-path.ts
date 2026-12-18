@@ -3,6 +3,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const protectedRoots = [
   "/data/英语资料",
+  "/data/edu-content/series",
+  "/data/edu-content/user-data",
   "/data/project-other/education_software/_local-data/english-prepared",
 ];
 

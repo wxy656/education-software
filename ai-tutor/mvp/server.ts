@@ -86,8 +86,10 @@ const tutorProfileFile = resolveLocalPath(
 const practiceBanksDir = resolveLocalPath(process.env.PRACTICE_BANKS_DIR, path.join(root, 'runtime-data', 'practice-banks'));
 const learnerDataDir = path.dirname(learnerDatabaseFile);
 const graphDbPath = resolveLocalPath(process.env.KNOWLEDGE_GRAPH_DB_PATH, path.join(learnerDataDir, 'knowledge-graph.sqlite'));
+const contentRoot = process.env.CONTENT_ROOT || (path.basename(path.dirname(graphDbPath)) === 'global'
+  ? path.dirname(path.dirname(graphDbPath)) : undefined);
 const readerPacksDir = resolveLocalPath(process.env.READER_PACKS_DIR, path.join(path.dirname(graphDbPath), 'reader-packs'));
-const mediaRoot = resolveLocalPath(process.env.LOCAL_MEDIA_ROOT, path.join(learnerDataDir, 'media'));
+const mediaRoot = resolveLocalPath(process.env.LOCAL_MEDIA_ROOT, contentRoot || path.join(learnerDataDir, 'media'));
 const paperTasksFile = resolveLocalPath(process.env.PAPER_TASKS_FILE, path.join(learnerDataDir, 'paper-tasks.json'));
 const reviewMediaDir = resolveLocalPath(process.env.REVIEW_MEDIA_DIR, path.join(learnerDataDir, 'review-media'));
 const practiceAppDist = resolveLocalPath(process.env.PRACTICE_APP_DIST, path.join(root, '../practice-app/dist'));
@@ -535,8 +537,18 @@ async function speak(req: IncomingMessage, res: ServerResponse, body: Record<str
   }
 }
 
+function resolvePreparedMedia(relative: string) {
+  const file = resolveLocalFile(preparedMediaDir, relative);
+  if (file !== undefined || !contentRoot) return file;
+  if (/^pu1(?:-items|-audio)?\//.test(relative)) {
+    return resolveLocalFile(path.join(contentRoot, 'series/pu1/prepared-media'), relative);
+  }
+  const peppa = relative.match(/^peppa\/(peppa_s[12])\/(.+)$/);
+  if (peppa) return resolveLocalFile(path.join(contentRoot, 'series', peppa[1], 'prepared-media'), peppa[2]);
+}
+
 const v2Api = createV2Api({
-  getStore, getGraph, getCompanionService, practiceBanksDir, readerPacksDir, pipelineApi,
+  getStore, getGraph, getCompanionService, practiceBanksDir, readerPacksDir, contentRoot, pipelineApi,
   offlineCheckinApi, advisorChat, speak, jsonBody, send,
   async transcribe(audio, mimeType) {
     const config = pipelineApi.runtimeModel('asr', 'openai');
@@ -856,11 +868,11 @@ async function handleRequest(courseLibrary: CourseLibrary, req: IncomingMessage,
       }
     }
     const mediaPrefix = '/api/companion/prepared-media/';
-    if (rawPath.startsWith(mediaPrefix) && req.method === 'GET') {
+    if (rawPath.startsWith(mediaPrefix) && (req.method === 'GET' || req.method === 'HEAD')) {
       let relative;
       try { relative = decodeURIComponent(rawPath.slice(mediaPrefix.length)); }
       catch { throw requestError('Invalid media path'); }
-      const file = resolveLocalFile(preparedMediaDir, relative);
+      const file = resolvePreparedMedia(relative);
       if (file === null) throw requestError('Invalid media path', 403);
       if (!file || !/\.(mp3|webp|png|jpe?g|m4a|wav)$/i.test(file)) throw requestError('Media not found', 404);
       return await serveLibraryMedia(req, res, file, { 'Cache-Control': 'private, max-age=86400' });

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import type { AtlasNodeDetailResponse, AtlasOverviewResponse, KnowledgeGraphPackage } from '@education-software/contracts';
 import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
@@ -60,6 +61,9 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   });
   pkg.atoms.find(a => a.atomId === 'watch2')!.sourceAnchor = { assetId: 'movie1' };
   pkg.atoms.find(a => a.atomId === 'read')!.sourceAnchor.pdfPage = 1;
+  pkg.resourceAssets.push({ ...pkg.resourceAssets[0], assetId: 'sb', localRelPath: 'books/PU 1 SB.pdf', archivedOffline: true });
+  pkg.atoms.find(a => a.atomId === 'test0')!.sourceAnchor = { assetId: 'sb', pdfPage: 24 };
+  pkg.resourceAssets.find(a => a.assetId === 'movie0')!.localRelPath = 'series/pu1/videos/movie.mp4';
   for (const concept of pkg.concepts) concept.themeIds = ['pets_animals'];
   for (const concept of [
     { conceptId: 'bird', subtype: 'lexeme', prototype: 'bird', meaningBrief: '鸟',
@@ -132,8 +136,8 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const address = upstream.address();
   assert.ok(address && typeof address !== 'string');
   const baseUrl = 'http://127.0.0.1:' + address.port;
-  const child = spawn(process.execPath, ['dist/mvp/server.js'], { env: {
-    ...process.env, PORT: '0', HOST: '127.0.0.1', LEARNER_DB_PATH: db, LOCAL_LEARNER_ID: learnerId,
+  const child = spawn(process.execPath, ['dist/mvp/server.js'], { cwd: join(import.meta.dirname, '../..'), env: {
+    ...process.env, CONTENT_ROOT: dir, PORT: '0', HOST: '127.0.0.1', LEARNER_DB_PATH: db, LOCAL_LEARNER_ID: learnerId,
     KNOWLEDGE_GRAPH_DB_PATH: graphFile, LOCAL_MEDIA_ROOT: dir, PIPELINE_CONFIG_PATH: join(dir, 'config.json'),
     COURSE_LIBRARY_ROOT: dir, COURSE_LIBRARY_OUTPUT: join(dir, 'output'), COURSE_LIBRARY_DB: join(dir, 'library.sqlite'),
     COURSE_INDEX_FILE: join(dir, 'index.json'), PRACTICE_BANKS_DIR: join(dir, 'banks'), DSH_TUTOR_URL: baseUrl,
@@ -422,6 +426,9 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const detail: AtlasNodeDetailResponse = await call(pets);
     assert.match(detail.items.find(i => i.conceptId === 'cat')!.ordinaryClue!, /平时曾查词/);
     assert.ok(detail.replayAnchors.some(a => a.kind === 'reader_page'));
+    const textbook: AtlasNodeDetailResponse = await call(pets + '?seriesId=pu1');
+    assert.match(textbook.paperBookHint!, /Power Up 1 学生用书 第 24 页/);
+    assert.ok(textbook.replayAnchors.every(a => a.kind !== 'reader_page'));
     assert.ok(detail.replayAnchors.every(a => a.seriesId !== 'show'));
     assert.deepEqual((await call(pets + '?seriesId=show')).replayAnchors, []);
     assert.ok(detail.quizAvailability.electronicItemCount > 1);
@@ -652,6 +659,40 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const offline = await call(deck, { surfaceText: 'offline' }, 201);
     assert.equal(offline.item.meaningBrief, null);
     assert.equal(glossCalls, 2);
+  });
+
+  await t.test('packaged catalog, readers and prepared media support streaming without a video cache', async () => {
+    await call('catalog', undefined, 404);
+    await writeFile(join(dir, 'catalog.json'), '{"series":["pu1"]}');
+    assert.deepEqual(await call('catalog'), { series: ['pu1'] });
+    const media = [
+      ['pu1/cover.webp', '/api/v2/content/series/pu1/cover.webp'],
+      ['pu1/videos/movie.mp4', '/api/assets/movie0/media'],
+      ['raz/reader-packs/page one.png', '/api/v2/reader-packs/series/raz/page%20one.png'],
+      ...['pu1', 'pu1-items', 'pu1-audio'].map(key =>
+        ['pu1/prepared-media/' + key + '/a.mp3', '/api/companion/prepared-media/' + key + '/a.mp3']),
+      ...['peppa_s1', 'peppa_s2'].map(key =>
+        [key + '/prepared-media/a.webp', '/api/companion/prepared-media/peppa/' + key + '/a.webp']),
+    ];
+    for (const [path, url] of media) {
+      const file = join(dir, 'series', path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, 'mp4v');
+      for (const method of ['HEAD', 'GET']) {
+        const response = await fetch(origin + url, { method });
+        assert.equal(response.status, 200, url);
+        assert.equal(response.headers.get('content-length'), '4');
+        if (url.endsWith('cover.webp')) assert.equal(response.headers.get('cache-control'), 'public, max-age=86400');
+        assert.equal(await response.text(), method === 'GET' ? 'mp4v' : '');
+      }
+    }
+    assert.equal(existsSync(join(dir, 'video-cache')), false);
+    await writeFile(join(dir, 'series/raz/reader-packs/b.json'), JSON.stringify({
+      workId: 'b', seriesId, pages: [{ pageNumber: 1, imageRelPath: 'page one.png' }],
+    }));
+    assert.equal((await call('works/b')).hasReaderPack, true);
+    assert.equal((await call('readers/b')).pack.pages[0].imageRelPath, media[2][1]);
+    await call('reader-packs/series/raz/..%2Fcover.webp', undefined, 403);
   });
 
   await t.test('live phrase coach uses page and sentence context and rejects invalid model output', async () => {

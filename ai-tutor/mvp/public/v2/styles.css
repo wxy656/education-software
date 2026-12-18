@@ -173,7 +173,7 @@ html[data-display="tv"] .focus-row:focus-visible {
 /* ==========================================================================
    L1 / L2 顶栏与空间骨架
    ========================================================================== */
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.app-shell { min-height: 100dvh; padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); display: flex; flex-direction: column; }
 
 .topbar {
   position: sticky; top: 0; z-index: 40;
@@ -559,7 +559,11 @@ html[data-display="tv"] .main-container { padding-bottom: 110px; }
 }
 .word-token {
   background: transparent; border: 1px solid transparent; border-radius: 5px;
-  padding: 1px 4px; font: inherit; color: inherit; cursor: pointer; user-select: text;
+  padding: 1px 4px; font: inherit; color: inherit; cursor: pointer;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+[data-action="voiceAnswer"] {
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
 }
 .word-token:hover { background: var(--space-soft); border-color: var(--space-border); }
 .word-token.is-selected { background: var(--space-accent); color: #fff; }
@@ -835,11 +839,12 @@ html[data-display="tv"] .main-container { padding-bottom: 110px; }
    L3 上下文右侧抽屉 & 拍卷分屏校对台 & 灯箱
    ========================================================================== */
 .drawer-backdrop {
-  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.44);
+  position: fixed; inset: auto 0 var(--kb-offset, 0px); height: var(--vvh, 100dvh);
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); background: rgba(15, 23, 42, 0.44);
   backdrop-filter: blur(2px); z-index: 60; display: flex; justify-content: flex-end;
 }
 .drawer-panel {
-  width: min(620px, 100vw); height: 100%; background: var(--bg-surface);
+  width: min(620px, 100vw); height: 100%; max-height: 100%; background: var(--bg-surface);
   padding: var(--space-lg); overflow-y: auto; box-shadow: var(--shadow-overlay);
   display: flex; flex-direction: column; gap: var(--space-md);
   animation: drawerSlide 0.2s var(--ease);
@@ -906,10 +911,10 @@ input[type="number"] { width: 7.5em; }
 
 /* 全屏与 Toast 与 TV 提示条 */
 html[data-fullscreen-view] :is(.topbar, .focusbar, #tv-hint-bar, .mobile-tabbar) { display: none !important; }
-html[data-fullscreen-view] .main-container { width: 100vw; max-width: none; min-height: 100vh; padding: 0; }
-html[data-fullscreen-view="video"] .video-stage { width: 100vw; height: 100vh; border-radius: 0; }
-html[data-fullscreen-view="video"] #player { max-height: calc(100vh - 90px); }
-html[data-fullscreen-view="reader"] .reader-surface { min-height: 100vh; border-radius: 0; }
+html[data-fullscreen-view] .main-container { width: 100vw; max-width: none; min-height: 100dvh; padding: 0; }
+html[data-fullscreen-view="video"] .video-stage { width: 100vw; height: 100dvh; border-radius: 0; }
+html[data-fullscreen-view="video"] #player { max-height: calc(100dvh - 90px); }
+html[data-fullscreen-view="reader"] .reader-surface { min-height: 100dvh; border-radius: 0; }
 
 .toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -955,7 +960,7 @@ html[data-display="tv"] .tv-hint-bar { display: flex; }
   }
   .kpi-strip { grid-template-columns: 1fr; }
   .drawer-backdrop { align-items: flex-end; }
-  .drawer-panel { width: 100vw; height: 92vh; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .drawer-panel { width: 100vw; height: 92dvh; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -1090,11 +1095,11 @@ html[data-display="tv"] .drawer-foot { bottom: 72px; }
   background: var(--sem-mastered-bg); color: var(--sem-mastered);
   border: 1px solid var(--sem-mastered-border); font-weight: 600;
 }
-.ext-label-hover, .ext-toggle.is-marked:hover .ext-label-default { display: none; }
-.ext-toggle.is-marked:hover {
-  background: var(--sem-stuck-bg); color: var(--sem-stuck); border-color: var(--sem-stuck-border);
+@media (pointer: coarse) {
+  html :is(.btn, .btn-sm, .anchor-pill, .primary-nav button, .atlas-marks button), .hero-source .btn, .deck-item-actions button, .deck-filters button { min-height: 44px; min-width: 44px; }
+  .word-token { display: inline-flex; align-items: center; padding: 6px 8px; min-height: 40px; }
+  .kbd-hint { display: none; }
 }
-.ext-toggle.is-marked:hover .ext-label-hover { display: inline; }
 .in-queue-chip { background: var(--space-soft); color: var(--space-ink); border-radius: 999px; }
 @keyframes rowFlash { 15% { background-color: var(--space-border); } }
 @keyframes tabPulse { 45% { color: var(--space-accent); box-shadow: 0 0 0 3px var(--space-border); } }

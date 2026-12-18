@@ -112,6 +112,7 @@ export const AtlasNodeDetailResponseSchema = Type.Object({
   kind: AtlasModuleKindSchema, progress: AtlasProgressCountsSchema, status: AtlasReviewStatusSchema,
   items: Type.Array(AtlasConceptItemSchema), traps: Type.Array(AtlasTrapItemSchema), ordinarySummaryClue: optional,
   replayAnchors: Type.Array(AtlasReplayAnchorSchema, { maxItems: 3 }),
+  paperBookHint: Type.Optional(text),
   quizAvailability: Type.Object({ electronicItemCount: count, canFallbackVocabQuiz: Type.Boolean(),
     totalAvailableCount: count, guidanceHint: optional }),
 });

@@ -11,10 +11,14 @@ const dshFile = path.join(dshRoot, 'dist/src/index.js');
 const dshPort = process.env.DSH_TUTOR_PORT || process.env.DSH_PORT || '3100';
 const startDsh = process.env.START_DSH !== '0';
 const v6Runtime = path.join(repoRoot, 'runtime-data/english-v6');
-const runtime = existsSync(path.join(v6Runtime, 'knowledge-graph.sqlite'))
+const legacyRuntime = existsSync(path.join(v6Runtime, 'knowledge-graph.sqlite'))
   ? v6Runtime : path.join(repoRoot, 'runtime-data/m2-unit7-unit8');
-const graphDbPath = path.join(runtime, 'knowledge-graph.sqlite');
-const localMedia = '/data/英语资料';
+const contentRoot = process.env.CONTENT_ROOT || '/data/edu-content';
+const userDataDir = process.env.USER_DATA_DIR || path.join(contentRoot, 'user-data');
+const globalGraph = path.join(contentRoot, 'global/knowledge-graph.sqlite');
+const packaged = existsSync(globalGraph);
+const runtime = packaged ? userDataDir : legacyRuntime;
+const graphDbPath = packaged ? globalGraph : path.join(runtime, 'knowledge-graph.sqlite');
 const preparedDir = path.resolve(repoRoot, '../_local-data/english-prepared');
 const env = {
   LEARNER_DB_PATH: path.join(runtime, 'learner.sqlite'),
@@ -25,7 +29,7 @@ const env = {
   PAPER_TASKS_FILE: path.join(runtime, 'paper-tasks.json'),
   REVIEW_MEDIA_DIR: path.join(runtime, 'review-media'),
   TUTOR_PROFILE_FILE: path.join(repoRoot, 'ai-tutor/profiles/tutors/english-early-native.v1.json'),
-  ...(existsSync(localMedia) && { LOCAL_MEDIA_ROOT: localMedia }),
+  ...(packaged && { CONTENT_ROOT: contentRoot, LOCAL_MEDIA_ROOT: contentRoot }),
   PORT: '4173',
   HOST: '127.0.0.1',
   ...(startDsh && { DSH_TUTOR_URL: `http://127.0.0.1:${dshPort}` }),

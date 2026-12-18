@@ -27,6 +27,7 @@ const NonNegativeInteger = Type.Integer({ minimum: 0 });
 
 export const ResourceAssetSchema = Type.Object({
   assetId: Text,
+  archivedOffline: Type.Optional(Type.Boolean()),
   sha256: Type.Optional(Type.Union([Type.String({ pattern: "^[0-9a-fA-F]{64}$" }), Type.Null()])),
   hashScope: Type.Optional(Text),
   collection: Text,

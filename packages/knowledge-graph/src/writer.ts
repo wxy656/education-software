@@ -224,16 +224,26 @@ export function assembleKnowledgeGraphPackage({
   });
 }
 
-function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
+export function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage, seriesId?: string): void {
   db.exec("BEGIN");
   try {
-    db.exec(KNOWLEDGE_GRAPH_SCHEMA);
-    db.prepare("INSERT INTO graph_meta (key, value) VALUES ('schemaVersion', ?), ('generatedAt', ?)")
+    if (!seriesId || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='graph_meta'").get()) {
+      db.exec(KNOWLEDGE_GRAPH_SCHEMA);
+    }
+    if (seriesId) {
+      db.prepare("DELETE FROM work_themes WHERE work_id IN (SELECT work_id FROM works WHERE series_id=?)").run(seriesId);
+      for (const table of ["concept_atoms", "atom_text_chunks", "learning_atoms", "exercise_sets", "lessons", "works"]) {
+        db.prepare(`DELETE FROM ${table} WHERE series_id=?`).run(seriesId);
+      }
+      db.exec("DELETE FROM concept_stats; DELETE FROM cross_subtype_lemma_links");
+    }
+    const insert = seriesId ? "INSERT OR REPLACE" : "INSERT";
+    db.prepare(`${insert} INTO graph_meta (key, value) VALUES ('schemaVersion', ?), ('generatedAt', ?)`)
       .run(pkg.schemaVersion, pkg.generatedAt);
 
     const { versions, ...tables } = pkg.taxonomies;
-    db.prepare("INSERT INTO graph_meta VALUES ('taxonomyVersions', ?)").run(JSON.stringify(versions));
-    const taxonomy = db.prepare("INSERT INTO taxonomies VALUES (?, ?, ?, ?, ?, ?)");
+    db.prepare(`${insert} INTO graph_meta VALUES ('taxonomyVersions', ?)`).run(JSON.stringify(versions));
+    const taxonomy = db.prepare(`${insert} INTO taxonomies VALUES (?, ?, ?, ?, ?, ?)`);
     for (const [kind, entries] of Object.entries(tables)) {
       for (const entry of entries) {
         taxonomy.run(kind, entry.id, entry.label, entry.groupId ?? null, entry.parentId ?? null, entry.description ?? null);
@@ -241,7 +251,7 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
     }
 
     const asset = db.prepare(`
-      INSERT INTO resource_assets (asset_id, collection, media_kind, local_rel_path, sha256, duration_ms, data)
+      ${insert} INTO resource_assets (asset_id, collection, media_kind, local_rel_path, sha256, duration_ms, data)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     for (const item of pkg.resourceAssets) {
@@ -249,7 +259,7 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
         item.sha256 ?? null, item.durationMs ?? null, JSON.stringify(item));
     }
 
-    const series = db.prepare("INSERT INTO series (series_id, subject_id, genre, title, data) VALUES (?, ?, ?, ?, ?)");
+    const series = db.prepare(`${insert} INTO series (series_id, subject_id, genre, title, data) VALUES (?, ?, ?, ?, ?)`);
     for (const item of pkg.series) {
       series.run(item.seriesId, item.subjectId, item.genre, item.title, JSON.stringify(item));
     }
@@ -293,6 +303,11 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
         concept_id, language, subtype, prototype, sense, taxonomy_rule_id, taxonomy_group_id,
         lemma, lexical_feature, display_text, meaning_brief, data
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ${seriesId ? `ON CONFLICT(concept_id) DO UPDATE SET
+        language=excluded.language, subtype=excluded.subtype, prototype=excluded.prototype, sense=excluded.sense,
+        taxonomy_rule_id=excluded.taxonomy_rule_id, taxonomy_group_id=excluded.taxonomy_group_id,
+        lemma=excluded.lemma, lexical_feature=excluded.lexical_feature, display_text=excluded.display_text,
+        meaning_brief=excluded.meaning_brief, data=excluded.data WHERE data<>excluded.data` : ""}
     `);
     for (const item of pkg.concepts) {
       concept.run(item.conceptId, item.language, item.subtype, item.prototype, item.sense ?? null,
@@ -306,18 +321,8 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
       chunk.run(item.chunkId, item.atomId, item.workId, item.seriesId, item.locator, item.startMs ?? null,
         item.endMs ?? null, item.pdfPage ?? null, item.text, item.isIntro === undefined ? null : Number(item.isIntro));
     }
-    const stats = db.prepare("INSERT INTO concept_stats VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-    for (const item of pkg.conceptStats ?? computeStats(pkg)) {
-      stats.run(item.conceptId, item.corpusWorkDf, item.focusWorkDf, item.seriesCount,
-        JSON.stringify(item.perSeriesWorkCount), item.contextCount, item.corpusIdf, item.focusIdf);
-    }
-    const link = db.prepare("INSERT INTO cross_subtype_lemma_links VALUES (?, ?, ?)");
-    for (const item of pkg.crossSubtypeLemmaLinks ?? lemmaLinks(pkg.concepts)) {
-      link.run(item.lemma, item.sightWordConceptId, item.lexemeConceptId);
-    }
-
     const alias = db.prepare(`
-      INSERT INTO concept_aliases (alias_key, canonical_key, source_series_id, reason) VALUES (?, ?, ?, ?)
+      ${insert} INTO concept_aliases (alias_key, canonical_key, source_series_id, reason) VALUES (?, ?, ?, ?)
     `);
     for (const item of pkg.conceptAliases) {
       alias.run(item.aliasKey, item.canonicalKey, item.sourceSeriesId ?? null, item.reason ?? null);
@@ -333,9 +338,11 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
         item.pedagogicalRole, item.clarity, item.evidenceOrigin ?? null, JSON.stringify(item));
     }
 
-    const trap = db.prepare("INSERT INTO traps (trap_id, data) VALUES (?, ?)");
+    const trap = db.prepare(`${insert} INTO traps (trap_id, data) VALUES (?, ?)`);
+    const clearTrap = db.prepare("DELETE FROM trap_concepts WHERE trap_id=?");
     const trapConcept = db.prepare("INSERT INTO trap_concepts (trap_id, concept_id) VALUES (?, ?)");
     for (const item of pkg.traps) {
+      if (seriesId) clearTrap.run(item.trapId);
       trap.run(item.trapId, JSON.stringify(item));
       for (const id of item.conceptIds) trapConcept.run(item.trapId, id);
     }
@@ -343,8 +350,31 @@ function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage): void {
     const edge = db.prepare(`
       INSERT INTO graph_edges (edge_type, from_id, to_id, conflict_type, data) VALUES (?, ?, ?, ?, ?)
     `);
+    const findEdge = db.prepare(`SELECT edge_id, data FROM graph_edges
+      WHERE edge_type=? AND from_id=? AND to_id=? AND conflict_type IS ?`);
+    const updateEdge = db.prepare("UPDATE graph_edges SET data=? WHERE edge_id=?");
     for (const item of pkg.edges) {
-      edge.run(item.type, item.fromId, item.toId, item.conflictType ?? null, JSON.stringify(item));
+      const key = [item.type, item.fromId, item.toId, item.conflictType ?? null];
+      const row = seriesId && findEdge.get(...key);
+      if (!row) edge.run(...key, JSON.stringify(item));
+      else {
+        const previous: GraphEdge = JSON.parse(row.data as string);
+        const ids = [...new Set([...(previous.sourceSeriesIds ?? []), ...(item.sourceSeriesIds ?? [])])].sort();
+        updateEdge.run(JSON.stringify({ ...previous, ...item, ...(ids.length && { sourceSeriesIds: ids }) }), row.edge_id);
+      }
+    }
+    const merged: Parameters<typeof computeStats>[0] = seriesId ? {
+      works: readData(db, "works"), atoms: readData(db, "learning_atoms"),
+      appearances: readData(db, "concept_atoms"), concepts: readData(db, "concepts"),
+    } : pkg;
+    const stats = db.prepare("INSERT INTO concept_stats VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const item of pkg.conceptStats ?? computeStats(merged)) {
+      stats.run(item.conceptId, item.corpusWorkDf, item.focusWorkDf, item.seriesCount,
+        JSON.stringify(item.perSeriesWorkCount), item.contextCount, item.corpusIdf, item.focusIdf);
+    }
+    const link = db.prepare("INSERT INTO cross_subtype_lemma_links VALUES (?, ?, ?)");
+    for (const item of pkg.crossSubtypeLemmaLinks ?? lemmaLinks(merged.concepts)) {
+      link.run(item.lemma, item.sightWordConceptId, item.lexemeConceptId);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -395,37 +425,37 @@ export function writeKnowledgeGraphSqlite(
   }
 }
 
+function readData<T>(db: DatabaseSync, table: string): T[] {
+  return db.prepare(`SELECT data FROM ${table} ORDER BY rowid`).all()
+    .map(row => JSON.parse(row.data as string) as T);
+}
+
 export function exportKnowledgeGraphPackage(dbPath: string): KnowledgeGraphPackage {
   const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
   try {
-    function readData<T>(table: string): T[] {
-      return db.prepare(`SELECT data FROM ${table} ORDER BY rowid`).all()
-        .map(row => JSON.parse(row.data as string) as T);
-    }
-
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
-    const lessons = tables.has("lessons") ? readData<LessonNode>("lessons") : [];
-    const exerciseSets = tables.has("exercise_sets") ? readData<ExerciseSet>("exercise_sets") : [];
+    const lessons = tables.has("lessons") ? readData<LessonNode>(db, "lessons") : [];
+    const exerciseSets = tables.has("exercise_sets") ? readData<ExerciseSet>(db, "exercise_sets") : [];
     const meta = Object.fromEntries(db.prepare("SELECT key, value FROM graph_meta").all()
       .map(row => [row.key as string, row.value as string]));
     return {
       schemaVersion: meta.schemaVersion as KnowledgeGraphPackage["schemaVersion"],
       generatedAt: meta.generatedAt,
       taxonomies: readTaxonomies(db),
-      resourceAssets: readData("resource_assets"),
-      series: readData("series"),
-      works: readData("works"),
+      resourceAssets: readData(db, "resource_assets"),
+      series: readData(db, "series"),
+      works: readData(db, "works"),
       ...(lessons.length && { lessons }),
       ...(exerciseSets.length && { exerciseSets }),
-      atoms: readData("learning_atoms"),
-      concepts: readData("concepts"),
+      atoms: readData(db, "learning_atoms"),
+      concepts: readData(db, "concepts"),
       textChunks: readChunks(db.prepare("SELECT * FROM atom_text_chunks ORDER BY rowid")),
       conceptStats: readStats(db.prepare(`SELECT ${statsColumns} FROM concept_stats ORDER BY rowid`)),
       crossSubtypeLemmaLinks: readLinks(db.prepare(`SELECT ${linkColumns} FROM cross_subtype_lemma_links ORDER BY rowid`)),
       conceptAliases: readAliases(db.prepare("SELECT * FROM concept_aliases ORDER BY rowid")),
-      appearances: readData("concept_atoms"),
-      traps: readData("traps"),
-      edges: readData("graph_edges"),
+      appearances: readData(db, "concept_atoms"),
+      traps: readData(db, "traps"),
+      edges: readData(db, "graph_edges"),
     };
   } finally {
     db.close();

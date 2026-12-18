@@ -24,9 +24,10 @@ export const genreLabel = id => ({
   course: '专题课程', systematic_course: '系统课程'
 })[id] ?? id
 
+export const buttonLabel = label => esc(label).replace(/( \([FRS]\))$/, '<span class="kbd-hint">$1</span>')
 export function btn(action, label, value = '', style = 'outline', symbol) {
   return `<button type="button" class="btn btn-${esc(style)}" data-action="${esc(action)}" data-value="${esc(value)}"
-    data-focus-id="${esc(action + ':' + value)}">${symbol ? icon(symbol) : ''}${esc(label)}</button>`
+    data-focus-id="${esc(action + ':' + value)}">${symbol ? icon(symbol) : ''}${buttonLabel(label)}</button>`
 }
 
 let toastTimer;

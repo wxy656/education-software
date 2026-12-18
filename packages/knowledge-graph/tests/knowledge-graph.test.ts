@@ -22,6 +22,7 @@ import {
   assertAcyclicRequires,
   DEFAULT_ENGLISH_TAXONOMIES,
   exportKnowledgeGraphPackage,
+  exportSeriesPackSlice, importSeriesPack,
   importKnowledgeGraphPackage,
   isTeacherOnlyAsset, isTeacherMetaConcept, sanitizeKnowledgeGraphPackage,
   SqliteKnowledgeGraphClient,
@@ -249,6 +250,40 @@ function testDirectory(t: TestContext): string {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
+
+test("series slices rebuild shared concepts, edges and statistics idempotently", t => {
+  const dir = testDirectory(t);
+  const source = join(dir, "full.sqlite"), target = join(dir, "merged.sqlite");
+  const pkg = multiPackage();
+  pkg.textChunks = [{ chunkId: "one", atomId: lesson.atomId, workId: lesson.workId,
+    seriesId: "trail", locator: "1", text: "ride" }];
+  pkg.concepts.push({ ...balance, conceptId: "sight", subtype: "sight_word" });
+  pkg.appearances.push({ ...balanceLesson, conceptId: "sight" });
+  delete pkg.conceptStats;
+  delete pkg.crossSubtypeLemmaLinks;
+  pkg.edges.push({ type: "precedes", fromId: quiz.atomId, toId: lesson.atomId });
+  writeKnowledgeGraphSqlite(source, pkg);
+  const first = exportSeriesPackSlice(source, "trail");
+  const second = exportSeriesPackSlice(pkg, "reader");
+  assert.equal(second.textChunks.length, 0);
+  assert.ok(first.edges.some(edge => edge.fromId === quiz.atomId));
+  const sorted = (file: string) => Object.fromEntries(Object.entries(exportKnowledgeGraphPackage(file))
+    .map(([key, rows]) => [key, Array.isArray(rows) ? rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) : rows]));
+  importSeriesPack(target, first);
+  importSeriesPack(target, second);
+  assert.deepEqual(sorted(target), sorted(source));
+  importSeriesPack(target, first);
+  assert.deepEqual(sorted(target), sorted(source));
+  const db = new DatabaseSync(target);
+  t.after(() => db.close());
+  const shared = second.edges.find(e => e.type === "requires")!;
+  shared.sourceSeriesIds = ["reader"];
+  importSeriesPack(db, second);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT data FROM graph_edges WHERE edge_type='requires'").get()!.data as string)
+    .sourceSeriesIds, ["reader", "trail"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM atom_text_fts WHERE atom_text_fts MATCH 'ride'").get()!.n, 1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
 
 test("AJ peers share practice; mixed papers stay intact in stored and legacy catalogs", async t => {
   const pkg = multiPackage();

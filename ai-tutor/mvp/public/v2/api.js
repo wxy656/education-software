@@ -12,8 +12,10 @@ async function request(url, method, data, signal) {
   if (method === 'GET') {
     const query = new URLSearchParams(Object.entries(data ?? {}).filter(([,v]) => v != null && v !== ''))
     if (query.size) url += '?' + query
-  } else if (data instanceof Blob) options.body = data
-  else {
+  } else if (data instanceof Blob) {
+    options.headers = { 'Content-Type': data.type || 'audio/mp4' }
+    options.body = data
+  } else {
     options.headers = { 'Content-Type': 'application/json' }
     options.body = JSON.stringify(data)
   }

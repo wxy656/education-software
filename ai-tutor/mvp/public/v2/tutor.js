@@ -4,18 +4,34 @@ import { api } from './api.js'
 import { question, scorable, answer } from './questions.js'
 
 const el = id => document.getElementById(id)
-let speech, speechRun = 0
+let speechAudio, speechUrl, speechRun = 0
+const unlocked = new WeakSet()
+export function unlockAudio(audio = speechAudio ??= new Audio()) {
+  if (unlocked.has(audio)) return
+  unlocked.add(audio)
+  const src = audio.src
+  const muted = audio.muted
+  if (!src) audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='
+  else audio.muted = true
+  audio.play().catch(error => {
+    if (error.name === 'NotAllowedError') unlocked.delete(audio)
+  })
+  audio.pause()
+  if (src) audio.muted = muted
+}
 export function stopSpeech() {
   speechRun++
   window.speechSynthesis?.cancel()
-  if (speech) {
-    speech.pause()
-    URL.revokeObjectURL(speech.src)
-    speech = null
+  if (speechUrl) {
+    speechAudio.onended = null
+    speechAudio.pause()
+    URL.revokeObjectURL(speechUrl)
+    speechUrl = null
   }
 }
 export async function speak(text, onEnd) {
   stopSpeech()
+  unlockAudio()
   const run = speechRun
   function finished() {
     if (run !== speechRun) return
@@ -25,9 +41,10 @@ export async function speak(text, onEnd) {
   try {
     const blob = await api.speak(text)
     if (run !== speechRun) return
-    speech = new Audio(URL.createObjectURL(blob))
-    speech.onended = finished
-    await speech.play()
+    speechUrl = URL.createObjectURL(blob)
+    speechAudio.src = speechUrl
+    speechAudio.onended = finished
+    await speechAudio.play()
   } catch (error) {
     if (run !== speechRun) return
     if (!window.speechSynthesis) throw error
@@ -38,7 +55,7 @@ export async function speak(text, onEnd) {
   }
 }
 
-function capture(source) {
+export function capture(source) {
   const width = source.videoWidth || source.width
   const height = source.videoHeight || source.height
   const scale = Math.min(1, 1440 / Math.max(width,height))
@@ -276,7 +293,8 @@ export async function record(button,u = s.tutor,input = el('tutorInput'),accept)
       if (!input.isConnected) return
       button.textContent = label
       try {
-        const data = await api.transcribe(new Blob(chunks,{ type:u.recorder.mimeType }))
+        const mimeType = u.recorder.mimeType || chunks[0]?.type || 'audio/mp4'
+        const data = await api.transcribe(new Blob(chunks,{ type:mimeType }))
         if (input.isConnected) setTranscript(input,data.text,accept)
       } catch (error) { if (input.isConnected) browserVoice(u,error,input,accept) }
     }

@@ -2,7 +2,7 @@ import { icon } from './icons.js'
 import { api } from './api.js'
 import { state as s } from './state.js'
 import { deckLabel, deckSubtitle, btn, tabs, byId, esc, safeHref, toast, zoomableImg } from './dom.js'
-import { speak, stopSpeech } from './tutor.js'
+import { speak, stopSpeech, unlockAudio } from './tutor.js'
 
 const modes = { manual:'单页停顿', auto_turn:'自动连读翻页', repeat_page:'本页循环复读' }
 export const readerMode = prefs => prefs.readerPlaybackMode ?? (prefs.autoPlayAudio ? 'auto_turn' : 'manual')
@@ -89,9 +89,16 @@ export function pauseReader() {
   highlight()
 }
 
+let readerAudio
 export function mountReader(dispatch) {
   const audio = byId('reader-audio')
-  if (audio) audio.onplay = () => playPage(dispatch,undefined,true)
+  if (!audio) return
+  readerAudio ??= audio
+  if (readerAudio !== audio) {
+    if (readerAudio.src !== audio.src) readerAudio.src = audio.src
+    audio.replaceWith(readerAudio)
+  }
+  readerAudio.onplay = () => playPage(dispatch,undefined,true)
 }
 
 export function playPage(dispatch, index, resume = false) {
@@ -127,6 +134,7 @@ export function playPage(dispatch, index, resume = false) {
     return read(0)
   }
   audio.onplay = null
+  if (!resume) unlockAudio(audio)
   function startPlayback() {
     if (!resume || audio.currentTime*1000 < start || audio.currentTime*1000 >= end) audio.currentTime = start/1000
     audio.ontimeupdate = () => {
@@ -173,6 +181,7 @@ export function lookupCard(t) {
     <strong>${esc(phrase)} · ${esc(result.meaningBrief ?? (t.lookup ? '暂无释义' : '查询中…'))}</strong>
     <span class="muted">${esc(level)}</span></div>
     <div class="row">
+      ${words.length > 1 ? btn('pickEnd',t.pickEnd ? '点同句另一个词 · 取消选取' : '选定终点词','','outline btn-sm') : ''}
       ${first > 0 ? btn('expand','← 加上前词',words[first-1].tokenIndex,'outline btn-sm') : ''}
       ${words[last+1] ? btn('expand','加上后词 →',words[last+1].tokenIndex,'outline btn-sm') : ''}
       ${(result.relatedPhrases ?? []).map(p => btn('related',p.phrase+' · '+p.glossZh,p.phrase,'outline btn-sm')).join('')}
@@ -221,6 +230,12 @@ export async function toggleReaderDeck(action) {
 export async function lookup(action,value) {
   const t = s.stage, page = t.pages[t.page]
   const previous = t.selection
+  if (action === 'pickEnd') {
+    t.pickEnd = !t.pickEnd
+    return refreshLookup(t)
+  }
+  if (action === 'word' && t.pickEnd) action = 'expand'
+  t.pickEnd = false
   if (action === 'dismiss') {
     t.selection = t.lookup = null
     refreshLookup(t)

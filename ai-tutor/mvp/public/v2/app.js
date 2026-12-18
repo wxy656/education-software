@@ -1,7 +1,7 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
-import { esc, btn, byId, toast } from './dom.js'
+import { esc, btn, buttonLabel, byId, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
 import { renderHeader, renderMobileTabbar, renderLearnView, loadLearn, bookActions } from './views-home.js'
 import { loadDeck, deckActions, deckSpeech, currentDeckItem, searchDeck, addPlaceholder } from './deck.js'
@@ -162,13 +162,23 @@ function closeDrawer() {
 }
 
 const root = document.documentElement
+const viewport = window.visualViewport
+if (viewport) {
+  function updateViewport() {
+    root.style.setProperty('--vvh',viewport.height+'px')
+    root.style.setProperty('--kb-offset',Math.max(0,window.innerHeight-viewport.height-viewport.offsetTop)+'px')
+  }
+  viewport.addEventListener('resize',updateViewport)
+  viewport.addEventListener('scroll',updateViewport)
+  updateViewport()
+}
 const fullscreenViews = { video:'video', reader:'reader' }
 
 function syncFullscreen() {
   const active = !!root.dataset.fullscreenView
   for (const button of document.querySelectorAll('[data-action=fullscreen]')) {
     const label = button.dataset.value === 'reader' ? '全屏阅读 (F)' : '全屏 (F)'
-    button.innerHTML = icon(active ? 'minimize' : 'maximize') + esc(active ? '退出全屏' : label)
+    button.innerHTML = icon(active ? 'minimize' : 'maximize') + buttonLabel(active ? '退出全屏' : label)
   }
 }
 
@@ -177,8 +187,16 @@ async function toggleFullscreen(value) {
   if (root.dataset.fullscreenView) delete root.dataset.fullscreenView
   else {
     root.dataset.fullscreenView = value
-    // Keep the viewport layout when native fullscreen is blocked.
-    try { await root.requestFullscreen?.() } catch {}
+    const enterVideo = () => {
+      const player = document.querySelector('#player')
+      if (value === 'video' && player?.webkitEnterFullscreen) {
+        player.webkitEnterFullscreen()
+        delete root.dataset.fullscreenView
+      }
+    }
+    if (root.requestFullscreen) {
+      try { await root.requestFullscreen() } catch { enterVideo() }
+    } else enterVideo()
   }
   syncFullscreen()
 }
@@ -589,6 +607,7 @@ async function act(action,value,el) {
     }
     case 'page':
       if (t.page + +value >= t.pages.length) return finish()
+      t.pickEnd = false
       t.selection = t.lookup = null
       t.page += +value
       return render()
@@ -596,7 +615,7 @@ async function act(action,value,el) {
     case 'explainPhrase': return explainPhrase(openDrawer)
     case 'coachFollowup': return ask(undefined,t.coachPrompt)
     case 'addToDeck': case 'removeFromDeck': return toggleReaderDeck(action)
-    case 'word': case 'expand': case 'related': case 'dragWords':
+    case 'word': case 'pickEnd': case 'expand': case 'related': case 'dragWords':
     case 'mark': case 'revoke': case 'dismiss': return lookup(action,value)
     case 'option':
       selectOption(u?.variant ?? r?.q ?? activeExercise().questions[activeExercise().questionIndex],el)
@@ -680,6 +699,9 @@ async function dispatch(action,value,el) {
     'addToDeck','removeFromDeck','mark','revoke','atlasRate','atlasSingle','atlasReset','atlasMark','atlasTest','atlasPass','atlasAll']
       .some(key => pending.has(key)) && action !== 'replayMedia') return
   if (s.stageKind === 'reader' && ['exitStage','page','pref','openTutor'].includes(action)) pauseReader()
+  if (s.stageKind === 'reader' && (action === 'page' || action === 'pref')) {
+    tutor.unlockAudio(byId('reader-audio') ?? undefined)
+  }
   pending.add(action)
   try { await act(action,value,el) }
   catch (error) { if (error.name !== 'AbortError') toast(error.message) }
@@ -698,7 +720,7 @@ document.addEventListener('input',e => {
 })
 document.addEventListener('pointerdown',e => {
   const button = e.target.closest('[data-action=voiceAnswer]')
-  if (!button || activeExercise().recorder?.state === 'recording') return
+  if (!button || !e.isPrimary || e.button !== 0 || activeExercise().recorder?.state === 'recording') return
   const timer = setTimeout(() => {
     if (!button.isConnected) return
     button.dataset.held = 'true'

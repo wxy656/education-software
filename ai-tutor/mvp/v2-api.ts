@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SqliteKnowledgeGraphClient } from '@education-software/knowledge-graph';
 import { Type } from '@sinclair/typebox';
@@ -35,6 +36,7 @@ type Dependencies = Pick<Parameters<typeof createKnowledgeApi>[0], 'send' | 'get
   getGraph(): SqliteKnowledgeGraphClient | undefined;
   jsonBody(req: IncomingMessage, maxBytes?: number): Promise<Body>;
   readerPacksDir: string;
+  contentRoot?: string;
   getCompanionService(): Promise<ReturnType<typeof createCompanionService>>;
   pipelineApi: ReturnType<typeof createPipelineApi>;
   offlineCheckinApi: ReturnType<typeof createOfflineCheckinApi>;
@@ -169,7 +171,7 @@ const preparedUrl = (path?: string) => path && '/api/companion/prepared-media/' 
   path.replace(/^prepared-media\//, '').split('/').map(encodeURIComponent).join('/');
 
 async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateStore, learnerId: string,
-  workId: string, readerPacksDir: string, primaryAtomId?: string) {
+  workId: string, hasReaderPack: (workId: string, seriesId: string) => boolean, primaryAtomId?: string) {
   const detail = await graph.getWorkDetail(workId);
   if (!detail) throw requestError('Work not found', 404);
   const { work, atoms, appearances } = detail;
@@ -205,13 +207,32 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
       imageUrl: preparedUrl(draft?.imageRelPath ?? slice?.keyframeRelPath) };
   });
   const ids = primaryAtomId ? [] : [...new Set(appearances.map(a => a.conceptId))].slice(0, 60);
-  return { work, series, hasReaderPack: !!resolveLocalFile(readerPacksDir, workId + '.json'),
+  return { work, series, hasReaderPack: hasReaderPack(workId, work.seriesId),
     preferences: state.getMaterialPlaylist(learnerId, work.seriesId)?.preferences ?? {}, mediaItems, quizItems,
     concepts: await Promise.all(ids.map(id => conceptLabel(graph, id))) };
 }
 
 export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody, send, pipelineApi, offlineCheckinApi,
-  advisorChat, speak, transcribe, practiceBanksDir, readerPacksDir }: Dependencies) {
+  advisorChat, speak, transcribe, practiceBanksDir, readerPacksDir, contentRoot }: Dependencies) {
+  const prefix = '/api/v2/reader-packs/';
+  function resolveReaderPackFile(workId: string, seriesId?: string) {
+    const name = workId + '.json';
+    const flat = resolveLocalFile(readerPacksDir, name);
+    if (flat === null) throw requestError('Forbidden path', 403);
+    if (flat) return { file: flat, urlPrefix: prefix };
+    if (!contentRoot) return;
+    for (const key of seriesId ? [seriesId.replace(/^series:/, '')] : ['raz_f', 'flyguy']) {
+      const file = resolveLocalFile(contentRoot, `series/${key}/reader-packs/${name}`);
+      if (file) return { file, urlPrefix: prefix + 'series/' + key + '/' };
+    }
+  }
+  const hasReaderPack = (workId: string, seriesId: string) => !!resolveReaderPackFile(workId, seriesId);
+  function resolveReaderStaticFile(relative: string) {
+    const match = relative.match(/^series\/([\w-]+)\/(.+)$/);
+    if (!match) return readerFile(readerPacksDir, relative);
+    if (!contentRoot) throw requestError('Reader file not found', 404);
+    return readerFile(join(contentRoot, 'series', match[1], 'reader-packs'), match[2]);
+  }
   const llm = () => pipelineApi.providers().llm.ready ? pipelineApi.getLlm() : undefined;
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const reply = (data: unknown, status = 200) => send(res, status, data);
@@ -219,10 +240,21 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       if (req.headers.origin && req.headers.origin !== url.origin) throw requestError('Forbidden origin', 403);
       const { pathname, searchParams } = url;
       const raw = req.url!.split('?')[0];
-      const prefix = '/api/v2/reader-packs/';
-      if (req.method === 'GET' && raw.startsWith(prefix)) {
-        const file = readerFile(readerPacksDir, decode(raw.slice(prefix.length)));
+      const read = req.method === 'GET' || req.method === 'HEAD';
+      if (read && raw.startsWith(prefix)) {
+        const file = resolveReaderStaticFile(decode(raw.slice(prefix.length)));
         return await serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(file), 'Cache-Control': 'private, max-age=86400' });
+      }
+      if (req.method === 'GET' && pathname === '/api/v2/catalog') {
+        const file = contentRoot && resolveLocalFile(contentRoot, 'catalog.json');
+        if (!file) throw requestError('Catalog not found', 404);
+        return reply(JSON.parse(await readFile(file, 'utf8')));
+      }
+      const cover = pathname.match(/^\/api\/v2\/content\/(series\/[\w-]+\/cover\.webp)$/);
+      if (read && cover) {
+        const file = contentRoot && resolveLocalFile(contentRoot, cover[1]);
+        if (!file) throw requestError('Cover not found', 404);
+        return await serveLibraryMedia(req, res, file, { 'Cache-Control': 'public, max-age=86400' });
       }
       const route = req.method + ' ' + pathname.slice('/api/v2/'.length);
       if (route === 'POST offline/paper-checkin') return await offlineCheckinApi(req, res, url);
@@ -299,15 +331,14 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         return reply({ sessionId: ctx.sessionId, preview: (await previewPlaylists(ctx, proposal)).preview });
       }
       const workRoute = route.match(/^GET works\/([^/]+)$/);
-      if (workRoute) return reply(await workView(graph, state, learnerId, decode(workRoute[1]), readerPacksDir));
+      if (workRoute) return reply(await workView(graph, state, learnerId, decode(workRoute[1]), hasReaderPack));
       const reader = route.match(/^(GET readers\/([^/]+)|POST readers\/([^/]+)\/(word-lookup|explain-phrase))$/);
       if (reader) {
         const workId = decode(reader[2] ?? reader[3]);
         const detail = await graph.getWorkDetail(workId);
         if (!detail) throw requestError('Work not found', 404);
-        const file = resolveLocalFile(readerPacksDir, workId + '.json');
-        if (file === null) throw requestError('Forbidden path', 403);
-        const pack: StructuredReaderPack | undefined = file ? JSON.parse(await readFile(file, 'utf8')) : undefined;
+        const location = resolveReaderPackFile(workId, detail.work.seriesId);
+        const pack: StructuredReaderPack | undefined = location ? JSON.parse(await readFile(location.file, 'utf8')) : undefined;
         if (reader[4] === 'explain-phrase') {
           if (!Value.Check(phraseInput, input)) throw requestError('Invalid phrase');
           return reply(await explainPhrase(input, pack, llm()));
@@ -338,8 +369,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           return reply({ ...lookup, ...label, meaningBrief: entry.meaningBrief ?? label?.meaningBrief ?? deck?.meaningBrief, relatedPhrases,
             inMemoryDeck: !!deck, deckCanonicalKey: deck?.canonicalKey, deckHeadword: deck?.headword });
         }
-        if (!pack) throw requestError('Reader file not found', 404);
-        const pages = pack.pages.map(p => ({ ...p, imageRelPath: p.imageRelPath && prefix + p.imageRelPath.split('/').map(encodeURIComponent).join('/') }));
+        if (!pack || !location) throw requestError('Reader file not found', 404);
+        const pages = pack.pages.map(p => ({ ...p, imageRelPath: p.imageRelPath && location.urlPrefix + p.imageRelPath.split('/').map(encodeURIComponent).join('/') }));
         const audio = pack.audioAssetId && await graph.getResourceAsset(pack.audioAssetId);
         const preferences = { autoPlayAudio: false, showChineseGloss: false, ...state.getMaterialPlaylist(learnerId, pack.seriesId)?.preferences };
         const wordLookups = state.listWordLookups(learnerId, { workId });
@@ -376,9 +407,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         const lessonId = decode(lessonRoute[1]);
         const lesson = (await graph.listLessons()).find(l => l.lessonId === lessonId);
         if (!lesson) throw requestError('Lesson not found', 404);
-        const { work, series, mediaItems, hasReaderPack, preferences } = await workView(graph, state, learnerId, lesson.workId, readerPacksDir, lesson.primaryAtomId);
+        const { work, series, mediaItems, hasReaderPack: available, preferences } = await workView(graph, state, learnerId, lesson.workId, hasReaderPack, lesson.primaryAtomId);
         const practice = lesson.practiceSetId && await graph.getExerciseSet(lesson.practiceSetId);
-        return reply({ lesson, work, series, hasReaderPack, preferences,
+        return reply({ lesson, work, series, hasReaderPack: available, preferences,
           mediaItem: mediaItems.find(m => m.atomId === lesson.primaryAtomId),
           practiceSet: practice ? { setId: practice.setId, title: practice.title, itemCount: practice.itemCount,
             modalityCounts: practice.modalityCounts, completed: state.hasCompletedSectionPractice(learnerId, lesson.sectionGroupId) } : null,
@@ -450,8 +481,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       const subjectId = decode(subject[2]);
       const action = subject[1] + ' ' + subject[3];
       if (subject[3] === 'atlas' || subject[3].startsWith('atlas/')) {
-        const load = (seriesId?: string) => knowledgeAtlas(graph, state, learnerId, subjectId, seriesId,
-          workId => !!resolveLocalFile(readerPacksDir, workId + '.json'));
+        const load = (seriesId?: string) => knowledgeAtlas(graph, state, learnerId, subjectId, seriesId, hasReaderPack);
         if (action === 'PUT atlas/marks') {
           if (!Value.Check(AtlasMarksUpsertRequestSchema, input)) throw requestError('Invalid atlas marks');
           const atlas = await load();

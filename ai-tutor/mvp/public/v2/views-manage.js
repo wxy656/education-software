@@ -181,7 +181,7 @@ function externalControl(w,id) {
   if (w.status === 'completed') return '<span class="tag tag-mastered" title="已在平台内学完">✓ 已完成</span>'
   const marked = w.status === 'external_completed'
   return `<button type="button" class="btn btn-sm ext-toggle${marked ? ' is-marked' : ''}" aria-pressed="${marked}" data-action="toggleExternal" data-value="${esc(id)}"
-    title="${marked ? '已标记线下已学，点击可取消' : '点击标记为线下已学'}">${marked ? '<span class="ext-label-default">✓ 线下已学</span><span class="ext-label-hover">× 取消已学</span>' : '○ 线下已学'}</button>`
+    title="${marked ? '已标记线下已学，点击可取消' : '点击标记为线下已学'}">${marked ? '✓ 线下已学 · 取消' : '○ 线下已学'}</button>`
 }
 
 const currentTag = '<span class="tag tag-review">当前起点</span>'

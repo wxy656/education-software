@@ -2,6 +2,7 @@ import { api } from './api.js'
 import { state as s, subjectIds } from './state.js'
 import { btn, byId, esc, fmtPct, pills, resourceThumb, safeHref, spaceCode, spaceConfig, spacePills, toast, zoomableImg } from './dom.js'
 
+import { capture } from './tutor.js'
 import { icon } from './icons.js'
 
 const tags = { basic:'基础 B', standard:'标准 S', extension:'拓展 E', official_st:'官方 ST', comprehensive:'综合卷', starters_mock:'模拟卷' }
@@ -139,14 +140,34 @@ export function photoGradeDrawerView(g = {}) {
 
 export async function readPhotos(files) {
   if (!files.length || files.length > 12) throw Error('请选择 1–12 张照片')
-  if (files.some(f => !/^image\/(png|jpeg|webp)$/.test(f.type))) throw Error('请选择 PNG、JPEG 或 WebP 照片')
-  if (files.reduce((n,f) => n+f.size,0) >= 15*1024*1024-1024) throw Error('照片总量过大，请压缩后重试')
-  return Promise.all(files.map(f => new Promise((resolve,reject) => {
+  if (files.some(f => !(f.type.startsWith('image/') || (f.type === '' && /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name))))) throw Error('请选择照片')
+  const photos = []
+  let size = 0
+  for (const file of files) {
+    const photo = await readPhoto(file)
+    size += photo.length
+    if (size >= 15*1024*1024-1024) throw Error('照片总量过大，请减少照片后重试')
+    photos.push(photo)
+  }
+  return photos
+}
+
+async function readPhoto(file) {
+  if (!globalThis.document?.createElement) return new Promise((resolve,reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
     reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(f)
-  })))
+    reader.readAsDataURL(file)
+  })
+  const image = new Image()
+  const url = URL.createObjectURL(file)
+  try {
+    image.src = url
+    await image.decode()
+    return capture(image)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 function expectedAnswer(q) {

@@ -82,7 +82,7 @@ const nodeIds = (nodes: AtlasNodeSummary[]) => unique(nodes.flatMap(n => n.conce
 const chinese = (text?: string) => !!text && /\p{Script=Han}/u.test(text);
 
 export async function knowledgeAtlas(graph: SqliteKnowledgeGraphClient, state: LearnerStateStore,
-  learnerId: string, subjectId: string, seriesId = 'all', hasReaderPack?: (workId: string) => boolean) {
+  learnerId: string, subjectId: string, seriesId = 'all', hasReaderPack?: (workId: string, seriesId: string) => boolean) {
   const profile = getSubjectProfile(subjectId);
   if (!profile?.knowledgeAtlas) throw requestError('Atlas not found', 404);
   const configs = profile.knowledgeAtlas.modules;
@@ -358,31 +358,39 @@ export async function knowledgeAtlas(graph: SqliteKnowledgeGraphClient, state: L
       .map(({ trapId, description, exampleWrong, exampleRight, remediationGuidance }) =>
         ({ trapId, description, exampleWrong, exampleRight, remediationGuidance }));
     const learned = new Set(snapshot.atomProgress.filter(a => a.status !== 'not_started').map(a => a.atomId));
-    const media = new Map(catalog.assets.map(a => [a.assetId, a.mediaKind]));
+    const media = new Map(catalog.assets.map(a => [a.assetId, a]));
     const readers = new Set<string>();
     const priorities = new Map<string, number>();
     for (const id of unique(rows.map(r => r.atomId))) {
       const { workId, sourceAnchor } = atoms.get(id)!;
-      const kind = media.get(sourceAnchor.assetId);
-      if (kind === 'pdf' && hasReaderPack?.(workId)) readers.add(workId);
+      const kind = media.get(sourceAnchor.assetId)?.mediaKind;
+      if (kind === 'pdf' && hasReaderPack?.(workId, works.get(workId)!.seriesId)) readers.add(workId);
       priorities.set(id, 2 * Number(learned.has(id) || exposed.has(workId)) +
         Number(kind === 'video' || kind === 'pdf' && readers.has(workId)));
     }
     const lessons = new Map((await graph.listLessons()).map(l => [l.primaryAtomId, l]));
     const replayAnchors: AtlasReplayAnchor[] = [];
+    let paperBookHint: string | undefined;
     const seen = new Set<string>();
     for (const row of rows.sort((a, b) => priorities.get(b.atomId)! - priorities.get(a.atomId)! || b.clarity - a.clarity)) {
       const atom = atoms.get(row.atomId)!;
       const work = works.get(atom.workId)!;
       if (atom.mediaStatus === 'missing' || work.mediaStatus === 'missing') continue;
-      const asset = await view.getResourceAsset(atom.sourceAnchor.assetId);
+      const asset = media.get(atom.sourceAnchor.assetId);
       if (!asset) continue;
-      const lesson = lessons.get(atom.atomId);
       const anchor = row.sourceAnchor;
+      const pageNumber = anchor.pdfPage ?? atom.sourceAnchor.pdfPage;
+      if (asset.mediaKind === 'pdf' && pageNumber && asset.archivedOffline && !readers.has(work.workId)) {
+        const title = /PU 1 SB/i.test(asset.localRelPath) ? 'Power Up 1 学生用书'
+          : /PU 1 AB/i.test(asset.localRelPath) ? 'Power Up 1 活动用书' : work.title;
+        paperBookHint ??= `纸质教材参考：${title} 第 ${pageNumber} 页（可直接翻阅手边纸质书对照）`;
+        continue;
+      }
+      if (replayAnchors.length === 3) continue;
+      const lesson = lessons.get(atom.atomId);
       const info = { workId: work.workId, seriesId: work.seriesId, seriesTitle: series.get(work.seriesId)!.title,
         atomId: atom.atomId, label: lesson?.title ?? work.title, quote: anchor.quote ?? atom.sourceAnchor.quote,
         startMs: anchor.startMs ?? atom.sourceAnchor.startMs, endMs: anchor.endMs ?? atom.sourceAnchor.endMs };
-      const pageNumber = anchor.pdfPage ?? atom.sourceAnchor.pdfPage;
       const key = asset.assetId + ':' + (pageNumber ?? info.startMs ?? atom.atomId);
       if (seen.has(key)) continue;
       if (asset.mediaKind === 'video') {
@@ -396,10 +404,9 @@ export async function knowledgeAtlas(graph: SqliteKnowledgeGraphClient, state: L
         replayAnchors.push({ ...info, label: '原声片段 · ' + info.label, kind: 'audio_clip', audioUrl: assetUrl(asset.assetId) });
       } else continue;
       seen.add(key);
-      if (replayAnchors.length === 3) break;
     }
     return { subjectId, moduleId, moduleTitle: config.title, nodeId, title, subtitle, kind: config.kind, progress, status,
-      items, traps, ordinarySummaryClue: items.find(i => i.ordinaryClue)?.ordinaryClue, replayAnchors, quizAvailability };
+      items, traps, ordinarySummaryClue: items.find(i => i.ordinaryClue)?.ordinaryClue, replayAnchors, paperBookHint, quizAvailability };
   }
 
   async function createAtlasQuiz(input: AtlasQuizRequest): Promise<AtlasQuizResponse> {

@@ -1,0 +1,12 @@
+{
+  "name": "AI 学习平台",
+  "short_name": "AI 学习平台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf8f4",
+  "theme_color": "#faf8f4",
+  "icons": [
+    { "src": "/v2/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/v2/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

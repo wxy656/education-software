@@ -160,6 +160,7 @@ export function atlasNodeView(n) {
           data-focus-id="${esc(i.conceptId+':'+id)}" aria-pressed="${i.status === id}">${esc(signs[id] || '○')}</button>`).join('')}</div></article>`).join('')}
     ${n.replayAnchors.length ? `<strong>旧课回看 · 只读</strong>${n.replayAnchors.map((a,i) =>
       btn('atlasReplay',({video:'▶ 回看',reader_page:'📖 翻看',audio_clip:'🔊 听'})[a.kind]+a.label,i)).join('')}` : ''}
+    ${n.paperBookHint ? `<p class="atlas-clue">📖 ${esc(n.paperBookHint)}</p>` : ''}
     </div>`
 }
 

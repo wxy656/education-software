@@ -12,7 +12,7 @@
 |---|---|---|
 | GET 根路径 | 可选系列 | L0 的 `scopes / activeScope / round / progress / modules`。各板块含总数、展示数、溢出数、`hasFullPage` 和配额内节点。收起 `hiddenByGenre` 板块，空板块展示 `emptyHint` |
 | GET /modules/:moduleId | 可选 `groupId`，取自 `subgroups` 或 `childGroupId` | L1 全量或组内节点、轨道、边和进度 |
-| GET /nodes/:nodeId | 节点 ID | L2 的 `items / traps / replayAnchors / quizAvailability`。逐项按 `conceptId` 标记，`ordinaryClue` 只读。未曝光动画不参与回看和电子抽题 |
+| GET /nodes/:nodeId | 节点 ID | L2 的 `items / traps / replayAnchors / quizAvailability`。PU1 原教材 PDF 离线归档时，可选字段 `paperBookHint` 用一句话提示纸质教材页码，不生成失效链接。逐项按 `conceptId` 标记，`ordinaryClue` 只读。未曝光动画不参与回看和电子抽题 |
 | PUT /marks | `{"marks":[{"conceptId":"cat","status":"reviewed","markSource":"quick_scan"}],"scopeKey":"all"}` | `{marks}`。状态为 `unreviewed / needs_work / reviewed`，来源默认 `manual`，轮次按传入范围读取 |
 | POST /reset | `scope` 为 `subject / series / module / node`，后三种分别传 `seriesId / moduleId / nodeId`，板块和节点可同时限定系列 | `{round,resetCount,previousLitCount}`。仅删除范围内图鉴标记并递增该范围轮次。概念在系列间共享标记 |
 | POST /quiz | 传 `conceptIds`、`nodeId` 或 `moduleId`，可选 `seriesId / maxItems`，默认最多 10 题 | `{available,set,guidanceHint?}`。优先电子题，缺题时有足够释义的词汇可生成四选一题，其余返回 `available:false, set:null` |
@@ -28,6 +28,12 @@ V06B 沿用 `/api/v2/exercise-sets/:setId`。以 `atlas-quiz:` 开头的动态�
 | GET /home | `?learnerId=lin` | `{"learner":{"learnerId":"lin","displayName":"小林"},"subjects":[{"subjectId":"english","label":"英语","activeMaterialCount":1,"focusMaterial":{"seriesId":"raz"},"pendingReviewCount":2,"availablePaperCount":3,"completedPaperCount":1}]}` |
 
 每科独立一张卡，按成员的 enabledSubjects 排列。可选 stagePluginId 来自学科配置。无在学资料时 focusMaterial 为 null。
+
+## 远端与本地内容目录
+
+**GET /catalog**　返回 `CONTENT_ROOT/catalog.json`，含各系列元数据、分层体积、`coverRelPath` 和 `manifestRelPath`。目录文件不存在时返回 404。
+
+**GET / HEAD /content/series/:seriesKey/cover.webp**　GET 返回 `CONTENT_ROOT/series/:seriesKey/cover.webp` 封面图，HEAD 仅返回响应头。
 
 ## V02 学科首页
 
@@ -68,7 +74,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 |---|---|---|
 | GET /works/:workId | `/works/a?learnerId=lin`，成员可省略 | 返回 work、series、hasReaderPack、preferences（默认 `{}`）、mediaItems（含配对音频和字幕地址）、quizItems（优先改编稿）、concepts（去重，最多 60 项）。作品不存在返回 404 |
 | GET /readers/:workId | `/readers/a?learnerId=lin` | `{"pack":{"workId":"a","seriesId":"raz","audioUrl":"/api/assets/audio/media","pages":[{"pageNumber":1,"text":"Cat","imageRelPath":"/api/v2/reader-packs/one.png"}]},"preferences":{"autoPlayAudio":false,"showChineseGloss":false},"wordLookups":[],"stuckMarks":[],"quizItems":[{"atomId":"q","atomType":"reader_quiz_item","prompt":"Which animal says meow?"}]}` |
-| GET /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json` | 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。页面使用 pack 里的改写 URL |
+| GET / HEAD /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json`。分离打包模式下支持通过 `/reader-packs/series/:seriesKey/*` 前缀 O(1) 定位 | GET 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。HEAD 仅返回响应头。页面使用 pack 里的改写 URL |
 | POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填，支持单词或短语，去除首尾空白并合并连续空白。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫","relatedPhrases":[{"phrase":"big cat","glossZh":"大猫"}]}` |
 | POST /readers/:workId/explain-phrase | `{"phrase":"big cat","sentenceText":"I see a big cat.","pageNumber":2,"pageText":"I see a big cat."}`，仅 phrase 必填（1–120 字符，不能全为空白） | 返回 phrase、simpleEnglishExplain、examples（1–3 句）、kidPrompt、parentHintZh 和 source。按需调用模型（live_llm），未配置时使用本地提示（fallback） |
 | POST /items/complete | `{"workId":"a","seriesId":"raz","quizResults":[{"questionId":"q","conceptIds":["cat"],"skillDimension":"decoding_reading","isCorrect":true}]}` | `{"outcome":"passed_silently","aiInterventionNeeded":false,"quizStatus":"submitted","recordedCount":1,"nextItem":{"workId":"b","title":"A Dog"},"extensionSuggestion":null}` |
