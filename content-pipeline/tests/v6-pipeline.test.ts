@@ -17,8 +17,8 @@ import type { GraphConcept, GraphEdge, GraphSeries } from "@education-software/c
 import type { WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { MediaKind, ResourceAsset } from "@education-software/contracts/resource-index";
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, writeKnowledgeGraphSqlite, SqliteKnowledgeGraphClient } from "@education-software/knowledge-graph";
-import { DefaultPlanSolver } from "../../../packages/curriculum-planner/src/plan-solver.js";
-import { DEFAULT_PU1_CURRICULUM_PROFILE, synthesizeEffectivePolicy } from "../../../packages/curriculum-planner/src/policy.js";
+import { DefaultPlanSolver } from "../../packages/curriculum-planner/src/plan-solver.js";
+import { DEFAULT_PU1_CURRICULUM_PROFILE, synthesizeEffectivePolicy } from "../../packages/curriculum-planner/src/policy.js";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import { adaptAssessmentSetToTvBank } from "../src/v6/tv-practice-adapter.js";
 import { verifyPracticeBankZip } from "../src/atoms/bank-packer.js";
@@ -1087,7 +1087,7 @@ test("textbook worksheets map composite test numbers and keep document-only shee
   assert.equal(bundles[1].itemCount, 0);
 });
 
-const pu1Database = join(import.meta.dirname, "../../../runtime-data/english-v6/knowledge-graph.sqlite");
+const pu1Database = join(import.meta.dirname, "../../runtime-data/english-v6/knowledge-graph.sqlite");
 test("PU1 collapses 2,241 paper atoms into 139 item-bearing files", { skip: !existsSync(pu1Database) }, async t => {
   const client = SqliteKnowledgeGraphClient.open(pu1Database);
   t.after(() => client.close());

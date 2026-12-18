@@ -25,7 +25,7 @@ export function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
 }
 
-export const repoRoot = resolve(import.meta.dirname, '../..');
+export const repoRoot = resolve(import.meta.dirname, '../../..');
 
 export function contentArgs(options) {
   const { values } = parseArgs({ options: {

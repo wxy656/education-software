@@ -55,7 +55,7 @@ const commands = {
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
   "run-all": ["cache-dir", "prepared-dir", "media-root", "out-dir", "media-mode", "errata", "concurrency", ...selectionArgs, ...semanticArgs],
 } as const;
-const usage = `Usage: npm --workspace=tools/content-pipeline run graph-cli -- <command>
+const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
        [--work-ids <ids>] [--goals <list>] [--force] [--json] [semantic options]

@@ -5,11 +5,14 @@
   "engines": {
     "node": ">=22.16.0"
   },
-  "workspaces": ["packages/*", "ai-tutor", "practice-app", "tools/*"],
+  "workspaces": ["packages/*", "ai-tutor", "practice-app", "content-pipeline"],
   "scripts": {
     "dev:all": "sh -c 'DSH_TUTOR_URL=http://127.0.0.1:3100 npm --workspace=ai-tutor run dev & (cd apps/dsh-tutor && npm run dev) & wait'",
-    "build": "npm run build:packages && npm run build:tutor && npm run build:practice",
+    "build": "npm run build:packages && npm run build:pipeline && npm run build:tutor && npm run build:practice",
     "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build && npm --workspace=packages/knowledge-graph run build && npm --workspace=packages/curriculum-planner run build",
+    "build:pipeline": "npm --workspace=content-pipeline run build",
+    "test:pipeline": "npm --workspace=content-pipeline run test",
+    "pipeline": "npm --workspace=content-pipeline run graph-cli --",
     "build:tutor": "npm --workspace=ai-tutor run build",
     "build:practice": "npm --workspace=practice-app run build",
     "typecheck:practice": "npm --workspace=practice-app run typecheck",
@@ -18,7 +21,7 @@
     "test:tutor": "npm --workspace=ai-tutor run test",
     "test:graph": "npm --workspace=packages/knowledge-graph run test",
     "test:planner": "npm --workspace=packages/curriculum-planner run test",
-    "verify": "npm run build:packages && npm run typecheck:practice && npm run build:tutor && npm run build:practice && npm run test:tutor && npm run test:graph && npm run test:planner"
+    "verify": "npm run build:packages && npm run build:pipeline && npm run test:pipeline && npm run typecheck:practice && npm run build:tutor && npm run build:practice && npm run test:tutor && npm run test:graph && npm run test:planner"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

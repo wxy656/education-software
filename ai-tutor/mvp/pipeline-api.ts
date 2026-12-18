@@ -225,7 +225,7 @@ export function createPipelineApi({ root, learnerDataDir, graphDbPath, mediaRoot
   const metaFile = 'build-meta.json';
   const buildMeta = () => readOptionalJson(path.join(graphDirectory, metaFile)) ?? null;
   const repoRoot = path.resolve(root, '..');
-  const pipelineDir = path.join(repoRoot, 'tools', 'content-pipeline');
+  const pipelineDir = path.join(repoRoot, 'content-pipeline');
   const jobs: ImportJob[] = [];
   let startingImport = false;
   const importBusy = () => startingImport || jobs[0]?.status === 'running';
