@@ -4,6 +4,7 @@ import { createStudioServer } from "./api.js";
 import { readConfig } from "./config.js";
 import { scanAndPlanSeries } from "../src/intake/intake-planner.js";
 import { resolveOpenAiConfig } from "../src/v6/semantic-config.js";
+import { resolveLayer0Asr, runLayer0Task } from "../src/pipeline/layer0-runner.js";
 
 const pipelineRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(pipelineRoot, "..");
@@ -24,6 +25,13 @@ const shared = resolve(roots.contentRoot, "user-data/pipeline-config.json");
 const configPath = existsSync(shared) ? shared : resolve(roots.runtimeDir, "pipeline-config.json");
 const server = createStudioServer({
   ...roots, configPath,
+  async intakeTaskRunner(input) {
+    const config = readConfig(configPath);
+    const llmConfig = config.llm.apiKey || env[config.llm.apiKeyEnv]
+      ? resolveOpenAiConfig({ ...config, semanticMode: "llm" }) : undefined;
+    await runLayer0Task({ ...roots, ...input, runtimeDir: resolve(roots.runtimeDir, "studio", input.plan.seriesKey),
+      llmConfig, asrConfig: resolveLayer0Asr(configPath), concurrency: config.concurrency });
+  },
   async intakePlanner(input) {
     const llmConfig = resolveOpenAiConfig({ ...readConfig(configPath), semanticMode: "llm" });
     return (await scanAndPlanSeries({ ...roots, ...input, llmConfig })).plan;

@@ -1,6 +1,7 @@
 import { RawInventoryAssetSchema, RawInventorySchema } from "@education-software/contracts";
 import { Type, type TSchema } from "@sinclair/typebox";
 import { DEFAULT_CAPABILITIES } from "../v6/pipeline/capabilities/index.js";
+import { smartExtractors } from "./smart-extractors.js";
 import { cleanSrtFile, extractDocxDocument, probeDirTree, probeDocxPreview, probePdfPreview, scanRawInventory } from "./intake-tools.js";
 
 export interface RegisteredCapability<TInput = unknown, TOutput = unknown> {
@@ -22,14 +23,15 @@ function tool<T>(id: string, stage: RegisteredCapability["stage"], inputSchema: 
 }
 
 const tools: RegisteredCapability[] = [
+  ...smartExtractors,
   tool("fs_scan_inventory", "probe", Type.Pick(RawInventorySchema, ["mediaRoot", "sourceRoots"]), RawInventorySchema, scanRawInventory),
   tool("probe_dir_tree", "probe", RawInventorySchema, Type.Array(Type.Object({
     directories: strings, directoryCount: num, extension: str, count: num, samples: Type.Array(RawInventoryAssetSchema),
   })), probeDirTree),
   tool("probe_pdf_preview", "probe", Type.Object({ pdfPath: str, pages: Type.Optional(Type.Array(num)),
-    maxPages: limit, maxCharsPerPage: limit }), Type.Object({ pageCount: num,
+    maxPages: limit, maxCharsPerPage: limit, renderDir: Type.Optional(str) }), Type.Object({ pageCount: num,
     outline: Type.Array(Type.Object({ title: str, pageNumber: Type.Union([num, Type.Null()]) })),
-    pages: Type.Array(Type.Object({ pageNumber: num, text: str })) }), probePdfPreview),
+    pages: Type.Array(Type.Object({ pageNumber: num, text: str, imagePath: Type.Optional(str) })) }), probePdfPreview),
   tool("probe_docx_preview", "probe", Type.Object({ docxPath: str, maxParagraphs: limit }),
     Type.Object({ title: str, paragraphs: strings, tableCount: num, tableHeaders: Type.Array(strings) }), probeDocxPreview),
   tool("docx_extract", "materialize", Type.Object({ docxPath: str }), Type.Object({

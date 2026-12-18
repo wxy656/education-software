@@ -18,7 +18,8 @@ import {
 } from "@education-software/knowledge-graph";
 import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
 import { planSeries, scanSeries } from "../intake/intake-planner.js";
-import { discoverSeriesPlans, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
+import { discoverSeriesPlans, readSeriesPlan, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
+import { runLayer0Task, resolveLayer0Asr } from "../pipeline/layer0-runner.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
@@ -40,6 +41,8 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "extract-layer0": ["prepared-dir", "media-root", "runtime-dir", "series", "task", "force", "concurrency", "config",
+    "llm-base-url", "llm-model", "llm-api-key", "semantic-mode"],
   "intake-scan": ["prepared-dir", "series-key", "media-root", "source-roots"],
   "intake-plan": ["prepared-dir", "series-key", "subject-id", "title", "genre-hint", "config", "llm-base-url", "llm-api-key", "llm-model", "cache-dir"],
   "init-legacy-plans": ["prepared-dir"],
@@ -64,6 +67,7 @@ const commands = {
 const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
   intake-scan --prepared-dir <dir> --series-key <key> --media-root <dir> --source-roots <dir1,dir2>
+  extract-layer0 --prepared-dir <dir> --media-root <dir> --series <key> --task <taskId> [--runtime-dir <dir>] [--config <file>] [--force]
   intake-plan --prepared-dir <dir> --series-key <key> [--subject-id english] [--title <title>] [--genre-hint <genre>] --config <file>
   init-legacy-plans --prepared-dir <dir>
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
@@ -170,6 +174,18 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return arg;
   };
   const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "extract-layer0") {
+    const preparedDir = requireArg("prepared-dir"), key = requireArg("series").replace(/^series:/, "");
+    const plan = readSeriesPlan(preparedDir, key);
+    const configPath = value("config");
+    const { llm, concurrency } = resolvePipelineConfig({ configPath, concurrencyOverride: value("concurrency"),
+      modeOverride: value("semantic-mode") ?? (value("llm-model") ? "llm" : undefined),
+      llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model"), apiKey: value("llm-api-key") } });
+    await runLayer0Task({ plan, preparedDir, mediaRoot: requireArg("media-root"), taskId: requireArg("task"),
+      runtimeDir: value("runtime-dir") ?? join(preparedDir, "series", key, "runtime"), concurrency,
+      llmConfig: llm, asrConfig: resolveLayer0Asr(configPath), force: values.force === true, log: console.log });
+    return;
+  }
   if (command === "intake-scan" || command === "intake-plan") {
     const location = { preparedDir: requireArg("prepared-dir"), seriesKey: requireArg("series-key") };
     if (command === "intake-scan") {

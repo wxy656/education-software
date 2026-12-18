@@ -27,7 +27,11 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 const resources = new Map([["/", "text/html"], ["/app.js", "text/javascript"], ["/styles.css", "text/css"]]);
 
 function selectTasks(board: SeriesTaskBoard, { mode = "selected", taskIds, force }: RunRequest) {
-  if (mode === "all_ready") return board.tasks.filter(t => t.status === "ready" && (t.taskId !== "publish_incremental" || board.publishReady));
+  if (mode === "all_ready") {
+    const pending = board.tasks.filter(t => t.taskId !== "publish_incremental" && !["completed", "skipped"].includes(t.status));
+    if (pending.some(t => t.taskId === "confirm_structure" && t.status === "missing_required")) return [];
+    return pending.filter(t => t.status === "ready" && t.layer === pending[0].layer);
+  }
   if (mode !== "selected" || !Array.isArray(taskIds) || !taskIds.length) throw new HttpError("请选择需要运行的任务");
   const tasks = board.tasks.filter(t => taskIds.includes(t.taskId));
   if (tasks.length !== new Set(taskIds).size) throw new HttpError("包含未知任务");
@@ -70,7 +74,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
     return { board, inventory, runStates, statePath };
   }
 
-  async function execute(job: Job, plan: SeriesPlan, tasks: TargetTaskItem[], force: boolean, state: ReturnType<typeof snapshot>) {
+  async function execute(job: Job, plan: SeriesPlan, tasks: TargetTaskItem[], request: RunRequest, state: ReturnType<typeof snapshot>) {
     const log = (line: string) => job.logs.push(now().slice(11, 19) + "  " + line);
     const { runStates, statePath } = state;
     try {
@@ -80,7 +84,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
         runStates[id] = { status: "running", lastRun: { jobId: job.jobId } };
         writeAtomicJson(statePath, runStates);
         try {
-          await runTask({ ...options, configPath, runtimeDir: output(plan.seriesKey) }, plan, task, force, log);
+          await runTask({ ...options, configPath, runtimeDir: output(plan.seriesKey) }, plan, task, request.force === true, log);
           runStates[id] = { status: "completed", lastRun: { jobId: job.jobId, finishedAt: now(), summary: { title: task.title } } };
           log("完成 · " + task.title);
         } catch (error) {
@@ -88,6 +92,12 @@ export function createStudioApi(options: StudioOptions): RequestListener {
           throw error;
         } finally {
           writeAtomicJson(statePath, runStates);
+        }
+        if (request.mode === "all_ready" && task === tasks.at(-1)) {
+          const board = buildSeriesTaskBoard(plan, { inventory: state.inventory, runStates });
+          const next = selectTasks(board, request);
+          tasks.push(...next);
+          job.taskIds.push(...next.map(t => t.taskId));
         }
       }
       job.status = "completed";
@@ -201,7 +211,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
       jobs.unshift(job);
       if (jobs.length > 50) jobs.splice(50, jobs.length - 50, ...jobs.slice(50).filter(j => j.status === "running"));
       send(job, 202);
-      setImmediate(() => void execute(job, plan, tasks, body.force === true, state));
+      setImmediate(() => void execute(job, plan, tasks, body, state));
     } catch (error) {
       send({ error: message(error) }, error instanceof HttpError || error instanceof SemanticConfigError ? error.statusCode
         : error instanceof SyntaxError || error instanceof URIError ? 400 : 500);

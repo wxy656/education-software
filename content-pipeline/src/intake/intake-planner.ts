@@ -15,6 +15,7 @@ import { seriesPlanPath } from "./series-registry.js";
 const closed = { additionalProperties: false };
 const Probe = Type.Object({
   action: Type.Literal("probe"),
+  findings: Type.Optional(Type.String()),
   probes: Type.Array(Type.Object({
     tool: Type.Union([Type.Literal("probe_pdf_preview"), Type.Literal("probe_docx_preview"), Type.Literal("list_dir_files")]),
     target: Type.String({ minLength: 1 }),
@@ -61,6 +62,8 @@ async function planInventory(options: PlanOptions, inventory: RawInventory) {
   const tree = probeDirTree(inventory);
   const blueprints = listBlueprints(subjectId).map(({ genre, materialSlots }) => ({ genre, materialSlots }));
   const evidence = new Map<string, unknown>();
+  const images = new Set<string>();
+  const sent = new Set<string>();
   async function probe({ tool, target, pages }: Static<typeof Probe>["probes"][number]) {
     if (tool === "list_dir_files") {
       const files = inventory.assets.filter(a => target === "." || a.localRelPath.startsWith(target + "/"));
@@ -72,12 +75,15 @@ async function planInventory(options: PlanOptions, inventory: RawInventory) {
     const asset = assets.get(target);
     if (!asset || tool !== "probe_" + asset.mediaKind + "_preview") throw new Error(`Invalid target for ${tool}: ${target}`);
     const path = join(inventory.mediaRoot, asset.localRelPath);
-    const cache = cacheDir && asset.sha256 && join(cacheDir, "intake", semanticHash([tool, asset.sha256, pages]) + ".json");
-    const saved = cache && optionalJson(cache);
-    if (saved) return saved;
-    const result = tool === "probe_pdf_preview" ? await probePdfPreview({ pdfPath: path, pages })
-      : await probeDocxPreview({ docxPath: path });
-    if (cache) writeJson(cache, result);
+    const key = semanticHash(["preview-v2", tool, asset.sha256 ?? path, pages]);
+    const cache = cacheDir && asset.sha256 && join(cacheDir, "intake", key + ".json");
+    const renderDir = join(cacheDir ?? dirname(inventoryPath(options)), "intake", key);
+    type Preview = Awaited<ReturnType<typeof probePdfPreview | typeof probeDocxPreview>>;
+    const saved = cache ? optionalJson<Preview>(cache) : undefined;
+    const result = saved ?? (tool === "probe_pdf_preview" ? await probePdfPreview({ pdfPath: path, pages, renderDir })
+      : await probeDocxPreview({ docxPath: path }));
+    if (!saved && cache) writeJson(cache, result);
+    if ("pages" in result) for (const { imagePath } of result.pages) if (imagePath && !sent.has(imagePath)) images.add(imagePath);
     return result;
   }
 
@@ -120,17 +126,21 @@ async function planInventory(options: PlanOptions, inventory: RawInventory) {
 目录树只列样本。用 list_dir_files 递归查相对目录（. 表示根目录，pages 每页 100 个文件，默认第 1 页），用 assetId 查 PDF 或 DOCX，页码从 1 开始。最后一轮必须 finalize。
 按蓝图槽位归类，跳过重复和损坏文件。多套独立系列或级别混放须 block 并建议拆分。
 视频一集一作品并配字幕，绘本和章节书一本一作品并配音频、教案和测验。教材先查学生书目录，一单元一作品，标明各书页码范围，教师书与答案仅作教研参考。缺件或冲突写入 reviewFlags。
+图片按 imageOrder 提供且仅发送一次。若继续探查，在 findings 中保留所见目录、页码与单元信息。
 ${JSON.stringify(Decision)}`;
   let errors = 0;
-  for (let round = 1; round <= 6; round++) {
-    options.log?.(`目录规划第 ${round}/6 轮`);
+  for (let round = 1; round <= 8; round++) {
+    options.log?.(`目录规划第 ${round}/8 轮`);
     const raw = await requestJson({ config: llmConfig, systemPrompt, schemaName: "intake_decision", schema: Decision,
-      jsonObject: true, userPrompt: JSON.stringify({ seriesKey, subjectId, title, genreHint, blueprints,
-        tree: tree.slice(0, 100), fileCount: assets.size, evidence: [...evidence.values()], remainingRounds: 6 - round }) });
+      images: [...images], jsonObject: true, userPrompt: JSON.stringify({ seriesKey, subjectId, title, genreHint, blueprints,
+        imageOrder: [...images], tree: tree.slice(0, 100), fileCount: assets.size, evidence: [...evidence.values()], remainingRounds: 8 - round }) });
+    images.forEach(path => sent.add(path));
+    images.clear();
     let result;
     try {
       if ((raw as { action?: string })?.action === "probe") {
-        const { probes } = validateSemanticJson(Probe, raw, "probe");
+        const { probes, findings } = validateSemanticJson(Probe, raw, "probe");
+        if (findings) evidence.set("findings-" + round, { findings });
         for (const request of probes) {
           const key = JSON.stringify(request);
           if (!evidence.has(key)) evidence.set(key, { ...request, result: await probe(request) });
@@ -139,12 +149,12 @@ ${JSON.stringify(Decision)}`;
       }
       result = finalize(validateSemanticJson(Finalize, raw, "finalize"));
     } catch (error) {
-      if (++errors > 2 || round === 6) throw error;
+      if (++errors > 2 || round === 8) throw error;
       evidence.set("feedback", { error: (error as Error).message, instruction: "修正错误后重新提交完整 JSON" });
       continue;
     }
     writeAtomicJson(seriesPlanPath(options.preparedDir, seriesKey), result.plan);
     return result;
   }
-  throw new Error("目录探查超过 6 轮，未生成系列计划");
+  throw new Error("目录探查超过 8 轮，未生成系列计划");
 }

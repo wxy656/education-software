@@ -23,7 +23,7 @@ export async function runTask(options: StudioOptions & { configPath: string },
   const { preparedDir, mediaRoot, contentRoot, runtimeDir: dir, configPath } = options;
   const graph = join(dir, "knowledge-graph.sqlite"), base = join(contentRoot, "global/knowledge-graph.sqlite");
   const graphDb = existsSync(graph) ? graph : base;
-  if (task.layer === 0 && !plan.legacyAdapter && (taskId !== "prepare_videos" || !existsSync(graphDb))) {
+  if (task.layer === 0 && !plan.legacyAdapter) {
     if (!options.intakeTaskRunner) throw new Error("请先完成 Phase 2 前置抽取能力挂接：" + taskId);
     return options.intakeTaskRunner({ plan, taskId, force, log });
   }

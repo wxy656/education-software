@@ -68,7 +68,9 @@ export interface ReaderQuiz {
 export interface ReaderSource {
   uniqueStoryPages: PdfTextPage[];
   book: SourceRef;
-  audio: SourceRef;
+  audio?: SourceRef;
+  paperItems?: TextbookItem[];
+  conflicts?: Record<string, string>;
   lessonPlan: LessonPlan;
   quiz?: ReaderQuiz;
   quizFlags: Record<number, string[]>;
@@ -77,7 +79,7 @@ export interface ReaderSource {
 
 export interface ChapterSource {
   book: SourceRef;
-  audio: SourceRef;
+  audio?: SourceRef;
   synopsis?: string;
   wordCount?: number;
   difficultyBand?: string;

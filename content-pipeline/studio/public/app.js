@@ -80,12 +80,21 @@ function row(task) {
     <td>${actions}</td></tr>${open ? details(task) : ""}`;
 }
 
+function reviewSummary(plan) {
+  const flags = plan.reviewFlags.filter(f => f.severity !== "info");
+  const blocks = flags.filter(f => f.severity === "block").length;
+  return flags.length ? `<details ${blocks ? "open" : ""}><summary>${badge("failed","阻断 " + blocks)}
+    ${badge("partial","警告 " + (flags.length - blocks))}　查看核查项</summary>
+    ${flags.map(f => `<p>${badge(f.severity === "block" ? "failed" : "partial",f.severity)} ${esc(f.workId || f.assetId)} ${esc(f.message)}</p>`).join("")}</details>` : "";
+}
+
 function render() {
   const { plan:p, board:b, publishedEntry } = current;
   const rows = b.tasks.map(row).join("");
   $("#workspace").innerHTML = `<section><h2>${esc(p.title)} ${publishedEntry ? badge("completed","已发布") : ""}</h2>
     <p>${esc(p.seriesId)}　·　${p.genre}　·　${esc(p.sourceRoots.join(" / ") || p.legacyAdapter?.preparedRelDir)}</p>
-    <div class="actions">${button("all","按顺序运行全部就绪","",busy() || !b.tasks.some(t => t.status === "ready"),"primary")}
+    ${reviewSummary(p)}
+    <div class="actions">${button("all","按顺序运行全部就绪","",busy() || !b.tasks.some(t => t.status === "ready" && t.taskId !== "publish_incremental"),"primary")}
     ${button("selected","运行勾选任务","",busy() || !selected.size)}${button("edit","编辑 series-plan.json","",busy())}
     ${button("publish","一键增量发布","",busy() || !b.publishReady,"ready")}</div></section>
     <section><h2>材料角色齐备度</h2><div class="slots">${b.materialSlots.map(s => {
@@ -187,7 +196,9 @@ async function click(act, id) {
     case "accept": case "skip": return save({ ...plan, fallbackSelections:{ ...plan.fallbackSelections, [id]:act } });
     case "logs": case "quality": return switchTab(act);
     case "slot": return modal("slot",id,"<pre>"+esc(json({ assetIds:current.slots[id]?.assetIds ?? [], reviewFlags:plan.reviewFlags }))+"</pre>");
-    case "edit": return modal("edit","编辑 series-plan.json",`<textarea rows="24" spellcheck="false">${esc(json(plan))}</textarea>`);
+    case "edit": return modal("edit","编辑 series-plan.json",`${reviewSummary(plan)}
+      ${plan.reviewFlags.some(f => f.severity === "block") ? '<label><input type="checkbox" id="clearBlocks">已人工核实全部阻断项，保存时清除 block 标记</label>' : ""}
+      <textarea rows="24" spellcheck="false">${esc(json(plan))}</textarea>`);
     case "config": return modal("config","模型与语音配置",configForm(await api("/config")));
     case "test": {
       $("output").textContent = "连接中…";
@@ -203,7 +214,12 @@ async function click(act, id) {
 }
 async function submit() {
   switch (dialog.dataset.kind) {
-    case "edit": await save(JSON.parse($("textarea").value)); break;
+    case "edit": {
+      const plan = JSON.parse($("textarea").value);
+      if ($("#clearBlocks")?.checked) plan.reviewFlags = plan.reviewFlags.filter(f => f.severity !== "block");
+      await save(plan);
+      break;
+    }
     case "config": await api("/config","PUT",configData()); break;
     case "intake": {
       const data = Object.fromEntries(new FormData($("form")));

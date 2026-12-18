@@ -40,7 +40,7 @@ export async function transcodeVideoToH264(sourcePath: string, targetPath: strin
   await writeMediaAtomically(targetPath, "video.mp4", async temp => {
     await promisify(execFile)(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", "-i", sourcePath,
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-tune", "animation", "-threads", "4", "-pix_fmt", "yuv420p",
-      "-c:a", "copy", "-movflags", "+faststart", temp]);
+      "-c:a", "aac", "-movflags", "+faststart", temp]);
   });
 }
 

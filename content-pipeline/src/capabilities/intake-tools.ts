@@ -41,9 +41,9 @@ export function probeDirTree(inventory: RawInventory) {
   }));
 }
 
-export function probePdfPreview(input: { pdfPath: string; pages?: number[]; maxPages?: number; maxCharsPerPage?: number }) {
+export function probePdfPreview(input: { pdfPath: string; pages?: number[]; maxPages?: number; maxCharsPerPage?: number; renderDir?: string }) {
   return run<{ pageCount: number; outline: { title: string; pageNumber: number | null }[];
-    pages: { pageNumber: number; text: string }[] }>("probe-pdf", input);
+    pages: { pageNumber: number; text: string; imagePath?: string }[] }>("probe-pdf", input);
 }
 
 export function probeDocxPreview(input: { docxPath: string; maxParagraphs?: number }) {

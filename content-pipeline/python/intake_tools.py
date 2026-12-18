@@ -123,18 +123,29 @@ def scan(mediaRoot, sourceRoots):
                 sourceRoots=sourceRoots, assets=assets)
 
 
-def probe_pdf(pdfPath, pages=None, maxPages=6, maxCharsPerPage=1200):
+def probe_pdf(pdfPath, pages=None, maxPages=6, maxCharsPerPage=1200, renderDir=None):
     with pdfium.PdfDocument(pdfPath) as doc:
         outline = []
         for bookmark in doc.get_toc():
             dest = bookmark.get_dest()
             outline.append(dict(title=bookmark.get_title(), pageNumber=dest.get_index() + 1 if dest else None))
+            if len(outline) == 40:
+                break
         previews = []
         for n in (pages or range(1, len(doc) + 1))[:maxPages]:
             if not 1 <= n <= len(doc):
                 raise ValueError(f"Page {n} outside 1..{len(doc)}")
             page = doc[n - 1]
-            previews.append(dict(pageNumber=n, text=page.get_textpage().get_text_bounded().strip()[:maxCharsPerPage]))
+            text = page.get_textpage().get_text_bounded().strip()
+            preview = dict(pageNumber=n, text=text[:maxCharsPerPage])
+            if renderDir and len(text) < 20:
+                path = Path(renderDir) / f"page-{n}.jpg"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                image = page.render(scale=min(2, 1200 / page.get_width())).to_pil().convert("RGB")
+                image.thumbnail((1200, image.height))
+                image.save(path, quality=78, optimize=True)
+                preview["imagePath"] = str(path)
+            previews.append(preview)
             page.close()
         return dict(pageCount=len(doc), outline=outline, pages=previews)
 

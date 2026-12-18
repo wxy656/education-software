@@ -14,8 +14,17 @@ import type { ChapterSource, EpisodeSource, ReaderSource, TextbookSource } from 
 
 export type { Step1Options, Step1VisualSource } from "./step1-pipeline.js";
 
-function finish(bundle: CleanSourceBundle, profile: WorkProfile, quality?: QualityReportCollector) {
+function finish(bundle: CleanSourceBundle, profile: WorkProfile, quality?: QualityReportCollector, llm = false) {
   const { work } = profile;
+  const meta = bundle.metadata?.pedagogyMeta as TextbookSource["pedagogyMeta"];
+  if (meta) {
+    if (!llm || meta.storyUniverse) work.storyUniverse = meta.storyUniverse;
+    if (meta.recurringCharacters) work.characters = meta.recurringCharacters;
+    if (bundle.genre !== "structured_textbook" && meta.themeHints?.length) work.themeIds = meta.themeHints;
+    for (const { atomId, conflictFlag, conflictNote } of profile.atoms) {
+      if (conflictFlag) quality?.reviewQueue.push({ workId: work.workId, atomId, conflictNote });
+    }
+  }
   work.themeIds = work.themeIds.slice(0, bundle.genre === "structured_textbook" ? 3 : 2);
   if (!work.themeIds.length) work.themeIds.push("daily_routines");
   work.primaryThemeId = work.themeIds[0];
@@ -45,7 +54,7 @@ export async function extractLlmWorkProfile(bundle: CleanSourceBundle, options: 
   const builder = profileBuilder(bundle);
   const tasks = pipeline(bundle, options);
   await dispatch(bundle, builder, tasks);
-  return finish(bundle, builder.profile, tasks.quality);
+  return finish(bundle, builder.profile, tasks.quality, true);
 }
 
 export async function extractWorkProfileAsync(bundle: CleanSourceBundle, options: Step1Options): Promise<WorkProfile> {

@@ -11,7 +11,8 @@ import { probeDurations } from "./duration-probe.js";
 import type { SemanticMode } from "./semantic-config.js";
 import { optionalJson, readJson } from "./io.js";
 import { discoverSeriesPlans } from "../intake/series-registry.js";
-import type { SeriesPlan } from "@education-software/contracts";
+import { materializeSeriesFromPlan } from "../pipeline/generic-step0.js";
+import type { RawInventory, SeriesPlan } from "@education-software/contracts";
 import { loadTextbookBundles, plannedTextbookBundles } from "./textbook-source.js";
 import { lockAnchor, type ChapterSource, type EpisodeSource, type LessonPlan, type ReaderQuiz,
   type ReaderSource, type SourceRef } from "./source-data.js";
@@ -163,7 +164,7 @@ function chapterBundles(
       checkpoints: curated?.chapterCheckpoints ?? [], chunks: curated?.extractedTier2Chunks ?? [],
     };
     const sourceAnchors: SourceAnchor[] = [
-      lockAnchor(metadata.audio, bookId),
+      lockAnchor(metadata.audio!, bookId),
       ...story.chapters.map(chapter => lockAnchor(metadata.book, bookId, {
         pdfPage: chapter.startPdfPage, endPdfPage: chapter.endPdfPage,
       })),
@@ -218,6 +219,7 @@ export function cleanSourceBundles({
   }
   let inventory: GetAssets | undefined;
   const getAssets: GetAssets = ids => (inventory ??= inventoryAssets(preparedDir))(ids);
+  const materialized = new Set<string>();
   const bundles = available.flatMap(series => {
     if (!requestedSeries.has(series.seriesId)) return [];
     const plan = plans.find(p => p.seriesId === series.seriesId);
@@ -227,6 +229,11 @@ export function cleanSourceBundles({
     if (workSet && ![...workSet].some(id => plan?.works.length ? plan.works.some(w => w.workId === id) : id.startsWith(prefix))) return [];
     const selected = (id: string) => workSet ? workSet.has(id) : slice !== "small" || smallWorks.has(id) || !!plan && !plan.legacyAdapter;
     if (plan && !plan.legacyAdapter) {
+      const raw = maybe<RawInventory>(`series/${plan.seriesKey}/raw-inventory.json`);
+      if (raw?.schemaVersion) {
+        materialized.add(plan.seriesId);
+        return materializeSeriesFromPlan(plan, { preparedDir, mediaRoot, outDir, workIds: requestedWorks, semanticMode, inventory: raw });
+      }
       const prepared = maybe<CleanSourceBundle[]>(`series/${plan.seriesKey}/clean-source-bundles.json`);
       if (prepared) return prepared.filter(bundle => selected(bundle.work.workId));
       if (plan.genre === "structured_textbook") return plannedTextbookBundles(plan, getAssets, selected);
@@ -245,6 +252,7 @@ export function cleanSourceBundles({
   }
   const pdfs = new Map<CleanSourceBundle, string>();
   for (const bundle of bundles) {
+    if (materialized.has(bundle.work.seriesId)) continue;
     const plan = plans.find(p => p.seriesId === bundle.work.seriesId);
     const hints = plan?.works.find(work => work.workId === bundle.work.workId)?.themeHints;
     if (bundle.genre === "structured_textbook" && (plan?.pedagogyMeta || hints)) {

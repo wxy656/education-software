@@ -39,11 +39,11 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   const { work } = profile;
   const plan = source.lessonPlan;
   const text = plan.aboutTheBook;
-  const audio = asset(source.audio.assetId);
+  const audio = source.audio && asset(source.audio.assetId);
   work.synopsis = text || undefined;
   work.wordCount = plan.wordCount ?? undefined;
-  work.durationMs = audio.durationMs;
-  work.mediaStatus = audio.durationMs ? "ready" : "missing";
+  work.durationMs = audio?.durationMs;
+  work.mediaStatus = audio?.durationMs ? "ready" : "missing";
   work.strategyIds = strategiesFor(plan.readingStrategy, plan.comprehensionSkill, ...(plan.objectives ?? []));
   if (rule) {
     work.characters = detectNames(`${work.title} ${text ?? ""}`, readerCharacters);
@@ -58,11 +58,11 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   }
   work.skillDimensionIds = taxonomyIds("skillDimensions", ["decoding_reading", "listening_comprehension", "oral_expression"]);
   const reading = atom("reader_text", "reader_text", "story_read_aloud", lockAnchor(source.book, work.workId, { pdfPage: source.uniqueStoryPages?.[0]?.pdfPage ?? 1 }), {
-    title: work.title, wordCount: work.wordCount, durationMs: audio.durationMs, mediaStatus: work.mediaStatus, strategyIds: work.strategyIds,
+    title: work.title, wordCount: work.wordCount, durationMs: audio?.durationMs, mediaStatus: work.mediaStatus, strategyIds: work.strategyIds,
   });
   if (rule) {
     for (const raw of plan.phonicsOrWordWork ?? []) {
-      if (!raw.trim()) continue;
+      if (!raw.trim() || /^word work:/i.test(raw)) continue;
       const [heading, ...rest] = raw.split("•", 1)[0].split(":");
       const form = rest.length ? rest.join(":").trim() : raw;
       const subtype = /grammar|mechanics/.test(heading.toLowerCase()) ? "grammar" : "phonics";
@@ -108,6 +108,15 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
       learn(knowledge, quiz, quiz.sourceAnchor, "unit_assessment");
     }
   }
+  for (const item of source.paperItems ?? []) {
+    const conflictNote = source.conflicts?.[item.itemRef];
+    const generated = item.assessment && item.sourceAnchor.assetId === source.book.assetId && !conflictNote;
+    atom(item.itemRef, generated ? "reader_quiz_item" : "paper_or_oral_item", "fill_in_blank", lockAnchor(item.sourceAnchor, work.workId), {
+      ...(generated && { origin: "ai_derived" }),
+      prompt: item.promptText, answerKey: item.answerKey == null ? undefined : String(item.answerKey),
+      ...(conflictNote && { conflictFlag: true, conflictNote }),
+    });
+  }
   const response = source.quiz?.extendedResponse;
   if (response) atom("quiz_6", "reader_extended_response", "oral_retell",
     lockAnchor(response.sourceAnchor, work.workId, { originalItemNo: "6", quote: response.sourceAnchor.quote ?? response.prompt }),
@@ -119,7 +128,7 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
 
 export function extractChapters({ profile, atom, asset, learn }: ProfileBuilder, source: ChapterSource, rule = true): void {
   const { work } = profile;
-  work.durationMs = asset(source.audio.assetId).durationMs;
+  work.durationMs = source.audio && asset(source.audio.assetId).durationMs;
   work.wordCount = source.wordCount ?? source.chapters.reduce((total, chapter) => total + chapter.wordCount, 0);
   work.synopsis = source.synopsis || undefined;
   work.difficultyBand = source.difficultyBand;

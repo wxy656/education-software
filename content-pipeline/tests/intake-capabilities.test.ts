@@ -80,7 +80,7 @@ test("real PDF, DOCX, subtitle and video tools, hashes and warnings", async t =>
   assert.deepEqual(await cleanSrtFile({ srtPath: join(raw, "clip.srt") }), {
     cues: [{ index: 1, startMs: 10, endMs: 500, text: "Hello world!" }], fullText: "Hello world!", wordCount: 2,
   });
-  assert.equal(listCapabilities().length, 6);
+  assert.equal(listCapabilities().filter(c => c.kind === "deterministic_tool").length, 6);
   assert.ok(hasCapability("ocr_page_text") && hasCapability("fs_scan_inventory"));
 });
 
