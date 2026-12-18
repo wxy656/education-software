@@ -7,6 +7,8 @@ import { probeDurationMs } from "../../duration-probe.js";
 import { transcodeVideoToH264 } from "../../prepare-videos.js";
 import type { AtomicCapability, ExecutorKind, MaterialInspection } from "../types.js";
 
+export { transcribeAudioDoubao } from "../../align-audio.js";
+
 export async function alignKnownAudio(pages: StructuredReaderPage[], audioPath: string, cacheDir?: string) {
   const transcript = await resolveAudioTranscript({ audioPath, cacheDir, knownText: pages.map(p => p.text).join(" ") });
   return transcript && { durationMs: transcript.durationMs,

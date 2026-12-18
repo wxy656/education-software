@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { StructuredReaderPack } from "@education-software/contracts";
 import type { Static } from "@sinclair/typebox";
 import { optionalJson, readJson, writeJson } from "./io.js";
+import { tokenizeReaderPage } from "./extract-readers.js";
 import { TransientOpenAiError } from "./openai-llm.js";
 import { semanticCachePath, validateSemanticJson, type SemanticStageOptions } from "./semantic-cache.js";
 import { createLimiter } from "./task-scheduler.js";
@@ -38,12 +39,18 @@ export async function enrichReaderPacks(options: EnrichReaderOptions) {
     const needsTranslation = (i: number) => pack.pages[i].sentences.some(s => !s.translationZh?.trim());
     const needsGlosses = (i: number) => missing(i).length > 0 || (!!pack.pages[i].text.trim() && !pack.pages[i].phraseGlosses);
     const incomplete = (i: number) => needsTranslation(i) || needsGlosses(i);
-    const pending = pages.filter((_, i) => force || incomplete(i));
+    const scans = new Set(pack.pages.filter(p => options.llmConfig && !p.text.trim()).map(p => p.pageNumber));
+    const pending = pages.filter((p, i) => !scans.has(p.pageNumber) && (force || incomplete(i)));
 
     function merge(result: Static<typeof ReaderEnrichment>) {
       for (const [i, page] of pack.pages.entries()) {
         const data = result.pages.find(p => p.pageNumber === page.pageNumber);
         if (!data) continue;
+        if (scans.has(page.pageNumber) && data.text) {
+          page.text = data.text.trim();
+          Object.assign(page, tokenizeReaderPage(page.text));
+          pages[i].words = readerWords(page);
+        }
         for (const sentence of page.sentences) {
           const zh = data.sentences.find(s => s.sentenceIndex === sentence.sentenceIndex)?.translationZh.trim();
           if (zh && (force || !sentence.translationZh?.trim())) sentence.translationZh = zh;
@@ -57,8 +64,21 @@ export async function enrichReaderPacks(options: EnrichReaderOptions) {
     }
 
     let requested = false;
-    if (pending.length) {
+    if (pending.length || scans.size) {
       const chunkSize = READER_BATCH_SIZE;
+      const scanned = pack.pages.filter(p => scans.has(p.pageNumber));
+      for (let offset = 0; offset < scanned.length; offset += chunkSize) {
+        const batch = scanned.slice(offset, offset + chunkSize);
+        merge(await runReadingEnrichmentBundle({
+          capabilities: readingCapabilities, force, scope: `${pack.workId}:scan-${offset}`,
+          pages: batch.map(({ pageNumber }) => ({ pageNumber, sentences: [], words: [] })),
+          images: batch.map(p => {
+            if (!p.imageRelPath) throw new Error(`Missing OCR image: ${pack.workId} page ${p.pageNumber}`);
+            return join(readerPacksDir, p.imageRelPath);
+          }),
+          stage: { ...stage, runLimited: async send => { requested = true; return send(); } },
+        }));
+      }
       for (let offset = 0; offset < pending.length; offset += chunkSize) {
         const batch = pending.slice(offset, offset + chunkSize);
         const scope = pending.length <= chunkSize ? "book" : `chunk-${offset}`;

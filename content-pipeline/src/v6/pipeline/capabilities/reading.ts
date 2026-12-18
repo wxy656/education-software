@@ -13,7 +13,7 @@ const translation = { sentences: Type.Array(Type.Object({
 }, { additionalProperties: false })) };
 const vocabulary = { wordGlosses: glosses, phraseGlosses: Type.Optional(glosses) };
 export const ReaderEnrichment = Type.Object({ pages: Type.Array(Type.Object({
-  pageNumber: Type.Integer(), ...translation, ...vocabulary,
+  pageNumber: Type.Integer(), text: Type.Optional(Type.String()), ...translation, ...vocabulary,
 })) });
 type Enrichment = Static<typeof ReaderEnrichment>;
 

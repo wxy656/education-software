@@ -76,7 +76,7 @@ export async function runTask(options: StudioOptions & { configPath: string },
         ...tts.voice ? ["--tts-voice", tts.voice] : [], ...tts.baseUrl ? ["--tts-base-url", tts.baseUrl] : []);
     case "align_reader_audio":
     case "align_chapter_audio":
-      return cli("extract-readers", ...database, ...media, ...prepared, ...series, ...concurrency, "--cache-dir", cache, "--out-dir", readers);
+      return cli("extract-readers", ...semantic, ...database, ...media, ...prepared, ...series, ...concurrency, "--cache-dir", cache, "--out-dir", readers);
     case "enrich_reader_pack":
       return cli("enrich-readers", ...semantic, ...workIds, ...concurrency, "--reader-packs", readers, "--cache-dir", cache, ...forceArgs);
     case "prepare_videos":

@@ -132,7 +132,7 @@ const textbook: SubjectGenreBlueprint = {
     materialize("extract_core_books", "extract_guides", "extract_assessments"),
     pedagogy("course_unit_syllabus", "course_concept_normalization"),
     {
-      taskId: "digitize_assessments", title: "习题数字化与听力补音", required: false, dependsOn: ["step1_pedagogy"],
+      taskId: "digitize_assessments", title: "习题数字化与听力补音", required: false, dependsOn: ["step2_series_graph"],
       slots: ["assessments", "listening_audio"], fallbackOption: { id: "tts_listening", label: "豆包 TTS 补齐缺失听力，无试卷可跳过" },
       planSteps: (plan, _, context) => {
         const count = ids(plan, "assessments").size;

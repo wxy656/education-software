@@ -17,6 +17,7 @@ import {
   sanitizeKnowledgeGraphPackage, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
 import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
+import { planSeries, scanSeries } from "../intake/intake-planner.js";
 import { discoverSeriesPlans, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
@@ -39,13 +40,15 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "intake-scan": ["prepared-dir", "series-key", "media-root", "source-roots"],
+  "intake-plan": ["prepared-dir", "series-key", "subject-id", "title", "genre-hint", "config", "llm-base-url", "llm-api-key", "llm-model", "cache-dir"],
   "init-legacy-plans": ["prepared-dir"],
   plan: ["graph-db", "media-root", "reader-packs", "video-cache", "series", "work-ids", "goals", "force", "json", "config", "semantic-mode", "llm-base-url", "llm-model"],
   "repair-pu1": ["runtime-dir", "prepared-dir", "media-root", "work-ids", "llm-base-url", "llm-model", "llm-api-key", "concurrency"],
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
     "tts-provider", "tts-voice", "tts-base-url", "concurrency", "config", "work-ids"],
   "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force", "config", "work-ids"],
-  "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "series", "prepared-dir", "cache-dir", "concurrency", "align-mode"],
+  "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "series", "prepared-dir", "cache-dir", "concurrency", "align-mode", "config"],
   "prepare-videos": ["graph-db", "media-root", "out-dir", "series", "concurrency", "force"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
@@ -60,6 +63,8 @@ const commands = {
 } as const;
 const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
+  intake-scan --prepared-dir <dir> --series-key <key> --media-root <dir> --source-roots <dir1,dir2>
+  intake-plan --prepared-dir <dir> --series-key <key> [--subject-id english] [--title <title>] [--genre-hint <genre>] --config <file>
   init-legacy-plans --prepared-dir <dir>
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
        [--work-ids <ids>] [--goals <list>] [--force] [--json] [semantic options]
@@ -165,6 +170,21 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return arg;
   };
   const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "intake-scan" || command === "intake-plan") {
+    const location = { preparedDir: requireArg("prepared-dir"), seriesKey: requireArg("series-key") };
+    if (command === "intake-scan") {
+      const inventory = await scanSeries({ ...location, mediaRoot: requireArg("media-root"),
+        sourceRoots: requireArg("source-roots").split(",").map(s => s.trim()) });
+      console.log(JSON.stringify(inventory));
+      return;
+    }
+    const { llm } = resolvePipelineConfig({ configPath: value("config"), modeOverride: "llm",
+      llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model"), apiKey: value("llm-api-key") } });
+    const { plan, board } = await planSeries({ ...location, llmConfig: llm!, subjectId: value("subject-id") ?? "english",
+      title: value("title"), genreHint: value("genre-hint"), cacheDir: value("cache-dir") });
+    console.log(JSON.stringify({ plan, board }));
+    return;
+  }
   if (command === "init-legacy-plans") {
     const dir = requireArg("prepared-dir");
     for (const plan of createLegacyEnglishSeriesPlans(dir)) {
@@ -397,7 +417,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
           const coverText = data?.author ? `${title}${/[.!?]$/.test(title) ? "" : "."} Written by ${data.author}.` : title;
           const ids = new Set(appearances.filter(a => atomWorks.get(a.atomId) === workId).map(a => a.conceptId));
           const pack = await buildStructuredReaderPack({ workId, seriesId, title, outDir: directory, readonlyRoots,
-            preExtractedPages, coverText, cacheDir, alignMode,
+            preExtractedPages, coverText, cacheDir, alignMode, llmConfig,
             pdfPath: join(root, book.localRelPath), audioPath: join(root, audio.localRelPath),
             audioAssetId: audio.assetId, audioRelPath: audio.localRelPath, durationMs: audio.durationMs || durationMs,
             concepts: [...ids].map(id => byConcept.get(id)!) });

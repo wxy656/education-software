@@ -1,4 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { gunzipSync, gzipSync } from "node:zlib";
+import WebSocket from "ws";
+import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -163,11 +168,108 @@ export type AudioTranscript = Transcript & {
 };
 
 export interface AsrConfig {
-  baseUrl: string; apiKey: string; model?: string; cacheDir?: string; fetchImpl?: typeof fetch;
+  provider?: "openai" | "doubao"; resourceId?: string;
+  baseUrl?: string; apiKey: string; model?: string; cacheDir?: string; fetchImpl?: typeof fetch;
+}
+
+function doubaoFrame(type: number, sequence: number, payload: Buffer) {
+  const body = gzipSync(payload);
+  const header = Buffer.from([0x11, type, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  header.writeInt32BE(sequence, 4);
+  header.writeUInt32BE(body.length, 8);
+  return Buffer.concat([header, body]);
+}
+
+type SpeechSpan = { text: string; start_time: number; end_time: number };
+type DoubaoResult = { text: string; utterances: (SpeechSpan & { words?: SpeechSpan[] })[] };
+
+function doubaoResponse(frame: Buffer) {
+  const flags = frame[1] & 15;
+  let offset = (frame[0] & 15) * 4 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
+  const error = frame[1] >> 4 === 15;
+  const code = error ? frame.readUInt32BE(offset) : 0;
+  if (error) offset += 4;
+  const size = frame.readUInt32BE(offset);
+  const bytes = frame.subarray(offset + 4);
+  if (bytes.length !== size) throw new Error("Invalid Doubao ASR frame size");
+  const body = (size && (frame[2] & 15) === 1 ? gunzipSync(bytes) : bytes).toString();
+  if (error) throw new Error(`Doubao ASR ${code}: ${body}`);
+  return { last: !!(flags & 2), result: body ? JSON.parse(body).result as DoubaoResult : undefined };
+}
+
+export async function transcribeAudioDoubao(audioPath: string, {
+  apiKey, baseUrl, model = "bigmodel", resourceId = "volc.seedasr.sauc.duration", cacheDir,
+}: AsrConfig): Promise<AudioTranscript> {
+  const url = baseUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
+  const hash = semanticHash(["doubao", url, model, resourceId, await mediaFingerprint(audioPath)]);
+  const path = cacheDir && join(cacheDir, "asr-transcripts", hash + ".json");
+  const cached = path && optionalJson<AudioTranscript>(path);
+  if (cached) return cached;
+
+  const socket = new WebSocket(url, { headers: {
+    "X-Api-Key": apiKey, "X-Api-Resource-Id": resourceId, "X-Api-Request-Id": randomUUID(),
+  } });
+  const timer = setTimeout(() => socket.terminate(), 120_000);
+  let bytes = 0;
+  async function stream() {
+    const ffmpeg = spawn(resolveFfmpegBinary() ?? "ffmpeg", ["-v", "error", "-i", audioPath,
+      "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "inherit"] });
+    socket.once("close", () => ffmpeg.kill());
+    const exit = once(ffmpeg, "close");
+    let sequence = 2;
+    for await (const chunk of ffmpeg.stdout) {
+      bytes += chunk.length;
+      for (let i = 0; i < chunk.length; i += 6400) {
+        const frame = doubaoFrame(0x21, sequence++, chunk.subarray(i, i + 6400));
+        await new Promise<void>((resolve, reject) => socket.send(frame, err => err ? reject(err) : resolve()));
+      }
+      timer.refresh();
+    }
+    if ((await exit)[0] !== 0) throw new Error("ffmpeg PCM conversion failed");
+    socket.send(doubaoFrame(0x23, -sequence, Buffer.alloc(0)));
+  }
+  try {
+    const result = await new Promise<DoubaoResult>((resolve, reject) => {
+      let ready = false;
+      let latest: DoubaoResult | undefined;
+      socket.on("error", reject);
+      socket.on("close", () => reject(new Error("Doubao ASR closed before final response")));
+      socket.on("open", () => socket.send(doubaoFrame(0x11, 1, Buffer.from(JSON.stringify({
+        user: { uid: "content-pipeline" }, audio: { format: "pcm", codec: "raw", rate: 16000, bits: 16, channel: 1 },
+        request: { model_name: model, enable_nonstream: true, enable_itn: true, enable_punc: true,
+          show_utterances: true, result_type: "full" },
+      })))));
+      socket.on("message", (frame: Buffer) => {
+        try {
+          timer.refresh();
+          const response = doubaoResponse(frame);
+          if (response.result?.utterances?.length) latest = response.result;
+          if (response.last) {
+            if (!latest) throw new Error("Doubao ASR returned no timed speech");
+            resolve(latest);
+          } else if (!ready) {
+            ready = true;
+            stream().catch(reject);
+          }
+        } catch (error) { reject(error); }
+      });
+    });
+    const timed = (span: SpeechSpan) => span.start_time >= 0 && span.end_time >= span.start_time;
+    const spans = result.utterances.flatMap(u => u.words?.length && u.words.every(timed) ? u.words : [u]);
+    if (!spans.every(timed)) throw new Error("Invalid Doubao ASR timestamps");
+    const words = spans.map(span => ({ word: span.text.trim(), startMs: span.start_time, endMs: span.end_time }));
+    const transcript: AudioTranscript = { source: "remote_asr", words, durationMs: Math.round(bytes / 32),
+      text: result.text || result.utterances.map(u => u.text).join(" ") };
+    if (path) writeJson(path, transcript);
+    return transcript;
+  } finally {
+    clearTimeout(timer);
+    socket.close();
+  }
 }
 
 export async function transcribeAudioRemote(audioPath: string, {
-  baseUrl, apiKey, model = "whisper-1", cacheDir, fetchImpl = fetch,
+  baseUrl = "https://api.openai.com/v1", apiKey, model = "whisper-1", cacheDir, fetchImpl = fetch,
 }: AsrConfig): Promise<AudioTranscript> {
   const hash = semanticHash([baseUrl, model, await mediaFingerprint(audioPath)]);
   const path = cacheDir && join(cacheDir, "asr-transcripts", hash + ".json");
@@ -201,7 +303,8 @@ export async function resolveAudioTranscript({ audioPath, knownText, hasSubtitle
   audioPath: string; knownText?: string; hasSubtitles?: boolean; asrConfig?: AsrConfig; cacheDir?: string; model?: string;
 }): Promise<AudioTranscript | null> {
   if (!knownText?.trim() && !hasSubtitles && asrConfig) {
-    return transcribeAudioRemote(audioPath, { ...asrConfig, cacheDir: cacheDir ?? asrConfig.cacheDir });
+    const transcribe = asrConfig.provider === "doubao" ? transcribeAudioDoubao : transcribeAudioRemote;
+    return transcribe(audioPath, { ...asrConfig, cacheDir: cacheDir ?? asrConfig.cacheDir });
   }
   const local = await transcribeWordTimestamps(audioPath, { cacheDir, model });
   return local && { ...local, source: "local_whisper", text: knownText?.trim() || local.words.map(w => w.word).join(" ") };

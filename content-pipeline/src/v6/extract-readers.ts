@@ -7,6 +7,8 @@ import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
 import { checkContract } from "../contract.js";
 import { optionalJson, writeJson } from "./io.js";
 import { alignKnownAudio } from "./pipeline/capabilities/media.js";
+import { readingCapabilities, READER_BATCH_SIZE, runReadingEnrichmentBundle } from "./pipeline/capabilities/reading.js";
+import type { SemanticStageOptions } from "./semantic-cache.js";
 import { renderReaderPages, type PreparedReaderPage } from "./media-render.js";
 import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { baseLexeme, concept, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
@@ -294,7 +296,8 @@ function restoreEnrichment(pages: StructuredReaderPage[], previous: StructuredRe
 
 export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPath, audioAssetId, audioRelPath,
   audioPath, durationMs, concepts = [], outDir, readonlyRoots = [], includeCover, coverText, preExtractedPages,
-  cacheDir = join(outDir, ".cache"), alignMode, preserveEnrichment = true }: Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & {
+  cacheDir = join(outDir, ".cache"), alignMode, preserveEnrichment = true, llmConfig, requestJson }:
+  Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & Pick<SemanticStageOptions, "llmConfig" | "requestJson"> & {
     includeCover?: boolean; coverText?: string; preExtractedPages?: PreparedReaderPage[];
     cacheDir?: string; alignMode?: "whisper" | "silence"; preserveEnrichment?: boolean;
     pdfPath: string; audioPath?: string; outDir: string; readonlyRoots?: readonly string[];
@@ -307,6 +310,19 @@ export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPa
   const images = await renderReaderPages({ pdfPath, workId, outDir, readonlyRoots,
     includeCover, coverFallbackText: coverText ?? title, preExtractedPages });
   if (!images.some(p => !p.isCover)) throw new Error(`No story pages found in ${pdfPath}`);
+  if (llmConfig) {
+    const scans = images.filter(p => !p.text.trim());
+    for (let offset = 0; offset < scans.length; offset += READER_BATCH_SIZE) {
+      const batch = scans.slice(offset, offset + READER_BATCH_SIZE);
+      const result = await runReadingEnrichmentBundle({
+        stage: { llmConfig, requestJson, cacheDir, readonlyRoots, semanticMode: "llm" },
+        capabilities: readingCapabilities.filter(c => c.id === "ocr_page_text"), scope: `${workId}:scan-${offset}`,
+        images: batch.map(p => join(outDir, p.imageRelPath)),
+        pages: batch.map(({ pageNumber }) => ({ pageNumber, sentences: [], words: [] })),
+      });
+      batch.forEach((page, i) => { page.text = result.pages[i].text!.trim(); });
+    }
+  }
   const timing = await timeReader({ durationMs, audioPath, cacheDir, alignMode,
     pages: images.map(page => ({ ...page, ...tokenizeReaderPage(page.text, index) })) });
   const { pages } = timing;
