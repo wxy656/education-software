@@ -51,6 +51,6 @@ export function uniqueStoryPages(pages: PdfTextPage[]) {
     const duplicate = previous === key || rotationDegrees === 180 &&
       Boolean(previous) && (words(previous) === words(key) || chars(previous) === chars(key));
     previous = key;
-    return pdfPage > 2 && key && !duplicate && !/readinga-z\.com|©\s*Learning A[–-]Z|Level F Leveled Book/i.test(key);
+    return pdfPage > 2 && key && !duplicate && !/readinga-z\.com|©\s*Learning A[–-]Z|Level [A-Z0-9]+ Leveled Book/i.test(key);
   });
 }

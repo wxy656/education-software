@@ -135,6 +135,7 @@ export interface TextbookItem {
 }
 
 export interface TextbookSource {
+  pedagogyMeta?: { storyUniverse?: string; recurringCharacters?: string[]; themeHints?: string[] };
   videos: Array<SourceRef & { ajIndex: number; title: string; lessonRole: string; pageMarker?: number | null }>;
   books: Array<{ role: string; sourceAnchor: SourceAnchor }>;
   homePages?: PdfTextPage[];

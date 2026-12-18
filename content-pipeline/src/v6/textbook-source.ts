@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CleanSourceBundle } from "@education-software/contracts/pipeline-protocols";
+import type { CleanSourceBundle, SeriesPlan } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset, SourceAnchor } from "@education-software/contracts/resource-index";
 import { optionalJson, readJson } from "./io.js";
 import { syllabusPrototypes } from "./extract-textbook.js";
@@ -55,6 +55,32 @@ export function itemKeys(ref: string, assetId: string): string[] {
   if (parts[0] === "t" && parts.length === 4) return [ref, [parts[0], parts[1], parts[3]].join(":")];
   if (parts[0] === "w" && parts.length === 4) return [ref, [parts[0], parts[1], assetId, ...parts.slice(2)].join(":")];
   return [ref];
+}
+
+export function plannedTextbookBundles(plan: SeriesPlan, getAssets: (ids: Iterable<string>) => ResourceAsset[],
+  selected: (id: string) => boolean): CleanSourceBundle[] {
+  return plan.works.filter(work => selected(work.workId)).map(({ workId, title, order, assets }) => {
+    const source: TextbookSource = { books: [], videos: [], documents: [], items: [], conflicts: {} };
+    const resourceAssets = getAssets(assets.flatMap(slot => slot.assetIds));
+    const byId = new Map(resourceAssets.map(asset => [asset.assetId, asset]));
+    const sourceAnchors: SourceAnchor[] = [];
+    for (const { role, assetIds, pageRange, options } of assets) for (const id of assetIds) {
+      const asset = byId.get(id)!;
+      const sourceAnchor = lockAnchor(asset, workId, pageRange && { pdfPage: pageRange[0], endPdfPage: pageRange[1] });
+      sourceAnchors.push(sourceAnchor);
+      if (asset.mediaKind === "video") {
+        source.videos.push({ assetId: id, localRelPath: asset.localRelPath, ajIndex: source.videos.length + 1,
+          title, lessonRole: "teaching", ...options });
+      } else if (["student_book", "activity_book", "teacher_book", "home_booklet"].includes(role)) {
+        source.books.push({ role, sourceAnchor });
+      } else if (["guides", "assessments", "worksheet", "unit_assessment"].includes(role)) {
+        const kind = role === "guides" ? "guide" : role === "worksheet" ? role : "unit_assessment";
+        source.documents.push({ assetId: id, title, kind, sourceAnchor, ...options });
+      }
+    }
+    return { work: { workId, title, order, seriesId: plan.seriesId }, genre: plan.genre,
+      resourceAssets, sourceAnchors, metadata: { ...source } };
+  });
 }
 
 export function loadTextbookBundles(

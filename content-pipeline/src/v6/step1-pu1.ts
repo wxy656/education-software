@@ -28,7 +28,7 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, tasks
   const sb = source.books.find(book => book.role === "student_book")?.sourceAnchor;
   const pages = sb?.pdfPage ? Array.from({ length: (sb.endPdfPage ?? sb.pdfPage) - sb.pdfPage + 1 }, (_, i) => sb.pdfPage! + i) : [];
   const plan = await bundle([courseSyllabus, courseConcepts],
-    { guides, books: source.books.filter(b => sources.has(b.sourceAnchor.assetId)), homePages: source.homePages }, (row, finalAttempt) => {
+    { guides, pedagogyMeta: source.pedagogyMeta, books: source.books.filter(b => sources.has(b.sourceAnchor.assetId)), homePages: source.homePages }, (row, finalAttempt) => {
       checkPu1Coverage(guides, row);
       for (const target of row.targets) requireValid(sources.has(target.assetId), "Unknown syllabus asset " + target.assetId);
       checkThemes(genre, row, finalAttempt);
@@ -36,6 +36,7 @@ export async function pu1(builder: ProfileBuilder, source: TextbookSource, tasks
       for (const c of row.concepts) requireValid(row.targets[c.targetIndex], "Invalid targetIndex " + c.targetIndex);
     }, sb ? pdf(sb, pages) : []);
   setStory(work, plan);
+  if (source.pedagogyMeta?.storyUniverse) work.storyUniverse = source.pedagogyMeta.storyUniverse;
   work.discourseProfile = plan.discourseProfile;
   work.storyArcNote ??= plan.storyline ?? undefined;
   for (const c of plan.concepts) {

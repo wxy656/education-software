@@ -118,6 +118,9 @@ const formulas: Record<string, string> = {
   offers: "主动提供｜Would you like …? / Here you are.",
 };
 
+formulas.lets_verb = formulas.suggestions;
+formulas.whose_question = formulas.whose_questions;
+
 const sounds: Record<string, string> = {
   a_e: "a_e → /eɪ/", ai: "ai → /eɪ/", i_e: "i_e → /aɪ/", ou: "ou → /aʊ/", s: "s → /s/",
   sion: "sion → /ʒn/", tr: "tr → /tr/", k_spellings: "c / k / ck → /k/", h: "h → /h/",
@@ -129,6 +132,7 @@ function cleanRule(c: GraphConcept) {
   const rule = c.taxonomyRuleId ?? (phonics ? phonicsRuleId(c.prototype) : grammarRuleId(c.prototype, c.displayText));
   Object.assign(c, taxonomyFields(rule));
   const labels = phonics ? sounds : formulas;
+  if (!labels[c.prototype] && c.displayText?.trim() && c.displayText.trim() !== c.prototype) return;
   const formula = labels[c.prototype] ?? (rule && labels[rule]);
   if (!formula) return;
   if (phonics) {
@@ -141,6 +145,10 @@ function cleanRule(c: GraphConcept) {
 
 export function syllabusPrototypes(rows: TextbookSource["legacyKnowledge"] = []) {
   return unique(rows.flatMap(knowledgeFrom).flatMap(c => [c.prototype, normalizePrototype(c.displayText!)]));
+}
+
+function characterNames(source: TextbookSource, seriesId: string) {
+  return source.pedagogyMeta?.recurringCharacters ?? (seriesId === "series:pu1" ? farmNames : []);
 }
 
 export function curatePu1(profile: WorkProfile, source: TextbookSource) {
@@ -167,7 +175,7 @@ export function curatePu1(profile: WorkProfile, source: TextbookSource) {
     c.displayText = text;
     const key = normalizePrototype(text);
     const fragment = c.subtype === "chunk" && !c.taxonomyRuleId
-      && (wordsIn(text).length >= 3 || detectNames(text, farmNames).length > 0);
+      && (wordsIn(text).length >= 3 || detectNames(text, characterNames(source, profile.work.seriesId)).length > 0);
     const required = core.has(c.prototype) || core.has(key) || categories.has(c.prototype) || categories.has(key);
     c.syllabusTier = required ? "core" : fragment ? "story_fragment" : "supporting";
     const themes = themesFor(text, c.meaningBrief, categories.get(c.prototype) ?? categories.get(key));
@@ -207,9 +215,13 @@ export function primaryTextbookAtom(atoms: LearningAtom[]) {
     ?? atoms[0];
 }
 
+export { curatePu1 as curateTextbook };
+
 export function extractTextbook(builder: ProfileBuilder, source: TextbookSource, rule = true): void {
   const { profile, atom, asset, learn } = builder;
   const { work } = profile;
+  const pu1 = work.seriesId === "series:pu1";
+  const hints = source.pedagogyMeta?.themeHints ?? (pu1 ? syllabusThemes[work.order] ?? [] : []);
   const legacy = rule ? source.legacyKnowledge ?? [] : [];
   const anchorFor = (anchor: RawAnchor, override?: Partial<SourceAnchor>) => lockAnchor(anchor, work.workId, override);
   const byAsset = new Map<string, LearningAtom>();
@@ -295,7 +307,7 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
     for (const { term, displayText, meaning, category } of doc.vocabulary ?? []) {
       const display = (term ?? displayText)?.trim();
       if (!display) continue;
-      const concepts = vocabularyConcepts(display, meaning, [category, work.title, ...(syllabusThemes[work.order] ?? [])]
+      const concepts = vocabularyConcepts(display, meaning, [category, work.title, ...hints]
         .join(" ").replaceAll("_", " "), undefined, category);
       for (const knowledge of concepts) learn(knowledge, sourceAtom, sourceAtom.sourceAnchor, role);
     }
@@ -367,10 +379,11 @@ export function extractTextbook(builder: ProfileBuilder, source: TextbookSource,
 
 
   const context = source.documents.flatMap(doc => doc.context ?? []).join(" ");
-  work.storyUniverse = work.workId === "pu1_prea1" ? undefined : "Friendly Farm";
-  work.characters = detectNames(legacy.flatMap(row => row.canonicalExamples ?? []).join(" "), farmNames);
+  work.storyUniverse = source.pedagogyMeta?.storyUniverse
+    ?? (!source.pedagogyMeta && pu1 && work.workId !== "pu1_prea1" ? "Friendly Farm" : undefined);
+  work.characters = detectNames(legacy.flatMap(row => row.canonicalExamples ?? []).join(" "), characterNames(source, work.seriesId));
   work.synopsis = source.documents.flatMap(doc => doc.context ?? []).find(Boolean);
-  work.themeIds = taxonomyIds("themes", [...(syllabusThemes[work.order] ?? []), ...themesFor(work.title, context)]);
+  work.themeIds = taxonomyIds("themes", [...hints, ...themesFor(work.title, context)]);
   const objectives = unique(source.documents.flatMap(doc => doc.learningObjectives ?? []));
   work.discourseProfile = { kind: "textbook_unit", topic: work.title, objectives };
   curatePu1(profile, source);

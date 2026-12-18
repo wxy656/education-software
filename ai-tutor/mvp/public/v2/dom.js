@@ -86,7 +86,8 @@ const covers = {
 }
 export function thumbUrlFor(item, size) {
   if (item?.thumbnailUrl) return item.thumbnailUrl
-  const paper = item?.seriesId === 'series:pu1' && (item.setKind === 'unit_paper' || size === 'paper')
+  if (item?.coverRelPath) return '/api/v2/content/' + item.coverRelPath
+  const paper = (item?.genre === 'structured_textbook' || item?.seriesId === 'series:pu1') && (item.setKind === 'unit_paper' || size === 'paper')
   const fallback = item?.subjectId === 'math' ? 'space-math' :
     item?.subjectId === 'classical_poetry' ? 'space-poetry' : 'series-pu1'
   return '/v2/thumbs/' + (paper ? 'paper-pu1' : covers[item?.seriesId] ?? fallback) + '.webp'

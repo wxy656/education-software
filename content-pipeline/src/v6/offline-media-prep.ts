@@ -205,7 +205,8 @@ export async function prepareOfflineMedia(
     const draft = atom.preparedAdaptationDraft!;
     const ref = draft.sourceAnchor;
     const relPath = profile.resourceAssets.find(asset => asset.assetId === ref.assetId)?.localRelPath ?? ref.localRelPath;
-    const imageRelPath = `prepared-media/pu1/${atom.atomId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.webp`;
+    const seriesKey = profile.work.seriesId.replace(/^series:/, "");
+    const imageRelPath = `prepared-media/${seriesKey}/${atom.atomId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.webp`;
     const output = outputPath(relativePath(outDir, imageRelPath), protectedInputs);
     let source = "";
     if (mediaMode === "real") {

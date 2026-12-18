@@ -10,7 +10,9 @@ import { outputPath } from "../output-path.js";
 import { probeDurations } from "./duration-probe.js";
 import type { SemanticMode } from "./semantic-config.js";
 import { optionalJson, readJson } from "./io.js";
-import { loadTextbookBundles } from "./textbook-source.js";
+import { discoverSeriesPlans } from "../intake/series-registry.js";
+import type { SeriesPlan } from "@education-software/contracts";
+import { loadTextbookBundles, plannedTextbookBundles } from "./textbook-source.js";
 import { lockAnchor, type ChapterSource, type EpisodeSource, type LessonPlan, type ReaderQuiz,
   type ReaderSource, type SourceRef } from "./source-data.js";
 
@@ -196,9 +198,10 @@ export function inventoryAssets(preparedDir: string): GetAssets {
 }
 
 export function cleanSourceBundles({
-  preparedDir, mediaRoot, outDir, slice = "small", seriesIds, workIds, semanticMode = "rule",
+  preparedDir, mediaRoot, outDir, slice = "small", seriesIds, workIds, plans = discoverSeriesPlans(preparedDir), semanticMode = "rule",
 }: {
   preparedDir: string; mediaRoot: string; outDir: string; slice?: BuildSlice;
+  plans?: readonly SeriesPlan[];
   seriesIds?: readonly string[]; workIds?: readonly string[]; semanticMode?: SemanticMode;
 }): CleanSourceBundle[] {
   const readonlyRoots = [preparedDir, mediaRoot];
@@ -206,21 +209,32 @@ export function cleanSourceBundles({
   const read: Read = path => readJson(join(preparedDir, path));
   const maybe: MaybeRead = path => optionalJson(join(preparedDir, path));
   const explicit = typeof slice === "object" ? slice : undefined;
-  const requestedSeries = new Set((seriesIds ?? explicit?.seriesIds ?? ENGLISH_SERIES.map(s => s.seriesId)).map(seriesId));
+  const available: readonly GraphSeries[] = plans.length ? plans : ENGLISH_SERIES;
+  const requestedSeries = new Set((seriesIds ?? explicit?.seriesIds ?? available.map(s => s.seriesId)).map(seriesId));
   const requestedWorks = workIds ?? explicit?.workIds;
   const workSet = requestedWorks ? new Set(requestedWorks) : undefined;
-  const selected = (id: string) => workSet ? workSet.has(id) : slice !== "small" || smallWorks.has(id);
   for (const id of requestedSeries) {
-    if (!ENGLISH_SERIES.some(series => series.seriesId === id)) throw new Error(`Unknown series: ${id}`);
+    if (!available.some(series => series.seriesId === id)) throw new Error(`Unknown series: ${id}`);
   }
-  const getAssets = inventoryAssets(preparedDir);
-  // Explicit work lists can target a single genre even when only that genre's fixtures are present.
-  const prefixes = ["pu1_", "peppa_s01e", "peppa_s02e", "raz_f", "flyguy_"];
-  const bundles = ENGLISH_SERIES.flatMap((series, index) => {
-    if (!requestedSeries.has(series.seriesId) || (workSet && ![...workSet].some(id => id.startsWith(prefixes[index])))) return [];
+  let inventory: GetAssets | undefined;
+  const getAssets: GetAssets = ids => (inventory ??= inventoryAssets(preparedDir))(ids);
+  const bundles = available.flatMap(series => {
+    if (!requestedSeries.has(series.seriesId)) return [];
+    const plan = plans.find(p => p.seriesId === series.seriesId);
+    const key = series.seriesId.slice(7);
+    const season = plan?.legacyAdapter?.season ?? Number(key.at(-1));
+    const prefix = series.genre === "authentic_video" ? key.replace(/s(\d+)$/, (_, n) => "s" + n.padStart(2, "0") + "e") : key;
+    if (workSet && ![...workSet].some(id => plan?.works.length ? plan.works.some(w => w.workId === id) : id.startsWith(prefix))) return [];
+    const selected = (id: string) => workSet ? workSet.has(id) : slice !== "small" || smallWorks.has(id) || !!plan && !plan.legacyAdapter;
+    if (plan && !plan.legacyAdapter) {
+      const prepared = maybe<CleanSourceBundle[]>(`series/${plan.seriesKey}/clean-source-bundles.json`);
+      if (prepared) return prepared.filter(bundle => selected(bundle.work.workId));
+      if (plan.genre === "structured_textbook") return plannedTextbookBundles(plan, getAssets, selected);
+      throw new Error(`Missing clean-source-bundles.json for ${plan.seriesId}`);
+    }
     switch (series.genre) {
       case "structured_textbook": return loadTextbookBundles(preparedDir, getAssets, selected, semanticMode === "rule");
-      case "authentic_video": return peppaBundles(index, read, maybe, getAssets, selected, semanticMode === "rule");
+      case "authentic_video": return peppaBundles(season, read, maybe, getAssets, selected, semanticMode === "rule");
       case "graded_reader": return readerBundles(read, maybe, getAssets, selected);
       case "chapter_book": return chapterBundles(read, maybe, getAssets, selected, semanticMode === "rule");
     }
@@ -231,6 +245,11 @@ export function cleanSourceBundles({
   }
   const pdfs = new Map<CleanSourceBundle, string>();
   for (const bundle of bundles) {
+    const plan = plans.find(p => p.seriesId === bundle.work.seriesId);
+    const hints = plan?.works.find(work => work.workId === bundle.work.workId)?.themeHints;
+    if (bundle.genre === "structured_textbook" && (plan?.pedagogyMeta || hints)) {
+      bundle.metadata!.pedagogyMeta = { ...plan?.pedagogyMeta, themeHints: hints };
+    }
     const ref = bundle.genre === "graded_reader" ? (bundle.metadata as unknown as ReaderSource).book
       : bundle.genre === "structured_textbook" ? (bundle.metadata as unknown as TextbookSource).books
         .find(book => book.role === "home_booklet")?.sourceAnchor : undefined;
@@ -241,13 +260,17 @@ export function cleanSourceBundles({
     if (bundle.genre === "graded_reader") bundle.metadata!.uniqueStoryPages = uniqueStoryPages(pages(path));
     else {
       const n = bundle.work.order;
-      bundle.metadata!.homePages = pages(path).filter(page => [2 * n, 2 * n + 1, 19 + n].includes(page.pdfPage));
+      const anchor = (bundle.metadata as unknown as TextbookSource).books.find(book => book.role === "home_booklet")!.sourceAnchor;
+      const { pdfPage, endPdfPage = pdfPage } = anchor;
+      bundle.metadata!.homePages = pages(path).filter(page => pdfPage !== undefined
+        ? page.pdfPage >= pdfPage && page.pdfPage <= endPdfPage!
+        : bundle.work.seriesId === "series:pu1" && [2 * n, 2 * n + 1, 19 + n].includes(page.pdfPage));
     }
   }
   const media = new Map<string, ResourceAsset>();
   for (const bundle of bundles) {
     for (const asset of bundle.resourceAssets) {
-      if (asset.collection === "power-up-aj-l1" || bundle.sourceAnchors.some(anchor => anchor.assetId === asset.assetId
+      if (bundle.sourceAnchors.some(anchor => anchor.assetId === asset.assetId
         && (asset.mediaKind === "audio" || asset.mediaKind === "video")) ||
         (bundle.metadata?.videos as Array<SourceRef> | undefined)?.some(video => video.assetId === asset.assetId)) {
         media.set(asset.assetId, asset);
@@ -260,6 +283,6 @@ export function cleanSourceBundles({
       ? { ...asset, durationMs: durations.get(asset.assetId) } : asset) };
     checkContract("cleanSourceBundle", result, bundle.work.workId);
     return result;
-  }).sort((a, b) => ENGLISH_SERIES.findIndex(s => s.seriesId === a.work.seriesId)
-      - ENGLISH_SERIES.findIndex(s => s.seriesId === b.work.seriesId) || a.work.order - b.work.order);
+  }).sort((a, b) => available.findIndex(s => s.seriesId === a.work.seriesId)
+      - available.findIndex(s => s.seriesId === b.work.seriesId) || a.work.order - b.work.order);
 }

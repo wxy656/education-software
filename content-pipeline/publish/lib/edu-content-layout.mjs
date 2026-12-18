@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { exportKnowledgeGraphPackage, exportSeriesPackSlice } from '@education-software/knowledge-graph';
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 
-export const series = {
+const legacyCollections = {
   pu1: ['power-up-aj-l1', 'power-up-l1'],
   peppa_s1: ['peppa-s1'],
   peppa_s2: ['peppa-s2'],
@@ -13,8 +14,47 @@ export const series = {
   flyguy: ['fly-guy'],
 };
 
-export function resolveSeriesKey(id) {
-  return Object.keys(series).find(key => id === `series:${key}` || series[key].includes(id));
+const legacyGenres = {
+  pu1: 'structured_textbook', peppa_s1: 'authentic_video', peppa_s2: 'authentic_video',
+  raz_f: 'graded_reader', flyguy: 'chapter_book',
+};
+
+export function contentLayout(pkg, preparedDir, selection) {
+  const ids = typeof selection === 'string' ? selection.split(',').map(id => id.trim()) : selection;
+  const plans = new Map();
+  const root = preparedDir && join(preparedDir, 'series');
+  if (root && existsSync(root)) for (const key of readdirSync(root)) {
+    const file = join(root, key, 'series-plan.json');
+    if (!existsSync(file)) continue;
+    const plan = JSON.parse(readFileSync(file, 'utf8'));
+    plans.set(plan.seriesId ?? 'series:' + key, plan);
+  }
+  const series = pkg.series.map(({ seriesId, genre }) => {
+    const key = seriesId.replace(/^series:/, '');
+    const plan = plans.get(seriesId);
+    const seriesKey = plan?.seriesKey ?? key;
+    if (!/^[a-z0-9_-]+$/.test(seriesKey)) throw new Error(`Invalid series key: ${seriesKey}`);
+    return { seriesId, seriesKey, genre, collections: plan?.collections ?? legacyCollections[key] ?? [],
+      cover: plan?.publish?.coverSourceRelPath };
+  });
+  const selected = series.filter(s => !ids || ids.includes(s.seriesKey) || ids.includes(s.seriesId));
+  for (const id of ids ?? []) {
+    if (!selected.some(s => s.seriesKey === id || s.seriesId === id)) throw new Error(`Unknown series: ${id}`);
+  }
+  const owners = new Map();
+  const works = new Map(pkg.works.map(w => [w.workId, w.seriesId]));
+  const refs = new Map();
+  for (const atom of pkg.atoms) refs.set(atom.sourceAnchor.assetId, works.get(atom.workId));
+  for (const lesson of pkg.lessons ?? []) if (lesson.mediaAssetId) refs.set(lesson.mediaAssetId, lesson.seriesId);
+  for (const set of pkg.exerciseSets ?? []) if (set.printableAssetId) refs.set(set.printableAssetId, set.seriesId);
+  for (const s of selected) {
+    const slice = exportSeriesPackSlice(pkg, s.seriesId, s);
+    for (const a of slice.resourceAssets) {
+      if (!refs.has(a.assetId) || refs.get(a.assetId) === s.seriesId) owners.set(a.assetId, s);
+    }
+  }
+  return { selected, owners, assets: pkg.resourceAssets,
+    printableAssetIds: new Set((pkg.exerciseSets ?? []).map(set => set.printableAssetId).filter(Boolean)) };
 }
 
 export function safeCacheName(assetId) {
@@ -29,6 +69,8 @@ export const repoRoot = resolve(import.meta.dirname, '../../..');
 
 export function contentArgs(options) {
   const { values } = parseArgs({ options: {
+    series: { type: 'string' }, 'prepared-dir': { type: 'string' },
+    'thumbs-dir': { type: 'string', default: join(repoRoot, 'ai-tutor/mvp/public/v2/thumbs') },
     'content-root': { type: 'string', default: '/data/edu-content' },
     'runtime-dir': { type: 'string', default: join(repoRoot, 'runtime-data/english-v6') },
     'media-root': { type: 'string', default: '/data/英语资料' },
@@ -42,27 +84,29 @@ export function contentArgs(options) {
       throw new Error(`输出目录不能位于源目录内: ${source}`);
     }
   }
-  return { contentRoot, mediaRoot, runtimeDir, values };
+  return { contentRoot, mediaRoot, runtimeDir, values, series: values.series, preparedDir: values['prepared-dir'], thumbsDir: values['thumbs-dir'] };
 }
 
-export function readAssets(runtimeDir, videosOnly = false) {
+export function readAssets(runtimeDir, preparedDir, selection) {
   const db = new DatabaseSync(join(runtimeDir, 'knowledge-graph.sqlite'), { readOnly: true });
   try {
-    const assets = db.prepare(`SELECT asset_id AS assetId, collection, media_kind AS mediaKind,
-      local_rel_path AS localRelPath FROM resource_assets ${videosOnly ? "WHERE media_kind='video'" : ''}`).all();
-    const printableAssetIds = new Set();
-    if (!videosOnly) {
-      for (const { id } of db.prepare("SELECT DISTINCT json_extract(data, '$.printableAssetId') AS id FROM exercise_sets").all()) {
-        if (id) printableAssetIds.add(id);
-      }
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='series'").get()) {
+      return contentLayout(exportKnowledgeGraphPackage(join(runtimeDir, 'knowledge-graph.sqlite')), preparedDir, selection);
     }
-    return { assets, printableAssetIds };
+    const assets = db.prepare(`SELECT asset_id AS assetId, collection, media_kind AS mediaKind,
+      local_rel_path AS localRelPath FROM resource_assets`).all();
+    const printableAssetIds = new Set();
+    for (const { id } of db.prepare("SELECT DISTINCT json_extract(data, '$.printableAssetId') AS id FROM exercise_sets").all()) {
+      if (id) printableAssetIds.add(id);
+    }
+    const selected = Object.entries(legacyGenres).map(([seriesKey, genre]) => ({ seriesKey, genre, seriesId: 'series:' + seriesKey }));
+    return { assets, printableAssetIds, selected };
   } finally {
     db.close();
   }
 }
 
-export function planSeriesAssetPaths(assets, printableAssetIds, mediaRoot) {
+export function planSeriesAssetPaths(assets, printableAssetIds, mediaRoot, owners) {
   const plan = new Map();
   const audioGroups = new Map();
   function add(assetId, seriesKey, subdir, name, sourceKind = 'media') {
@@ -70,29 +114,33 @@ export function planSeriesAssetPaths(assets, printableAssetIds, mediaRoot) {
   }
   for (const asset of assets) {
     const { assetId, collection, mediaKind, localRelPath } = asset;
-    const key = resolveSeriesKey(collection);
+    const owner = owners?.get(assetId);
+    const key = owners ? owner?.seriesKey : Object.keys(legacyCollections).find(k => legacyCollections[k].includes(collection));
+    if (!key) continue;
+    const genre = owner?.genre ?? legacyGenres[key];
     const name = basename(localRelPath);
-    if (mediaKind === 'video' && key === 'pu1') {
-      add(assetId, key, 'videos', name, 'transcode');
-    } else if (mediaKind === 'video' && (key === 'peppa_s1' || key === 'peppa_s2')) {
-      add(assetId, key, 'videos', name, 'video-cache');
-    } else if (mediaKind === 'subtitle' && key === 'peppa_s1') {
+    if (mediaKind === 'video') {
+      add(assetId, key, 'videos', name, genre === 'structured_textbook' ? 'transcode' : 'video-cache');
+    } else if (mediaKind === 'subtitle') {
       add(assetId, key, 'subtitles', name);
-    } else if (mediaKind === 'audio' && (key === 'raz_f' || key === 'flyguy')) {
-      add(assetId, key, 'audio', name);
-    } else if (mediaKind === 'audio' && collection === 'power-up-l1') {
-      if (!audioGroups.has(name)) audioGroups.set(name, []);
-      audioGroups.get(name).push(asset);
+    } else if (mediaKind === 'audio') {
+      const group = join(key, name);
+      if (!audioGroups.has(group)) audioGroups.set(group, []);
+      audioGroups.get(group).push(asset);
     } else if ((mediaKind === 'pdf' || mediaKind === 'docx') && printableAssetIds.has(assetId)) {
-      add(assetId, 'pu1', 'printable-pdfs', name);
+      add(assetId, key, 'printable-pdfs', name);
     }
   }
-  for (const [name, group] of audioGroups) {
+  for (const [groupPath, group] of audioGroups) {
+    const key = dirname(groupPath), name = basename(groupPath);
     const byHash = Map.groupBy(group, asset => group.length === 1 ? '' : sha256File(join(mediaRoot, asset.localRelPath)));
-    for (const matches of byHash.values()) {
+    const used = new Set();
+    for (const [hash, matches] of byHash) {
       const parent = basename(dirname(matches[0].localRelPath));
-      const target = byHash.size === 1 ? name : `${parent}__${name}`;
-      for (const { assetId } of matches) add(assetId, 'pu1', 'audio', target);
+      let target = byHash.size === 1 ? name : `${parent}__${name}`;
+      if (used.has(target)) target = `${hash}__${name}`;
+      used.add(target);
+      for (const { assetId } of matches) add(assetId, key, 'audio', target);
     }
   }
   return plan;

@@ -20,6 +20,7 @@ import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY } from "./task-scheduler.js
 
 export interface DigitizeV23Options {
   graphDb: string;
+  workIds?: readonly string[];
   mediaRoot: string;
   outDir: string;
   llmConfig?: ResolvedOpenAiConfig;
@@ -32,10 +33,11 @@ export interface DigitizeV23Options {
   concurrency?: number;
 }
 
-function addReaderQuizzes(pkg: KnowledgeGraphPackage) {
+function addReaderQuizzes(pkg: KnowledgeGraphPackage, selected: Set<string>) {
+  const readers = new Set(pkg.series.filter(series => series.genre === "graded_reader").map(s => s.seriesId));
   const existing = new Set(pkg.atoms.filter(atom => atom.atomType === "reader_quiz_item").map(atom => atom.workId));
-  for (const book of pkg.atoms.filter(atom => atom.atomType === "reader_text" && !existing.has(atom.workId))) {
-    const pages = pkg.textChunks?.filter(chunk => chunk.atomId === book.atomId && chunk.seriesId === "series:raz_f" && !chunk.isIntro) ?? [];
+  for (const book of pkg.atoms.filter(atom => atom.atomType === "reader_text" && selected.has(atom.workId) && !existing.has(atom.workId))) {
+    const pages = pkg.textChunks?.filter(chunk => chunk.atomId === book.atomId && readers.has(chunk.seriesId) && !chunk.isIntro) ?? [];
     const questions = pages.flatMap(page => {
       const sentence = page.text.replace(/^\s*\d+\s*/, "").replace(/\s+/g, " ").match(/^[^.!?•]+[.!?]/)?.[0];
       const word = sentence?.match(/\b[a-zA-Z]{4,}\b/g)?.at(-1);
@@ -57,9 +59,9 @@ function addReaderQuizzes(pkg: KnowledgeGraphPackage) {
 }
 
 async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string | undefined, options: DigitizeV23Options,
-  itemsDir: string, inFlight: Map<string, Promise<boolean>>) {
+  seriesKey: string, inFlight: Map<string, Promise<boolean>>) {
   const { graphDb, mediaRoot, outDir } = options;
-  const legacy = `prepared-media/pu1/${item.atomId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.webp`;
+  const legacy = `prepared-media/${seriesKey}/${item.atomId.replace(/[^a-zA-Z0-9_-]+/g, "_")}.webp`;
   const prepared = [item.imageRelPath, legacy].flatMap(file => file ? [join(outDir, file), join(dirname(graphDb), file)] : []).find(existsSync);
   const anchor = atom.preparedAdaptationDraft?.sourceAnchor ?? item.sourceAnchor;
   const source = path && /\.(pdf|docx)$/i.test(path) ? join(mediaRoot, path) : undefined;
@@ -67,8 +69,9 @@ async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string |
   const fingerprint = prepared ? semanticHash(await readFile(prepared)) : source && await mediaFingerprint(source);
   if (!fingerprint) return;
   const hash = semanticHash([fingerprint, anchor.pdfPage, source?.endsWith(".docx") || !anchor.pdfPage ? query : ""]);
-  const relative = `prepared-media/pu1-items/${hash}.webp`;
-  const output = join(itemsDir, `${hash}.webp`);
+  const relative = `prepared-media/${seriesKey}-items/${hash}.webp`;
+  const output = outputPath(join(options.outDir, relative), [options.mediaRoot]);
+  await mkdir(dirname(output), { recursive: true });
   let ready = inFlight.get(relative);
   if (!ready) {
     ready = (async () => {
@@ -87,14 +90,15 @@ async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string |
   if (await ready) item.imageRelPath = relative;
 }
 
-async function synthesize(item: ExerciseItem, options: DigitizeV23Options, audioDir: string, inFlight: Map<string, Promise<void>>) {
+async function synthesize(item: ExerciseItem, options: DigitizeV23Options, seriesKey: string, inFlight: Map<string, Promise<void>>) {
   if (item.audioAssetId || !options.ttsProvider || options.ttsProvider === "none") return;
   const provider = options.ttsProvider;
   const { voice, model } = speechDefaults(provider, options.ttsVoice);
   const input = item.audioScript || item.prompt;
   const hash = semanticHash([model, voice, input]);
-  const relative = `prepared-media/pu1-audio/${hash}.mp3`;
-  const output = join(audioDir, `${hash}.mp3`);
+  const relative = `prepared-media/${seriesKey}-audio/${hash}.mp3`;
+  const output = outputPath(join(options.outDir, relative), [options.mediaRoot]);
+  await mkdir(dirname(output), { recursive: true });
   let ready = inFlight.get(relative);
   if (!ready) {
     ready = (async () => {
@@ -121,6 +125,9 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   const local = llmConfig && ["127.0.0.1", "localhost"].includes(new URL(llmConfig.baseUrl).hostname);
   const target = outputPath(join(outDir, "knowledge-graph.sqlite"), [mediaRoot]);
   const pkg = exportKnowledgeGraphPackage(graphDb);
+  const selected = new Set(options.workIds ?? pkg.works.map(w => w.workId));
+  const keys = new Map(pkg.works.map(w => [w.workId, w.seriesId.replace(/^series:/, "")]));
+  const workSeriesKey = (workId: string) => keys.get(workId)!;
   const limit = createLimiter(options.concurrency ?? DEFAULT_PIPELINE_CONCURRENCY);
   const semantic = { semanticMode: "llm" as const, requestJson, readonlyRoots: [mediaRoot],
     llmConfig: local ? { ...llmConfig, timeoutMs: Math.max(llmConfig.timeoutMs, 300_000) } : llmConfig,
@@ -132,7 +139,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   if (llmConfig || requestJson) {
     const mapped = new Set(pkg.appearances.map(link => link.atomId));
     const courses = new Set(pkg.series.filter(s => s.genre === "structured_textbook").map(s => s.seriesId));
-    for (const { workId } of pkg.works.filter(work => courses.has(work.seriesId))) {
+    for (const { workId } of pkg.works.filter(work => selected.has(work.workId) && courses.has(work.seriesId))) {
       const atoms = pkg.atoms.filter(atom => atom.workId === workId);
       const missing = atoms.filter(atom => ["lecture_segment", "workbook_walkthrough"].includes(atom.atomType) && !mapped.has(atom.atomId));
       if (!missing.length) continue;
@@ -158,25 +165,21 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
       delete pkg.conceptStats;
     }
   }
-  addReaderQuizzes(pkg);
-  const { lessons, exerciseSets } = buildDefaultLessonsAndExerciseSets(pkg);
+  addReaderQuizzes(pkg, selected);
+  const { lessons, exerciseSets } = buildDefaultLessonsAndExerciseSets({ ...pkg, works: pkg.works.filter(w => selected.has(w.workId)) });
   const atoms = new Map(pkg.atoms.map(atom => [atom.atomId, atom]));
   const assets = new Map(pkg.resourceAssets.map(asset => [asset.assetId, asset.localRelPath]));
   const all = exerciseSets.flatMap(set => set.sections.flatMap(section => section.items));
   const items = [...new Set(all)];
   const batches = new Map<string, ExerciseItem[]>();
-  const itemsDir = outputPath(join(outDir, "prepared-media/pu1-items"), [mediaRoot]);
-  const audioDir = outputPath(join(outDir, "prepared-media/pu1-audio"), [mediaRoot]);
   const imageJobs = new Map<string, Promise<boolean>>();
   const audioJobs = new Map<string, Promise<void>>();
-  await mkdir(itemsDir, { recursive: true });
-  await mkdir(audioDir, { recursive: true });
   await Promise.all(items.map(item => limit(async () => {
     const atom = atoms.get(item.atomId)!;
     const anchor = atom.preparedAdaptationDraft?.sourceAnchor ?? item.sourceAnchor;
     if (atom.atomType !== "reader_quiz_item" && (item.imageRelPath || atom.atomType === "paper_or_oral_item"
       || /picture|visual|image|listen|match|colour|color|图/i.test(`${item.interactionFormId} ${item.prompt} ${item.passage}`))) {
-      await illustrate(item, atom, anchor.localRelPath ?? assets.get(anchor.assetId), options, itemsDir, imageJobs);
+      await illustrate(item, atom, anchor.localRelPath ?? assets.get(anchor.assetId), options, workSeriesKey(atom.workId), imageJobs);
     }
   })));
   if (llmConfig || requestJson) for (const item of items) {
@@ -232,11 +235,14 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
     })());
   }
   await Promise.all(jobs);
-  await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options, audioDir, audioJobs))));
+  await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options, workSeriesKey(atoms.get(item.atomId)!.workId), audioJobs))));
   for (const set of exerciseSets) set.modalityCounts = counts(set.sections.flatMap(section => section.items.map(item => item.modality)));
   const validation = validateElectronicExerciseSets(exerciseSets);
   if (!validation.ok) throw new Error(validation.errors.join("; "));
-  writeKnowledgeGraphSqlite(target, { ...pkg, lessons, exerciseSets });
+  writeKnowledgeGraphSqlite(target, { ...pkg,
+    lessons: [...(pkg.lessons ?? []).filter(l => !selected.has(l.workId)), ...lessons],
+    exerciseSets: [...(pkg.exerciseSets ?? []).filter(s => !selected.has(s.workId)), ...exerciseSets],
+  });
   const report = { lessons: lessons.length, exerciseSets: exerciseSets.length, items: all.length, mappedVideoUnits,
     setKind: counts(exerciseSets.map(set => set.setKind)), seriesId: counts(exerciseSets.map(set => set.seriesId)),
     modality: counts(all.map(item => item.modality)), audioSource: counts(all.flatMap(item => item.audioSource ?? [])) };

@@ -10,12 +10,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { WeeklyDeliveryBundle } from "@education-software/contracts";
-import type { LearningAtom } from "@education-software/contracts/graph-protocol";
+import type { GraphSeries, LearningAtom } from "@education-software/contracts/graph-protocol";
 import type { CleanSourceBundle, SeriesGraph, ShelfBridge, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import {
-  assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage,
+  assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, exportSeriesPackSlice,
   sanitizeKnowledgeGraphPackage, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite,
 } from "@education-software/knowledge-graph";
+import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
+import { discoverSeriesPlans, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
@@ -37,6 +39,7 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "init-legacy-plans": ["prepared-dir"],
   plan: ["graph-db", "media-root", "reader-packs", "video-cache", "series", "work-ids", "goals", "force", "json", "config", "semantic-mode", "llm-base-url", "llm-model"],
   "repair-pu1": ["runtime-dir", "prepared-dir", "media-root", "work-ids", "llm-base-url", "llm-model", "llm-api-key", "concurrency"],
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
@@ -47,16 +50,17 @@ const commands = {
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
   "prep-media": ["concurrency", "in-dir", "media-root", "out-dir", "media-mode", "errata"],
-  step2: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
+  step2: ["prepared-dir", "concurrency", "in-dir", "out-dir", ...semanticArgs],
   step3: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
   "check-llm": semanticArgs,
   sanitize: ["in", "out"],
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
   "adapt-tv-bank": ["delivery", "prepared-media-dir", "media-root", "bank-id", "version", "out-dir"],
-  "run-all": ["cache-dir", "prepared-dir", "media-root", "out-dir", "media-mode", "errata", "concurrency", ...selectionArgs, ...semanticArgs],
+  "run-all": ["base-graph", "cache-dir", "prepared-dir", "media-root", "out-dir", "media-mode", "errata", "concurrency", ...selectionArgs, ...semanticArgs],
 } as const;
 const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
+  init-legacy-plans --prepared-dir <dir>
   plan --graph-db <sqlite> --media-root <dir> [--reader-packs <dir>] [--video-cache <dir>] [--series <ids>]
        [--work-ids <ids>] [--goals <list>] [--force] [--json] [semantic options]
   repair-pu1 --runtime-dir <dir> --prepared-dir <dir> --media-root <dir> [--work-ids <csv>]
@@ -75,7 +79,7 @@ const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command
   check-llm [semantic options]
   sanitize --in <sqlite> --out <sqlite>
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
-  run-all --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [selection options]
+  run-all [--base-graph <sqlite>] --prepared-dir <dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [selection options]
           [--media-mode real|synthetic] [--errata <path>] [--cache-dir <dir>] [semantic options]
 
   Selection options: --slice small|full --series <ids> --work-ids <ids>
@@ -161,6 +165,13 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return arg;
   };
   const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "init-legacy-plans") {
+    const dir = requireArg("prepared-dir");
+    for (const plan of createLegacyEnglishSeriesPlans(dir)) {
+      if (!existsSync(seriesPlanPath(dir, plan.seriesKey))) writeSeriesPlan(dir, plan);
+    }
+    return;
+  }
   if (command === "repair-pu1") {
     const baseUrl = value("llm-base-url"), model = value("llm-model");
     const { llm, concurrency } = resolvePipelineConfig({ defaultMode: baseUrl || model ? "llm" : "rule",
@@ -251,11 +262,12 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     for (const row of rows) checkContract(contract, row, path);
     return rows;
   };
+  const plans = value("prepared-dir") ? discoverSeriesPlans(requireArg("prepared-dir")) : [];
   const step0 = (directory: string) => {
     const mode = command === "step0" ? value("semantic-mode") ?? "rule" : semantic.semanticMode;
     if (mode !== "rule" && mode !== "llm") throw new Error("--semantic-mode must be rule or llm");
     const bundles = cleanSourceBundles({
-      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, slice, seriesIds, workIds, semanticMode: mode,
+      preparedDir: requireArg("prepared-dir"), mediaRoot: requireArg("media-root"), outDir: directory, plans, slice, seriesIds, workIds, semanticMode: mode,
     });
     write(directory, files.bundles, bundles);
     return bundles;
@@ -267,6 +279,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       worker: bundle => extractWorkProfileAsync(bundle, semanticOptions),
       onDone: ({ item, workerId, done, total }) => console.log(`step1 [W${workerId} · ${done}/${total}] ${item.work.workId}`),
     });
+    write(directory, "genres.json", Object.fromEntries(bundles.map(b => [b.work.seriesId, b.genre])));
     write(directory, files.profiles, profiles);
     write(directory, "quality-report.json", quality.toReport());
     write(directory, files.semantic, semanticMeta);
@@ -277,15 +290,26 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       concurrency: scheduler.mediaConcurrency,
       mediaRoot: requireArg("media-root"), outDir: directory, mediaMode, errataOverlayPath: value("errata"), readonlyRoots,
     });
+    const genres = optionalJson(join(input, "genres.json"));
+    if (genres) write(directory, "genres.json", genres);
     write(directory, files.profiles, prepared);
     write(directory, files.semantic, stageMeta(input) ?? semanticMeta);
     return prepared;
   };
+  const unchanged = new Set<string>();
   const step2 = async (profiles: WorkProfile[], input: string, directory: string) => {
     const found = new Set(profiles.map(profile => profile.work.seriesId));
-    const descriptions = ENGLISH_SERIES.filter(series => found.has(series.seriesId));
-    if (descriptions.length !== found.size) throw new Error("Step 2 found an unrecognized English series");
     const seriesProfiles = (id: string) => profiles.filter(profile => profile.work.seriesId === id);
+    const genres = optionalJson<Record<string, GraphSeries["genre"]>>(join(input, "genres.json"));
+    const descriptions = [...found].map((seriesId): GraphSeries => {
+      const known = plans.find(s => s.seriesId === seriesId) ?? ENGLISH_SERIES.find(s => s.seriesId === seriesId);
+      if (known) return { seriesId, subjectId: known.subjectId, title: known.title, genre: known.genre };
+      const atoms = seriesProfiles(seriesId).flatMap(p => p.atoms);
+      const genre = genres?.[seriesId] ?? (atoms.some(a => a.atomType === "reader_text") ? "graded_reader"
+        : atoms.some(a => a.atomType === "chapter_reading") ? "chapter_book"
+        : atoms.some(a => a.atomType === "episode_full") ? "authentic_video" : "structured_textbook");
+      return { seriesId, subjectId: "english", title: seriesId.slice(7), genre };
+    });
     await runWeightedPool(descriptions, {
       concurrency: scheduler.concurrency,
       weight: series => estimateSeriesWeight(seriesProfiles(series.seriesId), series.genre),
@@ -293,8 +317,15 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
         const graph = await buildSeriesGraphAsync(series, seriesProfiles(series.seriesId),
           DEFAULT_ENGLISH_TAXONOMIES, semanticOptions);
         carryMedia(graph.atoms, input, directory, readonlyRoots);
-        const safeId = encodeURIComponent(series.seriesId.replace(/^series:/, ""));
-        write(directory, join(files.graphs, safeId + ".json"), graph);
+        const key = plans.find(p => p.seriesId === series.seriesId)?.seriesKey ?? series.seriesId.replace(/^series:/, "");
+        const file = join(files.graphs, encodeURIComponent(key) + ".json");
+        if (command === "run-all" && seriesIds) {
+          const previous = optionalJson<SeriesGraph>(join(directory, file));
+          if (previous && JSON.stringify({ ...previous, generatedAt: graph.generatedAt }) === JSON.stringify(graph)) {
+            unchanged.add(series.seriesId);
+          }
+        }
+        write(directory, file, graph);
       },
       onDone: ({ item, workerId, done, total }) => console.log(`step2 [W${workerId} · ${done}/${total}] ${item.seriesId}`),
     });
@@ -306,7 +337,8 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     write(directory, files.semantic, semanticMeta);
     return bridge;
   };
-  const pack = (graphs: SeriesGraph[], source: string, directory: string, bridge?: ShelfBridge, bridgeMeta?: SemanticMeta) => {
+  const pack = (graphs: SeriesGraph[], source: string, directory: string, bridge?: ShelfBridge, bridgeMeta?: SemanticMeta,
+    mediaSeries?: Set<string>) => {
     if (bridge && (bridge.seriesIds.length !== graphs.length || graphs.some(graph => !bridge.seriesIds.includes(graph.series.seriesId)))) {
       throw new Error("The shelf bridge must match the series being packed");
     }
@@ -314,7 +346,11 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const path = outputPath(join(directory, files.pack), readonlyRoots);
     const metaPath = outputPath(join(directory, "build-meta.json"), readonlyRoots);
     const provenance = combineSemantic(bridgeMeta ?? semanticMeta, stageMeta(source));
-    carryMedia(pkg.atoms, source, directory, readonlyRoots);
+    pkg.lessons = graphs.flatMap(graph => graph.lessons ?? []);
+    pkg.exerciseSets = graphs.flatMap(graph => graph.exerciseSets ?? []);
+    const current = new Set(graphs.filter(g => !mediaSeries || mediaSeries.has(g.series.seriesId))
+      .flatMap(g => g.works.map(w => w.workId)));
+    carryMedia(pkg.atoms.filter(a => current.has(a.workId)), source, directory, readonlyRoots);
     writeKnowledgeGraphSqlite(path, pkg);
     writeJson(metaPath, {
       builtAt: pkg.generatedAt, ...provenance, seriesIds: pkg.series.map(series => series.seriesId),
@@ -439,35 +475,62 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       const prepared = await prep(profiles, profileDir, mediaDir);
       const graphDir = join(outDir, "step2");
       await step2(prepared, mediaDir, graphDir);
+      const changed = new Set(bundles.map(b => b.work.seriesId));
+      const local = join(outDir, files.pack);
+      const bases = new Set<string>();
+      if ((seriesIds || value("base-graph")) && existsSync(local)) bases.add(local);
+      if (value("base-graph")) bases.add(requireArg("base-graph"));
       const graphs = loadSeriesGraphs(graphDir);
+      const restored = new Set<string>();
+      for (const path of bases) {
+        const base = exportKnowledgeGraphPackage(path);
+        for (const { seriesId: id } of base.series) {
+          if (restored.has(id) || (changed.has(id) && !(path === local && unchanged.has(id)))) continue;
+          const { seriesId: _, ...graph } = exportSeriesPackSlice(base, id, plans.find(p => p.seriesId === id));
+          const existing = graphs.find(g => g.series.seriesId === id);
+          if (!existing) {
+            write(graphDir, join(files.graphs, encodeURIComponent(id.slice(7)) + ".json"), graph);
+            graphs.push(graph);
+          } else {
+            const quizIds = new Set(graph.atoms.filter(a => a.atomType === "reader_quiz_item" && a.origin === "ai_derived")
+              .map(a => a.atomId));
+            for (const atom of existing.atoms) quizIds.delete(atom.atomId);
+            existing.atoms.push(...graph.atoms.filter(a => quizIds.has(a.atomId)));
+            existing.appearances.push(...graph.appearances.filter(a => quizIds.has(a.atomId)));
+            existing.lessons = graph.lessons;
+            existing.exerciseSets = graph.exerciseSets;
+          }
+          restored.add(id);
+        }
+      }
       const bridge = await step3(graphs, join(outDir, "step3"));
-      pack(graphs, graphDir, outDir, bridge);
+      pack(graphs, graphDir, outDir, bridge, undefined, changed);
       write(outDir, "quality-report.json", quality.toReport(bridge.cycleReviewQueue));
       if (mediaMode === "real") {
         const graphDb = join(outDir, files.pack), mediaRoot = requireArg("media-root");
         const readerPacksDir = join(outDir, "reader-packs");
         const videoCacheDir = join(outDir, "video-cache");
-        const catalog = await inspectGraphCatalog({ graphDb, mediaRoot, readerPacksDir, videoCacheDir });
+        const catalog = await inspectGraphCatalog({ graphDb, mediaRoot, readerPacksDir, videoCacheDir, seriesIds: [...changed] });
         const runtime = detectRuntimeCapabilities({ hasLlmText: !!llmConfig, hasLlmVision: !!llmConfig });
         const extract: string[] = [], enrich: string[] = [];
         const videos = new Set<string>();
-        let digitize = false;
+        const digitize: string[] = [];
         for (const inspection of catalog) {
           const plan = planMaterial(inspection, { runtime, goals: ["reader_pack", "assessment_pack", "media_compat"] });
           const scheduled = new Set(plan.steps.flatMap(step => step.capabilityIds));
           // Alignment can fall back to silence timing and digitization can build rule-based sets.
           const needed = (id: string) => scheduled.has(id) || plan.skippedCapabilities.some(c => c.capabilityId === id);
           const { workId, hasAudio, readerPackReady, missingListeningAudioCount } = inspection;
-          if (hasAudio && (needed("audio_align_known_text") || (!readerPackReady && needed("translate_sentences")))) extract.push(workId);
+          if (hasAudio && !readerPackReady && (needed("audio_align_known_text") || needed("translate_sentences"))) extract.push(workId);
           if ((scheduled.has("translate_sentences") || scheduled.has("extract_word_phrase_gloss")) &&
             (readerPackReady || hasAudio)) enrich.push(workId);
           if (needed("digitize_assessment_items") || scheduled.has("tag_assessment_concepts") ||
-            (missingListeningAudioCount && scheduled.has("audio_tts_synthesize"))) digitize = true;
+            (missingListeningAudioCount && scheduled.has("audio_tts_synthesize"))) digitize.push(workId);
           if (scheduled.has("video_compat_transcode")) videos.add(inspection.seriesId);
         }
         if (extract.length) await extractReaders(graphDb, readerPacksDir, undefined, extract);
         if (enrich.length) await enrichReaderPacks({ readerPacksDir, workIds: enrich, cacheDir, llmConfig, concurrency: scheduler.concurrency });
-        if (digitize) await digitizeV23Graph({ graphDb, mediaRoot, outDir, llmConfig,
+        if (digitize.length) await digitizeV23Graph({ workIds: digitize, graphDb, mediaRoot, outDir, llmConfig,
           llmCacheDir: semanticOptions.cacheDir, concurrency: scheduler.concurrency });
         if (videos.size) console.log(JSON.stringify(await prepareVideosForBrowser({ graphDb, mediaRoot, videoCacheDir, seriesIds: [...videos] })));
       }

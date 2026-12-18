@@ -335,10 +335,11 @@ async function workspaceOverview(
   const reserve = scheduledItems.filter(i => i.taskTier === 'reserve');
   const primaryCompleted = primary.filter(i => i.completed).length;
   const series = await view.listSeries();
+  const textbook = (id: string) => Number(series.find(s => s.seriesId === id)?.genre === 'structured_textbook');
   const groups = [...groupBy(primary, i => i.trackId)].map(([seriesId, items]) => ({
     seriesId, title: series.find(s => s.seriesId === seriesId)?.title ?? seriesId,
     total: items.length, completed: items.filter(i => i.completed).length, itemTitles: items.map(i => i.title),
-  })).sort((a, b) => Number(b.seriesId === 'series:pu1') - Number(a.seriesId === 'series:pu1'));
+  })).sort((a, b) => textbook(b.seriesId) - textbook(a.seriesId) || Number(b.seriesId === 'series:pu1') - Number(a.seriesId === 'series:pu1'));
   const days = [...groupBy(scheduledItems, item => item.dayIndex)]
     .sort(([a], [b]) => a - b).map(([dayIndex, items]) => ({ dayIndex, items }));
   const currentBank = selectBank(banks, curriculumId, delivery);

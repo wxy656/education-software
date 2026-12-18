@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { DEFAULT_ENGLISH_TAXONOMIES, exportKnowledgeGraphPackage, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
+import { publishIncrementalContent } from './build-edu-content-graph.mjs';
 import { inspectMp4File, planSeriesAssetPaths, sha256File } from './lib/edu-content-layout.mjs';
 
 function tempRoot(t) {
@@ -207,6 +208,49 @@ test('M1 合并 WAL、迁移用户与系列文件，重复运行保持素材不�
   run('--skip-user-data');
   assert.equal(read('user-data/pipeline-config.json'), 'changed');
   assert.deepEqual(snapshot(media), before);
+});
+
+test('增量发布按系列计划与试卷引用归档 PU2，并保留旧切片、媒体和用户目录', t => {
+  const root = tempRoot(t);
+  const runtimeDir = join(root, 'runtime'), mediaRoot = join(root, 'media');
+  const contentRoot = join(root, 'content'), preparedDir = join(root, 'prepared');
+  const graph = join(runtimeDir, 'knowledge-graph.sqlite');
+  const publish = key => publishIncrementalContent({ runtimeDir, mediaRoot, contentRoot, preparedDir, series: [key] });
+  const pkg = key => ({
+    schemaVersion: '1.0.0', generatedAt: new Date().toISOString(), taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
+    series: [{ seriesId: 'series:' + key, title: key, genre: 'structured_textbook', subjectId: 'english' }],
+    works: [{ seriesId: 'series:' + key, workId: key, title: key, order: 1, themeIds: [], skillDimensionIds: [], strategyIds: [] }],
+    resourceAssets: [], concepts: [], atoms: [], appearances: [], traps: [], edges: [], conceptAliases: [],
+  });
+  write(runtimeDir, 'prepared-media/pu1-items/old.webp');
+  write(contentRoot, 'user-data/learner.sqlite', 'untouched');
+  writeKnowledgeGraphSqlite(graph, pkg('pu1'));
+  publish('pu1');
+  const original = () => ['series/pu1', 'user-data'].map(path => snapshot(join(contentRoot, path)));
+  const before = original();
+  const next = pkg('pu2');
+  write(preparedDir, 'series/pu2/series-plan.json', JSON.stringify({ seriesKey: 'pu2', collections: ['course-two'] }));
+  for (const [id, collection, kind, path] of [['paper', 'other', 'pdf', 'tests/paper.pdf'],
+    ['a', 'course-two', 'audio', 'unit1/play.mp3'], ['b', 'course-two', 'audio', 'unit2/play.mp3']]) {
+    write(mediaRoot, path);
+    next.resourceAssets.push({ assetId: id, mediaKind: kind, localRelPath: path, collection, trustStatus: 'human_verified' });
+  }
+  write(runtimeDir, 'prepared-media/pu2-audio/speech.mp3');
+  next.exerciseSets = [{ setId: 'test', workId: 'pu2', unitId: 'pu2', seriesId: 'series:pu2', subjectId: 'english',
+    unitTitle: 'Unit', title: 'Quiz', setKind: 'unit_paper', printableAssetId: 'paper', modalityCounts: { objective: 1 },
+    itemCount: 1, conceptIds: [], skillDimensionIds: [], sections: [{ sectionNo: '1', title: 'Quiz', items: [{
+      itemId: 'q', atomId: 'q', itemKey: 'q', order: 1, sectionNo: '1', itemNo: '1', modality: 'objective',
+      interactionFormId: 'fill_in_blank', prompt: 'Fill', conceptIds: [], skillDimensionIds: [], sourceAnchor: { assetId: 'paper' },
+    }] }] }];
+  writeKnowledgeGraphSqlite(graph, next);
+  const catalog = publish('pu2');
+  assert.deepEqual(catalog.series.map(s => s.seriesKey), ['pu1', 'pu2']);
+  assert.deepEqual(original(), before);
+  const merged = exportKnowledgeGraphPackage(join(contentRoot, 'global/knowledge-graph.sqlite'));
+  assert.deepEqual(merged.works.map(w => w.workId).sort(), ['pu1', 'pu2']);
+  assert.equal(merged.exerciseSets[0].printableRelPath, 'series/pu2/printable-pdfs/paper.pdf');
+  for (const path of ['printable-pdfs/paper.pdf', 'audio/unit1__play.mp3', 'audio/unit2__play.mp3',
+    'prepared-media/pu2-audio/speech.mp3']) assert.ok(existsSync(join(contentRoot, 'series/pu2', path)));
 });
 
 function box(type, payload, large = false) {

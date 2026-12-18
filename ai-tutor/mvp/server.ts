@@ -540,11 +540,10 @@ async function speak(req: IncomingMessage, res: ServerResponse, body: Record<str
 function resolvePreparedMedia(relative: string) {
   const file = resolveLocalFile(preparedMediaDir, relative);
   if (file !== undefined || !contentRoot) return file;
-  if (/^pu1(?:-items|-audio)?\//.test(relative)) {
-    return resolveLocalFile(path.join(contentRoot, 'series/pu1/prepared-media'), relative);
-  }
-  const peppa = relative.match(/^peppa\/(peppa_s[12])\/(.+)$/);
+  const peppa = relative.match(/^peppa\/([a-z0-9_]+)\/(.+)$/);
   if (peppa) return resolveLocalFile(path.join(contentRoot, 'series', peppa[1], 'prepared-media'), peppa[2]);
+  const match = relative.match(/^([a-z0-9_]+)(?:-items|-audio)?\//);
+  if (match) return resolveLocalFile(path.join(contentRoot, 'series', match[1], 'prepared-media'), relative);
 }
 
 const v2Api = createV2Api({

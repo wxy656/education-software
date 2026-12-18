@@ -3,17 +3,10 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync,
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { contentArgs, planSeriesAssetPaths, readAssets, repoRoot, resolveSeriesKey, safeCacheName, series } from './lib/edu-content-layout.mjs';
-
-const { contentRoot, runtimeDir, mediaRoot, values } = contentArgs({
-  'thumbs-dir': { type: 'string', default: join(repoRoot, 'ai-tutor/mvp/public/v2/thumbs') },
-  'skip-user-data': { type: 'boolean' },
-});
-const userDir = join(contentRoot, 'user-data');
-const seriesDir = join(contentRoot, 'series');
+import { contentArgs, planSeriesAssetPaths, readAssets, repoRoot, safeCacheName, sha256File } from './lib/edu-content-layout.mjs';
 
 function copyAsset(src, dst) {
-  if (statSync(dst, { throwIfNoEntry: false })?.size === statSync(src).size) return;
+  if (statSync(dst, { throwIfNoEntry: false })?.size === statSync(src).size && sha256File(src) === sha256File(dst)) return;
   mkdirSync(dirname(dst), { recursive: true });
   copyFileSync(src, dst + '.tmp');
   renameSync(dst + '.tmp', dst);
@@ -40,7 +33,8 @@ function learnerCounts(path) {
   }
 }
 
-function migrateUserData() {
+function migrateUserData(runtimeDir, userDir) {
+  mkdirSync(userDir, { recursive: true });
   const src = join(runtimeDir, 'learner.sqlite');
   const dst = join(userDir, 'learner.sqlite');
   const db = new DatabaseSync(`${pathToFileURL(src)}?mode=rw`);
@@ -63,56 +57,59 @@ function migrateUserData() {
   }
 }
 
-mkdirSync(join(contentRoot, 'global'), { recursive: true });
-mkdirSync(userDir, { recursive: true });
-for (const key of Object.keys(series)) {
-  copyAsset(join(values['thumbs-dir'], `series-${key.replaceAll('_', '-')}.webp`), join(seriesDir, key, 'cover.webp'));
-}
-mkdirSync(join(seriesDir, 'pu1/videos'), { recursive: true });
-if (!values['skip-user-data']) migrateUserData();
-
-const { assets, printableAssetIds } = readAssets(runtimeDir);
-const plan = planSeriesAssetPaths(assets, printableAssetIds, mediaRoot);
-const excluded = [...printableAssetIds].filter(id => plan.get(id)?.subdir !== 'printable-pdfs');
-console.log(`打印文件（PDF/DOCX）: ${printableAssetIds.size - excluded.length}/${printableAssetIds.size}`);
-if (excluded.length) console.warn('未匹配到 PDF 或 DOCX 的打印引用', excluded);
-for (const { assetId, localRelPath } of assets) {
-  const item = plan.get(assetId);
-  if (!item || item.sourceKind === 'transcode') continue;
-  const src = item.sourceKind === 'video-cache'
-    ? join(runtimeDir, 'video-cache', safeCacheName(assetId) + '.mp4')
-    : join(mediaRoot, localRelPath);
-  copyAsset(src, join(contentRoot, item.targetRelPath));
-}
-
-const prepared = join(runtimeDir, 'prepared-media');
-for (const dir of ['pu1', 'pu1-items', 'pu1-audio']) {
-  copyTree(join(prepared, dir), join(seriesDir, 'pu1/prepared-media', dir));
-}
-for (const key of ['peppa_s1', 'peppa_s2']) {
-  copyTree(join(prepared, 'peppa', key), join(seriesDir, key, 'prepared-media'));
-}
-
-const readerRoot = join(runtimeDir, 'reader-packs');
-const index = JSON.parse(readFileSync(join(readerRoot, 'index.json'), 'utf8'));
-for (const key of ['raz_f', 'flyguy']) {
-  const dst = join(seriesDir, key, 'reader-packs');
-  mkdirSync(dst, { recursive: true });
-  const packs = index.packs.filter(pack => resolveSeriesKey(pack.seriesId) === key);
-  for (const { workId } of packs) {
-    copyAsset(join(readerRoot, workId + '.json'), join(dst, workId + '.json'));
-    copyTree(join(readerRoot, 'images', workId), join(dst, 'images', workId));
+export function migrateSeriesMedia({ contentRoot, mediaRoot, runtimeDir, preparedDir, series,
+  thumbsDir = join(repoRoot, 'ai-tutor/mvp/public/v2/thumbs') }, layout = readAssets(runtimeDir, preparedDir, series)) {
+  mkdirSync(join(contentRoot, 'global'), { recursive: true });
+  const { assets, printableAssetIds, selected, owners } = layout;
+  const plan = planSeriesAssetPaths(assets, printableAssetIds, mediaRoot, owners);
+  for (const { assetId, localRelPath } of assets) {
+    const item = plan.get(assetId);
+    if (!item) continue;
+    const dst = join(contentRoot, item.targetRelPath);
+    if (item.sourceKind === 'transcode') {
+      mkdirSync(dirname(dst), { recursive: true });
+      continue;
+    }
+    const cache = join(runtimeDir, 'video-cache', safeCacheName(assetId) + '.mp4');
+    copyAsset(item.sourceKind === 'video-cache' && existsSync(cache) ? cache : join(mediaRoot, localRelPath), dst);
   }
-  const path = join(dst, 'index.json');
-  const json = JSON.stringify({ generatedAt: index.generatedAt, packs }, null, 2) + '\n';
-  if (!existsSync(path) || readFileSync(path, 'utf8') !== json) {
-    writeFileSync(path + '.tmp', json);
-    renameSync(path + '.tmp', path);
+  const prepared = join(runtimeDir, 'prepared-media');
+  const readerRoot = join(runtimeDir, 'reader-packs');
+  const indexPath = join(readerRoot, 'index.json');
+  const index = existsSync(indexPath) && JSON.parse(readFileSync(indexPath, 'utf8'));
+  for (const { seriesKey: key, seriesId, genre, cover } of selected) {
+    const dir = join(contentRoot, 'series', key);
+    const thumbnail = join(thumbsDir, `series-${key.replaceAll('_', '-')}.webp`);
+    const src = cover && [mediaRoot, preparedDir].filter(Boolean).map(root => join(root, cover)).find(existsSync);
+    if (src || existsSync(thumbnail)) copyAsset(src || thumbnail, join(dir, 'cover.webp'));
+    for (const name of [key, key + '-items', key + '-audio']) {
+      if (existsSync(join(prepared, name))) copyTree(join(prepared, name), join(dir, 'prepared-media', name));
+    }
+    const peppa = join(prepared, 'peppa', key);
+    if (existsSync(peppa)) copyTree(peppa, join(dir, 'prepared-media'));
+    if (!index || !['graded_reader', 'chapter_book'].includes(genre)) continue;
+    const packs = index.packs.filter(pack => pack.seriesId === seriesId);
+    if (!packs.length) continue;
+    const dst = join(dir, 'reader-packs');
+    for (const { workId } of packs) {
+      copyAsset(join(readerRoot, workId + '.json'), join(dst, workId + '.json'));
+      const images = join(readerRoot, 'images', workId);
+      if (existsSync(images)) copyTree(images, join(dst, 'images', workId));
+    }
+    const path = join(dst, 'index.json');
+    const json = JSON.stringify({ generatedAt: index.generatedAt, packs }, null, 2) + '\n';
+    if (!existsSync(path) || readFileSync(path, 'utf8') !== json) {
+      writeFileSync(path + '.tmp', json);
+      renameSync(path + '.tmp', path);
+    }
   }
+  return plan;
 }
 
-for (const key of Object.keys(series)) {
-  const files = readdirSync(join(seriesDir, key), { recursive: true, withFileTypes: true }).filter(f => f.isFile());
-  const bytes = files.reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0);
-  console.log(`${key}: ${files.length} 个文件, ${bytes} 字节`);
+if (import.meta.main) {
+  const options = contentArgs({ 'skip-user-data': { type: 'boolean' } });
+  if (options.series === undefined && !options.values['skip-user-data']) {
+    migrateUserData(options.runtimeDir, join(options.contentRoot, 'user-data'));
+  }
+  migrateSeriesMedia(options);
 }

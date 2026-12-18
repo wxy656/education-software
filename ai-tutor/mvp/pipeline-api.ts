@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -192,7 +192,15 @@ const preparedSources = [
 ];
 
 function importableSeries(directory?: string) {
-  if (!directory || !existsSync(path.join(directory, '01-inventory/resource-assets.json'))) return [];
+  if (!directory) return [];
+  const root = path.join(directory, 'series');
+  if (existsSync(root)) return readdirSync(root).sort().flatMap(key => {
+    const file = path.join(root, key, 'series-plan.json');
+    if (!existsSync(file)) return [];
+    const { seriesId, title, genre, subjectId } = JSON.parse(readFileSync(file, 'utf8'));
+    return [{ seriesId, title, genre, subjectId }];
+  });
+  if (!existsSync(path.join(directory, '01-inventory/resource-assets.json'))) return [];
   return preparedSources.filter(([, , , ...files]) => files.every(file => existsSync(path.join(directory, file))))
     .map(([id, title, genre]) => ({ seriesId: `series:${id}`, title, genre, subjectId: 'english' }));
 }

@@ -164,6 +164,17 @@ function alignment(chapter: boolean): BlueprintTaskDef {
   };
 }
 
+function enrichReader(...dependsOn: string[]): BlueprintTaskDef {
+  return {
+    taskId: "enrich_reader_pack", title: "逐句翻译与词组释义", required: true,
+    dependsOn, slots: [],
+    planSteps: plan => [
+      ...step("translate_sentences", "llm_text", plan.works.length, "逐句翻译"),
+      ...step("extract_word_phrase_gloss", "llm_text", plan.works.length, "提取词与短语释义"),
+    ],
+  };
+}
+
 const reader: SubjectGenreBlueprint = {
   subjectId: "english", genre: "graded_reader",
   materialSlots: [
@@ -197,14 +208,7 @@ const reader: SubjectGenreBlueprint = {
     materialize("extract_reader_pages", "extract_lesson_plans", "extract_reader_quizzes"),
     alignment(false),
     pedagogy("narrative_story_structure", "narrative_concept_context"),
-    {
-      taskId: "enrich_reader_pack", title: "逐句翻译与词组释义", required: true,
-      dependsOn: ["extract_reader_pages", "align_reader_audio"], slots: [],
-      planSteps: plan => [
-        ...step("translate_sentences", "llm_text", plan.works.length, "逐句翻译"),
-        ...step("extract_word_phrase_gloss", "llm_text", plan.works.length, "提取词与短语释义"),
-      ],
-    },
+    enrichReader("extract_reader_pages", "align_reader_audio"),
     ...delivery("enrich_reader_pack"),
   ],
 };
@@ -223,7 +227,8 @@ const chapter: SubjectGenreBlueprint = {
     },
     materialize("extract_chapters"), alignment(true),
     pedagogy("narrative_story_structure", "narrative_language_concepts", "narrative_chapter_scaffolds"),
-    ...delivery("align_chapter_audio"),
+    enrichReader("extract_chapters", "align_chapter_audio"),
+    ...delivery("enrich_reader_pack"),
   ],
 };
 

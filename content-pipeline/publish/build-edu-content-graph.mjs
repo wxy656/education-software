@@ -1,87 +1,147 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { renameSync, rmSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { exportKnowledgeGraphPackage, exportSeriesPackSlice, importSeriesPack, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
-import { contentArgs, planSeriesAssetPaths, series, sha256File } from './lib/edu-content-layout.mjs';
+import { contentArgs, contentLayout, planSeriesAssetPaths, sha256File } from './lib/edu-content-layout.mjs';
+import { migrateSeriesMedia } from './migrate-edu-content.mjs';
 
-const { contentRoot, runtimeDir, mediaRoot } = contentArgs();
-const pkg = exportKnowledgeGraphPackage(join(runtimeDir, 'knowledge-graph.sqlite'));
-const printable = new Set((pkg.exerciseSets ?? []).map(set => set.printableAssetId));
-const plan = planSeriesAssetPaths(pkg.resourceAssets, printable, mediaRoot);
-for (const asset of pkg.resourceAssets) {
-  const target = plan.get(asset.assetId);
-  if (!target) {
-    if (['pdf', 'docx'].includes(asset.mediaKind)) asset.archivedOffline = true;
-    continue;
-  }
-  asset.localRelPath = target.targetRelPath.split(sep).join('/');
-  delete asset.archivedOffline;
-  const file = join(contentRoot, asset.localRelPath);
-  if (existsSync(file)) {
-    asset.sha256 = sha256File(file);
-    asset.sizeBytes = statSync(file).size;
-  }
+function writeAtomic(path, data) {
+  writeFileSync(path + '.tmp', data);
+  renameSync(path + '.tmp', path);
 }
-function rewrite(anchor) {
-  const target = plan.get(anchor.assetId);
-  if (anchor.localRelPath && target) anchor.localRelPath = target.targetRelPath.split(sep).join('/');
-}
-for (const atom of pkg.atoms) {
-  rewrite(atom.sourceAnchor);
-  if (atom.preparedAdaptationDraft) rewrite(atom.preparedAdaptationDraft.sourceAnchor);
-  for (const slice of atom.preparedMediaSlices ?? []) rewrite(slice.sourceAnchor);
-}
-for (const row of pkg.appearances) rewrite(row.sourceAnchor);
-for (const trap of pkg.traps) trap.evidenceAnchors.forEach(rewrite);
 
-const graphPath = join(contentRoot, 'global/knowledge-graph.sqlite');
-writeKnowledgeGraphSqlite(graphPath, pkg);
-const globalDb = new DatabaseSync(graphPath);
-const rebuilt = new DatabaseSync(':memory:');
-const generatedAt = new Date().toISOString();
-const catalog = { schemaVersion: '1.0.0', generatedAt, downloadBaseUrl: '', series: [] };
-try {
-  globalDb.exec('VACUUM');
-  for (const seriesKey of Object.keys(series)) {
-    const slice = exportSeriesPackSlice(pkg, 'series:' + seriesKey);
-    const dir = join(contentRoot, 'series', seriesKey);
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, 'graph-slice.json');
-    writeFileSync(file, JSON.stringify(slice));
-    importSeriesPack(rebuilt, JSON.parse(readFileSync(file, 'utf8')));
+export function publishIncrementalContent(options) {
+  const { contentRoot, runtimeDir, mediaRoot, preparedDir, series = options.seriesIds ?? options.seriesKeys } = options;
+  const pkg = exportKnowledgeGraphPackage(join(runtimeDir, 'knowledge-graph.sqlite'));
+  const layout = contentLayout(pkg, preparedDir, series);
+  const { selected, assets, printableAssetIds, owners } = layout;
+  const graphPath = join(contentRoot, 'global/knowledge-graph.sqlite');
+  const catalogPath = join(contentRoot, 'catalog.json');
+  const previous = series && existsSync(catalogPath) ? JSON.parse(readFileSync(catalogPath, 'utf8')) : undefined;
+  const generatedAt = new Date().toISOString();
+  const catalog = { schemaVersion: '1.0.0', downloadBaseUrl: '', ...previous, generatedAt, series: [] };
+  const retained = new Map();
+  for (const entry of previous?.series ?? []) {
+    if (selected.some(s => s.seriesId === entry.seriesId)) continue;
+    const path = join(contentRoot, 'series', entry.seriesKey, 'graph-slice.json');
+    retained.set(entry.seriesId, JSON.parse(readFileSync(path, 'utf8')));
+    catalog.series.push(entry);
+  }
+  if (series && existsSync(graphPath)) {
+    const published = new DatabaseSync(graphPath, { readOnly: true });
+    try {
+      for (const { id } of published.prepare('SELECT series_id AS id FROM series').all()) {
+        if (!retained.has(id) && !selected.some(s => s.seriesId === id)) throw new Error(`Missing published slice for ${id}`);
+      }
+    } finally {
+      published.close();
+    }
+  }
+  for (const row of pkg.series) {
+    if (!selected.some(s => s.seriesId === row.seriesId) && !retained.has(row.seriesId)) {
+      throw new Error(`Missing published slice for ${row.seriesId}`);
+    }
+  }
+  const plan = options.graphOnly ? planSeriesAssetPaths(assets, printableAssetIds, mediaRoot, owners)
+    : migrateSeriesMedia(options, layout);
+  if (!options.graphOnly && [...plan.values()].some(item => item.sourceKind === 'transcode')) {
+    execFileSync(process.execPath, [join(import.meta.dirname, 'transcode-pu1-videos.mjs'), '--content-root', contentRoot,
+      '--runtime-dir', runtimeDir, '--media-root', mediaRoot, '--series', selected.map(s => s.seriesKey).join(','),
+      ...(preparedDir ? ['--prepared-dir', preparedDir] : [])], { stdio: 'inherit' });
+  }
+  for (const asset of pkg.resourceAssets) {
+    if (!layout.owners.has(asset.assetId)) continue;
+    const target = plan.get(asset.assetId);
+    if (!target) {
+      if (['pdf', 'docx'].includes(asset.mediaKind)) asset.archivedOffline = true;
+      continue;
+    }
+    asset.localRelPath = target.targetRelPath.split(sep).join('/');
+    delete asset.archivedOffline;
+    const file = join(contentRoot, asset.localRelPath);
+    if (existsSync(file)) {
+      asset.sha256 = sha256File(file);
+      asset.sizeBytes = statSync(file).size;
+    }
+  }
+  function rewrite(anchor) {
+    const target = plan.get(anchor.assetId);
+    if (anchor.localRelPath && target) anchor.localRelPath = target.targetRelPath.split(sep).join('/');
+  }
+  for (const atom of pkg.atoms) {
+    rewrite(atom.sourceAnchor);
+    if (atom.preparedAdaptationDraft) rewrite(atom.preparedAdaptationDraft.sourceAnchor);
+    for (const slice of atom.preparedMediaSlices ?? []) rewrite(slice.sourceAnchor);
+  }
+  for (const set of pkg.exerciseSets ?? []) {
+    const printable = plan.get(set.printableAssetId);
+    if (printable) set.printableRelPath = printable.targetRelPath;
+    for (const section of set.sections) for (const item of section.items) rewrite(item.sourceAnchor);
+  }
+  for (const row of pkg.appearances) rewrite(row.sourceAnchor);
+  for (const trap of pkg.traps) trap.evidenceAnchors.forEach(rewrite);
+
+  const updated = new Map();
+  for (const descriptor of selected) {
+    const { seriesId, seriesKey } = descriptor;
+    const slice = exportSeriesPackSlice(pkg, seriesId, descriptor);
+    updated.set(seriesId, slice);
+    const coverRelPath = `series/${seriesKey}/cover.webp`;
     catalog.series.push({ ...slice.series, seriesKey, version: '1.0.0', generatedAt,
-      coverRelPath: `series/${seriesKey}/cover.webp`, worksCount: slice.works.length,
+      ...(existsSync(join(contentRoot, coverRelPath)) && { coverRelPath }), worksCount: slice.works.length,
       lessonsCount: slice.lessons.length, exerciseSetsCount: slice.exerciseSets.length });
   }
-  for (const table of ['series', 'works', 'lessons', 'exercise_sets', 'learning_atoms', 'concepts', 'concept_atoms',
-    'traps', 'graph_edges', 'atom_text_chunks', 'resource_assets', 'concept_stats', 'cross_subtype_lemma_links',
-    'concept_aliases', 'trap_concepts', 'work_themes']) {
-    const count = db => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-    const expected = count(globalDb), actual = count(rebuilt);
-    if (actual !== expected) throw new Error(`切片重建失败 ${table}: ${actual} != ${expected}`);
+  const stage = graphPath + '.tmp';
+  writeKnowledgeGraphSqlite(stage, pkg);
+  const globalDb = new DatabaseSync(stage);
+  const rebuilt = new DatabaseSync(':memory:');
+  try {
+    for (const slice of retained.values()) importSeriesPack(globalDb, slice);
+    for (const slice of [...retained.values(), ...updated.values()]) importSeriesPack(rebuilt, slice);
+    for (const table of ['series', 'works', 'lessons', 'exercise_sets', 'learning_atoms', 'concepts', 'concept_atoms',
+      'traps', 'graph_edges', 'atom_text_chunks', 'resource_assets', 'concept_stats', 'cross_subtype_lemma_links',
+      'concept_aliases', 'trap_concepts', 'work_themes']) {
+      const count = db => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
+      const expected = count(globalDb), actual = count(rebuilt);
+      if (actual !== expected) throw new Error(`切片重建失败 ${table}: ${actual} != ${expected}`);
+    }
+  } catch (error) {
+    rmSync(stage);
+    throw error;
+  } finally {
+    rebuilt.close();
+    globalDb.close();
   }
-} finally {
-  rebuilt.close();
-  globalDb.close();
+  for (const entry of catalog.series) {
+    if (!updated.has(entry.seriesId)) continue;
+    const dir = join(contentRoot, 'series', entry.seriesKey);
+    mkdirSync(dir, { recursive: true });
+    writeAtomic(join(dir, 'graph-slice.json'), JSON.stringify(updated.get(entry.seriesId)));
+    const files = [];
+    let corePackBytes = 0, videoBytes = 0;
+    for (const name of readdirSync(dir, { recursive: true }).sort()) {
+      if (name === 'manifest.json' || name.includes('.tmp')) continue;
+      const path = join(dir, name);
+      const stat = statSync(path);
+      if (!stat.isFile()) continue;
+      const relPath = name.split(sep).join('/');
+      const tier = relPath.startsWith('videos/') ? 'video' : 'core';
+      files.push({ relPath, bytes: stat.size, sha256: sha256File(path), tier });
+      if (tier === 'video') videoBytes += stat.size;
+      else corePackBytes += stat.size;
+    }
+    Object.assign(entry, { corePackBytes, videoBytes, totalBytes: corePackBytes + videoBytes });
+    writeAtomic(join(dir, 'manifest.json'), JSON.stringify({ ...entry, files }, null, 2));
+    entry.manifestRelPath = `series/${entry.seriesKey}/manifest.json`;
+  }
+
+  renameSync(stage, graphPath);
+  writeAtomic(catalogPath, JSON.stringify(catalog, null, 2));
+  return catalog;
 }
 
-for (const entry of catalog.series) {
-  const dir = join(contentRoot, 'series', entry.seriesKey);
-  const files = [];
-  let corePackBytes = 0, videoBytes = 0;
-  for (const name of readdirSync(dir, { recursive: true }).sort()) {
-    if (name === 'manifest.json' || name.includes('.tmp')) continue;
-    const path = join(dir, name);
-    const stat = statSync(path);
-    if (!stat.isFile()) continue;
-    const relPath = name.split(sep).join('/');
-    const tier = relPath.startsWith('videos/') ? 'video' : 'core';
-    files.push({ relPath, bytes: stat.size, sha256: sha256File(path), tier });
-    if (tier === 'video') videoBytes += stat.size;
-    else corePackBytes += stat.size;
-  }
-  Object.assign(entry, { corePackBytes, videoBytes, totalBytes: corePackBytes + videoBytes });
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...entry, files }, null, 2));
-  entry.manifestRelPath = `series/${entry.seriesKey}/manifest.json`;
+if (import.meta.main) {
+  const options = contentArgs();
+  publishIncrementalContent({ ...options, graphOnly: !options.series });
 }
-writeFileSync(join(contentRoot, 'catalog.json'), JSON.stringify(catalog, null, 2));
