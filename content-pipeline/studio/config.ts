@@ -9,17 +9,25 @@ type Service = {
 type Config = { semanticMode: "rule" | "llm"; concurrency: number; llm: Service; tts: Service; asr: Service };
 const defaults: Config = {
   semanticMode: "rule", concurrency: DEFAULT_PIPELINE_CONCURRENCY,
-  llm: { baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1", model: "gpt-6-luna",
+  llm: { baseUrl: "https://api.openai.com/v1", model: "gpt-6-luna",
     reasoningEffort: "high", apiKeyEnv: "OPENAI_API_KEY", timeoutMs: 120000 },
   tts: { provider: "doubao", apiKeyEnv: "DOUBAO_TTS_API_KEY", baseUrl: "", model: "doubao-seed-tts-3.0", voice: "" },
-  asr: { provider: "doubao", apiKeyEnv: "DOUBAO_ASR_API_KEY", baseUrl: "", model: "bigmodel" },
+  asr: { provider: "doubao", apiKeyEnv: "DOUBAO_ASR_API_KEY", baseUrl: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", model: "bigmodel" },
 };
 
 export function readConfig(path: string, patch: Partial<Config> = {}): Config {
   const saved = optionalJson<Config>(path);
   const config = { ...defaults, ...saved, ...patch };
   for (const name of ["llm", "tts", "asr"] as const) {
-    const service = { ...defaults[name], ...saved?.[name], ...patch[name] };
+    const preset = { ...defaults[name] };
+    if (name === "llm") {
+      preset.baseUrl = process.env.OPENAI_BASE_URL || preset.baseUrl;
+      preset.model = process.env.OPENAI_MODEL || preset.model;
+    } else if (name === "asr") {
+      preset.baseUrl = process.env.DOUBAO_ASR_WS_URL || preset.baseUrl;
+      preset.model = process.env.DOUBAO_ASR_MODEL || preset.model;
+    }
+    const service = { ...preset, ...saved?.[name], ...patch[name] };
     config[name] = service;
     if (patch[name]?.apiKey === "") service.apiKey = saved?.[name]?.apiKey;
     for (const field of ["hasApiKey", "hasEnvApiKey", "hasInlineApiKey"]) Reflect.deleteProperty(service, field);

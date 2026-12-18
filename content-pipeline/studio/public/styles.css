@@ -1,6 +1,9 @@
 *{box-sizing:border-box}
 :root{font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;color:#1c2c40;background:#f2f5f9;--line:#dfe6ef;--blue:#205adc}
-body{margin:0;display:grid;grid-template:72px 1fr/245px minmax(0,1fr);height:100vh}
+body{margin:0;display:grid;grid-template:72px 1fr/clamp(225px,var(--sidebar,290px),45vw) 6px minmax(0,1fr);height:100vh}
+#divider{cursor:col-resize;touch-action:none}
+#divider:hover,#divider:active{background:#92b1fc}
+body:has(#divider:active){user-select:none}
 header,aside,section,dialog{background:white}
 header,.bar,.actions,footer,h1{display:flex;align-items:center;gap:9px}
 header{grid-column:1/-1;border-bottom:1px solid var(--line);padding:0 22px}
@@ -66,6 +69,7 @@ output{color:#9b4d13}
 #notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#802f2f;color:white;padding:12px 20px;border-radius:8px}
 [hidden]{display:none}
 @media(max-width:850px){
+ #divider{display:none}
  body{display:block;height:auto}header{padding:12px;flex-wrap:wrap}#paths{order:4;width:100%;margin:0}
  aside,main{padding:10px}nav{max-height:200px;overflow:auto}section{padding:12px}fieldset{grid-template-columns:1fr}
 }

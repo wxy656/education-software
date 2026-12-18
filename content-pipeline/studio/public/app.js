@@ -7,6 +7,13 @@ const status = { ready:"就绪", fallback_available:"待确认", missing_require
 const genres = { structured_textbook:"体系教材", graded_reader:"分级读本", chapter_book:"章节书", authentic_video:"原版视频" };
 let key, current, tab = "logs", timer, noticeTimer, activeJobs = [];
 const selected = new Set(), expanded = new Set();
+const divider = $("#divider");
+document.body.style.setProperty("--sidebar", localStorage.getItem("studio.sidebar"));
+divider.onpointerdown = e => divider.setPointerCapture(e.pointerId);
+divider.onpointermove = e => {
+  if (divider.hasPointerCapture(e.pointerId)) document.body.style.setProperty("--sidebar", e.clientX + "px");
+};
+divider.onlostpointercapture = () => localStorage.setItem("studio.sidebar", $("aside").offsetWidth + "px");
 const endpoint = action => "/series/" + encodeURIComponent(key) + "/" + action;
 const busy = () => activeJobs.some(job => job.seriesKey === key);
 const badge = (type, text) => `<b class="${type}">${esc(text)}</b>`;
@@ -38,9 +45,9 @@ async function refresh(next = key) {
     `<h3>${esc(subject)} · ${list.length}</h3>` + list.map(s => {
       const state = s.published ? badge("completed","已发布") : s.publishReady ? badge("ready","可发布")
         : s.blockFlags || s.missingRequired ? badge("failed","待补料") : badge("partial","待确认");
-      return `<button data-act="choose" data-id="${esc(s.seriesKey)}" class="${key === s.seriesKey ? "active" : ""}">
-        <strong>${esc(s.title)}</strong>${state}<small>${genres[s.genre]}</small><small>${s.completedTasks}/${s.totalTasks}</small>
-        <progress value="${s.completedTasks}" max="${s.totalTasks}"></progress></button>`;
+      return `<button data-act="choose" title="${esc(s.title)}" data-id="${esc(s.seriesKey)}" class="${key === s.seriesKey ? "active" : ""}">
+        <strong>${esc(s.title)}</strong>${state}<small>${genres[s.genre]}</small>${s.historical ? "" :
+        `<small>${s.completedTasks}/${s.totalTasks}</small><progress value="${s.completedTasks}" max="${s.totalTasks}"></progress>`}</button>`;
     }).join("")).join("");
   if (!key) {
     $("#workspace").innerHTML = "<section>暂无系列，请初始化存量计划或接入新资料。</section>";
@@ -89,20 +96,21 @@ function reviewSummary(plan) {
 }
 
 function render() {
-  const { plan:p, board:b, publishedEntry } = current;
+  const { plan:p, board:b, publishedEntry, historical } = current;
   const rows = b.tasks.map(row).join("");
   $("#workspace").innerHTML = `<section><h2>${esc(p.title)} ${publishedEntry ? badge("completed","已发布") : ""}</h2>
     <p>${esc(p.seriesId)}　·　${p.genre}　·　${esc(p.sourceRoots.join(" / ") || p.legacyAdapter?.preparedRelDir)}</p>
     ${reviewSummary(p)}
+    ${historical ? `<p>已发布版本 · ${publishedEntry.worksCount} 部作品 · ${publishedEntry.lessonsCount} 节课 · ${publishedEntry.exerciseSetsCount} 套练习。下方任务仅用于重新构建。</p>` : ""}
     <div class="actions">${button("all","按顺序运行全部就绪","",busy() || !b.tasks.some(t => t.status === "ready" && t.taskId !== "publish_incremental"),"primary")}
     ${button("selected","运行勾选任务","",busy() || !selected.size)}${button("edit","编辑 series-plan.json","",busy())}
     ${button("publish","一键增量发布","",busy() || !b.publishReady,"ready")}</div></section>
-    <section><h2>材料角色齐备度</h2><div class="slots">${b.materialSlots.map(s => {
+    <section><h2>材料角色齐备度${p.legacyAdapter ? " · 存量清单" : ""}</h2><div class="slots">${b.materialSlots.map(s => {
       const ok = s.status === "present";
       return `<button data-act="slot" data-id="${esc(s.slot)}">${esc(s.label)}<small>${s.assetCount} 个文件 · ${esc(s.note || (s.required ? "必备" : "可选"))}</small>
-        ${ok ? badge("ready","● 齐备") : s.required ? badge("failed","● 缺必备") : badge("missing","● 缺料")}</button>`;
+        ${ok ? badge("ready","● 齐备") : s.status === "partial" ? badge("partial","部分齐备") : s.required ? badge("failed","● 缺必备") : badge("missing","● 缺料")}</button>`;
     }).join("")}</div></section>
-    <section><div class="bar"><h2>目标任务 · ${b.tasks.length}</h2><small>${esc(b.blockingReason || "已满足发布条件")}</small></div>
+    <section><div class="bar"><h2>${historical ? "重新构建" : "目标任务"} · ${b.tasks.length}</h2><small>${esc(b.blockingReason || "已满足发布条件")}</small></div>
     <div class="scroll"><table><thead><tr><th></th><th>层级</th><th>状态</th><th>任务与缺料</th><th>前置依赖</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div></section>`;
 }
@@ -161,12 +169,13 @@ function configForm(c) {
   return `<fieldset>${select("semanticMode","语义模式",c.semanticMode,["rule","llm"])}${input("concurrency","并发度",c.concurrency,"number")}</fieldset>`
     + ["llm","tts","asr"].map(k => {
       const s = c[k], field = (name,label,type) => input(k+"."+name,label,s[name],type);
+      const fallback = k === "tts" && s.provider === "doubao" && c.asr.apiKeyEnv === "DOUBAO_ASR_API_KEY" && c.asr.hasEnvApiKey;
       return `<fieldset><legend>${{llm:"模型 / Proxy",tts:"语音合成 TTS",asr:"语音识别 ASR"}[k]}</legend>
         ${field("baseUrl","服务地址")}${field("model","模型")}
         ${k === "llm" ? field("reasoningEffort","推理强度")+field("timeoutMs","超时（毫秒）","number")
           : select(k+".provider","服务商",s.provider,k === "tts" ? ["doubao","openai","none","auto"] : ["doubao","openai"])}
         ${k === "tts" ? field("voice","音色") : ""}
-        ${field("apiKeyEnv","密钥环境变量")}${field("apiKey","API Key（"+(s.hasInlineApiKey ? "已保存，留空保留" : s.hasEnvApiKey ? "使用环境变量" : "未设置")+"）","password")}
+        ${field("apiKeyEnv","密钥环境变量")}${field("apiKey","API Key（"+(s.hasInlineApiKey ? "已保存，留空保留" : s.hasEnvApiKey ? "使用环境变量" : fallback ? "默认尝试使用 ASR 密钥" : "未设置")+"）","password")}
       </fieldset>`;
     }).join("");
 }

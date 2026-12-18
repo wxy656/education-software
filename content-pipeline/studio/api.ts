@@ -56,7 +56,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
   const configPath = options.configPath ?? (existsSync(shared) ? shared : join(runtimeDir, "pipeline-config.json"));
   const jobs: Job[] = [];
   const catalog = () => optionalJson<{ series: { seriesKey: string; seriesId: string }[] }>(join(contentRoot, "catalog.json"))?.series ?? [];
-  const legacy = () => createLegacyEnglishSeriesPlans(preparedDir).filter(p => !existsSync(seriesPlanPath(preparedDir, p.seriesKey)));
+  const legacy = (plans = createLegacyEnglishSeriesPlans(preparedDir)) => plans.filter(p => !existsSync(seriesPlanPath(preparedDir, p.seriesKey)));
   const output = (key: string) => join(runtimeDir, "studio", key);
   const busy = (key: string) => jobs.some(j => j.seriesKey === key && j.status === "running");
   function savePlan(plan: SeriesPlan) {
@@ -65,13 +65,18 @@ export function createStudioApi(options: StudioOptions): RequestListener {
     writeAtomicJson(seriesPlanPath(preparedDir, plan.seriesKey), plan);
     return { plan, board };
   }
-  function snapshot(plan: SeriesPlan) {
+  function snapshot(plan: SeriesPlan, legacyPlans?: SeriesPlan[]) {
+    if (plan.legacyAdapter) {
+      const original = (legacyPlans ?? createLegacyEnglishSeriesPlans(preparedDir)).find(p => p.seriesKey === plan.seriesKey);
+      plan = { ...plan, materialSlots: { ...original?.materialSlots, ...plan.materialSlots } };
+    }
     const dir = join(preparedDir, "series", plan.seriesKey);
     const inventory = optionalJson<RawInventory>(join(dir, "raw-inventory.json"));
     const statePath = join(dir, "task-state.json");
     const runStates = optionalJson<Record<string, TaskRunState>>(statePath) ?? {};
     const board = buildSeriesTaskBoard(plan, { inventory, runStates });
-    return { board, inventory, runStates, statePath };
+    const historical = !!plan.legacyAdapter && !Object.keys(runStates).length && !plan.reviewFlags.some(f => f.severity === "block");
+    return { plan, board, inventory, runStates, statePath, historical };
   }
 
   async function execute(job: Job, plan: SeriesPlan, tasks: TargetTaskItem[], request: RunRequest, state: ReturnType<typeof snapshot>) {
@@ -134,17 +139,19 @@ export function createStudioApi(options: StudioOptions): RequestListener {
             preparedDir, mediaRoot, contentRoot, runtimeDir, configPath });
         case "GET /api/studio/series": {
           const entries = catalog();
+          const legacyPlans = createLegacyEnglishSeriesPlans(preparedDir);
           const series = discoverSeriesPlans(preparedDir).map(plan => {
             const { seriesKey, seriesId, subjectId, genre, title } = plan;
-            const { board } = snapshot(plan);
+            const { board, historical } = snapshot(plan, legacyPlans);
+            const published = entries.some(e => e.seriesKey === seriesKey || e.seriesId === seriesId);
             return { seriesKey, seriesId, subjectId, genre, title, publishReady: board.publishReady,
-              published: entries.some(e => e.seriesKey === seriesKey || e.seriesId === seriesId),
+              published, historical: published && historical,
               completedTasks: board.tasks.filter(t => ["completed", "skipped"].includes(t.status)).length,
               totalTasks: board.tasks.length, pendingFallbacks: board.tasks.filter(t => t.status === "fallback_available").length,
               blockFlags: plan.reviewFlags.filter(f => f.severity === "block").length,
               missingRequired: board.tasks.some(t => t.status === "missing_required") };
           });
-          return send({ series, canInitLegacy: legacy().length > 0 });
+          return send({ series, canInitLegacy: legacy(legacyPlans).length > 0 });
         }
         case "POST /api/studio/series/init-legacy": {
           const created = legacy();
@@ -191,15 +198,14 @@ export function createStudioApi(options: StudioOptions): RequestListener {
           throw new HttpError(message(error));
         }
       }
-      const plan = readSeriesPlan(preparedDir, key);
-      const state = snapshot(plan);
-      const { board, inventory } = state;
+      const state = snapshot(readSeriesPlan(preparedDir, key));
+      const { plan, board, inventory } = state;
       if (match[2] === "board" && req.method === "GET") {
         const slots = getBlueprint(plan.subjectId, plan.genre).resolveSlots?.(plan, inventory) ?? plan.materialSlots;
         const publishedEntry = catalog().find(e => e.seriesKey === key || e.seriesId === plan.seriesId) ?? null;
         const qualityReport = optionalJson(join(output(key), "quality-report.json"))
           ?? optionalJson(join(output(key), "step1/quality-report.json")) ?? optionalJson(join(runtimeDir, "quality-report.json")) ?? null;
-        return send({ plan, board, publishedEntry, qualityReport, slots });
+        return send({ plan, board, publishedEntry, historical: !!publishedEntry && state.historical, qualityReport, slots });
       }
       if (match[2] !== "run" || req.method !== "POST") throw new HttpError("请求方法错误", 405);
       const tasks = selectTasks(board, body);

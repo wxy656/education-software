@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { resolve } from "node:path";
 import { createStudioServer } from "./api.js";
 import { readConfig } from "./config.js";
@@ -13,6 +14,14 @@ for (const dir of ["content-pipeline", "ai-tutor"]) {
   if (existsSync(path)) process.loadEnvFile(path);
 }
 const env = process.env;
+const sharedEnv = resolve(repoRoot, "../_local-data/ai-tutor.env");
+if (existsSync(sharedEnv)) {
+  const values = parseEnv(readFileSync(sharedEnv, "utf8"));
+  for (const key of ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "DOUBAO_ASR_API_KEY",
+    "DOUBAO_ASR_WS_URL", "DOUBAO_ASR_MODEL", "DOUBAO_TTS_API_KEY"]) {
+    if (values[key]) env[key] ??= values[key];
+  }
+}
 const host = env.PIPELINE_HOST || "127.0.0.1";
 const port = Number(env.PIPELINE_PORT || 4280);
 const roots = {
