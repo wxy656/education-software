@@ -253,6 +253,45 @@ test('增量发布按系列计划与试卷引用归档 PU2，并保留旧切片�
     'prepared-media/pu2-audio/speech.mp3']) assert.ok(existsSync(join(contentRoot, 'series/pu2', path)));
 });
 
+test('增量发布 PU2 同步 PU1 的跨系列投影边并通过全切片重建，保留 PU1 媒体', t => {
+  const root = tempRoot(t);
+  const runtimeDir = join(root, 'runtime'), mediaRoot = join(root, 'media'), contentRoot = join(root, 'content');
+  const graph = join(runtimeDir, 'knowledge-graph.sqlite');
+  const globalGraph = join(contentRoot, 'global/knowledge-graph.sqlite');
+  const publish = key => publishIncrementalContent({ runtimeDir, mediaRoot, contentRoot, series: [key] });
+  const dir = join(contentRoot, 'series/pu1');
+  const read = name => JSON.parse(readFileSync(join(dir, name), 'utf8'));
+  write(mediaRoot, 'lesson.mp3');
+  writeKnowledgeGraphSqlite(graph, {
+    schemaVersion: '1.0.0', generatedAt: new Date().toISOString(), taxonomies: DEFAULT_ENGLISH_TAXONOMIES,
+    series: [{ seriesId: 'series:pu1', title: 'PU1', genre: 'structured_textbook', subjectId: 'english' }],
+    works: [{ seriesId: 'series:pu1', workId: 'pu1', title: 'PU1', order: 1, themeIds: [], skillDimensionIds: [], strategyIds: [] }],
+    resourceAssets: [{ assetId: 'audio', collection: 'power-up-l1', mediaKind: 'audio', localRelPath: 'lesson.mp3',
+      trustStatus: 'human_verified' }],
+    concepts: [], atoms: [], appearances: [], traps: [], edges: [], conceptAliases: [],
+  });
+  publish('pu1');
+  const before = snapshot(join(dir, 'audio'));
+  const original = read('graph-slice.json');
+  const next = exportKnowledgeGraphPackage(globalGraph);
+  next.series.push({ ...next.series[0], seriesId: 'series:pu2', title: 'PU2' });
+  next.works.push({ ...next.works[0], seriesId: 'series:pu2', workId: 'pu2', title: 'PU2' });
+  const edge = { type: 'precedes', fromId: 'pu1', toId: 'pu2', sourceSeriesIds: ['series:pu1'] };
+  next.edges.push(edge);
+  writeKnowledgeGraphSqlite(graph, next);
+  const catalog = publish('pu2');
+  assert.deepEqual(snapshot(join(dir, 'audio')), before);
+  const slice = read('graph-slice.json');
+  assert.deepEqual(slice.resourceAssets, original.resourceAssets);
+  assert.deepEqual(slice.edges, [edge]);
+  assert.deepEqual(exportKnowledgeGraphPackage(globalGraph).edges, [edge]);
+  const manifest = read('manifest.json');
+  const file = manifest.files.find(f => f.relPath === 'graph-slice.json');
+  assert.equal(file.sha256, sha256File(join(dir, file.relPath)));
+  assert.equal(file.bytes, statSync(join(dir, file.relPath)).size);
+  assert.equal(catalog.series.find(s => s.seriesKey === 'pu1').totalBytes, manifest.files.reduce((n, f) => n + f.bytes, 0));
+});
+
 function box(type, payload, large = false) {
   const header = Buffer.alloc(large ? 16 : 8);
   const size = header.length + payload.length;

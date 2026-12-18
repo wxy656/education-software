@@ -53,7 +53,7 @@ export function contentLayout(pkg, preparedDir, selection) {
       if (!refs.has(a.assetId) || refs.get(a.assetId) === s.seriesId) owners.set(a.assetId, s);
     }
   }
-  return { selected, owners, assets: pkg.resourceAssets,
+  return { series, selected, owners, assets: pkg.resourceAssets,
     printableAssetIds: new Set((pkg.exerciseSets ?? []).map(set => set.printableAssetId).filter(Boolean)) };
 }
 

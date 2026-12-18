@@ -25,7 +25,7 @@ export function publishIncrementalContent(options) {
   for (const entry of previous?.series ?? []) {
     if (selected.some(s => s.seriesId === entry.seriesId)) continue;
     const path = join(contentRoot, 'series', entry.seriesKey, 'graph-slice.json');
-    retained.set(entry.seriesId, JSON.parse(readFileSync(path, 'utf8')));
+    retained.set(entry.seriesId, { entry, json: readFileSync(path, 'utf8') });
     catalog.series.push(entry);
   }
   if (series && existsSync(graphPath)) {
@@ -41,6 +41,12 @@ export function publishIncrementalContent(options) {
   for (const row of pkg.series) {
     if (!selected.some(s => s.seriesId === row.seriesId) && !retained.has(row.seriesId)) {
       throw new Error(`Missing published slice for ${row.seriesId}`);
+    }
+  }
+  const retainedKeys = new Set(catalog.series.map(entry => entry.seriesKey));
+  for (const asset of assets) {
+    if (asset.localRelPath?.startsWith('series/') && retainedKeys.has(asset.localRelPath.split('/')[1])) {
+      owners.delete(asset.assetId);
     }
   }
   const plan = options.graphOnly ? planSeriesAssetPaths(assets, printableAssetIds, mediaRoot, owners)
@@ -83,22 +89,34 @@ export function publishIncrementalContent(options) {
   for (const trap of pkg.traps) trap.evidenceAnchors.forEach(rewrite);
 
   const updated = new Map();
-  for (const descriptor of selected) {
+  const slices = new Map();
+  for (const descriptor of layout.series) {
     const { seriesId, seriesKey } = descriptor;
     const slice = exportSeriesPackSlice(pkg, seriesId, descriptor);
-    updated.set(seriesId, slice);
+    slices.set(seriesId, slice);
+    const old = retained.get(seriesId);
+    const json = JSON.stringify(slice);
+    if (old?.json === json) continue;
+    updated.set(seriesId, json);
     const coverRelPath = `series/${seriesKey}/cover.webp`;
-    catalog.series.push({ ...slice.series, seriesKey, version: '1.0.0', generatedAt,
-      ...(existsSync(join(contentRoot, coverRelPath)) && { coverRelPath }), worksCount: slice.works.length,
+    const entry = old?.entry ?? { seriesKey, version: '1.0.0',
+      ...(existsSync(join(contentRoot, coverRelPath)) && { coverRelPath }) };
+    Object.assign(entry, slice.series, { generatedAt, worksCount: slice.works.length,
       lessonsCount: slice.lessons.length, exerciseSetsCount: slice.exerciseSets.length });
+    if (!old) catalog.series.push(entry);
   }
   const stage = graphPath + '.tmp';
   writeKnowledgeGraphSqlite(stage, pkg);
   const globalDb = new DatabaseSync(stage);
   const rebuilt = new DatabaseSync(':memory:');
   try {
-    for (const slice of retained.values()) importSeriesPack(globalDb, slice);
-    for (const slice of [...retained.values(), ...updated.values()]) importSeriesPack(rebuilt, slice);
+    for (const [id, { json }] of retained) {
+      if (slices.has(id)) continue;
+      const slice = JSON.parse(json);
+      importSeriesPack(globalDb, slice);
+      importSeriesPack(rebuilt, slice);
+    }
+    for (const slice of slices.values()) importSeriesPack(rebuilt, slice);
     for (const table of ['series', 'works', 'lessons', 'exercise_sets', 'learning_atoms', 'concepts', 'concept_atoms',
       'traps', 'graph_edges', 'atom_text_chunks', 'resource_assets', 'concept_stats', 'cross_subtype_lemma_links',
       'concept_aliases', 'trap_concepts', 'work_themes']) {
@@ -117,7 +135,20 @@ export function publishIncrementalContent(options) {
     if (!updated.has(entry.seriesId)) continue;
     const dir = join(contentRoot, 'series', entry.seriesKey);
     mkdirSync(dir, { recursive: true });
-    writeAtomic(join(dir, 'graph-slice.json'), JSON.stringify(updated.get(entry.seriesId)));
+    const slicePath = join(dir, 'graph-slice.json');
+    writeAtomic(slicePath, updated.get(entry.seriesId));
+    if (retained.has(entry.seriesId)) {
+      const manifestPath = join(dir, 'manifest.json');
+      const { files } = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      const file = files.find(f => f.relPath === 'graph-slice.json');
+      const bytes = statSync(slicePath).size;
+      entry.corePackBytes += bytes - file.bytes;
+      entry.totalBytes = entry.corePackBytes + entry.videoBytes;
+      Object.assign(file, { bytes, sha256: sha256File(slicePath) });
+      const { manifestRelPath, ...metadata } = entry;
+      writeAtomic(manifestPath, JSON.stringify({ ...metadata, files }, null, 2));
+      continue;
+    }
     const files = [];
     let corePackBytes = 0, videoBytes = 0;
     for (const name of readdirSync(dir, { recursive: true }).sort()) {
