@@ -96,7 +96,10 @@ import {
 import {
   CleanSourceBundleSchema,
   PipelineQualityReportSchema,
+  RawInventorySchema,
   SeriesGraphSchema,
+  SeriesPlanSchema,
+  SeriesTaskBoardSchema,
   ShelfBridgeSchema,
   WorkProfileSchema,
 } from "./pipeline-protocols.js";
@@ -955,6 +958,9 @@ export const ContractSchemas = {
   searchAtomTextQuery: SearchAtomTextQuerySchema,
   crossSubtypeLemmaLinksQuery: CrossSubtypeLemmaLinksQuerySchema,
   pipelineQualityReport: PipelineQualityReportSchema,
+  rawInventory: RawInventorySchema,
+  seriesPlan: SeriesPlanSchema,
+  seriesTaskBoard: SeriesTaskBoardSchema,
   graphTaxonomies: GraphTaxonomiesSchema,
   contentGenre: ContentGenreSchema,
   atomOrigin: AtomOriginSchema,

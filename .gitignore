@@ -5,6 +5,8 @@ _backup/
 /node_modules/
 /packages/*/dist/
 /tools/*/dist/
+/content-pipeline/dist/
+**/__pycache__/
 
 # OS & editor files
 .DS_Store
