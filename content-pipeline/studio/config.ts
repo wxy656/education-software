@@ -1,0 +1,55 @@
+import { optionalJson } from "../src/v6/io.js";
+import { DEFAULT_PIPELINE_CONCURRENCY, MAX_PIPELINE_CONCURRENCY } from "../src/v6/task-scheduler.js";
+import { SemanticConfigError } from "../src/v6/semantic-config.js";
+
+type Service = {
+  apiKey?: string; apiKeyEnv: string; baseUrl: string; model: string;
+  provider?: string; voice?: string; reasoningEffort?: string; timeoutMs?: number;
+};
+type Config = { semanticMode: "rule" | "llm"; concurrency: number; llm: Service; tts: Service; asr: Service };
+const defaults: Config = {
+  semanticMode: "rule", concurrency: DEFAULT_PIPELINE_CONCURRENCY,
+  llm: { baseUrl: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1", model: "gpt-6-luna",
+    reasoningEffort: "high", apiKeyEnv: "OPENAI_API_KEY", timeoutMs: 120000 },
+  tts: { provider: "doubao", apiKeyEnv: "DOUBAO_TTS_API_KEY", baseUrl: "", model: "doubao-seed-tts-3.0", voice: "" },
+  asr: { provider: "doubao", apiKeyEnv: "DOUBAO_ASR_API_KEY", baseUrl: "", model: "bigmodel" },
+};
+
+export function readConfig(path: string, patch: Partial<Config> = {}): Config {
+  const saved = optionalJson<Config>(path);
+  const config = { ...defaults, ...saved, ...patch };
+  for (const name of ["llm", "tts", "asr"] as const) {
+    const service = { ...defaults[name], ...saved?.[name], ...patch[name] };
+    config[name] = service;
+    if (patch[name]?.apiKey === "") service.apiKey = saved?.[name]?.apiKey;
+    for (const field of ["hasApiKey", "hasEnvApiKey", "hasInlineApiKey"]) Reflect.deleteProperty(service, field);
+  }
+  if (!["llm", "rule"].includes(config.semanticMode)) throw new SemanticConfigError("语义模式应为 llm 或 rule");
+  if (!Number.isInteger(config.concurrency) || config.concurrency < 1 || config.concurrency > MAX_PIPELINE_CONCURRENCY)
+    throw new SemanticConfigError("并发度应为 1 至 " + MAX_PIPELINE_CONCURRENCY + " 的整数");
+  if (!config.llm.model.trim() || !/^https?:\/\//i.test(config.llm.baseUrl) || !URL.canParse(config.llm.baseUrl))
+    throw new SemanticConfigError("请填写有效的模型名称和 HTTP(S) 服务地址");
+  if (!Number.isInteger(config.llm.timeoutMs) || config.llm.timeoutMs! <= 0)
+    throw new SemanticConfigError("请填写有效的超时毫秒数");
+  return config;
+}
+
+export function publicConfig({ semanticMode, concurrency, llm, tts, asr }: Config) {
+  function view({ apiKey, ...service }: Service) {
+    const hasEnvApiKey = !!process.env[service.apiKeyEnv];
+    return { ...service, hasApiKey: !!apiKey || hasEnvApiKey, hasInlineApiKey: !!apiKey, hasEnvApiKey };
+  }
+  return { semanticMode, concurrency, llm: view(llm), tts: view(tts), asr: view(asr) };
+}
+
+export async function testConnection({ llm }: Config) {
+  const key = llm.apiKey || process.env[llm.apiKeyEnv];
+  const response = await fetch(llm.baseUrl.replace(/\/+$/, "") + "/models", {
+    headers: key ? { Authorization: "Bearer " + key } : {},
+    signal: AbortSignal.timeout(llm.timeoutMs!), redirect: "error",
+  });
+  if (!response.ok) throw new SemanticConfigError("模型服务连接失败，HTTP " + response.status);
+  const result = await response.json() as { data: { id: string }[] };
+  if (!Array.isArray(result.data)) throw new SemanticConfigError("模型服务未返回模型列表");
+  return { ok: true, models: result.data.map(model => model.id) };
+}

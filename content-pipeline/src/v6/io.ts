@@ -6,7 +6,10 @@ export const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "u
 export const optionalJson = <T>(path: string): T | undefined => existsSync(path) ? readJson<T>(path) : undefined;
 
 export function writeJson(path: string, value: unknown, readonlyRoots: readonly string[] = [], mode?: number): void {
-  const target = outputPath(path, readonlyRoots);
+  writeAtomicJson(outputPath(path, readonlyRoots), value, mode);
+}
+
+export function writeAtomicJson(target: string, value: unknown, mode?: number): void {
   mkdirSync(dirname(target), { recursive: true });
   const staging = mkdtempSync(join(dirname(target), ".graph-json-"));
   try {

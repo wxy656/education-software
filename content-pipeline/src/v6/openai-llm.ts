@@ -76,6 +76,7 @@ export async function requestOpenAiJson<T>({
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     body: JSON.stringify({
       model: config.model,
+      reasoning_effort: config.reasoningEffort,
       messages: [{ role: "system", content: systemPrompt }, { role: "user", content }],
       response_format: jsonObject ? { type: "json_object" } : { type: "json_schema", json_schema: { name: schemaName, strict: true, schema } },
     }),

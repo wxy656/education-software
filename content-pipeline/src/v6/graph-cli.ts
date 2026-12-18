@@ -43,15 +43,15 @@ const commands = {
   plan: ["graph-db", "media-root", "reader-packs", "video-cache", "series", "work-ids", "goals", "force", "json", "config", "semantic-mode", "llm-base-url", "llm-model"],
   "repair-pu1": ["runtime-dir", "prepared-dir", "media-root", "work-ids", "llm-base-url", "llm-model", "llm-api-key", "concurrency"],
   "digitize-v23": ["graph-db", "media-root", "out-dir", "llm-base-url", "llm-model", "llm-api-key", "llm-cache-dir",
-    "tts-provider", "tts-voice", "concurrency"],
-  "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force"],
+    "tts-provider", "tts-voice", "tts-base-url", "concurrency", "config", "work-ids"],
+  "enrich-readers": ["reader-packs", "cache-dir", "llm-base-url", "llm-model", "llm-api-key", "concurrency", "force", "config", "work-ids"],
   "extract-readers": ["graph-db", "media-root", "out-dir", "work-ids", "series", "prepared-dir", "cache-dir", "concurrency", "align-mode"],
   "prepare-videos": ["graph-db", "media-root", "out-dir", "series", "concurrency", "force"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
   "prep-media": ["concurrency", "in-dir", "media-root", "out-dir", "media-mode", "errata"],
   step2: ["prepared-dir", "concurrency", "in-dir", "out-dir", ...semanticArgs],
-  step3: ["concurrency", "in-dir", "out-dir", ...semanticArgs],
+  step3: ["concurrency", "in-dir", "out-dir", "prepared-dir", "series", "base-graph", ...semanticArgs],
   "check-llm": semanticArgs,
   sanitize: ["in", "out"],
   pack: ["step2-dir", "step3-file", "out-dir", "series"],
@@ -75,7 +75,7 @@ const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [--media-mode real|synthetic] [--errata <path>]
   step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [--concurrency <n>] [semantic options]
-  step3 --in-dir <step2Dir> --out-dir <dir> [--concurrency <n>] [semantic options]
+  step3 --in-dir <step2Dir> --out-dir <dir> [--series <id> --prepared-dir <dir> [--base-graph <sqlite>]] [--concurrency <n>] [semantic options]
   check-llm [semantic options]
   sanitize --in <sqlite> --out <sqlite>
   pack --step2-dir <dir> [--step3-file <path>] --out-dir <dir> [--series <id>]
@@ -201,9 +201,10 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const enrich = command === "enrich-readers";
     const baseUrl = value("llm-base-url"), model = value("llm-model"), apiKey = value("llm-api-key");
     const { llm: llmConfig, concurrency } = resolvePipelineConfig({ defaultMode: enrich || baseUrl || model || apiKey ? "llm" : "rule",
+      configPath: value("config"), modeOverride: enrich ? "llm" : undefined,
       concurrencyOverride: value("concurrency") ?? (enrich ? 6 : undefined), llmOverride: { baseUrl, model, apiKey } });
     if (enrich) {
-      console.log(JSON.stringify(await enrichReaderPacks({ readerPacksDir: requireArg("reader-packs"),
+      console.log(JSON.stringify(await enrichReaderPacks({ readerPacksDir: requireArg("reader-packs"), workIds: list("work-ids"),
         cacheDir: requireArg("cache-dir"), llmConfig, concurrency, force: values.force === true })));
       return;
     }
@@ -211,7 +212,8 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     if (ttsProvider !== "none" && ttsProvider !== "doubao" && ttsProvider !== "openai") throw new Error("Invalid --tts-provider");
     console.log(JSON.stringify(await digitizeV23Graph({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
       outDir: requireArg("out-dir"), llmConfig, llmCacheDir: value("llm-cache-dir"), ttsProvider,
-      ttsVoice: value("tts-voice"), concurrency })));
+      workIds: list("work-ids"), ttsApiKey: process.env.PIPELINE_TTS_API_KEY,
+      ttsBaseUrl: value("tts-base-url"), ttsVoice: value("tts-voice"), concurrency })));
     return;
   }
   if (command === "sanitize") {
@@ -425,7 +427,26 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       await step2(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);
       break;
     }
-    case "step3": await step3(loadSeriesGraphs(requireArg("in-dir")), outDir); break;
+    case "step3": {
+      const input = requireArg("in-dir");
+      if (!seriesIds) {
+        await step3(loadSeriesGraphs(input), outDir);
+        break;
+      }
+      const selected = new Set(seriesIds);
+      const local = exportKnowledgeGraphPackage(join(outDir, files.pack));
+      const base = value("base-graph") ? exportKnowledgeGraphPackage(requireArg("base-graph")) : undefined;
+      const retained = base?.series.map(s => s.seriesId).filter(id => !selected.has(id)) ?? [];
+      const graphs = [...seriesIds, ...retained].map(id => {
+        const { seriesId: _, ...graph } = exportSeriesPackSlice(selected.has(id) ? local : base!, id, plans.find(p => p.seriesId === id));
+        return graph;
+      });
+      const bridge = await step3(graphs, join(outDir, "step3"));
+      pack(graphs, input, outDir, bridge, undefined, selected);
+      write(outDir, "quality-report.json", { ...optionalJson<object>(join(outDir, "step1/quality-report.json")),
+        generatedAt: new Date().toISOString(), cycleDowngrades: bridge.cycleReviewQueue });
+      break;
+    }
     case "pack": {
       const input = requireArg("step2-dir");
       const graphs = loadSeriesGraphs(input);
@@ -438,12 +459,15 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       pack(selected, input, outDir, bridge, bridgePath ? stageMeta(dirname(bridgePath)) : undefined);
       break;
     }
-    case "prepare-videos":
-      console.log(JSON.stringify(await prepareVideosForBrowser({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
-        videoCacheDir: outDir, seriesIds, concurrency: value("concurrency") ? scheduler.concurrency : 2, force: values.force === true })));
+    case "prepare-videos": {
+      const summary = await prepareVideosForBrowser({ graphDb: requireArg("graph-db"), mediaRoot: requireArg("media-root"),
+        videoCacheDir: outDir, seriesIds, concurrency: value("concurrency") ? scheduler.concurrency : 2, force: values.force === true });
+      console.log(JSON.stringify(summary));
+      if (summary.failed) throw new Error(`${summary.failed} 个视频处理失败`);
       break;
+    }
     case "extract-readers":
-      await extractReaders(requireArg("graph-db"), outDir, seriesIds, workIds);
+      if (!await extractReaders(requireArg("graph-db"), outDir, seriesIds, workIds)) throw new Error("图谱中没有可对齐的读本");
       break;
     case "adapt-tv-bank": {
       const deliveryFile = requireArg("delivery");

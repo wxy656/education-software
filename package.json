@@ -11,6 +11,7 @@
     "build": "npm run build:packages && npm run build:pipeline && npm run build:tutor && npm run build:practice",
     "build:packages": "npm --workspace=packages/contracts run build && npm --workspace=packages/learner-engine run build && npm --workspace=packages/ai-core run build && npm --workspace=packages/knowledge-graph run build && npm --workspace=packages/curriculum-planner run build",
     "build:pipeline": "npm --workspace=content-pipeline run build",
+    "start:pipeline": "npm --workspace=content-pipeline run studio",
     "test:pipeline": "npm --workspace=content-pipeline run test",
     "pipeline": "npm --workspace=content-pipeline run graph-cli --",
     "build:tutor": "npm --workspace=ai-tutor run build",

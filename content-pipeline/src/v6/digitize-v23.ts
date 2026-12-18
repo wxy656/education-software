@@ -30,6 +30,7 @@ export interface DigitizeV23Options {
   ttsProvider?: "none" | "doubao" | "openai";
   ttsVoice?: string;
   ttsBaseUrl?: string;
+  ttsApiKey?: string;
   concurrency?: number;
 }
 
@@ -105,7 +106,7 @@ async function synthesize(item: ExerciseItem, options: DigitizeV23Options, serie
       if (existsSync(output)) return;
       await executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] }, { speech: { provider, text: input, voice, outputPath: output, fetchImpl: options.fetchImpl,
         baseUrl: options.ttsBaseUrl ?? (provider === "openai" ? options.llmConfig?.baseUrl : undefined),
-        apiKey: provider === "openai" ? options.llmConfig?.apiKey : undefined } });
+        apiKey: options.ttsApiKey ?? (provider === "openai" ? options.llmConfig?.apiKey : undefined) } });
     })();
     inFlight.set(relative, ready);
   }

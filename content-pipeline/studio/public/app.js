@@ -1,0 +1,230 @@
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const json = value => JSON.stringify(value, null, 2);
+const dialog = $("dialog"), fields = $("#fields"), output = $("#output"), jobs = $("#jobs");
+const status = { ready:"就绪", fallback_available:"待确认", missing_required:"缺必备", blocked_by_dep:"等待依赖",
+  running:"运行中", completed:"已完成", skipped:"已跳过", failed:"失败" };
+const genres = { structured_textbook:"体系教材", graded_reader:"分级读本", chapter_book:"章节书", authentic_video:"原版视频" };
+let key, current, tab = "logs", timer, noticeTimer, activeJobs = [];
+const selected = new Set(), expanded = new Set();
+const endpoint = action => "/series/" + encodeURIComponent(key) + "/" + action;
+const busy = () => activeJobs.some(job => job.seriesKey === key);
+const badge = (type, text) => `<b class="${type}">${esc(text)}</b>`;
+const button = (act, text, id = "", disabled = false, style = "") =>
+  `<button type="button" data-act="${act}" data-id="${esc(id)}" class="${style}" ${disabled ? "disabled" : ""}>${esc(text)}</button>`;
+
+async function api(path, method = "GET", body) {
+  const response = await fetch("/api/studio" + path, { method, headers: { "Content-Type":"application/json" }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function error(e) {
+  if (dialog.open) return $("output").textContent = e.message;
+  $("#notice").textContent = e.message;
+  $("#notice").hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => $("#notice").hidden = true, 6000);
+}
+
+async function refresh(next = key) {
+  const { series, canInitLegacy } = await api("/series");
+  if (!series.some(s => s.seriesKey === next)) next = series[0]?.seriesKey;
+  if (key !== next) { selected.clear(); expanded.clear(); }
+  key = next;
+  $("#count").textContent = series.length;
+  $('[data-act="legacy"]').hidden = !canInitLegacy;
+  $("nav").innerHTML = Object.entries(Object.groupBy(series, s => s.subjectId)).map(([subject, list]) =>
+    `<h3>${esc(subject)} · ${list.length}</h3>` + list.map(s => {
+      const state = s.published ? badge("completed","已发布") : s.publishReady ? badge("ready","可发布")
+        : s.blockFlags || s.missingRequired ? badge("failed","待补料") : badge("partial","待确认");
+      return `<button data-act="choose" data-id="${esc(s.seriesKey)}" class="${key === s.seriesKey ? "active" : ""}">
+        <strong>${esc(s.title)}</strong>${state}<small>${genres[s.genre]}</small><small>${s.completedTasks}/${s.totalTasks}</small>
+        <progress value="${s.completedTasks}" max="${s.totalTasks}"></progress></button>`;
+    }).join("")).join("");
+  if (!key) {
+    $("#workspace").innerHTML = "<section>暂无系列，请初始化存量计划或接入新资料。</section>";
+    return;
+  }
+  const data = await api(endpoint("board"));
+  if (next !== key) return;
+  current = data;
+  render();
+  if (tab === "quality") quality();
+}
+
+function details(task) {
+  const columns = ["capabilityId","executor","scopeCount","cachedCount","reason"];
+  return `<tr class="detail"><td colspan="6"><table><thead><tr>${columns.map(c => "<th>"+c+"</th>").join("")}</tr></thead>
+    <tbody>${task.plannedSteps.map(step => "<tr>"+columns.map(c => "<td>"+esc(step[c])+"</td>").join("")+"</tr>").join("")
+      || '<tr><td colspan="5">暂无预规划步骤</td></tr>'}</tbody></table>
+    上次执行 · ${task.lastRun ? esc(JSON.stringify(task.lastRun)) : "暂无记录"}</td></tr>`;
+}
+
+function row(task) {
+  const { taskId:id, title, layer, dependsOn, missingMaterials, fallbackOption, required } = task;
+  const runnable = ["ready","completed","failed"].includes(task.status) && (id !== "publish_incremental" || current.board.publishReady);
+  if (!runnable) selected.delete(id);
+  let actions = "";
+  if (task.status === "fallback_available") {
+    actions = button("accept","采用补全方案：" + fallbackOption.label,id,busy(),"partial")
+      + (required ? "" : button("skip","跳过此项",id,busy()));
+  } else if (runnable) actions = button("single",task.status === "ready" ? "单独运行" : "重跑",id,busy());
+  const open = expanded.has(id);
+  return `<tr data-act="expand" data-id="${esc(id)}">
+    <td><input aria-label="${esc(title)}" type="checkbox" value="${esc(id)}" ${runnable && !busy() ? "" : "disabled"} ${selected.has(id) ? "checked" : ""}></td>
+    <td>${badge("", "L"+layer)}</td><td>${badge(task.status,status[task.status])}</td>
+    <td>${open ? "▾" : "▸"} ${esc(title)} ${missingMaterials.map(m => badge(m.severity === "required" ? "failed":"missing",m.label)).join(" ")}
+    <small>${esc(id)}</small></td>
+    <td><small>${dependsOn.map(dep => esc(current.board.tasks.find(t => t.taskId === dep).title)).join("、") || "—"}</small></td>
+    <td>${actions}</td></tr>${open ? details(task) : ""}`;
+}
+
+function render() {
+  const { plan:p, board:b, publishedEntry } = current;
+  const rows = b.tasks.map(row).join("");
+  $("#workspace").innerHTML = `<section><h2>${esc(p.title)} ${publishedEntry ? badge("completed","已发布") : ""}</h2>
+    <p>${esc(p.seriesId)}　·　${p.genre}　·　${esc(p.sourceRoots.join(" / ") || p.legacyAdapter?.preparedRelDir)}</p>
+    <div class="actions">${button("all","按顺序运行全部就绪","",busy() || !b.tasks.some(t => t.status === "ready"),"primary")}
+    ${button("selected","运行勾选任务","",busy() || !selected.size)}${button("edit","编辑 series-plan.json","",busy())}
+    ${button("publish","一键增量发布","",busy() || !b.publishReady,"ready")}</div></section>
+    <section><h2>材料角色齐备度</h2><div class="slots">${b.materialSlots.map(s => {
+      const ok = s.status === "present";
+      return `<button data-act="slot" data-id="${esc(s.slot)}">${esc(s.label)}<small>${s.assetCount} 个文件 · ${esc(s.note || (s.required ? "必备" : "可选"))}</small>
+        ${ok ? badge("ready","● 齐备") : s.required ? badge("failed","● 缺必备") : badge("missing","● 缺料")}</button>`;
+    }).join("")}</div></section>
+    <section><div class="bar"><h2>目标任务 · ${b.tasks.length}</h2><small>${esc(b.blockingReason || "已满足发布条件")}</small></div>
+    <div class="scroll"><table><thead><tr><th></th><th>层级</th><th>状态</th><th>任务与缺料</th><th>前置依赖</th><th>操作</th></tr></thead>
+    <tbody>${rows}</tbody></table></div></section>`;
+}
+
+function quality() {
+  const report = current?.qualityReport;
+  output.textContent = report ? ["unmappedTaxonomyQueue","reviewQueue","cycleDowngrades"]
+    .map(k => k + " · " + (report[k] ?? []).length + "\n" + json(report[k] ?? [])).join("\n\n") : "暂无质检报告";
+}
+async function logs() {
+  if (!jobs.value) return output.textContent = "暂无任务记录";
+  const job = await api("/jobs/" + jobs.value);
+  if (tab !== "logs" || jobs.value !== job.jobId) return;
+  output.textContent = job.logs.join("\n") || "正在启动…";
+  if (job.status === "running") output.scrollTop = output.scrollHeight;
+}
+async function monitor(preferred) {
+  clearTimeout(timer);
+  const list = (await api("/jobs")).jobs;
+  const id = preferred || jobs.value;
+  jobs.innerHTML = list.map(j => `<option value="${j.jobId}">${esc(j.seriesKey)} · ${status[j.status]} · ${new Date(j.startedAt).toLocaleTimeString()}</option>`).join("");
+  if (list.some(j => j.jobId === id)) jobs.value = id;
+  activeJobs = list.filter(j => j.status === "running");
+  await refresh();
+  if (tab === "logs") await logs();
+  if (activeJobs.length) timer = setTimeout(() => monitor().catch(error), 1200);
+}
+function switchTab(name) {
+  tab = name;
+  for (const el of $("#monitor").querySelectorAll("button")) el.classList.toggle("active", el.dataset.act === tab);
+  jobs.hidden = tab !== "logs";
+  return tab === "quality" ? quality() : logs();
+}
+async function run(taskIds) {
+  const job = await api(endpoint("run"),"POST",taskIds ? { taskIds, force:true } : { mode:"all_ready" });
+  selected.clear();
+  await switchTab("logs");
+  await monitor(job.jobId);
+  $("#monitor").scrollIntoView({ block:"nearest" });
+}
+
+function modal(kind, title, html) {
+  $("dialog h2").textContent = title;
+  $("output").textContent = "";
+  fields.innerHTML = html;
+  $("footer").hidden = kind === "slot";
+  $('[data-act="test"]').hidden = kind !== "config";
+  $("footer .primary").textContent = kind === "intake" ? "扫描并规划" : "保存";
+  dialog.dataset.kind = kind;
+  dialog.showModal();
+}
+function configForm(c) {
+  const input = (name, label, value, type = "text") => `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}"></label>`;
+  const select = (name, label, value, options) => `<label>${label}<select name="${name}">${options.map(v =>
+    `<option ${v === value ? "selected" : ""}>${v}</option>`).join("")}</select></label>`;
+  return `<fieldset>${select("semanticMode","语义模式",c.semanticMode,["rule","llm"])}${input("concurrency","并发度",c.concurrency,"number")}</fieldset>`
+    + ["llm","tts","asr"].map(k => {
+      const s = c[k], field = (name,label,type) => input(k+"."+name,label,s[name],type);
+      return `<fieldset><legend>${{llm:"模型 / Proxy",tts:"语音合成 TTS",asr:"语音识别 ASR"}[k]}</legend>
+        ${field("baseUrl","服务地址")}${field("model","模型")}
+        ${k === "llm" ? field("reasoningEffort","推理强度")+field("timeoutMs","超时（毫秒）","number")
+          : select(k+".provider","服务商",s.provider,k === "tts" ? ["doubao","openai","none","auto"] : ["doubao","openai"])}
+        ${k === "tts" ? field("voice","音色") : ""}
+        ${field("apiKeyEnv","密钥环境变量")}${field("apiKey","API Key（"+(s.hasInlineApiKey ? "已保存，留空保留" : s.hasEnvApiKey ? "使用环境变量" : "未设置")+"）","password")}
+      </fieldset>`;
+    }).join("");
+}
+function configData() {
+  const data = { llm:{}, tts:{}, asr:{} };
+  for (const el of fields.querySelectorAll("[name]")) {
+    const parts = el.name.split(".");
+    const target = parts.length === 1 ? data : data[parts[0]];
+    target[parts.at(-1)] = el.type === "number" ? el.valueAsNumber : el.value.trim();
+  }
+  return data;
+}
+async function save(plan) {
+  await api(endpoint("plan"),"PUT",plan);
+  await refresh();
+}
+async function click(act, id) {
+  const plan = current?.plan;
+  switch (act) {
+    case "choose": return refresh(id);
+    case "legacy": await api("/series/init-legacy","POST"); return refresh();
+    case "all": return run();
+    case "selected": return run([...selected]);
+    case "single": return run([id]);
+    case "publish": return run(["publish_incremental"]);
+    case "expand": expanded.has(id) ? expanded.delete(id) : expanded.add(id); return render();
+    case "accept": case "skip": return save({ ...plan, fallbackSelections:{ ...plan.fallbackSelections, [id]:act } });
+    case "logs": case "quality": return switchTab(act);
+    case "slot": return modal("slot",id,"<pre>"+esc(json({ assetIds:current.slots[id]?.assetIds ?? [], reviewFlags:plan.reviewFlags }))+"</pre>");
+    case "edit": return modal("edit","编辑 series-plan.json",`<textarea rows="24" spellcheck="false">${esc(json(plan))}</textarea>`);
+    case "config": return modal("config","模型与语音配置",configForm(await api("/config")));
+    case "test": {
+      $("output").textContent = "连接中…";
+      const data = await api("/config/test","POST",configData());
+      $("output").textContent = "连接成功 · " + data.models.join("、");
+      return;
+    }
+    case "intake": return modal("intake","接入新资料",`<label>系列标识<input name="seriesKey" required pattern="[a-zA-Z0-9_\\-]+"></label>
+      <label>学科<input name="subjectId" required value="english"></label>
+      <label>源目录（每行一个）<textarea rows="5" name="sourceRoots" required></textarea></label>`);
+    case "close": dialog.close();
+  }
+}
+async function submit() {
+  switch (dialog.dataset.kind) {
+    case "edit": await save(JSON.parse($("textarea").value)); break;
+    case "config": await api("/config","PUT",configData()); break;
+    case "intake": {
+      const data = Object.fromEntries(new FormData($("form")));
+      data.sourceRoots = data.sourceRoots.split("\n").map(s => s.trim()).filter(Boolean);
+      await api("/intake/scan-and-plan","POST",data);
+      await refresh(data.seriesKey);
+    }
+  }
+  dialog.close();
+}
+$("form").onsubmit = e => { e.preventDefault(); submit().catch(error); };
+document.onclick = e => {
+  const el = e.target.closest("[data-act]");
+  if (el && !e.target.matches("input")) click(el.dataset.act, el.dataset.id).catch(error);
+};
+$("#workspace").onchange = ({ target }) => {
+  target.checked ? selected.add(target.value) : selected.delete(target.value);
+  $('[data-act="selected"]').disabled = !selected.size;
+};
+jobs.onchange = () => logs().catch(error);
+api("/health").then(h => {
+  $("#paths").innerHTML = ["preparedDir","contentRoot"].map(k => `<div title="${esc(h[k])}">${k} · ${esc(h[k])}</div>`).join("");
+  return monitor();
+}).catch(error);

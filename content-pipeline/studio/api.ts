@@ -1,0 +1,214 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { createServer, type RequestListener } from "node:http";
+import { join } from "node:path";
+import type { RawInventory, SeriesPlan, SeriesTaskBoard, TargetTaskItem } from "@education-software/contracts";
+import { getBlueprint } from "../src/blueprints/registry.js";
+import { buildSeriesTaskBoard } from "../src/blueprints/task-board.js";
+import type { TaskRunState } from "../src/blueprints/types.js";
+import { checkContract } from "../src/contract.js";
+import { createLegacyEnglishSeriesPlans } from "../src/intake/legacy-plans.js";
+import { discoverSeriesPlans, readSeriesPlan, seriesPlanPath } from "../src/intake/series-registry.js";
+import { optionalJson, writeAtomicJson } from "../src/v6/io.js";
+import { SemanticConfigError } from "../src/v6/semantic-config.js";
+import { publicConfig, readConfig, testConnection } from "./config.js";
+import { runTask, type StudioOptions } from "./runner.js";
+
+class HttpError extends Error {
+  constructor(message: string, readonly statusCode = 400) { super(message); }
+}
+type Job = {
+  jobId: string; seriesKey: string; taskIds: string[]; status: "running" | "completed" | "failed";
+  startedAt: string; finishedAt?: string; currentTask?: string; error?: string; logs: string[];
+};
+type RunRequest = { taskIds?: string[]; mode?: "selected" | "all_ready"; force?: boolean };
+const now = () => new Date().toISOString();
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const resources = new Map([["/", "text/html"], ["/app.js", "text/javascript"], ["/styles.css", "text/css"]]);
+
+function selectTasks(board: SeriesTaskBoard, { mode = "selected", taskIds, force }: RunRequest) {
+  if (mode === "all_ready") return board.tasks.filter(t => t.status === "ready" && (t.taskId !== "publish_incremental" || board.publishReady));
+  if (mode !== "selected" || !Array.isArray(taskIds) || !taskIds.length) throw new HttpError("请选择需要运行的任务");
+  const tasks = board.tasks.filter(t => taskIds.includes(t.taskId));
+  if (tasks.length !== new Set(taskIds).size) throw new HttpError("包含未知任务");
+  for (const task of tasks) {
+    const fail = (why: string) => { throw new HttpError(task.title + "：" + why); };
+    switch (task.status) {
+      case "missing_required": fail("缺少必备材料或存在阻断项：" + (task.missingMaterials.map(m => m.label).join("、") || board.blockingReason)); break;
+      case "blocked_by_dep": fail("前置依赖尚未完成，" + board.blockingReason); break;
+      case "fallback_available": fail("请先明确确认补全方案或跳过可选任务"); break;
+      case "completed": if (!force) fail("已完成，请使用重跑"); break;
+      case "ready": case "failed": break;
+      default: fail("任务已跳过或正在运行");
+    }
+    if (task.taskId === "publish_incremental" && !board.publishReady) fail(board.blockingReason!);
+  }
+  return tasks;
+}
+
+export function createStudioApi(options: StudioOptions): RequestListener {
+  const { preparedDir, mediaRoot, contentRoot, runtimeDir } = options;
+  const shared = join(contentRoot, "user-data/pipeline-config.json");
+  const configPath = options.configPath ?? (existsSync(shared) ? shared : join(runtimeDir, "pipeline-config.json"));
+  const jobs: Job[] = [];
+  const catalog = () => optionalJson<{ series: { seriesKey: string; seriesId: string }[] }>(join(contentRoot, "catalog.json"))?.series ?? [];
+  const legacy = () => createLegacyEnglishSeriesPlans(preparedDir).filter(p => !existsSync(seriesPlanPath(preparedDir, p.seriesKey)));
+  const output = (key: string) => join(runtimeDir, "studio", key);
+  const busy = (key: string) => jobs.some(j => j.seriesKey === key && j.status === "running");
+  function savePlan(plan: SeriesPlan) {
+    checkContract("seriesPlan", plan, plan.seriesKey);
+    const { board } = snapshot(plan);
+    writeAtomicJson(seriesPlanPath(preparedDir, plan.seriesKey), plan);
+    return { plan, board };
+  }
+  function snapshot(plan: SeriesPlan) {
+    const dir = join(preparedDir, "series", plan.seriesKey);
+    const inventory = optionalJson<RawInventory>(join(dir, "raw-inventory.json"));
+    const statePath = join(dir, "task-state.json");
+    const runStates = optionalJson<Record<string, TaskRunState>>(statePath) ?? {};
+    const board = buildSeriesTaskBoard(plan, { inventory, runStates });
+    return { board, inventory, runStates, statePath };
+  }
+
+  async function execute(job: Job, plan: SeriesPlan, tasks: TargetTaskItem[], force: boolean, state: ReturnType<typeof snapshot>) {
+    const log = (line: string) => job.logs.push(now().slice(11, 19) + "  " + line);
+    const { runStates, statePath } = state;
+    try {
+      for (const task of tasks) {
+        const id = job.currentTask = task.taskId;
+        log("开始 · " + task.title);
+        runStates[id] = { status: "running", lastRun: { jobId: job.jobId } };
+        writeAtomicJson(statePath, runStates);
+        try {
+          await runTask({ ...options, configPath, runtimeDir: output(plan.seriesKey) }, plan, task, force, log);
+          runStates[id] = { status: "completed", lastRun: { jobId: job.jobId, finishedAt: now(), summary: { title: task.title } } };
+          log("完成 · " + task.title);
+        } catch (error) {
+          runStates[id] = { status: "failed", lastRun: { jobId: job.jobId, finishedAt: now(), error: message(error) } };
+          throw error;
+        } finally {
+          writeAtomicJson(statePath, runStates);
+        }
+      }
+      job.status = "completed";
+    } catch (error) {
+      job.status = "failed";
+      job.error = message(error);
+      log("失败 · " + job.error);
+    } finally {
+      job.finishedAt = now();
+      delete job.currentTask;
+    }
+  }
+
+  return async (req, res) => {
+    const send = (data: unknown, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(data));
+    };
+    try {
+      const path = new URL(req.url!, "http://localhost").pathname;
+      const route = req.method + " " + path;
+      if (req.method === "GET" && resources.has(path)) {
+        const data = readFileSync(join(import.meta.dirname, "public", path === "/" ? "index.html" : path));
+        res.writeHead(200, { "Content-Type": resources.get(path) + "; charset=utf-8" });
+        return void res.end(data);
+      }
+      if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError("请从本地工作台发起请求", 403);
+      let raw = "";
+      for await (const chunk of req.setEncoding("utf8")) raw += chunk;
+      const body = raw ? JSON.parse(raw) : {};
+      switch (route) {
+        case "GET /api/studio/health":
+          return send({ ok: true, status: "ok", host: req.socket.localAddress, port: req.socket.localPort,
+            preparedDir, mediaRoot, contentRoot, runtimeDir, configPath });
+        case "GET /api/studio/series": {
+          const entries = catalog();
+          const series = discoverSeriesPlans(preparedDir).map(plan => {
+            const { seriesKey, seriesId, subjectId, genre, title } = plan;
+            const { board } = snapshot(plan);
+            return { seriesKey, seriesId, subjectId, genre, title, publishReady: board.publishReady,
+              published: entries.some(e => e.seriesKey === seriesKey || e.seriesId === seriesId),
+              completedTasks: board.tasks.filter(t => ["completed", "skipped"].includes(t.status)).length,
+              totalTasks: board.tasks.length, pendingFallbacks: board.tasks.filter(t => t.status === "fallback_available").length,
+              blockFlags: plan.reviewFlags.filter(f => f.severity === "block").length,
+              missingRequired: board.tasks.some(t => t.status === "missing_required") };
+          });
+          return send({ series, canInitLegacy: legacy().length > 0 });
+        }
+        case "POST /api/studio/series/init-legacy": {
+          const created = legacy();
+          for (const plan of created) savePlan(plan);
+          return send({ created });
+        }
+        case "POST /api/studio/intake/scan-and-plan": {
+          const { seriesKey, subjectId, sourceRoots } = body;
+          if (typeof seriesKey !== "string" || !/^[\w-]+$/.test(seriesKey) || typeof subjectId !== "string" || !subjectId.trim()
+            || !Array.isArray(sourceRoots) || !sourceRoots.length || sourceRoots.some(s => typeof s !== "string" || !s.trim()))
+            throw new HttpError("请提供有效的系列标识、学科和源目录列表");
+          if (!options.intakePlanner) throw new HttpError("请先完成 Phase 2 目录扫描与 LLM 规划能力挂接", 501);
+          if (existsSync(seriesPlanPath(preparedDir, seriesKey))) throw new HttpError("系列已存在", 409);
+          const plan = await options.intakePlanner({ seriesKey, subjectId, sourceRoots });
+          if (plan.seriesKey !== seriesKey || plan.subjectId !== subjectId) throw new HttpError("规划结果与接入参数不一致");
+          return send(savePlan(plan));
+        }
+        case "GET /api/studio/jobs": return send({ jobs: jobs.map(({ logs, ...job }) => job) });
+        case "GET /api/studio/config": return send(publicConfig(readConfig(configPath)));
+        case "PUT /api/studio/config": {
+          const config = readConfig(configPath, body);
+          writeAtomicJson(configPath, config, 0o600);
+          return send(publicConfig(config));
+        }
+        case "POST /api/studio/config/test": return send(await testConnection(readConfig(configPath, body)));
+      }
+      const jobMatch = path.match(/^\/api\/studio\/jobs\/([^/]+)$/);
+      if (jobMatch && req.method === "GET") {
+        const job = jobs.find(j => j.jobId === jobMatch[1]);
+        if (!job) throw new HttpError("任务不存在", 404);
+        return send(job);
+      }
+      const match = path.match(/^\/api\/studio\/series\/([^/]+)\/(board|plan|run)$/);
+      if (!match) throw new HttpError("接口不存在", 404);
+      const key = decodeURIComponent(match[1]);
+      if (/[/\\\0]|^\.{1,2}$/.test(key)) throw new HttpError("无效系列标识");
+      if (!existsSync(seriesPlanPath(preparedDir, key))) throw new HttpError("系列不存在", 404);
+      if (req.method !== "GET" && busy(key)) throw new HttpError("此系列正在运行任务", 409);
+      if (match[2] === "plan" && req.method === "PUT") {
+        if (body.seriesKey !== key) throw new HttpError("seriesKey 与路径不一致");
+        try {
+          return send(savePlan(body));
+        } catch (error) {
+          throw new HttpError(message(error));
+        }
+      }
+      const plan = readSeriesPlan(preparedDir, key);
+      const state = snapshot(plan);
+      const { board, inventory } = state;
+      if (match[2] === "board" && req.method === "GET") {
+        const slots = getBlueprint(plan.subjectId, plan.genre).resolveSlots?.(plan, inventory) ?? plan.materialSlots;
+        const publishedEntry = catalog().find(e => e.seriesKey === key || e.seriesId === plan.seriesId) ?? null;
+        const qualityReport = optionalJson(join(output(key), "quality-report.json"))
+          ?? optionalJson(join(output(key), "step1/quality-report.json")) ?? optionalJson(join(runtimeDir, "quality-report.json")) ?? null;
+        return send({ plan, board, publishedEntry, qualityReport, slots });
+      }
+      if (match[2] !== "run" || req.method !== "POST") throw new HttpError("请求方法错误", 405);
+      const tasks = selectTasks(board, body);
+      if (!tasks.length) throw new HttpError(board.blockingReason || "暂无就绪任务");
+      const taskIds = tasks.map(t => t.taskId);
+      if (taskIds.includes("publish_incremental") && jobs.some(j => j.status === "running" && j.taskIds.includes("publish_incremental")))
+        throw new HttpError("其他系列正在发布", 409);
+      const job: Job = { jobId: randomUUID(), seriesKey: key, taskIds, status: "running", startedAt: now(), logs: [] };
+      jobs.unshift(job);
+      if (jobs.length > 50) jobs.splice(50, jobs.length - 50, ...jobs.slice(50).filter(j => j.status === "running"));
+      send(job, 202);
+      setImmediate(() => void execute(job, plan, tasks, body.force === true, state));
+    } catch (error) {
+      send({ error: message(error) }, error instanceof HttpError || error instanceof SemanticConfigError ? error.statusCode
+        : error instanceof SyntaxError || error instanceof URIError ? 400 : 500);
+    }
+  };
+}
+
+export function createStudioServer(options: StudioOptions) {
+  return createServer(createStudioApi(options));
+}

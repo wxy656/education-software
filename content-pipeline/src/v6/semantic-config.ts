@@ -7,10 +7,11 @@ export type OpenAiLlmConfig = {
   model: string;
   apiKey?: string;
   apiKeyEnv?: string;
+  reasoningEffort?: string;
   timeoutMs?: number;
 };
 export type PipelineSemanticConfig = { semanticMode: SemanticMode; concurrency?: number; llm?: OpenAiLlmConfig };
-export type ResolvedOpenAiConfig = { baseUrl: string; model: string; apiKey: string; timeoutMs: number };
+export type ResolvedOpenAiConfig = { baseUrl: string; model: string; apiKey: string; timeoutMs: number; reasoningEffort?: string };
 export type ResolvedPipelineConfig =
   | { semanticMode: "rule"; concurrency: number; llm?: undefined }
   | { semanticMode: "llm"; concurrency: number; llm: ResolvedOpenAiConfig };
@@ -52,6 +53,7 @@ function parseConfig(value: unknown): PipelineSemanticConfig {
   const { baseUrl, model, apiKey, apiKeyEnv, timeoutMs } = llm;
   return { ...config, llm: {
     baseUrl, model,
+    ...(llm.reasoningEffort && { reasoningEffort: llm.reasoningEffort }),
     ...(apiKey !== undefined && { apiKey }),
     ...(apiKeyEnv !== undefined && { apiKeyEnv }),
     ...(timeoutMs !== undefined && { timeoutMs }),
@@ -92,7 +94,8 @@ export function resolveOpenAiConfig(config: PipelineSemanticConfig, env = proces
   if (invalid.length) {
     throw new SemanticConfigError(`semanticMode "llm" requires valid ${invalid.join(", ")}. Configure these settings or explicitly switch semanticMode to "rule".`);
   }
-  return { baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey, timeoutMs };
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), model, apiKey, timeoutMs,
+    ...(llm?.reasoningEffort && { reasoningEffort: llm.reasoningEffort }) };
 }
 
 export function resolvePipelineConfig({
