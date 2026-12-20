@@ -31,7 +31,8 @@ const roots = {
   runtimeDir: resolve(env.PIPELINE_RUNTIME_DIR || resolve(repoRoot, "runtime-data/english-v6")),
 };
 const shared = resolve(roots.contentRoot, "user-data/pipeline-config.json");
-const configPath = existsSync(shared) ? shared : resolve(roots.runtimeDir, "pipeline-config.json");
+const configPath = env.PIPELINE_CONFIG_PATH ? resolve(env.PIPELINE_CONFIG_PATH)
+  : existsSync(shared) ? shared : resolve(roots.runtimeDir, "pipeline-config.json");
 const server = createStudioServer({
   ...roots, configPath,
   async intakeTaskRunner(input) {
@@ -45,6 +46,18 @@ const server = createStudioServer({
     const llmConfig = resolveOpenAiConfig({ ...readConfig(configPath), semanticMode: "llm" });
     return (await scanAndPlanSeries({ ...roots, ...input, llmConfig })).plan;
   },
+});
+server.once("error", async (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EADDRINUSE") throw error;
+  const url = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+  const health = await fetch(url + "/api/studio/health", { signal: AbortSignal.timeout(2000), redirect: "error" })
+    .then(response => response.ok ? response.json() : null).catch(() => null);
+  if (health?.ok && Object.entries(roots).every(([key, path]) => health[key] === path)) {
+    console.log(`内容生产工作台已在运行，请直接打开 ${url}`);
+    return;
+  }
+  console.error(`无法启动工作台，${host}:${port} 已被占用。请检查占用进程或设置 PIPELINE_PORT。`);
+  process.exitCode = 1;
 });
 server.listen(port, host, () => {
   const address = server.address();

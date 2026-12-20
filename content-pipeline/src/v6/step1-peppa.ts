@@ -17,10 +17,18 @@ export async function peppa(builder: ProfileBuilder, source: EpisodeSource, { bu
       checkThemes(genre, row, finalAttempt);
       checkClips(cues, durationMs, row.goldenClips, finalAttempt);
       checkTerms(genre, row.concepts, false, finalAttempt);
-      for (const use of row.concepts) {
+      const invalid = row.concepts.filter(use => {
         const cue = cues.find(c => c.index === use.cueIndex);
-        requireValid(cue && quoteKey(cue.text).includes(quoteKey(use.surfaceForm)), "Invalid cueIndex or surfaceForm: " + use.cueIndex);
-      }
+        return !cue || !quoteKey(use.surfaceForm) || !quoteKey(cue.text).includes(quoteKey(use.surfaceForm));
+      });
+      if (!invalid.length) return;
+      const evidence = invalid.map(({ cueIndex, surfaceForm }) => ({
+        cueIndex, surfaceForm, actualText: cues.find(c => c.index === cueIndex)?.text,
+      }));
+      requireValid(finalAttempt && invalid.length < row.concepts.length, "Invalid cueIndex or surfaceForm: " + JSON.stringify(evidence)
+        + "。逐项核对 dialogue 的 cueIndex 和原文，改用该句中连续出现的原文，无法核实的概念请移除。");
+      console.warn(work.workId, "排除无法核对字幕原文的概念", evidence);
+      for (const use of invalid) row.concepts.splice(row.concepts.indexOf(use), 1);
     }, videoPath ? [{ kind: "video", assetId: source.video.assetId, videoPath, durationMs, cues }] : []);
   setStory(work, result);
   work.discourseProfile = { ...result.discourseProfile, punchline: result.discourseProfile.punchline ?? undefined };

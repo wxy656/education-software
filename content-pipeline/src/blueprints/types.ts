@@ -32,5 +32,6 @@ export interface TaskRunState {
 export interface TaskBoardBuildOptions {
   inventory?: RawInventory;
   runStates?: Record<string, TaskRunState>;
+  existingOutputs?: Record<string, { copiedAt: number; issue?: string }>;
   generatedAt?: string;
 }

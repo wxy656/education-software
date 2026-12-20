@@ -75,6 +75,10 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
     this.db.close();
   }
 
+  get graphRevision(): string {
+    return this.statement("SELECT value FROM graph_meta WHERE key = 'generatedAt'").get()!.value as string;
+  }
+
   async resolveConceptId(conceptId: string): Promise<string | null> {
     return this.resolveConceptIds([conceptId])[0] ?? null;
   }

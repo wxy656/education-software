@@ -3,6 +3,7 @@ import type { PipelineQualityReport, WorkProfile } from "@education-software/con
 import { inferLexicalFeature, normalizePrototype, taxonomyIds } from "./canonical-key.js";
 import { quoteKey, wordsIn } from "./profile.js";
 import { InvalidSemanticJson } from "./semantic-cache.js";
+import { TransientOpenAiError } from "./openai-llm.js";
 import type { Cue, TextbookSource } from "./source-data.js";
 
 export type Table = Exclude<keyof GraphTaxonomies, "versions">;
@@ -41,6 +42,7 @@ export async function validatedTask<T>(workId: string, taskId: string, quality: 
       validate(result, attempt === 2);
       return result;
     } catch (error) {
+      if (error instanceof TransientOpenAiError && attempt < 2) continue;
       if (!(error instanceof InvalidSemanticJson) || attempt === 2) throw error;
       const review = error instanceof Review;
       if (review) quality.stage2Retries.push({ workId, taskId, attempt: attempt + 1, reason: error.message });

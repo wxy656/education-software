@@ -66,6 +66,9 @@ input,textarea,select{min-width:0}
 textarea{width:100%;font:13px/1.5 monospace}
 footer{justify-content:flex-end;margin-top:14px}
 output{color:#9b4d13}
+dialog[aria-busy] output{display:block;color:var(--blue);padding:12px;background:#eff5ff;border-radius:6px}
+dialog[aria-busy] .primary:disabled{opacity:1;cursor:wait}
+#notice.success{background:#166548}
 #notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#802f2f;color:white;padding:12px 20px;border-radius:8px}
 [hidden]{display:none}
 @media(max-width:850px){

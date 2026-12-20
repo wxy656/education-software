@@ -166,7 +166,11 @@ def clean_srt(srtPath):
         return parse_srt_ts("00:" + value if value.count(":") == 1 else value)
 
     raw = []
-    for block in re.split(r"\n[ \t]*\n+", Path(srtPath).read_text(encoding="utf-8-sig").strip()):
+    try:
+        source = Path(srtPath).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        source = Path(srtPath).read_text(encoding="gb18030")
+    for block in re.split(r"\n[ \t]*\n+", source.strip()):
         lines = block.splitlines()
         for i, line in enumerate(lines):
             match = re.match(r"(\S+)\s*-->\s*(\S+)", line)

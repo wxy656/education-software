@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import WebSocket from "ws";
 import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
@@ -180,7 +181,7 @@ function doubaoFrame(type: number, sequence: number, payload: Buffer) {
   return Buffer.concat([header, body]);
 }
 
-type SpeechSpan = { text: string; start_time: number; end_time: number };
+type SpeechSpan = { text: string; start_time?: number; end_time: number };
 type DoubaoResult = { text: string; utterances: (SpeechSpan & { words?: SpeechSpan[] })[] };
 
 function doubaoResponse(frame: Buffer) {
@@ -217,15 +218,23 @@ export async function transcribeAudioDoubao(audioPath: string, {
     socket.once("close", () => ffmpeg.kill());
     const exit = once(ffmpeg, "close");
     let sequence = 2;
+    let pending = Buffer.alloc(0);
+    async function send(audio: Buffer) {
+      const frame = doubaoFrame(0x21, sequence++, audio);
+      await new Promise<void>((resolve, reject) => socket.send(frame, err => err ? reject(err) : resolve()));
+      await delay(20);
+    }
     for await (const chunk of ffmpeg.stdout) {
       bytes += chunk.length;
-      for (let i = 0; i < chunk.length; i += 6400) {
-        const frame = doubaoFrame(0x21, sequence++, chunk.subarray(i, i + 6400));
-        await new Promise<void>((resolve, reject) => socket.send(frame, err => err ? reject(err) : resolve()));
+      pending = Buffer.concat([pending, chunk]);
+      while (pending.length >= 6400) {
+        await send(pending.subarray(0, 6400));
+        pending = pending.subarray(6400);
       }
       timer.refresh();
     }
     if ((await exit)[0] !== 0) throw new Error("ffmpeg PCM conversion failed");
+    if (pending.length) await send(pending);
     socket.send(doubaoFrame(0x23, -sequence, Buffer.alloc(0)));
   }
   try {
@@ -254,10 +263,13 @@ export async function transcribeAudioDoubao(audioPath: string, {
         } catch (error) { reject(error); }
       });
     });
-    const timed = (span: SpeechSpan) => span.start_time >= 0 && span.end_time >= span.start_time;
-    const spans = result.utterances.flatMap(u => u.words?.length && u.words.every(timed) ? u.words : [u]);
+    const timed = (span: SpeechSpan) => (span.start_time ?? 0) >= 0 && span.end_time >= (span.start_time ?? 0);
+    const spans = result.utterances.flatMap(u => {
+      const words = u.words?.filter(w => w.text.trim());
+      return words?.length && words.every(timed) ? words : [u];
+    });
     if (!spans.every(timed)) throw new Error("Invalid Doubao ASR timestamps");
-    const words = spans.map(span => ({ word: span.text.trim(), startMs: span.start_time, endMs: span.end_time }));
+    const words = spans.map(span => ({ word: span.text.trim(), startMs: span.start_time ?? 0, endMs: span.end_time }));
     const transcript: AudioTranscript = { source: "remote_asr", words, durationMs: Math.round(bytes / 32),
       text: result.text || result.utterances.map(u => u.text).join(" ") };
     if (path) writeJson(path, transcript);

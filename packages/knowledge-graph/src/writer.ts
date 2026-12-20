@@ -18,7 +18,7 @@ import {
   KNOWLEDGE_GRAPH_SCHEMA, linkColumns, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
 } from "./schema.js";
 import { computeStats, lemmaLinks } from "./derived.js";
-import { mergeSyllabus, sanitizeKnowledgeGraphPackage } from "./sanitize.js";
+import { mergeSyllabus, normalizeVocabularyTier, sanitizeKnowledgeGraphPackage } from "./sanitize.js";
 
 export function assertAcyclicRequires(edges: readonly GraphEdge[]): void {
   assertAcyclic(edges, "requires");
@@ -103,7 +103,10 @@ export function assembleKnowledgeGraphPackage({
   shelfBridge?: ShelfBridge;
   generatedAt?: string;
 }): KnowledgeGraphPackage {
-  const graphs = [...seriesGraphs].sort((a, b) => a.series.seriesId.localeCompare(b.series.seriesId, "en"));
+  const graphs = seriesGraphs.map(graph => ({
+    ...graph, concepts: graph.concepts.map(c => c.syllabusTier === "core"
+      ? normalizeVocabularyTier(c, graph.series.genre === "structured_textbook") : c),
+  })).sort((a, b) => a.series.seriesId.localeCompare(b.series.seriesId, "en"));
   for (const graph of graphs) {
     assertAcyclicRequires(graph.edges);
     assertAcyclicExtends(graph.edges);

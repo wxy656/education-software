@@ -28,7 +28,11 @@ async function api(path, method = "GET", body) {
 }
 function error(e) {
   if (dialog.open) return $("output").textContent = e.message;
-  $("#notice").textContent = e.message;
+  notice(e.message);
+}
+function notice(message, success = false) {
+  $("#notice").classList.toggle("success", success);
+  $("#notice").textContent = message;
   $("#notice").hidden = false;
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => $("#notice").hidden = true, 6000);
@@ -62,25 +66,29 @@ async function refresh(next = key) {
 
 function details(task) {
   const columns = ["capabilityId","executor","scopeCount","cachedCount","reason"];
+  const artifact = current.artifacts?.[task.taskId];
   return `<tr class="detail"><td colspan="6"><table><thead><tr>${columns.map(c => "<th>"+c+"</th>").join("")}</tr></thead>
     <tbody>${task.plannedSteps.map(step => "<tr>"+columns.map(c => "<td>"+esc(step[c])+"</td>").join("")+"</tr>").join("")
       || '<tr><td colspan="5">暂无预规划步骤</td></tr>'}</tbody></table>
+    ${artifact ? `产物 · ${esc(artifact.file)} ${esc(artifact.issue)}<br>` : ""}
     上次执行 · ${task.lastRun ? esc(JSON.stringify(task.lastRun)) : "暂无记录"}</td></tr>`;
 }
 
 function row(task) {
   const { taskId:id, title, layer, dependsOn, missingMaterials, fallbackOption, required } = task;
+  const existing = task.status === "completed" && !task.lastRun && current.artifacts?.[id] && !current.artifacts[id].issue;
+  const republish = id === "publish_incremental" && current.publishedEntry && task.status === "ready";
   const runnable = ["ready","completed","failed"].includes(task.status) && (id !== "publish_incremental" || current.board.publishReady);
   if (!runnable) selected.delete(id);
   let actions = "";
   if (task.status === "fallback_available") {
     actions = button("accept","采用补全方案：" + fallbackOption.label,id,busy(),"partial")
       + (required ? "" : button("skip","跳过此项",id,busy()));
-  } else if (runnable) actions = button("single",task.status === "ready" ? "单独运行" : "重跑",id,busy());
+  } else if (runnable) actions = button("single",republish ? "重新发布" : task.status === "ready" ? "单独运行" : "重跑",id,busy());
   const open = expanded.has(id);
   return `<tr data-act="expand" data-id="${esc(id)}">
     <td><input aria-label="${esc(title)}" type="checkbox" value="${esc(id)}" ${runnable && !busy() ? "" : "disabled"} ${selected.has(id) ? "checked" : ""}></td>
-    <td>${badge("", "L"+layer)}</td><td>${badge(task.status,status[task.status])}</td>
+    <td>${badge("", "L"+layer)}</td><td>${badge(task.status,existing ? "已完成 · 已有产物" : republish ? "可重新发布" : status[task.status])}</td>
     <td>${open ? "▾" : "▸"} ${esc(title)} ${missingMaterials.map(m => badge(m.severity === "required" ? "failed":"missing",m.label)).join(" ")}
     <small>${esc(id)}</small></td>
     <td><small>${dependsOn.map(dep => esc(current.board.tasks.find(t => t.taskId === dep).title)).join("、") || "—"}</small></td>
@@ -231,14 +239,40 @@ async function submit() {
     }
     case "config": await api("/config","PUT",configData()); break;
     case "intake": {
+      if (dialog.hasAttribute("aria-busy")) return;
       const data = Object.fromEntries(new FormData($("form")));
       data.sourceRoots = data.sourceRoots.split("\n").map(s => s.trim()).filter(Boolean);
-      await api("/intake/scan-and-plan","POST",data);
-      await refresh(data.seriesKey);
+      const submitButton = $("footer .primary"), started = Date.now();
+      const update = () => submitButton.textContent = "扫描并规划中 · " + Math.floor((Date.now() - started) / 1000) + " 秒";
+      dialog.setAttribute("aria-busy","true");
+      for (const el of $("form").elements) el.disabled = true;
+      $("output").textContent = `正在扫描目录并为 ${data.seriesKey} 生成计划，资料较多时可能需要几分钟。请勿刷新页面。`;
+      update();
+      const clock = setInterval(update, 1000);
+      try {
+        await api("/intake/scan-and-plan","POST",data);
+      } catch (e) {
+        throw new Error("接入失败 · " + e.message);
+      } finally {
+        clearInterval(clock);
+        dialog.removeAttribute("aria-busy");
+        for (const el of $("form").elements) el.disabled = false;
+        submitButton.textContent = "扫描并规划";
+      }
+      dialog.close();
+      notice(`已接入 ${data.seriesKey}，扫描和规划完成。`, true);
+      try {
+        await refresh(data.seriesKey);
+        $("nav .active")?.scrollIntoView({ block:"nearest" });
+      } catch (e) {
+        throw new Error("接入已完成，请刷新查看系列 · " + e.message);
+      }
+      return;
     }
   }
   dialog.close();
 }
+dialog.oncancel = e => { if (dialog.hasAttribute("aria-busy")) e.preventDefault(); };
 $("form").onsubmit = e => { e.preventDefault(); submit().catch(error); };
 document.onclick = e => {
   const el = e.target.closest("[data-act]");

@@ -42,6 +42,7 @@ export function buildSeriesTaskBoard(plan: SeriesPlan, options: TaskBoardBuildOp
   for (const def of orderedTasks(blueprint.tasks)) {
     const { taskId, title, layer, required, dependsOn } = def;
     const run = options.runStates?.[taskId];
+    const output = options.existingOutputs?.[taskId];
     const legacy = plan.legacyAdapter && layer === 0 && !run;
     const missingMaterials: TargetTaskItem["missingMaterials"] = legacy ? [] : materialSlots
       .filter(item => def.slots.includes(item.slot) && item.status !== "present")
@@ -60,6 +61,11 @@ export function buildSeriesTaskBoard(plan: SeriesPlan, options: TaskBoardBuildOp
     else if (block && layer > 0) item.status = "blocked_by_dep";
     else if (legacy) item.status = "completed";
     else if (run && (run.status !== "skipped" || !required)) item.status = run.status;
+    else if (output && !output.issue && dependsOn.every(id => {
+      const dependency = byId.get(id)!;
+      const finished = dependency.lastRun?.finishedAt;
+      return satisfied(dependency) && (!finished || Date.parse(finished) <= output.copiedAt);
+    })) item.status = "completed";
     else if (decision === "pending") item.status = "fallback_available";
     else if (decision === "skipped") item.status = "skipped";
     else if (missingMaterials.length && !decision) item.status = "missing_required";

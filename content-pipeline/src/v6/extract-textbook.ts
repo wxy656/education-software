@@ -1,3 +1,4 @@
+import { classifyEnglishPhonics, resolveEnglishGrammarStation } from "@education-software/contracts";
 import type { GraphConcept, LearningAtom } from "@education-software/contracts/graph-protocol";
 import type { WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
@@ -74,73 +75,33 @@ function matchesSpelling(key: string, word: string) {
   return key === "a_e" ? /a[^aeiou]+e/i.test(word) : word.includes(key);
 }
 
-const formulas: Record<string, string> = {
-  be_verb_identity: "介绍身份｜主语 + am/is/are + 名词",
-  be_description: "描述特征｜主语 + be + 形容词",
-  can_ability: "表达能力｜主语 + can/can’t + 动词原形",
-  demonstratives: "指示词｜this/that + 单数名词，these/those + 复数名词",
-  how_old: "询问年龄｜How old + be + 主语?",
-  imperatives: "祈使句｜(Don’t +) 动词原形 + …",
-  suggestions: "提出建议｜Let’s + 动词原形",
-  like_enjoy_ing: "表达爱好｜like/enjoy + 动词-ing",
-  like_questions: "询问喜好｜Do/Does + 主语 + like …?",
-  like_statements: "表达喜好｜主语 + like(s) / don’t like / doesn’t like + …",
-  negative_be: "be 动词否定句｜主语 + am/is/are + not + …",
-  possessive_adjectives: "形容词性物主代词｜my/your/his/her/its/our/their + 名词",
-  possessive_s: "名词所有格｜人名 + ’s + 名词",
-  prepositions_of_place: "地点介词｜主语 + be + in/on/under/next to + 地点",
-  present_continuous: "现在进行时｜主语 + be + 动词-ing",
-  present_continuous_statement: "现在进行时肯定句｜主语 + am/is/are + 动词-ing",
-  present_continuous_wh: "现在进行时特殊疑问句｜疑问词 + be + 主语 + 动词-ing?",
-  present_continuous_yes_no: "现在进行时一般疑问句｜Be + 主语 + 动词-ing?",
-  present_continuous_clothing: "描述穿着｜主语 + be wearing + 衣物",
-  verb_ing_form: "动词的 -ing 形式｜直接加 -ing、去掉不发音的 e 再加 -ing 或双写尾字母再加 -ing",
-  some_any: "不定量｜肯定句用 some，否定句和疑问句常用 any",
-  there_is_are: "表达存在｜There is/are + 名词 + 地点",
-  there_negative: "否定存在｜There isn’t/aren’t + 名词",
-  there_question: "询问是否存在｜Is/Are there + 名词?",
-  short_answers: "简短回答｜Yes, there is/are. / No, there isn’t/aren’t.",
-  want_questions: "询问需求｜Do/Does + 主语 + want …?",
-  want_statements: "表达需求｜主语 + want(s) + 名词或 to + 动词原形",
-  wh_questions: "特殊疑问句｜疑问词 + be/助动词 + 主语 + …?",
-  colour_wh_question: "询问颜色｜What colour + be + 主语?",
-  whose_questions: "询问归属｜Whose + 名词 + be + this/that/these/those?",
-  have_got_possession: "表示拥有｜主语 + have/has got + 名词",
-  have_got_affirmative: "拥有的肯定句｜主语 + have/has got + 名词",
-  have_got_negative: "拥有的否定句｜主语 + haven’t/hasn’t got + 名词",
-  have_got_question: "询问是否拥有｜Have/Has + 主语 + got + 名词?",
-  have_got_plural: "复数主语表示拥有｜We/You/They + have got + 名词",
-  sheep_plural: "单复数同形｜one sheep → two sheep",
-  with_feature: "描述特征｜名词 + with + 特征",
-  plurals_determiners: "单复数搭配｜It is a/an + 单数名词，They are + 复数名词",
-  permission: "询问许可｜Can + 主语 + 动词原形?",
-  requests: "礼貌请求｜Can I have …, please?",
-  offers: "主动提供｜Would you like …? / Here you are.",
-};
-
-formulas.lets_verb = formulas.suggestions;
-formulas.whose_question = formulas.whose_questions;
-
-const sounds: Record<string, string> = {
-  a_e: "a_e → /eɪ/", ai: "ai → /eɪ/", i_e: "i_e → /aɪ/", ou: "ou → /aʊ/", s: "s → /s/",
-  sion: "sion → /ʒn/", tr: "tr → /tr/", k_spellings: "c / k / ck → /k/", h: "h → /h/",
-  letter_a_food: "a → /æ/，a_e → /eɪ/", names_spelling: "按字母拼读姓名",
+const pragmatics: Record<string, string> = {
+  suggestions: "提出建议 · Let’s + 动词原形",
+  permission: "询问许可 · Can + 主语 + 动词原形?",
+  requests: "礼貌请求 · Can I have …, please?",
+  offers: "主动提供 · Would you like …? / Here you are.",
 };
 
 function cleanRule(c: GraphConcept) {
   const phonics = c.subtype === "phonics";
   const rule = c.taxonomyRuleId ?? (phonics ? phonicsRuleId(c.prototype) : grammarRuleId(c.prototype, c.displayText));
   Object.assign(c, taxonomyFields(rule));
-  const labels = phonics ? sounds : formulas;
-  if (!labels[c.prototype] && c.displayText?.trim() && c.displayText.trim() !== c.prototype) return;
-  const formula = labels[c.prototype] ?? (rule && labels[rule]);
-  if (!formula) return;
   if (phonics) {
     const words = c.displayText?.match(/(?:例词[：:]|，如|[（(])\s*([a-z ,、]+)[。)）]?$/i)?.[1];
     if (words) c.examples = unique([...(c.examples ?? []), ...words.split(/[,、]\s*/)]);
+    const sound = classifyEnglishPhonics(c);
+    c.displayText = sound.symbol;
+    c.meaningBrief = c.meaningBrief?.trim() || sound.title;
+  } else if (c.subtype === "grammar") {
+    if (c.displayText?.trim() && c.displayText.trim() !== c.prototype && !resolveEnglishGrammarStation({ prototype: c.prototype })) return;
+    const match = resolveEnglishGrammarStation(c);
+    if (!match) return;
+    c.displayText = match.platform.title + " · " + match.platform.formula;
+    c.meaningBrief = match.platform.title;
+  } else if (rule && pragmatics[rule]) {
+    c.displayText = pragmatics[rule];
+    c.meaningBrief = c.meaningBrief?.trim() || c.displayText.split(" · ")[0];
   }
-  c.displayText = formula.replace("｜", " · ");
-  c.meaningBrief = c.meaningBrief?.trim() || formula.split("｜")[0];
 }
 
 export function syllabusPrototypes(rows: TextbookSource["legacyKnowledge"] = []) {

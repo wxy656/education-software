@@ -1,6 +1,7 @@
 import { findReaderNarration, inspectGraphCatalog } from "./pipeline/inspect.js";
 import { detectRuntimeCapabilities, formatCatalogPlanSummary, planMaterial } from "./pipeline/planner.js";
-import { DEFAULT_CAPABILITIES } from "./pipeline/capabilities/index.js";
+import { DEFAULT_CAPABILITIES, executePipelineStep, speechDefaults } from "./pipeline/capabilities/index.js";
+import { semanticHash } from "./semantic-cache.js";
 import type { PipelineGoal } from "./pipeline/types.js";
 import { createTaskScheduler, estimateSeriesWeight, estimateWorkWeight, runWeightedPool } from "./task-scheduler.js";
 import { QualityReportCollector } from "./step1-validator.js";
@@ -19,7 +20,7 @@ import {
 import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
 import { planSeries, scanSeries } from "../intake/intake-planner.js";
 import { discoverSeriesPlans, readSeriesPlan, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
-import { runLayer0Task, resolveLayer0Asr } from "../pipeline/layer0-runner.js";
+import { runLayer0Task, resolveLayer0Asr, type Extraction } from "../pipeline/layer0-runner.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
@@ -413,6 +414,15 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       }
       const readings = atoms.filter(a => a.atomType === "reader_text" || a.atomType === "chapter_reading");
       const prepared = value("prepared-dir");
+      const readerPages = new Map<string, PreparedReaderPage[]>();
+      for (const plan of plans) {
+        if (!prepared || !readers.has(plan.seriesId) || plan.legacyAdapter || plan.genre !== "graded_reader") continue;
+        const extracted = optionalJson<Extraction>(join(prepared, "series", plan.seriesKey, "extracted/extract_reader_pages.json"));
+        for (const row of extracted?.works ?? []) {
+          const book = row.books?.[0];
+          if (book) readerPages.set(book.assetId, book.pages);
+        }
+      }
       const alignMode = value("align-mode");
       if (alignMode !== undefined && alignMode !== "silence" && alignMode !== "whisper") throw new Error("Invalid --align-mode");
       const atomWorks = new Map(atoms.map(a => [a.atomId, a.workId]));
@@ -425,19 +435,33 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
           const chapter = entries[0]?.atomType === "chapter_reading";
           const book = byId.get(entries[0]?.sourceAnchor.assetId);
           if (!book) throw new Error(`Book PDF missing for ${workId}`);
-          const audio = findReaderNarration(assets, book, chapter ? workId : undefined);
-          if (!audio) throw new Error(`Narration missing for ${workId}`);
+          const plan = plans.find(p => p.seriesId === seriesId && !p.legacyAdapter && p.genre === "graded_reader");
+          const bound = plan?.works.find(w => w.workId === workId)?.assets.find(a => a.role === "reader_audio")?.assetIds[0];
+          const audio = plan ? byId.get(bound ?? "") : findReaderNarration(assets, book, chapter ? workId : undefined);
+          let audioRelPath = audio?.localRelPath;
+          let audioPath = audioRelPath && join(root, audioRelPath);
+          const pages = readerPages.get(book.assetId);
+          if (!audioPath && !bound && pages && plan?.fallbackSelections?.align_reader_audio === "accept") {
+            const text = pages.map(p => p.text).join("\n").trim();
+            if (!text) throw new Error(`No narration text for ${workId}`);
+            const { model, voice } = speechDefaults("doubao");
+            audioRelPath = `prepared-media/${plan.seriesKey}-audio/${semanticHash([model, voice, text])}.mp3`;
+            audioPath = outputPath(join(dirname(directory), audioRelPath), readonlyRoots);
+            if (!existsSync(audioPath)) await executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] },
+              { speech: { provider: "doubao", text, voice, outputPath: audioPath } });
+          }
+          if (!audioPath) throw new Error(`Narration missing for ${workId}`);
           const data = chapter && prepared ? optionalJson<{ pageText?: PreparedReaderPage[]; author?: string }>(
             join(prepared, "05-flyguy/books", workId + ".json")) : undefined;
           const preExtractedPages = chapter ? data?.pageText ?? entries.map(a => ({
             pdfPage: a.sourceAnchor.pdfPage!, text: a.passage || a.sourceAnchor.quote || a.title || "",
-          })) : undefined;
+          })) : pages;
           const coverText = data?.author ? `${title}${/[.!?]$/.test(title) ? "" : "."} Written by ${data.author}.` : title;
           const ids = new Set(appearances.filter(a => atomWorks.get(a.atomId) === workId).map(a => a.conceptId));
           const pack = await buildStructuredReaderPack({ workId, seriesId, title, outDir: directory, readonlyRoots,
             preExtractedPages, coverText, cacheDir, alignMode, llmConfig,
-            pdfPath: join(root, book.localRelPath), audioPath: join(root, audio.localRelPath),
-            audioAssetId: audio.assetId, audioRelPath: audio.localRelPath, durationMs: audio.durationMs || durationMs,
+            pdfPath: join(root, book.localRelPath), audioPath,
+            audioAssetId: audio?.assetId, audioRelPath, durationMs: audio?.durationMs || durationMs,
             concepts: [...ids].map(id => byConcept.get(id)!) });
           return { workId, seriesId, title, pageCount: pack.pageCount, relPath: workId + ".json" };
         },

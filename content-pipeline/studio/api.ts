@@ -13,6 +13,7 @@ import { optionalJson, writeAtomicJson } from "../src/v6/io.js";
 import { SemanticConfigError } from "../src/v6/semantic-config.js";
 import { publicConfig, readConfig, testConnection } from "./config.js";
 import { runTask, type StudioOptions } from "./runner.js";
+import { inspectArtifacts } from "./artifacts.js";
 
 class HttpError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); }
@@ -74,9 +75,10 @@ export function createStudioApi(options: StudioOptions): RequestListener {
     const inventory = optionalJson<RawInventory>(join(dir, "raw-inventory.json"));
     const statePath = join(dir, "task-state.json");
     const runStates = optionalJson<Record<string, TaskRunState>>(statePath) ?? {};
-    const board = buildSeriesTaskBoard(plan, { inventory, runStates });
+    const artifacts = inspectArtifacts(output(plan.seriesKey), plan);
+    const board = buildSeriesTaskBoard(plan, { inventory, runStates, existingOutputs: artifacts });
     const historical = !!plan.legacyAdapter && !Object.keys(runStates).length && !plan.reviewFlags.some(f => f.severity === "block");
-    return { plan, board, inventory, runStates, statePath, historical };
+    return { plan, board, inventory, runStates, statePath, historical, artifacts };
   }
 
   async function execute(job: Job, plan: SeriesPlan, tasks: TargetTaskItem[], request: RunRequest, state: ReturnType<typeof snapshot>) {
@@ -99,7 +101,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
           writeAtomicJson(statePath, runStates);
         }
         if (request.mode === "all_ready" && task === tasks.at(-1)) {
-          const board = buildSeriesTaskBoard(plan, { inventory: state.inventory, runStates });
+          const { board } = snapshot(plan);
           const next = selectTasks(board, request);
           tasks.push(...next);
           job.taskIds.push(...next.map(t => t.taskId));
@@ -205,7 +207,8 @@ export function createStudioApi(options: StudioOptions): RequestListener {
         const publishedEntry = catalog().find(e => e.seriesKey === key || e.seriesId === plan.seriesId) ?? null;
         const qualityReport = optionalJson(join(output(key), "quality-report.json"))
           ?? optionalJson(join(output(key), "step1/quality-report.json")) ?? optionalJson(join(runtimeDir, "quality-report.json")) ?? null;
-        return send({ plan, board, publishedEntry, historical: !!publishedEntry && state.historical, qualityReport, slots });
+        return send({ plan, board, publishedEntry, historical: !!publishedEntry && state.historical, qualityReport, slots,
+          artifacts: state.artifacts });
       }
       if (match[2] !== "run" || req.method !== "POST") throw new HttpError("请求方法错误", 405);
       const tasks = selectTasks(board, body);

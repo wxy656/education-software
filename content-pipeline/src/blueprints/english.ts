@@ -150,7 +150,7 @@ function alignment(chapter: boolean): BlueprintTaskDef {
   const audio = chapter ? "chapter_audio" : "reader_audio";
   return {
     taskId: chapter ? "align_chapter_audio" : "align_reader_audio", title: chapter ? "整本长音频对齐" : "读本朗读音频对齐",
-    required: false, slots: [audio], dependsOn: [chapter ? "extract_chapters" : "extract_reader_pages"],
+    required: false, slots: [audio], dependsOn: [chapter ? "extract_chapters" : "step2_series_graph"],
     fallbackOption: { id: "tts_narration", label: "豆包 TTS 合成朗读音频或跳过，仅保留图文" },
     planSteps: (plan, _, context) => {
       const available = ids(plan, audio).size;

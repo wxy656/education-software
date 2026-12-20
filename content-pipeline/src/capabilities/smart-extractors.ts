@@ -131,6 +131,7 @@ export function assessmentSheetExtract(input: Static<typeof sheetInput>) {
     const refs = new Set<string>();
     for (const sheet of sheets) {
       const { filePath, assetId, isAssessment } = sheet;
+      const pageRefs = new Set<string>();
       const sourceAnchor = lockAnchor(sheet, workId);
       documents.push({ assetId, sourceAnchor, title: sheet.title ?? basename(filePath), kind: isAssessment ? "unit_assessment" : "worksheet" });
       const doc = /\.docx$/i.test(filePath) ? await extractDocxDocument({ docxPath: filePath }) : undefined;
@@ -139,13 +140,19 @@ export function assessmentSheetExtract(input: Static<typeof sheetInput>) {
         const batch = pages.slice(i, i + 6);
         const numbers = batch.map(p => p.pdfPage);
         const images = await renderPdfPages({ pdfPath: filePath, pages: numbers, outDir: renderDir, maxWidth: 1200 });
-        const extracted = await extractJson(input, "assessment_sheet_extract", obj({ items: list(question) }),
-          "按节逐题拆分，保留原题和选项，标注视觉依赖与物理页码。仅照录明确印出的答案键，否则 answerKey 为 null，禁止解题。",
-          { workId, assetId, document: doc ?? batch }, images);
+        const batchKey = { cacheDir: input.cacheDir, workId, assetId, numbers, model: input.llmConfig?.model };
+        const extracted = await cached("assessment_sheet_batch", batchKey, [filePath], () =>
+          extractJson(input, "assessment_sheet_extract", obj({ items: list(question) }),
+            "按节逐题拆分，保留原题和选项，标注视觉依赖与物理页码。仅照录明确印出的答案键，否则 answerKey 为 null，禁止解题。",
+            { workId, assetId, document: doc ?? batch }, images));
         for (const q of extracted.items) {
           const pdfPage = doc ? undefined : q.pdfPage ?? (numbers.length === 1 ? numbers[0] : undefined);
           if (!doc && !numbers.includes(pdfPage!)) throw new Error("试题页码超出当前批次");
-          const itemRef = q.itemRef || [assetId, q.sectionNo, q.itemNo].join(":");
+          const localRef = q.itemRef || [assetId, q.sectionNo, q.itemNo].join(":");
+          const pageRef = [pdfPage, semanticHash([q.sectionInstruction, q.promptText]).slice(0, 12), localRef].join(":");
+          if (pageRefs.has(pageRef)) throw new Error("重复题号 " + localRef);
+          pageRefs.add(pageRef);
+          const itemRef = refs.has(localRef) ? assetId + ":" + pageRef : localRef;
           if (refs.has(itemRef)) throw new Error("重复题号 " + itemRef);
           refs.add(itemRef);
           items.push({ ...q, itemRef, pdfPage, assessment: isAssessment, category: "source", sourceAnchor: { ...sourceAnchor, pdfPage } });
@@ -219,7 +226,12 @@ export function prepareVideoTranscript(input: Static<typeof transcriptInput> & {
       const result = await cleanSrtFile({ srtPath });
       return { ...result, cues: result.cues.map(cue => ({ ...cue, isIntro: false })) };
     }
-    const data = await resolveAudioTranscript({ audioPath: videoPath, asrConfig, cacheDir });
+    const data = await resolveAudioTranscript({ audioPath: videoPath, asrConfig, cacheDir }).catch(error => {
+      if (asrConfig?.provider !== "doubao" || !asrConfig.baseUrl?.endsWith("/bigmodel_async") ||
+          !String(error).includes("Doubao ASR 45000081")) throw error;
+      return resolveAudioTranscript({ audioPath: videoPath, cacheDir,
+        asrConfig: { ...asrConfig, baseUrl: asrConfig.baseUrl.replace(/_async$/, "") } });
+    });
     if (!data?.words.length) throw new Error("ASR 未返回时间戳：" + videoPath);
     const cues: Static<typeof transcript>["cues"] = [];
     for (const { word, startMs, endMs } of data.words) {
