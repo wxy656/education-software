@@ -61,7 +61,7 @@ const deckPatch = Type.Object({ status: Type.Optional(deckStatus), meaningBrief:
 const deckFilters = Type.Partial(Type.Object({ status: Type.Union([deckStatus, Type.Literal('new')]), q: Type.String(),
   dueOnly: Type.String({ pattern: '^(true|false|1|0)$' }) }));
 const quiz = Type.Object({
-  questionId: id, conceptIds: Type.Array(id, { minItems: 1 }), skillDimension: id, isCorrect: Type.Boolean(),
+  questionId: id, conceptIds: Type.Array(id), skillDimension: id, isCorrect: Type.Boolean(),
   assisted: flag, attemptId: optional, interactionFormId: optional, verificationAspect: optional,
   sourceAnchor: Type.Optional(SourceAnchorSchema),
 });
@@ -170,6 +170,15 @@ const quizTypes = new Set(['reader_quiz_item', 'objective_item', 'controlled_ada
 const preparedUrl = (path?: string) => path && '/api/companion/prepared-media/' +
   path.replace(/^prepared-media\//, '').split('/').map(encodeURIComponent).join('/');
 
+async function conceptLabels(graph: SqliteKnowledgeGraphClient, ids: string[]): Promise<Record<string, string>> {
+  const entries = await Promise.all([...new Set(ids)].map(async id => {
+    const { displayText, meaningBrief } = await conceptLabel(graph, id);
+    const label = [displayText, meaningBrief].filter(text => text && !/\b[\w-]+:[\w-]+:/.test(text) && (text !== id || !id.includes(':')));
+    return [id, [...new Set(label)].join(' · ')] as const;
+  }));
+  return Object.fromEntries(entries.filter(([, label]) => label));
+}
+
 async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateStore, learnerId: string,
   workId: string, hasReaderPack: (workId: string, seriesId: string) => boolean, primaryAtomId?: string) {
   const detail = await graph.getWorkDetail(workId);
@@ -191,6 +200,8 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
         subtitleUrl: subtitle && assetUrl(subtitle.assetId, 'subtitles.vtt'),
         transcriptUrl: subtitle && assetUrl(subtitle.assetId, 'transcript') };
     }));
+  const scenes = new Map(atoms.filter(a => a.atomType === 'golden_audio_clip')
+    .map(a => [a.preparedMediaSlices?.[0]?.keyframeRelPath, a.sceneSummary ?? a.sourceAnchor.quote]));
   const quizItems = primaryAtomId ? [] : atoms.filter(a => quizTypes.has(a.atomType)).map(atom => {
     const draft = atom.preparedAdaptationDraft;
     const { prompt, passage, options, correctOptionIds, interactionFormId, sourceAnchor } = draft ?? atom;
@@ -198,8 +209,11 @@ async function workView(graph: SqliteKnowledgeGraphClient, state: LearnerStateSt
     const rows = appearances.filter(a => a.atomId === atom.atomId);
     const skills = [...new Set(rows.flatMap(a => a.targetSkills ?? []))];
     return { atomId: atom.atomId, atomType: atom.atomType, prompt, passage, correctOptionIds, interactionFormId,
+      sceneSummary: atom.sceneSummary, listeningFocusNote: atom.listeningFocusNote, answerKey: atom.answerKey,
+      explanation: [...new Set([atom.listeningFocusNote, atom.sceneSummary, sourceAnchor.quote].filter(Boolean))].join(' · '),
       options: options?.map(({ optionId, text, audioRelPath, imageRelPath }) =>
-        ({ optionId, text, audioUrl: preparedUrl(audioRelPath), imageUrl: preparedUrl(imageRelPath) })),
+        ({ optionId, text, sceneSummary: imageRelPath && scenes.get(imageRelPath),
+          audioUrl: preparedUrl(audioRelPath), imageUrl: preparedUrl(imageRelPath) })),
       conceptIds: [...new Set(rows.map(a => a.conceptId))],
       skillDimensionIds: atom.skillDimensionIds?.length ? atom.skillDimensionIds : skills.length ? skills : work.skillDimensionIds,
       verificationAspect: atom.atomType === 'reader_quiz_item' ? 'comprehension' : undefined, sourceAnchor,
@@ -298,7 +312,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         return reply({ sessionId: alignment.sessionId, sessionKind, workId, atomId, alignment, interactionPolicy });
       }
       if (route === 'POST tutor/followup-attempt') {
-        if (!Value.Check(Type.Intersect([quiz, Type.Object({ sessionId: optional, atomId: optional, submittedAt: optional })]), input)) throw requestError('Invalid quiz attempt');
+        if (!Value.Check(Type.Intersect([quiz, Type.Object({ conceptIds: Type.Array(id, { minItems: 1 }),
+          sessionId: optional, atomId: optional, submittedAt: optional })]), input)) throw requestError('Invalid quiz attempt');
         const recorded = await (await getCompanionService()).recordTutorFollowupAttempt({ ...input, learnerId });
         return reply({ recorded, evidenceSource: 'tutor_followup' });
       }
@@ -387,7 +402,8 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           if (!Value.Check(Type.Object({ seriesId: optional, subjectId: optional, quizResults: Type.Optional(Type.Array(quiz)), skippedQuiz: flag, atomId: optional,
             explicitStuckConceptIds: Type.Optional(ids), completedAt: optional }), input)) throw requestError('Invalid completion');
           const result = await (await getCompanionService()).evaluateSingleItemCompletion({ ...input, learnerId, workId });
-          return reply({ ...result, nextItem: result.nextItem ?? null });
+          const related = [...(input.quizResults ?? []).flatMap(q => q.conceptIds), ...(input.explicitStuckConceptIds ?? [])];
+          return reply({ ...result, conceptLabels: await conceptLabels(graph, related), nextItem: result.nextItem ?? null });
         }
         const detail = await graph.getWorkDetail(workId);
         if (!detail) throw requestError('Work not found', 404);
@@ -395,7 +411,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         if (!isTextList(atomIds) || !atomIds.length || atomIds.some(id => !detail.atoms.some(a => a.atomId === id)))
           throw requestError('Invalid atomIds');
         if (input.completed === false) {
-          state.clearExternalCompletion(learnerId, detail.work, atomIds);
+          state.clearExternalCompletion(learnerId, detail.work, atomIds, Boolean(input.resetCompleted));
           return reply({ workId, atomIds, status: 'not_started' });
         }
         state.recordExternalCompletion(learnerId, detail.work, atomIds, isText(input.note) ? input.note : undefined);
@@ -422,13 +438,14 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         const set = session ? session.set : await graph.getExerciseSet(setId);
         if (!set) throw requestError('Exercise set not found', 404);
         const action = exercise[3];
+        const labels = () => conceptLabels(graph, [...set.conceptIds, ...set.sections.flatMap(s => s.items.flatMap(i => i.conceptIds))]);
         if (!action) {
           const audio = (i: { audioAssetId?: string; audioRelPath?: string }) => i.audioAssetId ? assetUrl(i.audioAssetId) : preparedUrl(i.audioRelPath);
           const sections = set.sections.map(s => ({ ...s, audioUrl: audio(s), items: s.items.map(i => ({
-            ...i, imageUrl: preparedUrl(i.imageRelPath), audioUrl: audio(i),
+            explanation: i.sourceAnchor.quote, ...i, imageUrl: preparedUrl(i.imageRelPath), audioUrl: audio(i),
             options: i.options?.map(o => ({ ...o, imageUrl: preparedUrl(o.imageRelPath), audioUrl: preparedUrl(o.audioRelPath) })),
           })) }));
-          return reply({ set: { ...set, sections, printableUrl: set.printableAssetId && assetUrl(set.printableAssetId) },
+          return reply({ conceptLabels: await labels(), set: { ...set, sections, printableUrl: set.printableAssetId && assetUrl(set.printableAssetId) },
             attempt: session ? null : state.getExerciseSetAttempt(learnerId, set.setId) });
         }
         const items = new Map(set.sections.flatMap(s => s.items.map(i => [i.itemKey, i] as const)));
@@ -460,7 +477,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           return { ...o, itemId: item.itemId, atomId: item.atomId, conceptIds: item.conceptIds,
             skillDimension: item.skillDimensionIds[0] ?? 'general', source, submittedAt: o.submittedAt ?? updatedAt };
         });
-        if (session) return reply(submitAtlasQuiz(state, session, outcomes));
+        const names = await labels();
+        if (session) return reply({ ...submitAtlasQuiz(
+          await knowledgeAtlas(graph, state, learnerId, set.subjectId, session.scopeKey, hasReaderPack), session, outcomes), conceptLabels: names });
         const attempt = state.recordExerciseSetAttempt({ learnerId, set, mode: 'online', outcomes, markCompleted: input.markCompleted, updatedAt });
         const difficult = outcomes.filter(o => !o.isCorrect || o.assisted);
         const aiInterventionNeeded = difficult.length > 0;
@@ -469,7 +488,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           ? (await graph.listLessons({ workId: queue.cursorWorkId })).find(l => !queue.cursorAtomId || l.primaryAtomId === queue.cursorAtomId)
           : undefined;
         const nextItem = next && { workId: next.workId, atomId: next.primaryAtomId, lessonId: next.lessonId, title: next.title };
-        return reply({ attempt, nextItem, aiInterventionNeeded, outcome: aiInterventionNeeded ? 'needs_ai_coaching'
+        return reply({ attempt, nextItem, conceptLabels: names, aiInterventionNeeded, outcome: aiInterventionNeeded ? 'needs_ai_coaching'
           : set.setKind === 'lesson_practice' ? 'passed_silently' : 'completed',
           coachingContext: aiInterventionNeeded ? { workId: set.workId, setId: set.setId,
             wrongQuestionIds: difficult.filter(o => !o.isCorrect).map(o => o.itemId),
@@ -484,12 +503,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         const load = (seriesId?: string) => knowledgeAtlas(graph, state, learnerId, subjectId, seriesId, hasReaderPack);
         if (action === 'PUT atlas/marks') {
           if (!Value.Check(AtlasMarksUpsertRequestSchema, input)) throw requestError('Invalid atlas marks');
-          const atlas = await load();
-          if (input.marks.some(m => !atlas.byConcept.has(m.conceptId))) throw requestError('Invalid atlas concept');
-          const marks = state.upsertAtlasMarks(learnerId, subjectId, input.marks.map(m => ({
-            ...m, markSource: m.markSource ?? 'manual',
-          })), { scopeKey: input.scopeKey });
-          return reply({ marks });
+          return reply((await load(input.seriesId ?? input.scopeKey)).upsertMarks(input));
         }
         if (action === 'POST atlas/reset') {
           if (!Value.Check(AtlasResetRequestSchema, input)) throw requestError('Invalid atlas reset');
@@ -499,13 +513,25 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           if (!Value.Check(AtlasQuizRequestSchema, input)) throw requestError('Invalid atlas quiz');
           return reply(await (await load(input.seriesId)).createAtlasQuiz(input));
         }
+        const sources = action.match(/^GET atlas\/concepts\/([^/]+)\/sources$/);
+        if (sources) {
+          const seriesId = searchParams.get('seriesId');
+          if (!seriesId) throw requestError('Missing seriesId');
+          return reply((await load()).getConceptSources(decode(sources[1]), seriesId));
+        }
         const atlas = await load(searchParams.get('seriesId') || 'all');
         if (action === 'GET atlas') return reply(atlas.overview());
+        if (action === 'GET atlas/search') return reply(atlas.search(searchParams.get('q') ?? ''));
         const detail = action.match(/^GET atlas\/(modules|nodes)\/([^/]+)$/);
         if (!detail) throw requestError('Route not found', 404);
         const id = decode(detail[2]);
-        return reply(detail[1] === 'modules' ? atlas.moduleDetail(id, searchParams.get('groupId') || undefined)
-          : await atlas.getNodeDetail(id));
+        if (detail[1] === 'modules') return reply(atlas.moduleDetail(id, searchParams.get('groupId') || undefined));
+        const tier = searchParams.get('tier') ?? 'all';
+        const page = Number(searchParams.get('page') ?? 1), pageSize = Number(searchParams.get('pageSize') ?? 30);
+        if (tier !== 'core' && tier !== 'extension' && tier !== 'all'
+          || !Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1)
+          throw requestError('Invalid atlas pagination');
+        return reply(await atlas.getNodeDetail(id, { tier, page, pageSize, q: searchParams.get('q') ?? undefined }));
       }
       if (subject[3] === 'deck' || subject[3].startsWith('deck/')) {
         const config = getSubjectProfile(subjectId)?.memoryDeck;
@@ -544,7 +570,7 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
           const unitKey = item.linkedConceptIds[0];
           if (unitKey && config.linkedSkillDimension) state.recordFlashcardReview({
             learnerId, unitKey, skillDimension: config.linkedSkillDimension, attemptId: randomUUID(), submittedAt: reviewedAt,
-            evidenceSource: rating === 'known' ? 'unprompted_recall' : 'self_rating', isCorrect: rating !== 'unknown',
+            evidenceSource: 'self_rating', isCorrect: rating === 'known',
           });
           return reply({ item, summary: summary() });
         }

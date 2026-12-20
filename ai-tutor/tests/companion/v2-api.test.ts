@@ -7,7 +7,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import type { AtlasNodeDetailResponse, AtlasOverviewResponse, KnowledgeGraphPackage } from '@education-software/contracts';
+import type { AtlasConceptSourcesResponse, AtlasNodeDetailResponse, AtlasOverviewResponse, KnowledgeGraphPackage } from '@education-software/contracts';
+import { ENGLISH_CORE_VOCAB_THEMES, ENGLISH_GRAMMAR_STATIONS } from '@education-software/contracts';
+import { knowledgeAtlas } from '../../mvp/knowledge-atlas-service.js';
 import { DEFAULT_ENGLISH_TAXONOMIES, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
 import { createPlannerDraftStore, runPlannerTool } from '../../mvp/planner-mcp.js';
 import { lessons, paper, practice } from './exercise-fixture.js';
@@ -48,6 +50,161 @@ function fixture(): KnowledgeGraphPackage {
   };
 }
 
+test('atlas family combines seasons and limits vocabulary to the selected source', async t => {
+  const pkg = fixture();
+  pkg.series[0].title = 'Reading A–Z · Level F';
+  Object.assign(pkg.series[0], { familyKey: 'raz-books', familyTitle: 'RAZ', levelLabel: 'Level G' });
+  pkg.series[2].title = 'Power Up 1';
+  pkg.works.find(w => w.workId === 'video')!.title = 'S01E01 - Muddy Puddles';
+  pkg.atoms.find(a => a.atomId === 'watch')!.sourceAnchor = { assetId: 'movie0', startMs: 33000, endMs: 40000 };
+  for (const [i, workId] of ['video', 'next'].entries()) {
+    const seriesId = 'series:peppa_s' + (i + 1);
+    pkg.series.push({ seriesId, subjectId, title: 'Peppa Pig · Season ' + (i + 1), genre: 'authentic_video' });
+    pkg.works.find(w => w.workId === workId)!.seriesId = seriesId;
+  }
+  const graph = new SqliteKnowledgeGraphClient(writeKnowledgeGraphSqlite(':memory:', pkg));
+  const store = LocalDataStore.open(':memory:');
+  t.after(() => { graph.close(); store.close(); });
+  const { learnerId } = store.getOrCreateLocalLearner();
+  const load = (id: string) => knowledgeAtlas(graph, store.learnerState, learnerId, subjectId, id);
+  const family = await load('family:peppa_pig');
+  const { activeScope, scopes, modules } = family.overview();
+  assert.deepEqual(activeScope.seriesIds, ['series:peppa_s1', 'series:peppa_s2']);
+  assert.equal(activeScope.subLabel, '全部季');
+  assert.equal(modules[0].hiddenByGenre, true);
+  assert.deepEqual(scopes.filter(o => o.seriesId === 'pu1' || o.seriesId === 'raz').map(o => [o.familyKey, o.familyLabel, o.subLabel, o.genre]),
+    [['family:power_up', 'Power Up', 'Level 1', 'structured_textbook'], ['raz-books', 'RAZ', 'Level G', 'graded_reader']]);
+  const node = modules[1].nodes[0].nodeId;
+  assert.deepEqual((await family.getNodeDetail(node)).items.map(i => i.conceptId).sort(), ['cat', 'dog']);
+  const first = await load('series:peppa_s1');
+  assert.deepEqual((await first.getNodeDetail(node)).items.map(i => i.conceptId), ['dog']);
+  assert.equal(first.getConceptSources('dog', 'series:peppa_s1').lockedCount, 1);
+  await store.learnerState.markExposedWork({ learnerId, workId: 'video', exposedAt: date });
+  const unlocked = (await load('series:peppa_s1')).getConceptSources('dog', 'series:peppa_s1');
+  assert.equal(unlocked.lockedCount, 0);
+  assert.equal(unlocked.entries[0].subtitle, '片段 00:33–00:40');
+  assert.equal(unlocked.entries[0].replayAnchor!.conceptId, 'dog');
+  const [clip] = (await (await load('series:peppa_s1')).getNodeDetail(node)).replayAnchors;
+  assert.deepEqual([clip.startMs, clip.endMs, clip.label], [33000, 40000, '片段 00:33–00:40 · S01E01 - Muddy Puddles']);
+});
+
+test('atlas metro, layered vocabulary, history, question rotation and warm cache', async t => {
+  const pkg = fixture();
+  pkg.resourceAssets.push({ ...pkg.resourceAssets[0], assetId: 'exam', localRelPath: 'printable-pdfs/test.pdf' });
+  pkg.atoms.find(a => a.atomId === 'test1')!.sourceAnchor = { assetId: 'exam', pdfPage: 3 };
+  pkg.atoms.find(a => a.atomId === 'read')!.sourceAnchor.pdfPage = 5;
+  pkg.atoms.push({ ...pkg.atoms.find(a => a.atomId === 'q')!, atomId: 'dog-question', order: 20 });
+  pkg.appearances.push({ ...pkg.appearances[0], atomId: 'dog-question', conceptId: 'dog' });
+  function add(prototype: string, subtype: string, atomId: string) {
+    pkg.concepts.push({ language: 'en', conceptId: prototype, prototype, subtype });
+    pkg.appearances.push({ ...pkg.appearances[0], atomId, conceptId: prototype });
+  }
+  for (const station of ENGLISH_GRAMMAR_STATIONS) for (const p of station.platforms)
+    add(p.canonicalPrototype, 'grammar', station.zone === 1 ? 'test1' : 'read2');
+  pkg.appearances.push({ ...pkg.appearances[0], conceptId: 'have_got_question', pedagogicalRole: 'clear_authentic_context' });
+  add('capitalization', 'grammar', 'read2');
+  add('suffixes', 'phonics', 'read2');
+  add('short_a', 'phonics', 'test1');
+  add('requests', 'pragmatics', 'read2');
+  for (const [trapId, id] of [['first', 'have_got_affirmative'], ['second', 'have_got_question']]) {
+    pkg.traps.push({ trapId, conceptIds: [id], description: trapId, evidenceAnchors: [{ assetId: 'pdf' }] });
+  }
+  for (const [i, theme] of ENGLISH_CORE_VOCAB_THEMES.entries()) {
+    const id = i === 1 ? 'crayon' : 'word' + i;
+    add(id, 'lexeme', 'test1');
+    Object.assign(pkg.concepts.at(-1)!, { themeIds: [theme.themeIds[0]], syllabusTier: 'core', meaningBrief: '词' + i });
+  }
+  for (let i = 0; i < 33; i++) {
+    add('extra' + i, 'lexeme', 'read2');
+    Object.assign(pkg.concepts.at(-1)!, { themeIds: ['school_classroom'], syllabusTier: 'supporting', meaningBrief: '拓展' + i });
+  }
+  const graph = new SqliteKnowledgeGraphClient(writeKnowledgeGraphSqlite(':memory:', pkg));
+  const store = LocalDataStore.open(':memory:');
+  t.after(() => { graph.close(); store.close(); });
+  const { learnerId } = store.getOrCreateLocalLearner();
+  const state = store.learnerState;
+  const load = () => knowledgeAtlas(graph, state, learnerId, subjectId);
+  const atlas = await load();
+  const [metro, grid, , sounds] = atlas.overview().modules;
+  assert.deepEqual(atlas.overview().modules.map(m => m.moduleId), ['grammar', 'vocab_clusters', 'pragmatics', 'phonics']);
+  assert.equal(metro.kind, 'metro_radial');
+  assert.equal(metro.nodes.length, 15);
+  assert.ok(metro.nodes.every(n => n.zone === 1 && n.tier === 'core' && n.coords && n.colorToken));
+  const grammar = atlas.moduleDetail('grammar');
+  assert.equal(new Set(grammar.nodes.map(n => n.title)).size, 19);
+  assert.equal(grammar.nodes.length, 19);
+  assert.equal(grammar.nodes.filter(n => n.zone === 2 && n.tier === 'extension').length, 4);
+  assert.equal(grammar.lanes!.length, 6);
+  assert.equal(grammar.edges!.length, 18);
+  assert.ok(grammar.edges!.every(e => e.kind === 'progression'));
+  assert.ok(grammar.overlays!.some(o => o.kind === 'pragmatic' && o.nodeIds.includes('grammar:have_got')));
+  assert.equal(grammar.overlays!.find(o => o.label === 'PU1 U7')!.nodeIds.length, 15);
+  assert.equal(atlas.search('capitalization').totalCount, 0);
+  const raz = await knowledgeAtlas(graph, state, learnerId, subjectId, 'raz');
+  assert.equal(raz.search('capitalization').totalCount, 0);
+  assert.ok(raz.moduleDetail('grammar').overlays!.every(o => o.kind !== 'unit'));
+  assert.equal(atlas.search('in front of').hits[0].platformId, 'prepositions_place:B');
+  assert.equal(atlas.search('校园学习').hits[0].matchKind, 'node');
+  assert.equal(atlas.search('CRAYON').hits[0].conceptId, 'crayon');
+  assert.deepEqual(sounds.nodes.map(n => n.nodeId), ['phonics:short_a']);
+  assert.equal(atlas.moduleDetail('phonics', 'word_work').nodes[0].tier, 'extension');
+  assert.deepEqual(grid.nodes.map(n => n.title), ENGLISH_CORE_VOCAB_THEMES.map(c => c.title));
+  const school = grid.nodes[1];
+  assert.equal(school.progress.totalCount, 34);
+  const words = await atlas.getNodeDetail(school.nodeId);
+  assert.equal(words.vocabPagination!.tier, 'all');
+  assert.equal(words.items.length, 30);
+  const firstOnNextPage = school.conceptIds[30];
+  assert.equal(atlas.search(firstOnNextPage).hits.find(h => h.conceptId === firstOnNextPage)!.wordIndex, 30);
+  assert.equal(words.items[0].conceptId, 'crayon');
+  assert.ok(words.items.slice(1).every(i => i.syllabusTier === 'extension'));
+  assert.equal((await atlas.getNodeDetail(school.nodeId, { page: 2 })).items.length, 4);
+  const core = await atlas.getNodeDetail(school.nodeId, { tier: 'core' });
+  assert.equal(core.vocabPagination!.tier, 'core');
+  assert.equal(core.vocabPagination!.extensionCount, 33);
+  assert.deepEqual(core.items[0].trapIds, []);
+  assert.equal((await atlas.getNodeDetail(school.nodeId, { tier: 'extension', page: 2 })).items.length, 3);
+  assert.equal((await atlas.getNodeDetail(school.nodeId, { tier: 'all', q: '拓展32' })).items[0].conceptId, 'extra32');
+  const nodeId = 'grammar:have_got';
+  const delta = atlas.upsertMarks({ nodeId, marks: [{ conceptId: 'have_got_question', status: 'needs_work' }] });
+  assert.equal(delta.platformProgress![2].status, 'needs_work');
+  assert.equal(delta.moduleProgress!.needsWorkCount, 1);
+  state.recordMisconception({ learnerId, misconceptionId: 'm', unitKey: 'have_got_question',
+    patternSummary: 'question', sourceAnchors: [], lastOccurredAt: date });
+  state.recordWordLookup({ learnerId, workId: 'b', surfaceText: 'extra1', conceptId: 'extra1' });
+  const warm = await load();
+  const station = await warm.getNodeDetail(nodeId);
+  assert.deepEqual(station.platforms!.map(p => p.code), ['A', 'B', 'C']);
+  assert.equal(station.platforms![2].sourceSeriesLabels.length, 2);
+  assert.ok(station.relatedNodes!.some(n => n.nodeId === 'grammar:there_is_are'));
+  assert.equal(station.traps[0].trapId, 'second');
+  assert.equal(station.traps[0].triggeredHistorically, true);
+  assert.ok(warm.moduleDetail('grammar').nodes.find(n => n.nodeId === nodeId)!.hasOrdinaryClue);
+  assert.deepEqual(station.replayAnchors, []);
+  assert.ok(station.platforms!.every(p => !p.replayAnchors.length));
+  assert.equal(station.paperBookHint, undefined);
+  const withPack = await knowledgeAtlas(graph, state, learnerId, subjectId, 'all', id => id === 'a');
+  assert.deepEqual((await withPack.getNodeDetail(nodeId)).replayAnchors.map(r => r.workId), ['a']);
+  const rotation = await warm.createAtlasQuiz({ conceptIds: ['cat', 'dog'], maxItems: 2 });
+  assert.deepEqual(rotation.set!.conceptIds.sort(), ['cat', 'dog']);
+  assert.equal((await warm.createAtlasQuiz({ moduleId: 'pragmatics' })).available, false);
+  warm.upsertMarks({ marks: [{ conceptId: 'extra0', status: 'reviewed' }, { conceptId: 'extra3', status: 'needs_work' }] });
+  const quiz = await warm.createAtlasQuiz({ conceptIds: ['extra0', 'extra2', 'extra1', 'extra3'] });
+  assert.deepEqual(quiz.set!.sections[0].items.map(i => i.conceptIds[0]), ['extra3', 'extra1', 'extra2', 'extra0']);
+  const mixed = await warm.createAtlasQuiz({ conceptIds: ['dog', 'extra1', 'extra3'], maxItems: 2 });
+  assert.deepEqual(mixed.set!.conceptIds, ['extra3', 'dog']);
+  const other = await knowledgeAtlas(graph, state, 'other', subjectId);
+  assert.equal(other.overview().progress.needsWorkCount, 0);
+  assert.equal((await other.getNodeDetail(nodeId)).traps[0].triggeredHistorically, false);
+  const start = performance.now();
+  const cached = await load();
+  cached.overview();
+  cached.moduleDetail('grammar');
+  await cached.getNodeDetail(school.nodeId);
+  cached.search('crayon');
+  assert.ok(performance.now() - start < 30);
+});
+
 test('v2 HTTP facade against compiled server and managed SQLite state', { timeout: 60000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'v2-api-'));
   const db = join(dir, 'learner.sqlite'), graphFile = join(dir, 'knowledge-graph.sqlite');
@@ -57,17 +214,26 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
   const evidence = store.learnerState;
   const pkg = fixture();
   for (const set of pkg.exerciseSets!) Object.assign(set.sections[0].items[0], {
+    sourceAnchor: { assetId: 'pdf', quote: 'Listen for cat.' },
     options: [{ optionId: 'A', text: 'cat' }, { optionId: 'B', text: 'dog' }], correctOptionIds: ['A'],
   });
   pkg.atoms.find(a => a.atomId === 'watch2')!.sourceAnchor = { assetId: 'movie1' };
+  pkg.atoms.push({ ...pkg.atoms[1], atomId: 'clip', atomType: 'golden_audio_clip', workId: 'next', order: 6,
+    sceneSummary: '小猪在跳泥坑', listeningFocusNote: '注意动词 jump', sourceAnchor: { assetId: 'movie1', quote: 'Jump!' } });
   pkg.atoms.find(a => a.atomId === 'read')!.sourceAnchor.pdfPage = 1;
+  pkg.appearances.push({ ...pkg.appearances[0], pedagogicalRole: 'clear_authentic_context',
+    sourceAnchor: { assetId: 'pdf', pdfPage: 4, quote: 'A cat.' } });
+  for (const pedagogicalRole of ['unit_assessment', 'deliberate_practice'] as const)
+    pkg.appearances.push({ ...pkg.appearances[0], pedagogicalRole, sourceAnchor: { assetId: 'pdf', pdfPage: 6, quote: 'Quiz' } });
   pkg.resourceAssets.push({ ...pkg.resourceAssets[0], assetId: 'sb', localRelPath: 'books/PU 1 SB.pdf', archivedOffline: true });
   pkg.atoms.find(a => a.atomId === 'test0')!.sourceAnchor = { assetId: 'sb', pdfPage: 24 };
+  pkg.atoms.find(a => a.atomId === 'test1')!.sourceAnchor.quote = 'Visual stimulus: cat';
+  pkg.atoms.find(a => a.atomId === 'test2')!.sourceAnchor.quote = 'It is a cat.';
   pkg.resourceAssets.find(a => a.assetId === 'movie0')!.localRelPath = 'series/pu1/videos/movie.mp4';
   for (const concept of pkg.concepts) concept.themeIds = ['pets_animals'];
   for (const concept of [
     { conceptId: 'bird', subtype: 'lexeme', prototype: 'bird', meaningBrief: '鸟',
-      themeIds: DEFAULT_ENGLISH_TAXONOMIES.themes.filter(t => t.id !== 'pets_animals').slice(0, 10).map(t => t.id) },
+      themeIds: [...ENGLISH_CORE_VOCAB_THEMES.filter(t => t.clusterId !== 'farm_animals').map(t => t.themeIds[0]), 'science_discovery'] },
     { conceptId: 'tense', subtype: 'grammar', prototype: 'simple_present', taxonomyRuleId: 'simple_present', taxonomyGroupId: 'tense_aspect' },
     { conceptId: 'sound', subtype: 'phonics', prototype: 'a_e', taxonomyRuleId: 'a_e', taxonomyGroupId: 'long_vowel_magic_e' },
   ]) {
@@ -231,6 +397,9 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.deepEqual(data.quizItems[0].conceptIds, ['cat']);
     assert.deepEqual(data.concepts, [{ conceptId: 'cat', displayText: 'cat', meaningBrief: '猫' }]);
     assert.equal((await call('works/b')).hasReaderPack, false);
+    const [clip] = (await call('works/next')).quizItems;
+    assert.deepEqual(clip.conceptIds, []);
+    assert.match(clip.explanation, /注意动词 jump.*小猪在跳泥坑.*Jump!/);
     await call('works/missing', undefined, 404);
   });
 
@@ -338,6 +507,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const pass = await call(complete, { workId: 'a', quizResults: [quiz] });
     assert.equal(pass.outcome, 'passed_silently');
     assert.equal(pass.recordedCount, 1);
+    assert.equal(pass.conceptLabels.cat, 'cat · 猫');
     assert.deepEqual(pass.extensionSuggestion.suggestedWorkIds, ['b']);
     const { playlist } = await call(list);
     assert.equal(playlist.nextPriority, null);
@@ -352,6 +522,19 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const wrong = await call(complete, { workId: 'a', quizResults: [{ ...quiz, isCorrect: false }] });
     assert.equal(wrong.aiInterventionNeeded, true);
     assert.equal((await call(complete, { workId: 'a', explicitStuckConceptIds: ['cat'] })).aiInterventionNeeded, true);
+  });
+
+  await t.test('single-item quizzes count answers without concept IDs', async () => {
+    const { learnerId } = await call('members', { displayName: 'Kim', enabledSubjects: ['english'] }, 201);
+    const first = { ...quiz, questionId: 'clip-1', conceptIds: [] };
+    const second = { ...first, questionId: 'clip-2' };
+    const wrong = await call('items/complete', { learnerId, workId: 'video', quizResults: [first, { ...second, isCorrect: false }] });
+    assert.equal(wrong.outcome, 'needs_ai_coaching');
+    assert.equal(wrong.aiInterventionNeeded, true);
+    assert.deepEqual(wrong.coachingContext.wrongQuestionIds, ['clip-2']);
+    const pass = await call('items/complete', { learnerId, workId: 'video', quizResults: [first, second] });
+    assert.equal(pass.outcome, 'passed_silently');
+    assert.equal(pass.aiInterventionNeeded, false);
   });
 
   await t.test('bound and unbound sessions, follow-up and gated redacted traces', async () => {
@@ -413,7 +596,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.ok(before.mastery.length);
     const overview: AtlasOverviewResponse = await call(atlas);
     assert.equal(overview.progress.reviewedCount, 0);
-    const grid = overview.modules[3];
+    const grid = overview.modules[1];
     assert.equal(grid.displayedNodeCount, 10);
     assert.equal(grid.overflowCount, 2);
     assert.equal(grid.hasFullPage, true);
@@ -422,19 +605,58 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal((await call(atlas + '/modules/vocab_clusters')).nodes.length, 12);
     const phonics = await call(atlas + '/modules/phonics?groupId=long_vowel_magic_e');
     assert.equal(phonics.nodes[0].shortSymbol, 'a_e');
-    const pets = atlas + '/nodes/vocab_clusters:pets_animals';
+    const pets = atlas + '/nodes/vocab_clusters:farm_animals';
+    const hit = (await call(atlas + '/search?q=猫&seriesId=raz')).hits[0];
+    assert.equal(hit.nodeId, 'vocab_clusters:farm_animals');
+    assert.equal(hit.conceptId, 'cat');
+    const page = await call(pets + '?tier=extension&pageSize=1&page=2');
+    assert.equal(page.items.length, 1);
+    assert.equal(page.vocabPagination.totalCount, 2);
+    assert.equal((await call(pets + '?q=dog&pageSize=200')).vocabPagination.pageSize, 100);
+    assert.equal((await call(pets + '?q=dog')).items[0].conceptId, 'dog');
     const detail: AtlasNodeDetailResponse = await call(pets);
+    const sources = atlas + '/concepts/cat/sources';
+    await call(sources, undefined, 400);
+    await call(sources + '?seriesId=unknown', undefined, 404);
+    await call(atlas + '/concepts/unknown/sources?seriesId=raz', undefined, 404);
+    const badges = detail.items.find(i => i.conceptId === 'cat')!.sourceSeries!;
+    assert.deepEqual(badges.find(s => s.seriesId === 'raz'), { seriesId: 'raz', title: 'RAZ', count: 1 });
+    assert.equal(badges.find(s => s.seriesId === 'pu1')!.count, 3);
+    const books = await call(sources + '?seriesId=raz');
+    assert.equal(books.entries.length, 1);
+    const anchor = books.entries[0].replayAnchor;
+    assert.deepEqual([anchor.kind, anchor.workId, anchor.conceptId, anchor.pageNumber, anchor.quote],
+      ['reader_page', 'a', 'cat', 4, 'A cat.']);
+    const locked = await call(sources + '?seriesId=show');
+    assert.equal(locked.lockedCount, 1);
+    assert.deepEqual(locked.entries, []);
+    const pu: AtlasConceptSourcesResponse = await call(sources + '?seriesId=pu1');
+    assert.equal(pu.entries.length, 3);
+    const videos = pu.entries.filter(e => e.lessonId);
+    assert.deepEqual(videos.map(e => e.title), lessons.map(l => 'Unit 7 · ' + l.title));
+    assert.equal(videos[0].replayAnchor!.unsegmented, true);
+    const unit = pu.entries.find(e => !e.lessonId)!;
+    assert.deepEqual([unit.title, unit.subtitle, unit.quote], ['Unit 7', '学生用书 第 24 页', 'It is a cat.']);
+    assert.equal(unit.replayAnchor, undefined);
     assert.match(detail.items.find(i => i.conceptId === 'cat')!.ordinaryClue!, /平时曾查词/);
-    assert.ok(detail.replayAnchors.some(a => a.kind === 'reader_page'));
+    assert.deepEqual(detail.replayAnchors.filter(a => a.kind === 'reader_page').map(a => [a.pageNumber, a.conceptId, a.quote]),
+      [[4, 'cat', 'A cat.']]);
+    assert.equal(detail.replayAnchors[0].kind, 'reader_page');
     const textbook: AtlasNodeDetailResponse = await call(pets + '?seriesId=pu1');
     assert.match(textbook.paperBookHint!, /Power Up 1 学生用书 第 24 页/);
     assert.ok(textbook.replayAnchors.every(a => a.kind !== 'reader_page'));
+    assert.equal(textbook.replayAnchors[0].unsegmented, true);
+    assert.match(textbook.replayAnchors[0].label, /^整节录播未分段 · /);
     assert.ok(detail.replayAnchors.every(a => a.seriesId !== 'show'));
     assert.deepEqual((await call(pets + '?seriesId=show')).replayAnchors, []);
     assert.ok(detail.quizAvailability.electronicItemCount > 1);
-    await call(atlas + '/marks', { marks: [{ conceptId: 'dog', status: 'reviewed' },
+    const delta = await call(atlas + '/marks', { moduleId: 'vocab_clusters', nodeId: hit.nodeId, marks: [{ conceptId: 'dog', status: 'reviewed' },
       { conceptId: 'cat', status: 'needs_work', markSource: 'quick_scan' }] }, 200, 'PUT');
     const progress = (await call(pets)).progress;
+    assert.deepEqual(delta.nodeProgress, progress);
+    assert.equal(delta.nodeStatus, 'needs_work');
+    assert.deepEqual(delta.scopeProgress, (await call(atlas)).progress);
+    assert.deepEqual(delta.moduleProgress, (await call(atlas + '/modules/vocab_clusters')).progress);
     assert.equal(progress.reviewedRatio, 0.5);
     assert.equal(progress.needsWorkRatio, 0.5);
     for (const conceptId of ['tense', 'sound']) {
@@ -448,13 +670,16 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(item.audioScript, 'bird');
     assert.equal(item.options.length, 4);
     assert.equal(item.options.find((o: { optionId: string }) => o.optionId === item.correctOptionIds[0]).text, '鸟');
-    const { set } = await call(atlas + '/quiz', { conceptIds: ['cat'], maxItems: 2 });
+    const mixed = await call(atlas + '/quiz', { conceptIds: ['dog', 'bird', 'cat'], maxItems: 7 });
+    assert.deepEqual(mixed.set.sections[0].items.map((i: { conceptIds: string[] }) => i.conceptIds[0]),
+      ['cat', 'cat', 'cat', 'cat', 'cat', 'bird', 'dog']);
+    const { set } = await call(atlas + '/quiz', { conceptIds: ['cat'], maxItems: 5 });
     assert.match(set.setId, /^atlas-quiz:/);
     assert.equal(set.setKind, 'dynamic_practice');
     const path = 'exercise-sets/' + encodeURIComponent(set.setId);
     const loaded = await call(path);
     assert.equal(loaded.attempt, null);
-    assert.equal(loaded.set.sections[0].items[0].audioUrl, '/api/assets/audio/media');
+    assert.ok(loaded.set.sections[0].items.some((i: { audioUrl?: string }) => i.audioUrl === '/api/assets/audio/media'));
     const submit = path + '/submit-online';
     const correct = { itemKey: '1', isCorrect: true };
     assert.equal((await call(submit, { outcomes: [correct] })).marks[0].status, 'reviewed');
@@ -551,7 +776,9 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.deepEqual(restored.items.map((i: { status: string }) => i.status), ['completed', 'not_started']);
     assert.equal(restored.cursorAtomId, ab.atomId);
     const path = 'exercise-sets/test7';
-    const { set } = await call(path);
+    const { set, conceptLabels } = await call(path);
+    assert.equal(conceptLabels.cat, 'cat · 猫');
+    assert.equal(set.sections[0].items[0].explanation, 'Listen for cat.');
     assert.equal(set.sections[0].items[0].audioUrl, '/api/assets/audio/media');
     assert.equal(set.printableUrl, '/api/assets/pdf/media');
     const speech = path + '/evaluate-speech';
@@ -559,6 +786,7 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.ok((await call(speech, { itemKey: '3', transcript: 'The cat eats fish.' })).passed);
     const online = await call(path + '/submit-online', { outcomes: ['1', '2', '3'].map(itemKey => ({ itemKey, isCorrect: true })) });
     assert.equal(online.attempt.status, 'in_progress');
+    assert.equal(online.conceptLabels.cat, 'cat · 猫');
     const photos = ['data:image/png;base64,' + 'YWJj'.repeat(270000), 'data:image/webp;base64,YWJj'];
     assert.equal((await call(path + '/photo-grade/analyze', { photos })).items.length, 4);
     await call(path + '/photo-grade/confirm', { items: [{ itemKey: '4', status: 'wrong' }] });
@@ -572,6 +800,15 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     const summary = analytics.seriesSummary.find((s: { seriesId: string }) => s.seriesId === 'pu1');
     assert.equal(summary.completedPaperCount, 1);
     assert.equal(summary.paperAccuracy, 0.75);
+    await call('offline/external-completed', { ...main, atomIds: [main.atomId], completed: false, resetCompleted: true });
+    assert.equal(evidence.getAtomProgress(learnerId, main.atomId)?.status, 'not_started');
+    const reset = (await call(queue)).playlist;
+    assert.deepEqual(reset.items.map((i: { status: string }) => i.status), ['not_started', 'not_started']);
+    assert.equal(reset.cursorAtomId, ab.atomId);
+    await call('items/complete', main);
+    await call('items/complete', ab);
+    await call(`works/${main.workId}/external-completion`, { atomIds: [main.atomId], completed: false, resetCompleted: true });
+    assert.equal((await call(queue)).playlist.cursorAtomId, main.atomId);
     assert.ok(!('ungradedWorksheetCount' in summary));
     assert.ok((await call(en + 'concepts/cat/tristate')).timeline.some((e: { kind: string }) => e.kind === 'exercise_set'));
   });
@@ -593,7 +830,14 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.ok((await call('readers/a')).deckKeys.includes('looks'));
     await call(deck + '/look/review', { rating: 'bad' }, 400);
     await call(deck + '/look/review', { rating: 'known' });
-    assert.ok(evidence.getDimensionalMastery(learnerId, lexeme, skillDimension)?.evidenceSources?.includes('unprompted_recall'));
+    const known = evidence.getDimensionalMastery(learnerId, lexeme, skillDimension)!;
+    assert.deepEqual(known.evidenceSources, ['self_rating']);
+    assert.equal(known.status, 'learning');
+    await call(deck + '/look/review', { rating: 'fuzzy' });
+    const fuzzy = evidence.getDimensionalMastery(learnerId, lexeme, skillDimension)!;
+    assert.equal(fuzzy.status, 'unstable');
+    assert.equal(fuzzy.repetition.lapseCount, 1);
+    assert.equal(fuzzy.repetition.nextReviewAt, fuzzy.repetition.lastReviewAt);
     await call(en + 'review/submit', { conceptId: sight, skillDimension: 'oral_expression', kind: 'flashcard',
       isCorrect: false, evidenceSource: 'self_rating' });
     const rows = (await call(en + 'analytics')).conceptMatrix.rows.filter((r: { canonicalKey: string }) => r.canonicalKey === 'look');
@@ -619,6 +863,18 @@ test('v2 HTTP facade against compiled server and managed SQLite state', { timeou
     assert.equal(batch.items[0].headword, 'A   + B');
     assert.equal(batch.items[1].canonicalKey, 'looks');
     assert.equal((await call('subjects/classical_poetry/deck')).summary.totalCount, 0);
+  });
+
+  await t.test('human pass creates missing mastery while revoke requires an existing row', async () => {
+    const human = en + 'mastery/human-pass';
+    const target = { conceptId: 'cat', skillDimension: 'oral_expression' };
+    await call(human, { ...target, action: 'revoke' }, 404);
+    const { mastery } = await call(human, { ...target, confirmedBy: 'parent' }, 200);
+    assert.equal(mastery.status, 'unknown');
+    assert.deepEqual(mastery.evidenceIds, []);
+    assert.equal(mastery.humanOverride.confirmedBy, 'parent');
+    assert.equal(mastery.humanOverride.pauseReviewReminders, true);
+    assert.deepEqual(evidence.getDimensionalMastery(learnerId, target.conceptId, target.skillDimension), mastery);
   });
 
   await t.test('provider settings, redaction and TTS bytes', async () => {

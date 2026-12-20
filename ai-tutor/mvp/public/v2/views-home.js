@@ -3,6 +3,7 @@ import { deckLabel, esc, btn, fmtPct, materialGenreLabel, toast, byId, checked, 
   resourceThumb, spaceConfig, FUTURE_SPACES_PREVIEW } from './dom.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
+import { playbackDefault } from './views-stages.js'
 
 const currentLearner = () => state.home.learner
 const currentSpace = () => spaceConfig(state.spaceId)
@@ -41,17 +42,41 @@ function focusTaskMeta(item) {
 }
 
 function seriesTrigger(m, content) {
-  return `<button type="button" class="series-title-trigger" data-action="openQueueEditor" data-value="${esc(m.seriesId)}" aria-label="${esc(m.title)} · 目录与编排">${content}</button>`
+  return `<button type="button" class="series-title-trigger" data-action="openSeriesIntro" data-value="${esc(m.seriesId)}" aria-label="${esc(m.title)} · 资料简介">${content}</button>`
 }
 
-function launchButtons(item, label, style) {
+function launchButtons(item, style) {
   const lesson = item.currentLesson?.lessonId
   const id = lesson ?? item.cursorWorkId ?? item.currentWork?.workId
   if (!id) return item.extensionSuggestion ? btn('extendSeries','顺延追加下一批',item.seriesId,style)
     : '<span class="tag tag-mastered">本轮已全部过关</span>'
   if (item.genre === 'chapter_book') return btn('openOfflineCheckin','打卡记进度',item.cursorWorkId ?? item.currentLesson?.workId ?? id,style,'check')
     + btn(lesson ? 'launchLesson' : 'launchWork','电子阅读',id,'outline btn-sm','book')
-  return btn(lesson ? 'launchLesson' : 'launchWork',label,id,style,'play')
+  const action = { structured_textbook:'播放',authentic_video:'播放',graded_reader:'阅读' }[item.genre] ?? '学习'
+  const label = (item.completedCount > 0 ? '继续' : '开始') + action
+  return btn(lesson ? 'launchLesson' : 'launchWork',label,id,style,action === '阅读' ? 'book' : 'play')
+}
+
+export function seriesIntro(id) {
+  const m = spaceHome(state.spaceId).activeMaterials.find(item => item.seriesId === id)
+  const intro = {
+    structured_textbook:'按单元学习教材内容，跟随视频讲解梳理知识点，再用随堂练习检查掌握情况。',
+    authentic_video:'跟着角色进入日常情景，在故事中听懂对话，练习辨认关键词和自然表达。',
+    graded_reader:'逐页阅读图文故事，结合朗读理解生词和句意，读完后检验理解。',
+    chapter_book:'按章节阅读长篇故事，可以用纸书打卡记录进度，也可以在线阅读。'
+  }[m.genre]
+  const track = m.trackLabel ?? m.familyTitle ?? spaceConfig(state.spaceId).label
+  const video = ['structured_textbook','authentic_video'].includes(m.genre)
+  const continuous = (m.preferences?.videoPlaybackMode ?? playbackDefault(m)) === 'continuous_manual_stop'
+  return `<section class="stack series-intro">
+    <div class="row">${resourceThumb(m,'hero')}<div><h3>${esc(m.title)}</h3>
+      <span class="tag tag-space">${esc(track)}</span> <span class="tag">${esc(materialGenreLabel(m.genre))}</span></div></div>
+    <p>${esc(m.description ?? intro ?? focusTaskMeta(m))}</p>
+    <div>当前进度 · 已完成 ${m.completedCount} 项，剩余 ${m.remainingCount} 项</div>
+    <div>当前安排 · ${esc(m.currentLesson?.title ?? m.currentWork?.title ?? '已完成')}</div>
+    <div>学习模式 · ${video ? (continuous ? '连续播放，手动停止' : '单集精学，播放后做随堂练习') : esc(focusTaskMeta(m))}</div>
+    <footer class="drawer-foot row">${launchButtons(m,'primary btn-lg')}
+      ${btn('openCatalogDrawer','查看目录与编排',id,'outline')}</footer></section>`
 }
 
 function renderReviewLauncher({ deckDue,deckTotal }, label = "开始本轮巩固") {
@@ -169,7 +194,7 @@ export function renderLearnView() {
             <div class="overview-space-tag"><span class="tag tag-space">${esc(sp.code)}</span><span>${esc(sp.label)}</span></div>
             <div class="overview-material">${resourceThumb(f ?? { subjectId: sp.spaceId, title: sp.label }, "overview")}<div style="min-width:0"><strong>${esc(f?.title ?? "暂无在学资料")}</strong><div class="muted">${esc(curTitle)} · 待复习 ${esc(h.totalDue)} 项</div></div></div>
             <div class="row">
-              ${launchId && f?.genre === "chapter_book" ? launchButtons(f,"直接续学","primary btn-sm") : launchId ? btn(f.currentLesson ? "launchLesson" : "launchWork", "直接续学", launchId, "primary btn-sm", "play") : ""}
+              ${launchId && f?.genre === "chapter_book" ? launchButtons(f,"primary btn-sm") : launchId ? btn(f.currentLesson ? "launchLesson" : "launchWork", "直接续学", launchId, "primary btn-sm", "play") : ""}
               ${btn("selectSpace", "进入空间", sp.spaceId, "outline btn-sm", "arrowRight")}
             </div>
           </div>`
@@ -223,7 +248,7 @@ export function renderLearnView() {
           <div class="row-between"><span class="muted">当前进度</span><strong>${esc(fmtPct(ratio))}</strong></div>
           <div class="progress-bar"><i style="width:${esc(fmtPct(ratio))}"></i></div>
           <div class="row" style="margin-top:6px">
-            ${launchButtons(focus, focus.completedCount ? "继续学习" : "开始学习","primary btn-lg")}
+            ${launchButtons(focus,"primary btn-lg")}
             ${btn("openCatalogDrawer", "查看目录与编排", focus.seriesId, "outline")}
           </div>
         </div>
@@ -255,7 +280,7 @@ export function renderLearnView() {
             <div class="shelf-main">${seriesTrigger(m, resourceThumb(m, "shelf"))}<div><strong>${seriesTrigger(m, esc(m.title))}</strong><div class="muted">${esc(m.currentLesson?.title ?? m.currentWork?.title ?? "已完成")}</div></div></div>
             <div class="progress-bar"><i style="width:${esc(fmtPct(r))}"></i></div>
             <div class="row-between" style="margin-top:auto">
-              ${launchButtons(m,"打开","outline btn-sm")}
+              ${launchButtons(m,"outline btn-sm")}
               ${btn("openCatalogDrawer", "目录与编排", m.seriesId, "ghost btn-sm")}
             </div>
           </article>`

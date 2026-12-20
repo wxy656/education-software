@@ -1,6 +1,7 @@
 export * from "./atlas-protocol.js";
 export * from "./api.js";
 export * from "./companion.js";
+export * from "./english-atlas-taxonomy.js";
 export * from "./evidence-protocol.js";
 export * from "./graph-protocol.js";
 export * from "./knowledge-graph.js";

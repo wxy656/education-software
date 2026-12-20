@@ -161,7 +161,14 @@ export function deckActions({ render,ask }) {
       if (result.item.status === 'mastered') toast('跨天连对 3 次，已自动标为「已会」！')
       advance()
     },
-    deckSkip() { if (currentDeckItem()) advance() },
+    deckSkip() {
+      if (!currentDeckItem()) return
+      const { studyQueue,index } = s.deck
+      if (index === studyQueue.length - 1) return advance()
+      studyQueue.push(...studyQueue.splice(index,1))
+      s.deck.flipped = false
+      render()
+    },
     deckMarkMastered:key => update(key,{ status:'mastered' },'已标为已会'),
     deckResume:key => update(key,{ status:'learning' },'已恢复到待背列表'),
     deckDelete:key => update(key,null,'已移出重点速记本'),

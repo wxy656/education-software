@@ -1,7 +1,7 @@
 import { state as s, persist } from './state.js'
 import { api } from './api.js'
 import { esc, btn, fmtTime, toast, fmtPct, zoomableImg } from './dom.js'
-import { question, scorable } from './questions.js'
+import { question } from './questions.js'
 
 export async function loadLesson(id) {
   const data = await api.lesson(id)
@@ -39,7 +39,7 @@ export async function loadStage(id,detail) {
   s.stage = { ...data, reader, pages, key, segments, segment: Math.max(0,segment), page: 0,
     deckKeys: new Set(reader?.deckKeys ?? []),
     marks: new Map(reader?.stuckMarks.map(m => [m.surfaceText.toLowerCase(),m])),
-    questions: data.quizItems, singleDraft:{ ids:[] }, questionIndex: 0, results: [] }
+    questions: data.quizItems, drafts:data.quizItems.map(() => ({ ids:[] })), questionIndex: 0, results: [] }
   return reading ? 'V05' : segments.length ? 'V04' : 'V06B'
 }
 
@@ -142,37 +142,94 @@ export function mountVideo(onEnd) {
 
 export { readerView, playPage, lookup } from './reader.js'
 
+function formatAnswer(q,ids,text) {
+  if (!ids?.length || !q.options?.length) return text || '未作答'
+  return ids.map(id => {
+    const option = q.options.find(o => o.optionId === id)
+    const scene = option?.sceneSummary ?? (/^Scene \d+$/i.test(option?.text) && q.correctOptionIds.includes(id) && q.sceneSummary)
+    return [option?.text,scene].filter(Boolean).join(' · ')
+  }).join(' / ')
+}
+
+function answerDetails(t) {
+  const wrong = [], right = []
+  t.questions.forEach((q,i) => {
+    const result = t.set ? t.completion.attempt.itemOutcomes[q.itemKey] : t.results.find(r => r.questionId === q.atomId)
+    if (!result) return
+    const d = t.drafts[i]
+    const selected = d.ids ?? (q.options && result.learnerResponse?.split(/,\s*/))
+    let mine = formatAnswer(q,selected,d.text || result.transcript || result.learnerResponse)
+    let correct = formatAnswer(q,q.correctOptionIds,q.answerKey || q.acceptedAnswers?.join(' / ') ||
+      q.expectedSpeechTexts?.join(' / ') || q.oralRubric?.sampleResponse || '参考题目要求')
+    if (q.matchingPairs) {
+      const pairs = q.matchingPairs
+      const match = (p,n) => (p.leftText || '图'+(n+1))+' → '
+      const target = n => pairs[n].rightText || '图'+(n+1)
+      correct = pairs.map((p,n) => match(p,n)+target(n)).join('，')
+      const responses = result.source === 'online_objective' ? JSON.parse(result.learnerResponse) : Object.fromEntries(d.pairs)
+      mine = pairs.map((p,n) => {
+        const index = pairs.findIndex(x => x.rightId === responses[p.leftId])
+        return match(p,n)+(index < 0 ? '未作答' : target(index))
+      }).join('，')
+    }
+    const explanation = q.explanation || q.listeningFocusNote || q.sceneSummary || q.sourceAnchor?.quote || result.aiFeedback
+    const context = [q.instruction,q.passage,q.audioScript,q.listeningFocusNote && q.sourceAnchor?.quote].filter(Boolean).join(' · ')
+    const rows = result.isCorrect ? right : wrong
+    rows.push(`<article class="answer-detail stack-sm">
+      <strong class="${result.isCorrect ? 'right-ans' : 'wrong-ans'}">${result.isCorrect ? '✓ 答对' : '✗ 答错'} · 第 ${i+1} 题</strong>
+      <strong>${esc(q.prompt)}</strong>${context ? `<div class="muted">${esc(context)}</div>` : ''}
+      <div>你的作答：${esc(mine)}</div><div>正确答案：${esc(correct)}</div>
+      <div>答案解析：${esc(explanation || '请对照正确答案复习本题。')}</div></article>`)
+  })
+  return `<section class="answer-details stack-sm"><h3>答题结果与答案解析</h3>${wrong.join('')}
+    ${right.length ? `<details><summary>查看答对的题目（${right.length}）</summary>${right.join('')}</details>` : ''}</section>`
+}
+
 function summary(t) {
   const r = t.completion, paper = t.set?.setKind === 'unit_paper'
   if (r.isAtlasQuiz) {
-    const { accuracy,correctItems,totalItems } = r.attempt
+    const { accuracy,correctItems,totalItems,itemOutcomes } = r.attempt
     const lit = r.marks.filter(m => m.status === 'reviewed').length
+    const wrong = (t.questions ?? []).map((q,i) => ({ q,draft:t.drafts?.[i],outcome:itemOutcomes?.[q.itemKey] }))
+      .filter(({ outcome }) => outcome && !outcome.isCorrect)
     return `<section class="stage-wrap stack stage-summary"><h1>本轮图鉴刷题检验完成</h1>
-      <p>正确率 ${esc(fmtPct(accuracy))}（答对 ${esc(correctItems)} / ${esc(totalItems)} 题）</p>
+      <p>正确率 <strong>${esc(fmtPct(accuracy))}</strong>（答对 ${esc(correctItems)} / ${esc(totalItems)} 题）</p>
       <p>已点亮 ${esc(lit)} 项 · 需巩固 ${esc(r.marks.length-lit)} 项</p>
-      ${btn('atlasReturn','返回知识图鉴','','primary btn-lg')}</section>`
+      ${wrong.length ? `<div class="atlas-wrong-list stack-sm"><strong>错题对照清单（${wrong.length} 题）</strong>
+        ${wrong.map(({ q,draft,outcome }) => `<article class="atlas-wrong-item">
+          <div class="atlas-wrong-stem">${esc(q.prompt)}</div>
+          <div class="atlas-wrong-diff"><span class="wrong-ans">✗ 你的答案：${esc(formatAnswer(q,draft?.ids ?? outcome.selectedOptionIds,draft?.text ?? outcome.responseText))}</span>
+          <span class="right-ans">✓ 正确答案：${esc(formatAnswer(q,q.correctOptionIds,q.answerKey))}</span></div></article>`).join('')}</div>` : ''}
+      <div class="row">
+        ${wrong.length ? btn('atlasRetryWrong','↻ 只重练本批错题','','primary btn-lg')+btn('atlasAskWrong','✦ 针对错题问 AI','','soft btn-lg','spark') : ''}
+        ${btn('atlasReturn','返回知识图鉴','',wrong.length ? 'outline btn-lg' : 'primary btn-lg')}
+      </div></section>`
   }
   const coaching = r.outcome === 'needs_ai_coaching'
   const ids = r.coachingContext?.focusConceptIds ?? []
-  const labels = new Map(t.concepts?.map(c => [c.conceptId,c.displayText]))
-  const evidence = Object.values(r.attempt?.itemOutcomes ?? {}).flatMap(o => o.conceptIds ?? [])
-  const synced = r.syncedConceptNames ?? (evidence.length
-    ? [...new Set(evidence)].map(id => labels.get(id) ?? id) : t.concepts?.map(c => c.displayText) ?? [])
+  const readable = name => name && !/\b[\w-]+:[\w-]+:/.test(name)
+  const labels = { ...t.conceptLabels,...r.conceptLabels }
+  for (const c of t.concepts ?? []) labels[c.conceptId] ??= [c.displayText,c.meaningBrief].find(readable)
+  const evidence = r.attempt ? Object.values(r.attempt.itemOutcomes).flatMap(o => o.conceptIds) : Object.keys(r.conceptLabels ?? labels)
+  const synced = [...new Set((r.syncedConceptNames ?? evidence.map(id => labels[id])).filter(readable))]
   const a = r.attempt
   const total = a?.totalItems ?? t.results?.length
   const correct = a?.correctItems ?? t.results?.filter?.(x => x?.isCorrect).length
-  const next = !paper && t.nextItem ? btn('continueStage','继续下一项','','primary btn-lg','arrowRight')
+  const genre = t.series?.genre ?? (t.set?.paperTag === 'reader_quiz' ? 'graded_reader' : 'structured_textbook')
+  const nextLabel = { authentic_video:'继续下一集',graded_reader:'继续下一本',chapter_book:'继续下一本' }[genre] ?? '继续下一课'
+  const next = !paper && t.nextItem ? btn('continueStage',nextLabel,'','primary btn-lg','arrowRight')
     : !paper && t.extensionSuggestion ? btn('extendSeries','顺延追加下一批',t.work.seriesId,'primary btn-lg') : ''
   const back = s.returnTab === 'assess' ? '返回测评与试卷' : s.returnTab === 'plan' ? '返回规划与图谱' : '返回今日学习'
   return `<section class="stage-wrap stack stage-summary">
-    <span class="tag tag-mastered">${r.outcome === 'passed_silently' ? '独立过关' : '任务完成'}</span>
+    <span class="tag ${coaching ? 'tag-review' : 'tag-mastered'}">${coaching ? '有错题待巩固' : r.outcome === 'passed_silently' ? '独立过关' : '任务完成'}</span>
     <h1>${esc(t.set?.title ?? t.lesson?.title ?? t.work.title)}</h1>
     ${total ? `<p>本次正确率：<strong>${esc(fmtPct(a?.accuracy ?? correct/total))}</strong>（答对 ${esc(correct)} / ${esc(total)} 题）</p>` : ''}
+    ${total ? answerDetails(t) : ''}
     ${synced.length ? `<div class="panel panel-pad"><strong>跨资料能力联动已同步</strong><p>已更新知识点：${esc(synced.join('、'))}</p></div>` : ''}
     ${!t.set && r.shouldPromptPractice && r.practiceSetId ? btn('openQuizSet','重试加载练习',r.practiceSetId) : ''}
     <div class="row">${next}${btn('exitStage',back,'',next ? 'outline btn-lg' : 'primary btn-lg')}
       ${coaching ? btn('openTutor','针对卡点问 AI 助手','','soft','spark') : ''}</div>
-    <div class="row">${ids.map(id => btn('confirmConcept','确认过关 · '+id,id,'outline btn-sm')).join('')}</div></section>`
+    <div class="row">${ids.map((id,i) => readable(labels[id]) ? btn('confirmConcept','确认过关 · '+labels[id],i,'outline btn-sm') : '').join('')}</div></section>`
 }
 
 function exerciseView(t) {
@@ -198,7 +255,20 @@ function exerciseView(t) {
       ${btn('saveAnswer',last ? '提交整卷' : '下一题','','primary btn-lg')}</div></div></section>`
 }
 
+export function quizProgress(t) {
+  const answered = t.drafts.filter(d => d.ids.length).length
+  return `<div class="progress-bar"><i style="width:${fmtPct(answered/t.questions.length)}"></i></div>
+    <div class="row item-index">${t.drafts.map((d,i) => btn('goItem',(d.ids.length ? '✓ ' : '')+(i+1),i,
+      i === t.questionIndex ? 'primary btn-sm' : 'outline btn-sm')).join('')}</div>`
+}
+
 export function quizView(t) {
+  if (t.expiredAtlasQuiz) {
+    return `<section class="stage-wrap stack stage-summary"><h1>本轮图鉴小测验已失效</h1>
+      <p class="muted">刷新页面或会话过期后，临时图鉴题卷会自动清理，已完成点亮的图鉴记录不受影响。</p>
+      <div class="row">${s.atlasQuizReturn?.quizInput ? btn('atlasReopenQuiz','↻ 一键重新开测','','primary btn-lg') : ''}
+      ${btn('atlasReturn','返回知识图鉴','',s.atlasQuizReturn?.quizInput ? 'outline btn-lg' : 'primary btn-lg')}</div></section>`
+  }
   if (t.completion) return summary(t)
   if (t.set) return exerciseView(t)
   const q = t.questions[t.questionIndex]
@@ -207,10 +277,12 @@ export function quizView(t) {
     (q.sourceAnchor?.quote !== q.prompt && q.sourceAnchor?.quote) || '再读一遍题干，找出关键词。'
   return `<section class="stage-wrap stack"><div class="row-between">
     <span class="tag tag-space">随堂检验 · 第 ${esc(t.questionIndex+1)} / ${t.questions.length} 题</span>
-    ${btn('hint','查看提示')}</div>${question(q,t.singleDraft)}
+    ${btn('hint','查看提示')}</div>
+    <div id="quizProgress" class="stack-sm">${quizProgress(t)}</div>
+    ${question(q,t.drafts[t.questionIndex])}
     <div id="hint" class="speech-feedback" hidden>${esc(hint)}</div>
     <div class="row-between">${btn('skipQuiz','跳过检测','','ghost')}
-    ${btn('answer',scorable(q) ? '提交答案' : '继续 · 不计分','','primary btn-lg')}</div></section>`
+    ${btn('answer',t.questionIndex+1 === t.questions.length ? '提交本节小测' : '下一题','','primary btn-lg')}</div></section>`
 }
 
 export function mathView(m) {

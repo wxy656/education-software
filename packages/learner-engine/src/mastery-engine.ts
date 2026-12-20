@@ -191,7 +191,7 @@ function transition(
       state.repetition = {
         ...repetition, lapseCount: previous.lapseCount + 1,
         stabilityDays: Math.max(0.5, round2((current?.repetition.stabilityDays ?? 1) * (questionId ? 0.35 : 0.4))),
-        nextReviewAt: addDays(submittedAt, 1),
+        nextReviewAt: submittedAt,
       };
       result.misconception = {
         learnerId, unitKey, trapId, status: "active",

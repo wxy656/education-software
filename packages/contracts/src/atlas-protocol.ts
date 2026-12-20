@@ -7,7 +7,10 @@ const count = Type.Integer({ minimum: 0 });
 const ratio = Type.Number({ minimum: 0, maximum: 1 });
 const ids = Type.Array(text, { uniqueItems: true });
 
-export const AtlasModuleKindSchema = Type.Union([Type.Literal("path_track"), Type.Literal("medallion_grid"), Type.Literal("capsule_stream")]);
+const tier = Type.Union([Type.Literal("core"), Type.Literal("extension")]);
+const zone = Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3), Type.Literal(4)]);
+const nodeFields = { tier: Type.Optional(tier), zone: Type.Optional(zone), sourceSeriesLabels: Type.Optional(ids) };
+export const AtlasModuleKindSchema = Type.Union([Type.Literal("path_track"), Type.Literal("metro_radial"), Type.Literal("medallion_grid"), Type.Literal("capsule_stream")]);
 export type AtlasModuleKind = Static<typeof AtlasModuleKindSchema>;
 
 export const AtlasReviewStatusSchema = Type.Union([Type.Literal("unreviewed"), Type.Literal("needs_work"), Type.Literal("reviewed")]);
@@ -36,6 +39,7 @@ export type SubjectKnowledgeAtlasConfig = Static<typeof SubjectKnowledgeAtlasCon
 
 export const AtlasScopeOptionSchema = Type.Object({
   scopeKey: text, seriesId: optional, label: text, genre: optional, totalConceptCount: count,
+  familyKey: optional, familyLabel: optional, subLabel: optional, seriesIds: Type.Optional(ids),
 });
 export type AtlasScopeOption = Static<typeof AtlasScopeOptionSchema>;
 
@@ -56,13 +60,23 @@ export const AtlasTrackEdgeSchema = Type.Object({
 export type AtlasTrackEdge = Static<typeof AtlasTrackEdgeSchema>;
 
 export const AtlasNodeSummarySchema = Type.Object({
+  ...nodeFields, colorToken: optional, branchOf: optional, platformCount: Type.Optional(count),
+  coords: Type.Optional(Type.Object({ angleDeg: Type.Number(), ring: Type.Number() })),
+  relatedNodeIds: Type.Optional(ids), hasOrdinaryClue: Type.Optional(Type.Boolean()),
+  hasOrdinaryMistake: Type.Optional(Type.Boolean()), reviewedConceptIds: Type.Optional(ids),
   nodeId: text, moduleId: text, title: text, shortSymbol: optional, subtitle: optional, laneId: optional,
   laneLabel: optional, hasChildren: Type.Optional(Type.Boolean()), childGroupId: optional,
   conceptIds: ids, progress: AtlasProgressCountsSchema, status: AtlasReviewStatusSchema,
 });
 export type AtlasNodeSummary = Static<typeof AtlasNodeSummarySchema>;
 
+export const AtlasOverlaySchema = Type.Object({
+  overlayId: text, kind: Type.Union([Type.Literal("pragmatic"), Type.Literal("unit")]), label: text, nodeIds: ids,
+});
+export type AtlasOverlay = Static<typeof AtlasOverlaySchema>;
+
 const moduleView = {
+  overlays: Type.Optional(Type.Array(AtlasOverlaySchema)),
   ...moduleFields, emptyHint: optional, progress: AtlasProgressCountsSchema, nodes: Type.Array(AtlasNodeSummarySchema),
   lanes: Type.Optional(Type.Array(AtlasTrackLaneSchema)), edges: Type.Optional(Type.Array(AtlasTrackEdgeSchema)),
 };
@@ -93,21 +107,67 @@ export const AtlasReplayAnchorSchema = Type.Object({
   label: text, workId: text, seriesId: text, seriesTitle: text, atomId: optional, lessonId: optional,
   pageNumber: Type.Optional(count), mediaUrl: optional, audioUrl: optional, subtitleUrl: optional,
   startMs: Type.Optional(count), endMs: Type.Optional(count), quote: optional,
+  unsegmented: Type.Optional(Type.Boolean()), conceptId: optional,
 });
 export type AtlasReplayAnchor = Static<typeof AtlasReplayAnchorSchema>;
 
+export const AtlasConceptSourceSeriesSchema = Type.Object({ seriesId: text, title: text, count });
+export type AtlasConceptSourceSeries = Static<typeof AtlasConceptSourceSeriesSchema>;
+
+export const AtlasConceptSourceEntrySchema = Type.Object({
+  entryId: text, workId: text, workTitle: text, unitTitle: optional, lessonId: optional, title: text,
+  subtitle: optional, quote: optional, paperBookHint: optional, learned: Type.Boolean(),
+  replayAnchor: Type.Optional(AtlasReplayAnchorSchema),
+});
+export type AtlasConceptSourceEntry = Static<typeof AtlasConceptSourceEntrySchema>;
+
+export const AtlasConceptSourcesResponseSchema = Type.Object({
+  conceptId: text, displayText: text, meaningBrief: Type.String(), seriesId: text, seriesTitle: text,
+  lockedCount: count, entries: Type.Array(AtlasConceptSourceEntrySchema),
+});
+export type AtlasConceptSourcesResponse = Static<typeof AtlasConceptSourcesResponseSchema>;
+
 export const AtlasConceptItemSchema = Type.Object({
+  sourceSeries: Type.Optional(Type.Array(AtlasConceptSourceSeriesSchema)),
+  syllabusTier: Type.Optional(tier), sourceSeriesLabels: Type.Optional(ids), platformId: optional, trapIds: Type.Optional(ids),
   conceptId: text, subtype: text, displayText: text, meaningBrief: Type.String(), examples: Type.Array(text),
   status: AtlasReviewStatusSchema, markSource: Type.Optional(AtlasMarkSourceSchema), updatedAt: optional, ordinaryClue: optional,
 });
 export type AtlasConceptItem = Static<typeof AtlasConceptItemSchema>;
 
 export const AtlasTrapItemSchema = Type.Object({
+  triggeredHistorically: Type.Optional(Type.Boolean()),
   trapId: text, description: text, exampleWrong: optional, exampleRight: optional, remediationGuidance: optional,
 });
 export type AtlasTrapItem = Static<typeof AtlasTrapItemSchema>;
 
+export const AtlasPlatformGroupSchema = Type.Object({
+  platformId: text, code: text, title: text, formula: optional, items: Type.Array(AtlasConceptItemSchema),
+  progress: AtlasProgressCountsSchema, status: AtlasReviewStatusSchema, sourceSeriesLabels: ids,
+  replayAnchors: Type.Array(AtlasReplayAnchorSchema),
+});
+export type AtlasPlatformGroup = Static<typeof AtlasPlatformGroupSchema>;
+
+export const AtlasSearchResultSchema = Type.Object({
+  query: Type.String(), totalCount: count, nodeIds: ids, hits: Type.Array(Type.Object({
+    tier: Type.Optional(tier), tierIndex: Type.Optional(count), wordIndex: Type.Optional(count),
+    moduleId: text, moduleTitle: text, nodeId: text, nodeTitle: text, platformId: optional, platformTitle: optional,
+    conceptId: optional, displayText: text, meaningBrief: optional,
+    matchKind: Type.Union([Type.Literal("node"), Type.Literal("platform"), Type.Literal("concept")]),
+  })),
+});
+export type AtlasSearchResult = Static<typeof AtlasSearchResultSchema>;
+
 export const AtlasNodeDetailResponseSchema = Type.Object({
+  conceptIds: ids, reviewedConceptIds: ids,
+  ...nodeFields, platforms: Type.Optional(Type.Array(AtlasPlatformGroupSchema)),
+  relatedNodes: Type.Optional(Type.Array(Type.Object({
+    nodeId: text, title: text, subtitle: optional, status: AtlasReviewStatusSchema, progress: AtlasProgressCountsSchema,
+  }))),
+  vocabPagination: Type.Optional(Type.Object({
+    tier: Type.Union([tier, Type.Literal("all")]), page: Type.Integer({ minimum: 1 }),
+    pageSize: Type.Integer({ minimum: 1, maximum: 100 }), totalCount: count, coreCount: count, extensionCount: count, q: optional,
+  })),
   subjectId: text, moduleId: text, moduleTitle: text, nodeId: text, title: text, subtitle: optional,
   kind: AtlasModuleKindSchema, progress: AtlasProgressCountsSchema, status: AtlasReviewStatusSchema,
   items: Type.Array(AtlasConceptItemSchema), traps: Type.Array(AtlasTrapItemSchema), ordinarySummaryClue: optional,
@@ -125,11 +185,20 @@ export const AtlasReviewMarkRecordSchema = Type.Object({
 export type AtlasReviewMarkRecord = Static<typeof AtlasReviewMarkRecordSchema>;
 
 export const AtlasMarksUpsertRequestSchema = Type.Object({
+  nodeId: optional, moduleId: optional, seriesId: optional,
   scopeKey: optional, marks: Type.Array(Type.Object({
     conceptId: text, status: AtlasReviewStatusSchema, markSource: Type.Optional(AtlasMarkSourceSchema),
   }), { minItems: 1 }),
 });
 export type AtlasMarksUpsertRequest = Static<typeof AtlasMarksUpsertRequestSchema>;
+
+export const AtlasMarksUpsertResponseSchema = Type.Object({
+  marks: Type.Array(AtlasReviewMarkRecordSchema), scopeProgress: AtlasProgressCountsSchema,
+  moduleProgress: Type.Optional(AtlasProgressCountsSchema), nodeProgress: Type.Optional(AtlasProgressCountsSchema),
+  nodeStatus: Type.Optional(AtlasReviewStatusSchema),
+  platformProgress: Type.Optional(Type.Array(Type.Pick(AtlasPlatformGroupSchema, ["platformId", "progress", "status"]))),
+});
+export type AtlasMarksUpsertResponse = Static<typeof AtlasMarksUpsertResponseSchema>;
 
 export const AtlasResetRequestSchema = Type.Object({
   scope: Type.Union([Type.Literal("subject"), Type.Literal("series"), Type.Literal("module"), Type.Literal("node")]),

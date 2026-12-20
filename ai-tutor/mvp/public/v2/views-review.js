@@ -32,7 +32,7 @@ export async function loadReview(minutes) {
 async function prepareCard() {
   const r = state.review
   const item = r.batch[r.index]
-  r.flipped = r.assisted = false
+  r.flipped = r.assisted = r.confirmingPass = false
   r.singleDraft = {}
   r.q = null
   if (item?.source?.workId) {
@@ -62,7 +62,8 @@ function courseView() {
   return `<div class="stack">${header}<section class="stage-wrap stack">
     <div class="row-between"><div class="stack-sm"><span class="tag tag-space">第 ${r.index+1} / ${r.batch.length} 项 · 检验维度：${esc(skillLabel(x.skillDimension))}</span>
       <span class="review-source">来自《${esc(x.source?.title ?? x.source?.seriesId ?? '学习记录')}》</span></div>
-      <button type="button" class="review-human-link" data-action="pass">已完全掌握？人工复核毕业</button></div>
+      ${r.confirmingPass ? `<div class="row">${btn('pass','确认毕业','confirm','primary')}${btn('pass','取消','cancel')}</div>`
+        : '<button type="button" class="review-human-link" data-action="pass">已完全掌握？人工复核毕业</button>'}</div>
     <div class="meta-line"><span class="review-progress">${[0,1,2].map(n => `<i class="${n < streak ? 'is-done' : ''}"></i>`).join('')}</span>
       独立回忆 ${esc(streak)}/3 · 每次间隔至少 24 小时</div>
     ${r.q ? question(r.q,r.singleDraft)+btn('practice','提交验证','','primary btn-lg') : flashcard(x,r.flipped)}
@@ -84,10 +85,20 @@ export async function advanceReview(action,value) {
   const r = state.review
   const { conceptId, skillDimension, subjectId } = r.batch[r.index]
   const target = { conceptId, skillDimension }
-  if (action === 'pass') {
+  if (action === 'skip') {
+    if (r.index < r.batch.length - 1) {
+      r.batch.push(...r.batch.splice(r.index,1))
+      return prepareCard()
+    }
+    r.deferredCount++
+  } else if (action === 'pass') {
+    if (value !== 'confirm') {
+      r.confirmingPass = value !== 'cancel'
+      return
+    }
     await api.humanPass({ ...target, confirmedBy:'parent' },subjectId)
     toast('已暂停本项复习提醒')
-  } else if (action !== 'skip') {
+  } else {
     const practice = action === 'practice'
     const result = practice ? answer(r.q) : { isCorrect: value === 'yes' }
     if (!result) return
@@ -95,7 +106,6 @@ export async function advanceReview(action,value) {
     const { mastery } = await api.submit({ ...result, ...target, evidenceSource, kind: practice ? 'practice' : 'flashcard' },subjectId)
     toast((practice ? (result.isCorrect ? '答对了 · ' : '还需练习 · ') : '') + statusLabel(mastery.status))
   }
-  if (action === 'skip') r.deferredCount++
   r.index++
   await prepareCard()
 }

@@ -235,6 +235,9 @@ export const GraphSeriesSchema = Type.Object({
   seriesId: Text,
   subjectId: Text,
   title: Text,
+  familyKey: Type.Optional(Text),
+  familyTitle: Type.Optional(Text),
+  levelLabel: Type.Optional(Text),
   genre: ContentGenreSchema,
 }, Closed);
 export type GraphSeries = Static<typeof GraphSeriesSchema>;

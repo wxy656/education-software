@@ -36,14 +36,14 @@ export async function loadManage(subTab = s.planSubTab) {
 }
 
 export function planView() {
-  const insights = s.planSubTab === 'insights'
-  if (insights && s.insightsMode === 'atlas' && s.atlasModuleId) return atlasView()
-  return `<div class="stack"><div class="row-between">
-    <div><div class="eyebrow">${s.spaceId === 'all' ? '全部空间总览' : esc(spaceConfig(s.spaceId).label)+'空间'} · 诊断与排课闭环</div>
-      <h1>规划与图谱</h1></div>
-    ${tabs('switchPlanSub',{ insights:'掌握图谱',schedule:'学习计划' },s.planSubTab)}
-    ${insights ? tabs('atlasMode',{ atlas:'知识图鉴',diagnostics:'跨资料诊断' },s.insightsMode) : ''}</div>
-    ${!insights ? scheduleSubView() : s.insightsMode === 'atlas' ? atlasView() : insightsSubView()}</div>`
+  const active = s.planSubTab === 'schedule' ? 'schedule' : s.insightsMode
+  const entries = [['schedule','学习计划'],['atlas','知识图鉴'],['diagnostics','跨资料诊断']]
+  return `<div class="stack"><nav class="plan-subnav" aria-label="规划与图谱">${entries.map(([id,label]) =>
+    `<button data-action="${id === 'schedule' ? 'switchPlanSub' : 'atlasMode'}" data-value="${id}"
+      data-focus-id="plan:${id}" ${active === id ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
+    ${active === 'atlas' ? atlasView() : active === 'schedule'
+      ? `<header><h1>学习计划</h1><div class="muted">管理在学资料、待学队列与 AI 排课建议</div></header>${scheduleSubView()}`
+      : `<header><h1>跨资料诊断</h1><div class="muted">横向对照各套资料目标、掌握证据与薄弱卡点</div></header>${insightsSubView()}`}</div>`
 }
 export { planView as manageView }
 
@@ -157,7 +157,18 @@ const ref = ({ workId,atomId }) => ({ workId,atomId })
 const pending = rows => rows.filter(w => !isDone(w))
 function prepare(d) {
   const p = d.playlist
-  d.rows = new Map(catalog(d).map(w => [key(w),w]))
+  const counts = new Map()
+  d.rows = new Map(catalog(d).map((w,i) => {
+    const unit = w.unitId?.match(/(?:^|_)u(\d+)$/i)?.[1]
+    const n = (counts.get(w.unitId) ?? 0) + 1
+    counts.set(w.unitId,n)
+    const prefix = unit ? 'U'+unit : w.unitId === 'pu1_prea1' ? 'Pre-A1' : ''
+    const badge = prefix ? prefix+' · '+String(n).padStart(2,'0')
+      : (d.series.genre === 'authentic_video' ? 'E' : '#')+String(i+1).padStart(2,'0')
+    const unitTitle = w.unitId === 'pu1_prea1' ? 'Pre-A1 综合测评' : unit
+      ? ['Unit '+unit,w.unitTitle?.replace(/^Unit\s*\d+\s*[·:：-]?\s*/i,'')].filter(Boolean).join(' · ') : w.unitTitle
+    return [key(w),{ ...w,unitTitle,badge,prefix:prefix || badge }]
+  }))
   d.ids = !p.version && p.status === 'active' ? pending(catalog(d)).map(key) : p.items.map(key)
   d.cursor = p.cursorAtomId ?? p.cursorWorkId ?? d.ids[0]
   d.statusFilter = 'all'
@@ -178,7 +189,7 @@ function unitsOf(d) {
 }
 
 function externalControl(w,id) {
-  if (w.status === 'completed') return '<span class="tag tag-mastered" title="已在平台内学完">✓ 已完成</span>'
+  if (w.status === 'completed') return btn('toggleExternal','✓ 已完成 · 标回未学',id,'soft btn-sm')
   const marked = w.status === 'external_completed'
   return `<button type="button" class="btn btn-sm ext-toggle${marked ? ' is-marked' : ''}" aria-pressed="${marked}" data-action="toggleExternal" data-value="${esc(id)}"
     title="${marked ? '已标记线下已学，点击可取消' : '点击标记为线下已学'}">${marked ? '✓ 线下已学 · 取消' : '○ 线下已学'}</button>`
@@ -199,7 +210,7 @@ function catalogPaneList(d) {
     if (!groups.has(group)) groups.set(group,{ title:w.unitTitle || w.unitId || `第 ${start+1}–${Math.min(start+20,d.rows.size)} 项`,rows:[] })
     const pos = positions.get(id)
     groups.get(group).rows.push(`<div class="catalog-item-row" data-item-id="${esc(id)}">
-      <div class="queue-title"><strong>${esc(w.title)}</strong><div class="meta-line">
+      <div class="queue-title"><span class="catalog-number">${w.badge}</span><strong>${esc(w.title)}</strong><div class="meta-line">
         ${w.atomId ? (w.lessonRole === 'ab_walkthrough' ? 'AB 讲评' : '正文主课') : ''}${id === d.cursor ? currentTag : ''}</div></div>
       <div class="catalog-item-ops">${d.series.genre === 'chapter_book'
         ? btn('openOfflineCheckin','打卡',w.workId,'ghost btn-sm') + btn('launchWork','阅读',w.workId,'ghost btn-sm')
@@ -220,7 +231,7 @@ function queueView(d) {
     const w = d.rows.get(id), current = id === d.cursor
     return `<div class="queue-row${current ? ' is-current' : ''}${id === d.flashId ? ' is-flash' : ''}" data-queue-id="${esc(id)}">
       <div class="queue-meta"><span class="track-seq">${i+1}</span>
-        <div class="queue-title"><strong>${esc(w?.title ?? id)}</strong>
+        <div class="queue-title">${w ? `<span class="catalog-number">${w.prefix}</span>` : ''}<strong>${esc(w?.title ?? id)}</strong>
           ${current ? currentTag : ''}${w && isDone(w) ? `<span class="tag tag-mastered">${statusLabel(w.status)}</span>` : ''}</div></div>
       <div class="row queue-ops">
         ${i > 0 ? btn('top','置顶',id,'outline btn-sm') + btn('up','上移',id,'ghost btn-sm') : ''}
@@ -415,9 +426,9 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
   }
   async function toggleExternal(current,id) {
     const row = current.rows.get(id)
-    if (!row || row.status === 'completed') return
-    const completed = row.status !== 'external_completed'
-    await api.external({ workId:row.workId,atomIds:row.atomId ? [row.atomId] : undefined,completed })
+    const resetCompleted = row.status === 'completed'
+    const completed = !isDone(row)
+    await api.external({ workId:row.workId,atomIds:row.atomId ? [row.atomId] : undefined,completed,...(resetCompleted && { resetCompleted }) })
     row.status = completed ? 'external_completed' : 'not_started'
     const { playlist:latest } = await api.playlist(current.series.seriesId,current.playlist.subjectId)
     // The server can advance the saved cursor. Keep the draft starting point intact.
@@ -425,7 +436,7 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
     current.playlist.cursorWorkId = latest.cursorWorkId
     current.playlist.cursorAtomId = latest.cursorAtomId
     if (current === draft && byId('queue')) syncDrawer()
-    toast(completed ? '已标记为线下已学' : '已取消线下已学标记')
+    toast(resetCompleted ? '已标回未学，可重新加入队列观看' : completed ? '已标记为线下已学' : '已取消线下已学标记')
     await reloadData()
   }
   async function showNode(id,sid) {

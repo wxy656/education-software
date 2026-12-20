@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nearestIndex, shortcut } from '../../mvp/public/v2/focus-controller.js'
 import { api, stream } from '../../mvp/public/v2/api.js'
-import { question, scorable, scoreItem } from '../../mvp/public/v2/questions.js'
+import { question, scorable, scoreItem, answer, selectOption } from '../../mvp/public/v2/questions.js'
 
 test('TV navigation uses geometry before document order and respects drawer shortcuts', () => {
   const rects = [[80,80],[0,0],[0,80],[80,0]].map(([left,top]) => ({ left,top,width:40,height:40 }))
@@ -76,9 +76,13 @@ test('Planning and settings escape lesson, analytics, settings and proposal data
   state.manage = { lists }
   state.planSubTab = 'schedule'
   const schedule = planView()
+  assert.match(schedule,/plan-subnav[^]*?aria-current="page">学习计划[^]*?知识图鉴[^]*?跨资料诊断<\/button><\/nav>[^]*?<h1>学习计划<\/h1>/)
   assert.match(schedule,/planner-split[\s\S]*advisorInput/)
   state.manage = { spaces:[{ activeMaterialCount:1, gapIds:[x],conceptMatrix:{ dims:['reading'],rows:[
     { conceptId:x,displayText:x,dimStates:{ reading:'unstable' } }] },seriesSummary:[{ title:x,completedPaperCount:3,paperAccuracy:0.88 }] }] }
+  Object.assign(state,{ planSubTab:'insights',insightsMode:'diagnostics' })
+  assert.match(planView(),/aria-current="page">跨资料诊断[^]*?<h1>跨资料诊断<\/h1>/)
+  Object.assign(state,{ planSubTab:'schedule',insightsMode:'atlas' })
   const html = [
     schedule, editor,
     proposalView({ changes:[{ seriesId:x, added:[{ title:x }] }],issues:[],valid:true }),
@@ -163,7 +167,7 @@ test('API omits empty query values and empty member IDs but preserves false and 
     ['/api/v2/home',undefined],['/api/v2/offline/paper-checkin','{"workId":"a"}']])
 })
 
-import { renderHeader as topbar, renderLearnView as subjectHome, offlineCheckinDrawerView as paperDrawerView, renderMobileTabbar, spaceSwitcherView, memberSwitcherView, prioritySwitcherView } from '../../mvp/public/v2/views-home.js'
+import { renderHeader as topbar, renderLearnView as subjectHome, seriesIntro, offlineCheckinDrawerView as paperDrawerView, renderMobileTabbar, spaceSwitcherView, memberSwitcherView, prioritySwitcherView } from '../../mvp/public/v2/views-home.js'
 import { papersView, photoGradeDrawerView } from '../../mvp/public/v2/views-papers.js'
 import { loadSet } from '../../mvp/public/v2/exercises.js'
 import { pauseReader } from '../../mvp/public/v2/reader.js'
@@ -176,17 +180,23 @@ function escaped(html) {
 }
 
 test('Digital desk launches individual lessons and checks in on the book card', () => {
-  const focusMaterial = { seriesId:'PU',genre:'structured_textbook',currentLesson:{ lessonId:'aj42',title:unsafe },remainingCount:4 }
+  const focusMaterial = { seriesId:'PU',title:'Power Up',genre:'structured_textbook',currentLesson:{ lessonId:'aj42',title:unsafe },remainingCount:4,completedCount:0 }
   state.layer = 'L1'
   state.home = { subjects:[],learner:{ displayName:unsafe,enabledSubjects:['english'] } }
   state.subject = { subjectProfile:{ label:'英语' },focusMaterial,reviewSummary:{},ungradedWorksheetCount:5,
-    activeMaterials:[focusMaterial,{ genre:'chapter_book',cursorWorkId:'fly' }] }
+    activeMaterials:[focusMaterial,{ genre:'chapter_book',cursorWorkId:'fly' },
+      { seriesId:'raz',genre:'graded_reader',cursorWorkId:'book',completedCount:0,remainingCount:1 }] }
   escaped(topbar())
   assert.match(topbar(),/测评与试卷/)
   assert.match(renderMobileTabbar(),/switchTab/)
   const html = subjectHome()
   escaped(html)
-  assert.match(html,/hero-focus" data-subject-id="english"[\s\S]*series-title-trigger" data-action="openQueueEditor" data-value="PU"/)
+  assert.equal(html.match(/data-action="openSeriesIntro" data-value="PU"/g).length,2)
+  assert.equal(html.match(/data-action="openSeriesIntro" data-value="raz"/g).length,2)
+  assert.match(html,/开始播放[\s\S]*开始阅读/)
+  assert.match(seriesIntro('PU'),/封面插图[\s\S]*Power Up[\s\S]*剩余 4 项[\s\S]*学习模式[\s\S]*开始播放[\s\S]*查看目录与编排/)
+  focusMaterial.completedCount = state.subject.activeMaterials[2].completedCount = 1
+  assert.match(subjectHome(),/继续播放[\s\S]*继续阅读/)
   assert.match(html,/shelf-item" data-subject-id="english"[\s\S]*目录与编排/)
   assert.match(html,/desk-grid[\s\S]*launchLesson" data-value="aj42"/)
   assert.match(html,/openOfflineCheckin" data-value="fly"[\s\S]*launchWork" data-value="fly"[\s\S]*电子阅读/)
@@ -319,6 +329,55 @@ test('Quiz renders six modalities safely and grades every pair and normalized wr
   assert.equal(scoreItem({ modality:'structured_writing',answerKey:'a book' },{ text:' A   Book ' }).isCorrect,true)
 })
 
+test('Peppa questions without concepts keep answers across jumps and show scene explanations', async t => {
+  const options = [{optionId:'a',text:'Scene 1',sceneSummary:'跳泥坑'},{optionId:'b',text:'Scene 2',sceneSummary:'洗澡'}]
+  const quizItems = ['one','two'].map(atomId => ({ atomId,atomType:'golden_audio_clip',prompt:'Which scene?',
+    conceptIds:[],options,correctOptionIds:['a'],explanation:'听动词 jump' }))
+  await loadStage('peppa',{ work:{title:'Peppa'},series:{genre:'authentic_video'},preferences:{},mediaItems:[],quizItems })
+  const stage = state.stage
+  assert.ok(scorable(quizItems[0]))
+  assert.match(quizView(stage),/随堂检验 · 第 1 \/ 2 题[\s\S]*progress-bar[\s\S]*item-index[\s\S]*下一题/)
+  assert.doesNotMatch(quizView(stage),/disabled|继续 · 不计分/)
+  globalThis.document = { querySelector:() => null }
+  t.after(() => { delete globalThis.document })
+  const buttons = options.map(o => ({ id:o.optionId,closest:() => ({ querySelectorAll:() => buttons }),
+    getAttribute(){ return this.pressed },setAttribute(_,value){ this.pressed = value } }))
+  selectOption(quizItems[0],buttons[1])
+  stage.drafts[0].ids = buttons.filter(b => b.pressed === 'true').map(b => b.id)
+  const actions = exerciseActions(() => {})
+  actions.goItem('1')
+  assert.match(quizView(stage),/✓ 1[\s\S]*提交本节小测/)
+  stage.drafts[1].ids = ['a']
+  actions.goItem('0')
+  assert.match(quizView(stage),/aria-pressed="true"[^>]*data-value="b"/)
+  stage.results = quizItems.map((q,i) => answer(q,stage.drafts[i].ids))
+  stage.completion = { conceptLabels:{} }
+  stage.nextItem = { workId:'next' }
+  const html = quizView(stage)
+  assert.match(html,/50%[\s\S]*答题结果与答案解析[\s\S]*答错[\s\S]*你的作答：Scene 2 · 洗澡[\s\S]*正确答案：Scene 1 · 跳泥坑[\s\S]*答案解析：听动词 jump[\s\S]*<details>[\s\S]*继续下一集/)
+  assert.doesNotMatch(html,/en:|已更新知识点/)
+})
+
+test('lesson summary uses readable concepts, submitted options and the original confirmation target', async t => {
+  const id = 'en:grammar:tense', missing = 'en:lexeme:unknown'
+  const item = { itemKey:'a',prompt:'Choose a verb',audioScript:'She walks.',sourceAnchor:{quote:'单数主语用 walks'},
+    options:[{ optionId:'1',text:'walk' },{ optionId:'2',text:'walks' }],correctOptionIds:['2'],
+    conceptIds:[id,missing],skillDimensionIds:['grammar'] }
+  t.mock.method(api,'exerciseSet',async () => ({ conceptLabels:{[id]:'一般现在时'},
+    set:{title:'Practice',setKind:'lesson_practice',sections:[{items:[item]}]} }))
+  await loadSet('practice',{nextItem:{lessonId:'next'}})
+  state.stage.completion = { attempt:{totalItems:1,correctItems:0,accuracy:0,
+    itemOutcomes:{a:{isCorrect:false,learnerResponse:'1',conceptIds:item.conceptIds}}},
+    coachingContext:{focusConceptIds:[missing,id]} }
+  const html = quizView(state.stage)
+  assert.match(html,/She walks\.[\s\S]*你的作答：walk<[^]*正确答案：walks<[^]*答案解析：单数主语用 walks/)
+  assert.match(html,/已更新知识点：一般现在时[\s\S]*继续下一课[\s\S]*确认过关 · 一般现在时/)
+  assert.doesNotMatch(html,/en:/)
+  const pass = t.mock.method(api,'humanPass',async () => {})
+  await exerciseActions().confirmConcept('1',{})
+  assert.equal(pass.mock.calls[0].arguments[0].conceptId,id)
+})
+
 test('Quiz resumes after photo answers and retains lesson continuation', async t => {
   const sections = ['1','2'].map(sectionNo => ({ sectionNo,title:unsafe,items:[{ sectionNo,itemKey:sectionNo,prompt:unsafe }] }))
   t.mock.method(api,'exerciseSet',async () => ({ set:{ sections,title:unsafe },attempt:{ itemOutcomes:{ 1:{} } } }))
@@ -328,8 +387,8 @@ test('Quiz resumes after photo answers and retains lesson continuation', async t
   assert.match(html,/\(1\/1\)[\s\S]*\(0\/1\)[\s\S]*进度 1 \/ 2 题/)
   assert.match(html,/goItem" data-value="1"/)
   assert.doesNotMatch(html,/goItem" data-value="0"/)
-  state.stage.completion = { outcome:'passed_silently' }
-  assert.match(quizView(state.stage),/继续下一项/)
+  state.stage.completion = { outcome:'passed_silently',conceptLabels:{} }
+  assert.match(quizView(state.stage),/继续下一课/)
 })
 
 test('V3 exercise API encodes ids and supplies exercise POST bodies', async t => {
@@ -369,7 +428,8 @@ test('syncHash emits only the active view context and normalizes legacy settings
 })
 
 test('coaching is optional and cannot replace the paper return or queue extension', () => {
-  const stage = { completion:{ outcome:'needs_ai_coaching',coachingContext:{ focusConceptIds:[unsafe] } },
+  const stage = { completion:{ outcome:'needs_ai_coaching',conceptLabels:{ 'en:grammar:tense':'一般现在时' },
+    coachingContext:{ focusConceptIds:['en:grammar:tense','en:lexeme:missing'] } },
     work:{ title:unsafe }, set:{ setKind:'unit_paper' }, extensionSuggestion:{} }
   state.returnTab = 'assess'
   const html = quizView(stage)
@@ -378,7 +438,9 @@ test('coaching is optional and cannot replace the paper return or queue extensio
   stage.set.setKind = 'lesson_practice'
   assert.match(quizView(stage),/顺延追加下一批/)
   stage.nextItem = { lessonId:'aj43' }
-  assert.match(quizView(stage),/继续下一项/)
+  assert.match(quizView(stage),/继续下一课/)
+  assert.match(quizView(stage),/确认过关 · 一般现在时/)
+  assert.doesNotMatch(quizView(stage),/en:/)
 })
 
 test('question and matching images zoom independently of answer buttons', () => {
@@ -437,6 +499,19 @@ test('Schedule tabs show all series and only offer explicit selection for availa
   state.scheduleGroup = 'active'
 })
 
+test('catalog numbers stay tied to the original unit or episode after filtering', () => {
+  const draft = { series:{genre:'structured_textbook'},playlist:{items:[],status:'active'},
+    catalogLessons:['pu1_u0','pu1_u1','pu1_u1','pu1_prea1'].map((unitId,i) => ({
+      unitId,unitTitle:i ? 'Our new school' : 'Starter Unit',workId:unitId,atomId:String(i),title:'Lesson '+i })) }
+  assert.match(editorView(draft),/Unit 0 · Starter Unit[\s\S]*Unit 1 · Our new school[\s\S]*Pre-A1 综合测评/)
+  draft.query = 'Lesson 2'
+  assert.match(editorView(draft),/>U1<[^]*U1 · 02/)
+  for (const [genre,prefix] of [['authentic_video','E02'],['graded_reader','#02'],['chapter_book','#02']]) {
+    const html = editorView({ series:{genre},playlist:{items:[],status:'active'},catalogWorks:[{workId:'a'},{workId:'b'}] })
+    assert.equal(html.split('>'+prefix+'<').length,3)
+  }
+})
+
 test('Split editor keeps completed lessons selectable and syncs queue positions and versions', async t => {
   const draft = {
     series:{ seriesId:'pu1',title:'Power Up 1',genre:'structured_textbook' },
@@ -467,7 +542,7 @@ test('Split editor keeps completed lessons selectable and syncs queue positions 
     assert.match(html,/id="queueMobileTabs"[\s\S]*data-value="queue"[\s\S]*data-value="catalog"/)
     assert.match(html,/data-mobile-pane="catalog"[\s\S]*当前待学队列 \(0\)[\s\S]*待学队列为空。请在右侧[\s\S]*id="catalogPane"[\s\S]*完整资料目录/)
     assert.doesNotMatch(html.slice(html.indexOf('catalog-queue-split')),/resource-thumb/)
-    assert.match(html,/✓ 线下已学 · 取消[\s\S]*\+ 加入队列[\s\S]*✓ 已完成[\s\S]*\+ 加入队列/)
+    assert.match(html,/✓ 线下已学 · 取消[\s\S]*\+ 加入队列[\s\S]*✓ 已完成 · 标回未学[\s\S]*\+ 加入队列/)
   } })
   await actions.openCatalogDrawer('pu1')
   await actions.saveList()
@@ -483,6 +558,9 @@ test('Split editor keeps completed lessons selectable and syncs queue positions 
   await actions.toggleExternal('a1')
   assert.equal(external.mock.calls[1].arguments[0].completed,true)
   assert.equal(draft.rows.get('a1').status,'external_completed')
+  await actions.toggleExternal('a2')
+  assert.deepEqual(external.mock.calls[2].arguments[0],{ workId:'u8',atomIds:['a2'],completed:false,resetCompleted:true })
+  assert.equal(draft.rows.get('a2').status,'not_started')
   actions.addWork('a2')
   actions.jump('a2')
   actions.top('a2')
@@ -492,7 +570,7 @@ test('Split editor keeps completed lessons selectable and syncs queue positions 
   assert.doesNotMatch(nodes.catalogList.innerHTML,/Lesson 1/)
   assert.match(nodes.unitPaper.innerHTML,/本单元试卷/)
   await Promise.all([actions.toggleExternal('a1'),actions.saveList()])
-  assert.equal(patch.expectedVersion,3)
+  assert.equal(patch.expectedVersion,4)
   assert.equal(patch.jumpToAtomId,'a2')
   assert.equal(patch.status,'active')
   assert.deepEqual(patch.addItems.map(w => w.atomId),['a2','a1'])
@@ -510,7 +588,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { safeHref, thumbUrlFor, resourceThumb } from '../../mvp/public/v2/dom.js'
 import { mathView, loadLesson } from '../../mvp/public/v2/views-stages.js'
 import { coachView } from '../../mvp/public/v2/reader.js'
-import { record, speak, stopSpeech, openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
+import { record, stopSpeech, openTutorDrawer, closeTutor, connect } from '../../mvp/public/v2/tutor.js'
 import { loadReview, reviewView, advanceReview } from '../../mvp/public/v2/views-review.js'
 import { deckActions, loadDeck, deckSpeech, searchDeck } from '../../mvp/public/v2/deck.js'
 import { manageActions } from '../../mvp/public/v2/views-manage.js'
@@ -559,11 +637,12 @@ test('reader poetry, coach and quiz summaries use contextual layouts and escaped
   const coach = coachView({ examples:[unsafe],kidPrompt:unsafe,parentHintZh:unsafe })
   escaped(coach)
   assert.match(coach,/panel panel-pad[\s\S]*coachFollowup/)
-  const quiz = { questions:[{prompt:unsafe}],questionIndex:0 }
+  const quiz = { questions:[{prompt:unsafe,atomId:'a'}],drafts:[{ids:[]}],questionIndex:0 }
   escaped(quizView(quiz))
   assert.match(quizView(quiz),/随堂检验[\s\S]*查看提示[\s\S]*speech-feedback[\s\S]*跳过检测/)
   state.returnTab = 'plan'
-  quiz.completion = { syncedConceptNames:[unsafe],attempt:{ accuracy:0.5,correctItems:1,totalItems:2 } }
+  quiz.completion = { syncedConceptNames:[unsafe],conceptLabels:{} }
+  quiz.results = [{questionId:'a',isCorrect:false},{questionId:'b',isCorrect:true}]
   quiz.work = {}
   escaped(quizView(quiz))
   assert.match(quizView(quiz),/50%[\s\S]*1 \/ 2[\s\S]*跨资料能力联动[\s\S]*返回规划与图谱/)
@@ -602,10 +681,20 @@ test('cross-space review routes evidence and graduation to the source subject', 
   assert.doesNotMatch(reviewView(),/resource-thumb|封面插图/)
   assert.match(reviewView(),/prompt-zoom[\s\S]*word\.webp/)
   assert.match(reviewView(),/记住了[\s\S]*还需再练/)
+  await advanceReview('pass')
+  assert.match(reviewView(),/确认毕业[\s\S]*取消/)
+  await advanceReview('pass','cancel')
+  assert.match(reviewView(),/人工复核毕业/)
+  await advanceReview('pass')
+  await advanceReview('skip')
+  assert.equal(state.review.index,0)
+  assert.doesNotMatch(reviewView(),/确认毕业|word.webp/)
   await advanceReview('rate','yes')
   await advanceReview('pass')
+  assert.equal(api.humanPass.mock.callCount(),0)
+  await advanceReview('pass','confirm')
   assert.match(reviewView(),/本轮巩固完成[\s\S]*剩余 2 项/)
-  assert.deepEqual(calls,[[3,'english'],[3,'math'],['self_rating','english'],['parent','math']])
+  assert.deepEqual(calls,[[3,'english'],[3,'math'],['self_rating','math'],['parent','english']])
   api.batch.mock.mockImplementation(async () => ({ batch:[{estimatedSeconds:100},{estimatedSeconds:60}] }))
   await loadReview(3)
   assert.equal(state.review.batch.length,2)
@@ -615,6 +704,8 @@ test('cross-space review routes evidence and graduation to the source subject', 
   await loadReview(5)
   assert.equal(state.review.batch.length,1)
   assert.deepEqual(calls.at(-1),[5,'math'])
+  await advanceReview('skip')
+  assert.match(reviewView(),/本轮巩固完成[\s\S]*剩余 1 项/)
 })
 
 test('Copilot captures stage context, connects once, and releases streams on close', async t => {
@@ -662,6 +753,7 @@ test('shell opens legacy Copilot over learn, closes cleanly and returns from a p
   const app = {}, drawer = {replaceChildren(){ this.innerHTML = '' }}
   const elements = {'#app':app,'#drawer-root':drawer,'#lightbox-root':{}}
   const globals = {
+    ResizeObserver:class { disconnect() {} observe() {} },
     location:{ hash:'#v07?workId=book' },history:{replaceState:(_,__,hash) => { location.hash = hash }},
     scrollX:0,scrollY:0,scrollTo(){},
     window:{ addEventListener(){},scrollTo(){} },
@@ -697,6 +789,20 @@ test('shell opens legacy Copilot over learn, closes cleanly and returns from a p
   assert.match(drawer.innerHTML,/tutorInput/)
   assert.equal(state.tutor.workId,'book')
   await click('closeDrawer')
+  const scope = { open:true,contains:() => false,querySelector:() => ({ focus() {} }) }
+  document.getElementById = id => id === 'atlasScope' ? scope : null
+  listeners.keydown({ key:'Escape' })
+  assert.equal(scope.open,false)
+  scope.open = true
+  listeners.click({ target:{ matches:() => false,closest:() => null } })
+  assert.equal(scope.open,false)
+  const rows = [{ textContent:'Peppa Pig Season 1' },{ textContent:'Power Up Level 1' }]
+  const section = { querySelectorAll:() => rows,querySelector:() => rows.find(r => !r.hidden) }
+  document.querySelectorAll = selector => selector === '.atlas-scope-popover section' ? [section] : []
+  listeners.input({ target:{ id:'atlasScopeSearch',value:'peppa' } })
+  assert.deepEqual(rows.map(r => r.hidden),[false,true])
+  listeners.input({ target:{ id:'atlasScopeSearch',value:'raz' } })
+  assert.equal(section.hidden,true)
   assert.equal(state.tutor,null)
   assert.equal(app.inert,false)
   assert.match(app.innerHTML,/main-container[\s\S]*mobile-tabbar/)
@@ -718,6 +824,16 @@ test('shell opens legacy Copilot over learn, closes cleanly and returns from a p
   assert.equal(location.hash,'#assess?space=english&seriesId=second')
   assert.equal(root.dataset.space,'english')
   assert.equal(root.dataset.display,'desktop')
+  globalThis.Audio = class { async play() {} pause() {} }
+  t.after(() => { delete globalThis.Audio })
+  const speech = t.mock.method(api,'speak',async () => new Blob(['audio']))
+  t.mock.method(api,'batch',async () => ({ batch:[{ displayText:'cat',meaningBrief:'小猫',skillDimension:'reading' }] }))
+  await click('review','3')
+  await click('replayMedia')
+  assert.deepEqual(speech.mock.calls[0].arguments,['cat'])
+  assert.equal(state.review.flipped,false)
+  assert.doesNotMatch(app.innerHTML,/小猫/)
+  stopSpeech()
 })
 
 test('partial online progress only sends scored answers without completing the paper', async t => {
@@ -831,6 +947,7 @@ test('transcription supplies a MIME header even for untyped blobs', async t => {
 })
 
 test('speech unlocks before fetching and reuses one audio element', async t => {
+  const { speak,stopSpeech } = await import('../../mvp/public/v2/tutor.js?speech-test')
   const events = []
   globalThis.window = {}
   globalThis.Audio = class {
@@ -995,11 +1112,14 @@ test('identical keys in two subjects stay independent across skip, mastery, resu
   const actions = deckActions({ render() {} })
   await loadDeck()
   assert.match(reviewView(),/setDeckSpaceFilter/)
+  state.deck.flipped = true
   actions.deckSkip()
-  assert.match(reviewView(),/第 2 \/ 2 项[\s\S]*数学[\s\S]*观察/)
+  assert.match(reviewView(),/第 1 \/ 2 项[\s\S]*数学[\s\S]*观察[\s\S]*看背面释义/)
   assert.doesNotMatch(reviewView(),/replayMedia/)
   const key = JSON.stringify(['math','look'])
   await actions.deckMarkMastered(key)
+  assert.match(reviewView(),/第 2 \/ 2 项[\s\S]*look/)
+  actions.deckSkip()
   assert.match(reviewView(),/还有 1 项待背/)
   actions.switchDeckMode('list')
   assert.match(reviewView(),/deckAddSubject/)
@@ -1080,7 +1200,7 @@ test('atlas routes push module and subgroup while retaining the single subject a
   assert.doesNotMatch(location.hash,/module|group/)
 })
 
-test('atlas poster quotas, tracks, rings, lanes, empty subjects and full group page', t => {
+test('atlas poster quotas, tracks, tiles, lanes, empty subjects and scoped module page', async t => {
   const previous = { ...state }
   t.after(() => { Object.assign(state,previous); state.spaceId = previous.spaceId })
   const progress = { totalCount:4,reviewedCount:2,needsWorkCount:1,reviewedRatio:.5,needsWorkRatio:.25 }
@@ -1089,12 +1209,19 @@ test('atlas poster quotas, tracks, rings, lanes, empty subjects and full group p
   const lanes = [{ label:'请求与建议',nodeIds:nodes.map(n => n.nodeId) }]
   const modules = ['path_track','medallion_grid','capsule_stream','medallion_grid'].map((kind,i) => ({
     kind,moduleId:['grammar','vocab_clusters','pragmatics','phonics'][i],title:'模块'+i,totalNodeCount:13,progress,
-    nodes,lanes,edges:[{ fromNodeId:'n0',toNodeId:'n5',kind:'interchange' }],hiddenByGenre:i === 3 }))
+    nodes:i === 3 ? nodes.map(n => ({ ...n,title:'魔法 e · i_e → /aɪ/',shortSymbol:'i_e' })) : nodes,
+    lanes,edges:[{ fromNodeId:'n0',toNodeId:'n5',kind:'interchange' }] }))
   const a = { subjectLabel:'英语',round:{ roundNumber:1 },scopes:[{ scopeKey:'all',label:'全部英语' }],modules,progress }
-  Object.assign(state,{ spaceId:'english',atlasData:a,atlasModuleId:'',atlasQuery:'',atlasStatusFilter:'all' })
+  Object.assign(state,{ spaceId:'english',atlasData:a,atlasModuleId:'',atlasQuery:'',atlasStatusFilter:'all',
+    planSubTab:'insights',insightsMode:'atlas',atlasSeriesId:'all' })
+  assert.match(planView(),/plan-subnav[^]*?学习计划[^]*?aria-current="page">知识图鉴[^]*?跨资料诊断[^]*?<h1>英语 · 知识图鉴<\/h1>/)
+  assert.equal(planView().match(/英语 · 知识图鉴/g).length,1)
+  assert.match(planView(),/atlas-scope-bar[^]*?来源：全部英语/)
   const html = atlasView()
   assert.equal(html.match(/atlas-station /g).length,12)
-  assert.equal(html.match(/atlas-medallion /g).length,10)
+  assert.equal(html.match(/atlas-topic-card /g).length,10)
+  assert.equal(html.match(/atlas-phonics-tile /g).length,10)
+  assert.match(html,/atlas-topic-card[^]*?topic-progress[^]*?width:50%[^]*?width:25%[^]*?atlas-phonics-tile[^]*?<b>i_e<\/b>[^]*?\/aɪ\//)
   assert.equal(html.match(/atlas-capsule /g).length,10)
   assert.match(html,/A32 32[\s\S]*atlas-station reviewed[\s\S]*atlas-station needs_work/)
   assert.match(html,/stroke-dasharray="4 4"/)
@@ -1102,18 +1229,55 @@ test('atlas poster quotas, tracks, rings, lanes, empty subjects and full group p
   assert.match(html,/请求与建议[\s\S]*atlas-capsule/)
   assert.match(html,/展开完整全图 ↗ · 共 13 词簇/)
   assert.match(html,/&lt;script&gt;/)
-  assert.doesNotMatch(html,/looseWord|<script>|模块3|Unit 1/)
+  assert.doesNotMatch(html,/looseWord|<script>|atlas-medallion|Unit 1/)
   state.atlasModuleId = 'grammar'
   state.atlasModuleData = { ...modules[0],activeScope:a.scopes[0],subgroups:[{ groupId:'verbs',title:'动词' }] }
   const full = atlasView()
+  assert.match(full,/知识图鉴 \/ 模块0[^]*?atlas-scope-bar/)
   assert.match(full,/← 返回知识图鉴[\s\S]*专题测验[\s\S]*动词[\s\S]*未复习[\s\S]*atlasSearch/)
   assert.equal(full.match(/atlas-station /g).length,13)
+  const familyKey = 'family:peppa_pig'
+  const family = { familyKey,familyLabel:'Peppa Pig',genre:'authentic_video' }
+  a.scopes.push({ scopeKey:'pu1',familyKey:'family:power_up',familyLabel:'Power Up',subLabel:'Level 1',genre:'structured_textbook' },
+    { ...family,scopeKey:familyKey,subLabel:'全部季',seriesIds:['s1','s2'] },
+    ...['s1','s2'].map((scopeKey,i) => ({ ...family,scopeKey,subLabel:'Season '+(i+1) })))
+  assert.match(atlasView(),/atlas-scope-popover[^]*?atlasScopeSearch[^]*?体系主课[^]*?Power Up[^]*?Level 1[^]*?视听动画[^]*?Peppa Pig/)
+  Object.assign(globalThis,{ window:{ scrollTo() {} },location:{ hash:'' },history:{ pushState() {} } })
+  t.after(() => { delete globalThis.window; delete globalThis.location; delete globalThis.history })
+  const actions = atlasActions({ closeDrawer() {},switchTab:tab => assert.equal(tab,'plan') })
+  actions.atlasSeries(familyKey)
+  assert.match(atlasView(),/全部季[^]*?Season 1[^]*?Season 2/)
+  actions.atlasSeries('s1')
+  assert.equal(state.atlasModuleId,'grammar')
+  assert.match(atlasView(),/atlasSeries:s1" aria-pressed="true"/)
+  assert.match(atlasView(),/来源：Peppa Pig · Season 1[^]*?切回全部/)
+  state.atlasModuleId = 'vocab_clusters'
+  state.atlasModuleData = { ...modules[1],activeScope:a.scopes[3] }
+  assert.equal(atlasView().match(/atlas-topic-card /g).length,13)
+  globalThis.document = { querySelectorAll:() => [] }
+  t.after(() => { delete globalThis.document })
+  const fetchNode = t.mock.method(api,'atlasNode',async () => ({
+    ...nodes[1],moduleId:'vocab_clusters',items:[{ conceptId:'dog',displayText:'dog',meaningBrief:'狗' }],
+    vocabPagination:{ page:1,totalCount:1 },traps:[],replayAnchors:[]
+  }))
+  let drawer
+  await atlasActions({ openDrawer:(_,title,body) => { drawer = body } }).atlasOpen('n1')
+  assert.deepEqual(fetchNode.mock.calls[0].arguments[1],{ seriesId:'s1' })
+  assert.match(drawer,/atlasWords[^]*?dog/)
+  assert.doesNotMatch(drawer,/atlasTier/)
+  state.atlasModuleId = 'grammar'
+  state.atlasModuleData = { ...modules[0],activeScope:a.scopes[3] }
   state.atlasQuery = '主题12'
   assert.equal(atlasView().match(/atlas-station /g).length,1)
   state.atlasModuleId = ''
+  state.planSubTab = 'schedule'
+  actions.atlasMode('diagnostics')
+  assert.deepEqual([state.planSubTab,state.insightsMode],['insights','diagnostics'])
+  actions.atlasMode('atlas')
   for (const sid of ['math','classical_poetry']) {
     state.spaceId = sid
     a.subjectLabel = sid
+    assert.ok(planView().includes('<h1>'+sid+' · 知识图鉴</h1>'))
     a.progress = { ...progress,totalCount:0 }
     a.modules = modules.map(m => ({ ...m,nodes:[],totalNodeCount:0,hiddenByGenre:false,emptyHint:'暂无资料' }))
     assert.equal(atlasView().match(/atlas-empty/g).length,4)
@@ -1125,23 +1289,115 @@ test('atlas poster quotas, tracks, rings, lanes, empty subjects and full group p
 test('atlas node, scan and read-only replay keep escaped details separate from lesson controls', () => {
   const item = { conceptId:'cat',displayText:'cat',meaningBrief:'猫',examples:['A <cat>'],ordinaryClue:'曾查词' }
   const traps = [{ description:'拼写',exampleWrong:'kat',exampleRight:'cat' }]
-  const anchor = { kind:'video',label:'讲解课 · 课文',mediaUrl:'/v',subtitleUrl:'/sub' }
+  const anchor = { kind:'video',label:'整节录播未分段 · 课文',unsegmented:true,mediaUrl:'/v',subtitleUrl:'/sub' }
   const html = atlasNodeView({ items:[item],traps,ordinarySummaryClue:'曾查词',childGroupId:'animals',
     progress:{ reviewedRatio:0,needsWorkRatio:0 },replayAnchors:[anchor],paperBookHint:'纸质教材参考：<学生用书> 第 24 页' })
-  assert.match(html,/<p class="atlas-clue">📖 纸质教材参考：&lt;学生用书&gt; 第 24 页<\/p>/)
+  assert.match(html,/<p class="atlas-clue"><svg class="icon".*?<\/svg> 纸质教材参考：&lt;学生用书&gt; 第 24 页<\/p>/)
   assert.match(html,/快速过卡[\s\S]*刷题检验[\s\S]*AI 语音抽查[\s\S]*进入子簇全屏页/)
-  assert.match(html,/平时参考线索[\s\S]*易错雷区[\s\S]*kat[\s\S]*A &lt;cat&gt;[\s\S]*回看讲解课/)
+  assert.match(html,/平时参考线索[\s\S]*易错雷区[\s\S]*kat[\s\S]*A &lt;cat&gt;[\s\S]*atlas-replay-weak[^]*?整节录播未分段/)
   assert.equal(html.match(/data-action="atlasMark"/g).length,3)
   const scan = { cards:[{ item,traps }],index:0,node:true }
   assert.match(atlasScanView(scan),/第 1 \/ 1 项[\s\S]*看释义与例句/)
   assert.doesNotMatch(atlasScanView(scan),/猫/)
   assert.match(atlasScanView({ ...scan,back:true }),/猫[\s\S]*kat[\s\S]*原地测 1 题/)
   assert.match(atlasReplayView({ anchor }),/返回知识点详情[\s\S]*<video controls playsinline[\s\S]*<track/)
-  const pdf = { kind:'reader_page',pageNumber:4,mediaUrl:'/book',quote:'<quote>' }
-  assert.match(atlasReplayView({ anchor:pdf }),/book#page=4[\s\S]*&lt;quote&gt;/)
+  assert.match(atlasReplayView({ anchor }),/本讲解课为整节录播，暂未按知识点分段/)
+  const pdf = { kind:'reader_page',label:'绘本第 4 页 · Book',pageNumber:4,mediaUrl:'/book',quote:'<quote>' }
+  assert.match(atlasReplayView({ anchor:pdf }),/暂未在本绘本正文定位到精确页[\s\S]*&lt;quote&gt;/)
+  assert.doesNotMatch(atlasReplayView({ anchor:pdf }),/<iframe|book#page=4/)
   assert.match(atlasReplayView({ anchor:pdf,page:{ imageRelPath:'/page',sentences:[{ text:'Hi' }] } }),/<img[\s\S]*Hi[\s\S]*朗读/)
   assert.match(atlasReplayView({ anchor:{ kind:'audio_clip',audioUrl:'/clip' } }),/<audio/)
   assert.doesNotMatch(html,/launchWork|launchLesson|finishVideo/)
+})
+
+test('atlas word sources open a reader or paper reference and return to the expanded word', async t => {
+  const previous = { ...state }
+  globalThis.window = {}
+  t.after(() => { delete globalThis.window; Object.assign(state,previous) })
+  const item = { conceptId:'cat',displayText:'cat',meaningBrief:'猫',examples:[],trapIds:[],
+    sourceSeries:[{ seriesId:'raz',title:'RAZ',count:1 },{ seriesId:'pu1',title:'PU1',count:1 }] }
+  const book = { title:'Cats',replayAnchor:{ kind:'reader_page',workId:'a',label:'Cats',quote:'A cat.',conceptId:'cat' } }
+  const paper = { title:'Unit 1',paperBookHint:'学生用书 第 4 页',quote:'A CAT <runs>.' }
+  const node = { moduleId:'vocab_clusters',title:'动物',items:[item],traps:[],replayAnchors:[book.replayAnchor],
+    progress:{ reviewedRatio:0,needsWorkRatio:0 },vocabPagination:{ page:1,totalCount:1 } }
+  Object.assign(state,{ drawer:'atlas_node',atlasSubjectId:'english',atlasNode:node,atlasWord:'cat' })
+  t.mock.method(api,'atlasConceptSources',async (id,series,sid) => {
+    assert.deepEqual([id,sid],['cat','english'])
+    return { ...item,seriesTitle:series,entries:[series==='raz'?book:paper],lockedCount:0 }
+  })
+  t.mock.method(api,'reader',async () => ({ pack:{ pages:[{ text:'A cat.',sentences:[] }] } }))
+  let html = atlasNodeView(node)
+  assert.doesNotMatch(html,/旧课回看/)
+  assert.match(html,/data-action="atlasSources" data-value="cat\|raz"[^>]*>RAZ <small>1处/)
+  for (const moduleId of ['phonics','pragmatics'])
+    assert.doesNotMatch(atlasNodeView({ ...node,moduleId,items:[item,item] }),/旧课回看/)
+  const actions = atlasActions({ openDrawer:(_,title,body) => { html = body } })
+  for (const series of ['raz','pu1']) {
+    await actions.atlasSources('cat|'+series)
+    assert.match(html,/返回知识点详情[^]*data-action="atlasSourceDetail"/)
+    await actions.atlasSourceDetail('0')
+    assert.match(html,/返回课节列表[^]*返回知识点详情/)
+    assert.match(html,series==='raz' ? /<mark>A cat\.<\/mark>/ : /学生用书 第 4 页[^]*<mark>CAT<\/mark> &lt;runs&gt;[^]*朗读/)
+    actions.atlasSourcesBack()
+    assert.match(html,/atlasSourceDetail/)
+    await actions.atlasDetail()
+    assert.match(html,/word-detail[^]*atlasSources/)
+    assert.equal(state.atlasSources,null)
+    assert.equal(state.atlasReplay,null)
+  }
+})
+
+test('atlas replay bounds clips and locates reader sentences before falling back to PDF pages', async t => {
+  const previous = { ...state }
+  const video = { readyState:0,currentTime:0,pause() { this.paused = true },play() { this.paused = false; this.onplay() } }
+  globalThis.window = {}
+  globalThis.document = { getElementById:id => id === 'atlasVideo' ? video : null }
+  t.after(() => { delete globalThis.document; delete globalThis.window; Object.assign(state,previous) })
+  const clip = { kind:'video',label:'片段 00:33–00:40 · Peppa',mediaUrl:'/movie',startMs:33000,endMs:40000 }
+  const book = { kind:'reader_page',workId:'a',pageNumber:4,label:'绘本第 4 页 · Cat',quote:'THE cat, runs!',conceptId:'cat' }
+  const page = (n,text) => ({ pageNumber:n,pdfPage:n,text:'Hello. '+text,
+    sentences:[{ sentenceIndex:0,text:'Hello.' },{ sentenceIndex:1,text }],
+    tokens:[{ sentenceIndex:1,conceptId:'cat',text:'cat' }] })
+  const pages = [page(4,'A cat.'),page(5,'The cat runs.')]
+  t.mock.method(api,'reader',async () => ({ pack:{ pages } }))
+  Object.assign(state,{ drawer:'atlas_node',atlasNode:{ items:[{ conceptId:'cat',displayText:'cat' }],replayAnchors:[clip,book] } })
+  let html
+  const actions = atlasActions({ openDrawer:(_,title,body) => { html = body } })
+  await actions.atlasReplay(0)
+  assert.match(html,/id="atlasVideo"[^]*?重播本片段[^]*?继续看后续片段/)
+  video.onloadedmetadata()
+  assert.equal(video.currentTime,33)
+  video.currentTime = 40
+  video.ontimeupdate()
+  assert.equal(video.paused,true)
+  actions.atlasClip('continue')
+  video.ontimeupdate()
+  assert.deepEqual([video.currentTime,video.paused],[40,false])
+  actions.atlasClip('repeat')
+  assert.equal(video.currentTime,33)
+  await actions.atlasReplay(1)
+  assert.match(html,/绘本第 5 页[^]*?<mark>The cat runs\.<\/mark>/)
+  assert.doesNotMatch(html,/<mark>Hello/)
+  book.quote = 'Look, the cat runs away!'
+  await actions.atlasReplay(1)
+  assert.match(html,/<mark>The cat runs\.<\/mark>/)
+  book.quote = 'Hello. The cat runs.'
+  await actions.atlasReplay(1)
+  assert.match(html,/<mark>The cat runs\.<\/mark>/)
+  book.quote = 'Different text'
+  pages[0].tokens = []
+  await actions.atlasReplay(1)
+  assert.match(html,/<mark>The cat runs\.<\/mark>/)
+  delete pages[1].tokens[0].conceptId
+  await actions.atlasReplay(1)
+  assert.match(html,/<mark>The cat runs\.<\/mark>/)
+  pages[1].tokens = []
+  await actions.atlasReplay(1)
+  assert.match(html,/A cat\./)
+  assert.doesNotMatch(html,/<mark>/)
+  book.pageNumber = 9
+  await actions.atlasReplay(1)
+  assert.match(html,/暂未在本绘本正文定位到精确页/)
 })
 
 test('atlas quiz offers pronunciation and a separate settlement', () => {
@@ -1164,12 +1420,16 @@ test('atlas scan writes scoped marks, grades one question in place and keeps rep
     state.spaceId = previous.spaceId
   })
   const items = ['cat','dog'].map(conceptId => ({ conceptId,displayText:conceptId,examples:[] }))
-  const anchor = { kind:'reader_page',pageNumber:7,workId:'book',mediaUrl:'/pdf' }
-  const node = { nodeId:'animals',items,traps:[],replayAnchors:[anchor] }
+  const anchor = { kind:'reader_page',label:'绘本第 7 页 · Book',pageNumber:7,workId:'book',mediaUrl:'/pdf' }
+  const node = { nodeId:'animals',moduleId:'vocab_clusters',conceptIds:['cat','dog'],reviewedConceptIds:[],items,traps:[],replayAnchors:[anchor] }
   const breaks = { lesson:123 }
   Object.assign(state,{ spaceId:'english',atlasSubjectId:'english',atlasSeriesId:'raz',atlasModuleId:'',
     atlasNode:node,stage:null,drawer:'atlas_node',breakpoints:breaks })
-  const marks = t.mock.method(api,'atlasMarks',async () => ({}))
+  const marks = t.mock.method(api,'atlasMarks',async () => ({ marks:[{ conceptId:'cat',status:'needs_work' }],
+    scopeProgress:{ totalCount:2,reviewedCount:0,needsWorkCount:1,unreviewedCount:1,reviewedRatio:0,needsWorkRatio:.5 },
+    moduleProgress:{ totalCount:2,reviewedCount:0,needsWorkCount:1,unreviewedCount:1,reviewedRatio:0,needsWorkRatio:.5 },
+    nodeProgress:{ totalCount:2,reviewedCount:0,needsWorkCount:1,unreviewedCount:1,reviewedRatio:0,needsWorkRatio:.5 },
+    nodeStatus:'needs_work' }))
   const complete = t.mock.method(api,'complete',async () => ({}))
   t.mock.method(api,'atlas',async () => ({ subjectLabel:'英语',scopes:[],round:{ roundNumber:1 },modules:[],
     progress:{ reviewedRatio:0,needsWorkRatio:0 } }))
@@ -1185,12 +1445,12 @@ test('atlas scan writes scoped marks, grades one question in place and keeps rep
   await actions.atlasStart('node')
   actions.atlasFlip()
   await actions.atlasRate('needs_work')
-  assert.deepEqual(marks.mock.calls[0].arguments,[{ scopeKey:'raz',marks:[
+  assert.deepEqual(marks.mock.calls[0].arguments,[{ seriesId:'raz',scopeKey:'raz',moduleId:'vocab_clusters',nodeId:'animals',marks:[
     { conceptId:'cat',status:'needs_work',markSource:'quick_scan' }] },'english'])
   assert.match(html,/第 2 \/ 2 项/)
   actions.atlasFlip()
   await actions.atlasSingle()
-  assert.deepEqual(make.mock.calls[0].arguments,[{ seriesId:'raz',conceptIds:['dog'],maxItems:1 },'english'])
+  assert.deepEqual(make.mock.calls[0].arguments,[{ seriesId:'raz',nodeId:'animals',conceptIds:['dog'],maxItems:1 },'english'])
   assert.match(html,/Pick one/)
   state.atlasScan.quiz.drafts[0].ids = ['a']
   await exerciseActions(null,null,actions.atlasShowCard,actions.atlasScored).saveAnswer()
@@ -1199,4 +1459,72 @@ test('atlas scan writes scoped marks, grades one question in place and keeps rep
   assert.equal(state.stage,null)
   assert.deepEqual(state.breakpoints,{ lesson:123 })
   assert.equal(complete.mock.callCount(),0)
+})
+
+test('R3 metro radial map, overlays, collapsible traps, platforms, word wall, oral gate and wrong-item review', () => {
+  const previous = { ...state }
+  try {
+    const progress = { totalCount:3,reviewedCount:1,needsWorkCount:1,unreviewedCount:1,reviewedRatio:1/3,needsWorkRatio:1/3 }
+    const metroModule = {
+      kind:'metro_radial',moduleId:'grammar',title:'语法进阶地铁线',totalNodeCount:2,progress,
+      activeScope:{ scopeKey:'all',label:'全部英语' },
+      nodes:[
+        { nodeId:'grammar:be_verb',moduleId:'grammar',title:'be 动词',tier:'core',zone:1,platformCount:3,colorToken:'#334155',
+          coords:{ angleDeg:0,ring:.35 },relatedNodeIds:['grammar:there_is_are'],hasOrdinaryClue:true,hasOrdinaryMistake:true,
+          conceptIds:['c1','c2'],reviewedConceptIds:['c1'],progress,status:'needs_work' },
+        { nodeId:'grammar:future_will',moduleId:'grammar',title:'一般将来时',tier:'extension',zone:2,platformCount:1,colorToken:'#2563eb',
+          coords:{ angleDeg:0,ring:2.65 },relatedNodeIds:[],hasOrdinaryClue:false,hasOrdinaryMistake:false,
+          conceptIds:['c3'],reviewedConceptIds:[],progress,status:'unreviewed' },
+      ],
+      overlays:[{ overlayId:'pu1_u0',kind:'unit',label:'PU1 U0',nodeIds:['grammar:be_verb'] }],
+    }
+    Object.assign(state,{ spaceId:'english',atlasSubjectId:'english',atlasModuleId:'grammar',atlasModuleData:metroModule,
+      atlasData:{ subjectLabel:'英语',round:{ roundNumber:1 },scopes:[{ scopeKey:'all',label:'全部英语' }],modules:[metroModule],progress },
+      atlasOverlay:'pu1_u0',atlasStatusFilter:'all',atlasMistakes:false,atlasQuery:'',atlasZoom:1 })
+    const full = atlasView()
+    assert.match(full,/class="metro"[\s\S]*Zone 1[\s\S]*metro-stop .*on-route[\s\S]*metro-stop .*extension off-route/)
+    assert.match(full,/⚡ 快速过卡 \(2\)/)
+    assert.match(full,/✍️ 专题测验 \(2\)/)
+
+    const grammarDetail = atlasNodeView({
+      nodeId:'grammar:prepositions_place',moduleId:'grammar',title:'方位介词 & 特征介词',progress,
+      conceptIds:['p1','p2'],reviewedConceptIds:[],items:[],
+      traps:[
+        { trapId:'t1',description:'普通易错',exampleWrong:'in desk',exampleRight:'on the desk',triggeredHistorically:false },
+        { trapId:'t2',description:'曾踩坑易错',exampleWrong:'between A',exampleRight:'between A and B',triggeredHistorically:true },
+      ],
+      platforms:[{
+        platformId:'prepositions_place:B',code:'B',title:'进阶方位介词',formula:'in front of / between … and … / behind',
+        status:'unreviewed',progress,sourceSeriesLabels:['Power Up 1'],replayAnchors:[],
+        items:[{ conceptId:'p2',displayText:'进阶方位介词',meaningBrief:'位置表达',examples:['The cat is behind the box.'],status:'unreviewed',trapIds:['t2'] }],
+      }],
+      relatedNodes:[{ nodeId:'grammar:there_is_are',title:'There is / There are',status:'unreviewed',progress }],
+      replayAnchors:[],paperBookHint:'纸质教材参考：Power Up 1 学生用书 第 96 页',
+    })
+    assert.match(grammarDetail,/<details class="atlas-traps"><summary[^>]*>⚠ 易错雷区 · 共 2 条（含 1 条平时曾错）<\/summary>[\s\S]*平时曾错[\s\S]*普通易错/)
+    assert.match(grammarDetail,/B 台[\s\S]*进阶方位介词[\s\S]*易混 \/ 关联对比站[\s\S]*There is \/ There are/)
+
+    const vocabDetail = atlasNodeView({
+      nodeId:'vocab_clusters:school_classroom',moduleId:'vocab_clusters',title:'校园学习',progress,
+      conceptIds:['v1'],reviewedConceptIds:[],traps:[],replayAnchors:[],
+      vocabPagination:{ tier:'all',page:1,pageSize:30,totalCount:1,coreCount:1,extensionCount:0,q:'' },
+      items:[{ conceptId:'v1',syllabusTier:'core',displayText:'crayon',meaningBrief:'蜡笔',examples:['a red crayon'],status:'reviewed',trapIds:[] }],
+    })
+    assert.doesNotMatch(vocabDetail,/atlasTier|主线核心词|拓展词/)
+    assert.match(vocabDetail,/atlasWords[^]*?word-wall[^]*?crayon[^]*?核心[^]*?蜡笔/)
+
+    const wrongHtml = quizView({
+      questions:[{ itemKey:'1',prompt:'听音选义：crayon',options:[{ optionId:'A',text:'尺子' },{ optionId:'B',text:'蜡笔' }],correctOptionIds:['B'] }],
+      drafts:[{ ids:['A'] }],
+      completion:{ isAtlasQuiz:true,attempt:{ correctItems:0,totalItems:1,accuracy:0,itemOutcomes:{ 1:{ isCorrect:false,selectedOptionIds:['A'] } } },
+        marks:[{ status:'needs_work' }],coachingContext:{ focusConceptIds:['v1'] } },
+    })
+    assert.match(wrongHtml,/错题对照清单（1 题）[\s\S]*✗ 你的答案：尺子[\s\S]*✓ 正确答案：蜡笔[\s\S]*只重练本批错题[\s\S]*针对错题问 AI/)
+
+    const expiredHtml = quizView({ expiredAtlasQuiz:true })
+    assert.match(expiredHtml,/本轮图鉴小测验已失效[\s\S]*返回知识图鉴/)
+  } finally {
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  }
 })

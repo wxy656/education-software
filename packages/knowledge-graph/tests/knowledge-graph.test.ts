@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { validateContract } from "@education-software/contracts";
+import { classifyEnglishPhonics, ENGLISH_GRAMMAR_STATIONS, resolveEnglishGrammarStation, validateContract } from "@education-software/contracts";
 import type {
   ConceptAtomAppearance,
   GraphConcept,
@@ -36,6 +36,7 @@ const ride: GraphConcept = {
   language: "en",
   subtype: "chunk",
   prototype: "ride a bike",
+  syllabusTier: "supporting",
   sense: "cycling",
   displayText: "Ride a bike",
   meaningBrief: "Travel by bicycle",
@@ -49,6 +50,7 @@ const balance: GraphConcept = {
   language: "en",
   subtype: "lexeme",
   prototype: "balance",
+  syllabusTier: "supporting",
   meaningBrief: "Stay upright while cycling",
 };
 const pedal: GraphConcept = {
@@ -62,6 +64,7 @@ const lantern: GraphConcept = {
   language: "en",
   subtype: "lexeme",
   prototype: "lantern",
+  syllabusTier: "supporting",
 };
 
 const trailAudio: ResourceAsset = {
@@ -223,6 +226,95 @@ function singlePackage(graph = trail): KnowledgeGraphPackage {
 function multiPackage(): KnowledgeGraphPackage {
   return assembleKnowledgeGraphPackage({ taxonomies, seriesGraphs: [trail, reader], shelfBridge: bridge, generatedAt });
 }
+
+test("English atlas resolves each platform once and keeps specific prototypes ahead of broad rules", () => {
+  const platforms = ENGLISH_GRAMMAR_STATIONS.flatMap(s => s.platforms);
+  assert.equal(ENGLISH_GRAMMAR_STATIONS.filter(s => s.tier === "core").length, 15);
+  assert.equal(new Set(platforms.map(p => p.title + " · " + p.formula)).size, platforms.length);
+  for (const platform of platforms) {
+    assert.equal(resolveEnglishGrammarStation({ prototype: platform.canonicalPrototype })?.platform, platform);
+  }
+  for (const [prototype, id] of [
+    ["prepositions_of_place_in_front_of_between_behind", "prepositions_place:B"],
+    ["with_feature", "prepositions_place:C"], ["holiday_place_phrases_and_can_cant", "can_cant:B"],
+  ]) {
+    assert.equal(resolveEnglishGrammarStation({ prototype, taxonomyRuleId: "prepositions_of_place" })?.platform.platformId, id);
+  }
+});
+
+test("English atlas merges evidence, aliases and references, removes mechanics and is idempotent", () => {
+  const pkg = singlePackage();
+  const add = (subtype: GraphConcept["subtype"], prototype: string, taxonomyRuleId = prototype) => {
+    const c = { conceptId: "en:" + subtype + ":" + prototype, language: "en", subtype, prototype, taxonomyRuleId,
+      examples: [prototype, "shared"] };
+    pkg.concepts.push(c);
+    pkg.appearances.push(appearance(c, lesson, "systematic_teach", 1));
+    return c.conceptId;
+  };
+  const old = add("grammar", "age", "how_old");
+  const main = add("grammar", "how_old");
+  const noise = add("grammar", "quotation_marks");
+  add("pragmatics", "recognize_question");
+  add("grammar", "homophones");
+  add("phonics", "sh_blend");
+  add("phonics", "sh");
+  add("pragmatics", "would_you_like", "offers");
+  add("pragmatics", "offers");
+  pkg.conceptAliases.push({ aliasKey: "legacy", canonicalKey: old });
+  pkg.traps[0].conceptIds = [old, main, noise];
+  pkg.edges = [old, main, noise].map(fromId => ({ type: "requires", fromId, toId: ride.conceptId }));
+  pkg.edges.push({ type: "related_to", fromId: old, toId: main });
+  pkg.series[0].genre = "structured_textbook";
+  pkg.atoms = [{ ...lesson, atomType: "lecture_segment" }, { ...quiz, atomType: "objective_item",
+    prompt: "How old are you?", answerKey: "Six." }, lateRead];
+  const { lessons, exerciseSets } = buildDefaultLessonsAndExerciseSets(pkg);
+  lessons[0].conceptIds = exerciseSets[0].conceptIds = exerciseSets[0].sections[0].items[0].conceptIds = [old, main, noise];
+  Object.assign(pkg, { lessons, exerciseSets });
+  const clean = sanitizeKnowledgeGraphPackage(pkg);
+  assert.deepEqual(sanitizeKnowledgeGraphPackage(clean), clean);
+  assert.deepEqual(clean.traps[0].conceptIds, [main]);
+  assert.deepEqual(clean.lessons![0].conceptIds, [main]);
+  assert.deepEqual(clean.exerciseSets![0].conceptIds, [main]);
+  assert.deepEqual(clean.exerciseSets![0].sections[0].items[0].conceptIds, [main]);
+  assert.deepEqual(clean.edges, [{ type: "requires", fromId: main, toId: ride.conceptId }]);
+  assert.deepEqual(clean.conceptAliases.filter(a => a.canonicalKey === main).map(a => a.aliasKey), ["legacy", old]);
+  assert.deepEqual(clean.concepts.filter(c => c.subtype === "grammar").map(c => c.examples), [["how_old", "shared", "age"]]);
+  assert.deepEqual(clean.concepts.filter(c => c.subtype === "pragmatics").map(c => c.examples), [["offers", "shared", "would_you_like"]]);
+  assert.deepEqual(clean.concepts.filter(c => c.subtype === "phonics").map(c => classifyEnglishPhonics(c).group),
+    ["word_work", "phonics_sound"]);
+  assert.equal(clean.appearances.filter(a => a.conceptId === main).length, 1);
+  assert.ok(!clean.appearances.some(a => [old, noise].includes(a.conceptId)));
+  assert.equal(clean.concepts.find(c => c.conceptId === pedal.conceptId)?.syllabusTier, "supporting");
+});
+
+test("merging grammar platforms keeps reciprocal extensions acyclic", () => {
+  const pkg = singlePackage();
+  const [base, question, extra] = ["present_continuous_statement", "present_continuous_wh", "wearing"];
+  for (const prototype of [base, question, extra]) {
+    const c = { language: "en", subtype: "grammar", prototype, conceptId: prototype };
+    pkg.concepts.push(c);
+    pkg.appearances.push(appearance(c, lesson, "systematic_teach", 1));
+  }
+  pkg.edges = [{ type: "extends", fromId: extra, toId: base }, { type: "extends", fromId: base, toId: question }];
+  const clean = sanitizeKnowledgeGraphPackage(pkg);
+  assert.deepEqual(clean.edges, [
+    { type: "related_to", fromId: question, toId: base }, { type: "extends", fromId: base, toId: question },
+  ]);
+  assert.deepEqual(sanitizeKnowledgeGraphPackage(clean), clean);
+});
+
+test("only structured textbook core vocabulary stays core across series", () => {
+  const book = { ...trail, series: { ...trail.series, genre: "structured_textbook" as const },
+    concepts: [{ ...ride, syllabusTier: "core" as const }, balance, pedal, { ...lantern, syllabusTier: "story_fragment" as const }] };
+  const graded = structuredClone(reader);
+  graded.concepts.find(c => c.conceptId === balance.conceptId)!.syllabusTier = "core";
+  const pkg = assembleKnowledgeGraphPackage({ taxonomies, seriesGraphs: [book, graded], generatedAt });
+  const tiers = new Map(pkg.concepts.map(c => [c.conceptId, c.syllabusTier]));
+  assert.equal(tiers.get(ride.conceptId), "core");
+  assert.equal(tiers.get(balance.conceptId), "supporting");
+  assert.equal(tiers.get(pedal.conceptId), "supporting");
+  assert.equal(tiers.get(lantern.conceptId), "story_fragment");
+});
 
 test("L3 alias projection drops confusable edges that collapse to self-loops", () => {
   const edges: GraphEdge[] = [

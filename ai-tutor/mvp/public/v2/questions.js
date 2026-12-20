@@ -2,8 +2,7 @@ import { icon } from './icons.js'
 import { esc, toast, btn, zoomableImg } from './dom.js'
 
 export function scorable(q) {
-  return (q.modality || (q.conceptIds?.length && (q.skillDimension || q.skillDimensionIds?.length))) &&
-    q.options?.length && q.correctOptionIds?.length &&
+  return q.options?.length && q.correctOptionIds?.length &&
     q.correctOptionIds.every(id => q.options.some(o => o.optionId === id))
 }
 
@@ -50,12 +49,12 @@ export function selectOption(q, el) {
   el.setAttribute('aria-pressed', String(!selected))
 }
 
-export function answer(q) {
-  const ids = [...document.querySelectorAll(':is(#app:not([inert]), #tutorVariantArea) .quiz-option[aria-pressed=true]')].map(el => el.dataset.value)
+export function answer(q, selected) {
+  const ids = selected ?? [...document.querySelectorAll(':is(#app:not([inert]), #tutorVariantArea) .quiz-option[aria-pressed=true]')].map(el => el.dataset.value)
   if (!ids.length) return toast('请先选择答案')
   const { conceptIds, interactionFormId, verificationAspect, sourceAnchor } = q
   return { questionId: q.atomId ?? q.itemId, conceptIds, interactionFormId, verificationAspect, sourceAnchor,
-    skillDimension: q.skillDimension ?? q.skillDimensionIds[0],
+    skillDimension: q.skillDimension ?? q.skillDimensionIds?.[0] ?? 'general',
     isCorrect: ids.length === q.correctOptionIds.length && ids.every(id => q.correctOptionIds.includes(id)) }
 }
 

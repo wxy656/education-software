@@ -17,13 +17,13 @@ function shuffle(items = []) {
 }
 
 export async function exerciseStage(setId) {
-  const { set,attempt } = await api.exerciseSet(setId)
+  const { set,attempt,conceptLabels } = await api.exerciseSet(setId)
   const questions = set.sections.flatMap(section => section.items.map(q => ({
     ...q, audioUrl:q.audioUrl ?? section.audioUrl, instruction:q.instruction ?? section.instruction
   })))
   const prior = new Set(Object.keys(attempt?.itemOutcomes ?? {}))
   const drafts = questions.map(q => ({ atlas:setId.startsWith('atlas-quiz:'), pairs:new Map(), cards:shuffle(q.wordCards), rights:shuffle(q.matchingPairs), used:[] }))
-  return { set, work:set, segments:[], mediaItems:[], questions, drafts, prior, results:new Map(),
+  return { set, conceptLabels, work:set, segments:[], mediaItems:[], questions, drafts, prior, results:new Map(),
     questionIndex:Math.max(0,questions.findIndex(q => !prior.has(q.itemKey))) }
 }
 
@@ -122,7 +122,8 @@ export function exerciseActions(renderStage,dispatch,showCard,scored) {
       }
       return submitOnline()
     },
-    async confirmConcept(id,el) {
+    async confirmConcept(index,el) {
+      const id = s.stage.completion.coachingContext.focusConceptIds[index]
       const q = s.stage.questions.find(q => q.conceptIds?.includes(id))
       await api.humanPass({ conceptId:id, skillDimension:q?.skillDimensionIds?.[0] ?? 'decoding_reading', confirmedBy:'parent' },s.stage.work.subjectId ?? s.stage.series?.subjectId)
       el.textContent = '已确认过关'

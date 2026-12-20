@@ -230,17 +230,18 @@ export class LearnerStateStore implements EvidenceProtocolClient {
     });
   }
 
-  clearExternalCompletion(learnerId: string, { workId, seriesId }: QuizOrigin, atomIds: string[]) {
+  clearExternalCompletion(learnerId: string, { workId, seriesId }: QuizOrigin, atomIds: string[], includeCompleted = false) {
+    const reset = (status?: string) => status === "external_completed" || (includeCompleted && status === "completed");
     return this.#transaction("BEGIN IMMEDIATE", () => {
       const updatedAt = new Date().toISOString();
       for (const atomId of atomIds) {
         const current = this.getAtomProgress(learnerId, atomId);
-        if (current?.status === "external_completed")
+        if (reset(current?.status))
           this.#writeProgress({ learnerId, seriesId, workId, atomId, status: "not_started", updatedAt });
       }
       const list = this.getMaterialPlaylist(learnerId, seriesId);
       if (!list) return;
-      const matches = list.items.filter(i => i.status === "external_completed" && i.workId === workId && (!i.atomId || atomIds.includes(i.atomId)));
+      const matches = list.items.filter(i => reset(i.status) && i.workId === workId && (!i.atomId || atomIds.includes(i.atomId)));
       if (!matches.length) return;
       for (const match of matches) match.status = "not_started";
       if (!list.items.some(i => i.workId === list.cursorWorkId && i.atomId === list.cursorAtomId && pending(i))) {
@@ -1123,10 +1124,9 @@ export class LearnerStateStore implements EvidenceProtocolClient {
   }
 
   #updateOverride(learnerId: string, conceptId: string, skillDimension: string,
-    update: (state: DimensionalMasteryState) => DimensionalMasteryState) {
+    update: (state: DimensionalMasteryState | undefined) => DimensionalMasteryState) {
     return this.#transaction("BEGIN IMMEDIATE", () => {
       const current = this.getDimensionalMastery(learnerId, conceptId, skillDimension);
-      if (!current) throw new LocalDataError("not_found", "Mastery state not found");
       const state = update(current);
       this.upsertDimensionalMastery(state);
       return state;
@@ -1135,11 +1135,18 @@ export class LearnerStateStore implements EvidenceProtocolClient {
 
   confirmHumanPass(learnerId: string, conceptId: string, skillDimension: string,
     confirmation: Parameters<typeof applyHumanPassOverride>[1]) {
-    return this.#updateOverride(learnerId, conceptId, skillDimension, state => applyHumanPassOverride(state, confirmation));
+    return this.#updateOverride(learnerId, conceptId, skillDimension, state => applyHumanPassOverride(state ?? {
+      learnerId, unitKey: conceptId, skillDimension, status: "unknown", confidence: 0,
+      evidenceIds: [], distinctSuccessQuestionIds: [],
+      repetition: { stabilityDays: 0, reviewCount: 0, lapseCount: 0 }, updatedAt: confirmation.confirmedAt,
+    }, confirmation));
   }
 
   revokeHumanPass(learnerId: string, conceptId: string, skillDimension: string, revokedAt = new Date().toISOString()) {
-    return this.#updateOverride(learnerId, conceptId, skillDimension, state => revokeHumanPassOverride(state, revokedAt));
+    return this.#updateOverride(learnerId, conceptId, skillDimension, state => {
+      if (!state) throw new LocalDataError("not_found", "Mastery state not found");
+      return revokeHumanPassOverride(state, revokedAt);
+    });
   }
 
   queryCrossMaterialGaps(learnerId: string, options: GapOptions = {}) {

@@ -93,12 +93,13 @@ export function openTutorDrawer(openDrawer, routeOrOpts = {}) {
     thumb:photo ?? page?.imageRelPath ?? q?.imageUrl ?? (kind === 'math' ? '/v2/thumbs/math-chairs.webp' :
       thumbUrlFor({ subjectId,seriesId:t?.work?.seriesId ?? review?.source?.seriesId })),
     focusIds:Array.isArray(opts.focusIds) ? opts.focusIds : context?.focusConceptIds ?? (conceptId ? [conceptId] : undefined),
-    atlas, workId:atlas ? undefined : opts.workId ?? review?.source?.workId ?? t?.work?.workId,
+    atlas, atlasNode:opts.atlasNode, atlasItems:opts.atlasItems, atlasScopeLabel:opts.atlasScopeLabel, atlasTurns:0,
+    workId:atlas ? undefined : opts.workId ?? review?.source?.workId ?? t?.work?.workId,
     atomId:opts.atomId ?? q?.atomId ?? t?.segments?.[t.segment]?.atomId ?? t?.mediaItems?.[0]?.atomId,
     variant:t?.questions?.find(x => x !== q && scorable(x) && x.conceptIds?.includes(target?.conceptId)) }
   openDrawer('ai_copilot','AI 助手',tutorView(u))
   el('tutorInput')?.focus({ preventScroll:true })
-  if (opts.prompt) return sendTurn(opts.prompt)
+  if (opts.prompt) return sendTurn(opts.prompt,true)
 }
 
 export function tutorView(u) {
@@ -118,7 +119,10 @@ export function tutorView(u) {
     <div class="row">${btn('readReply','朗读回复','','ghost','volume')}
       ${u.target ? btn('parent','确认本项过关','','outline btn-sm','shield') : ''}
       ${s.debugDrawerEnabled && s.displayMode !== 'tv' ? btn('traces','Debug Traces') : ''}</div>
-    ${u.mode === 'atlas' ? `<div class="row">${btn('atlasPass','✓ 抽查通过 · 点亮','reviewed','soft')}${btn('atlasPass','◐ 标为需巩固','needs_work')}</div>` : ''}
+    ${u.mode === 'atlas' && u.atlasItems?.length ? `<div class="stack-sm atlas-oral-gate">
+      <small class="muted" id="atlasOralHint">请先完成至少 1 轮回答后再启用点亮（范围：${esc(u.atlasScopeLabel)}）</small>
+      <div class="row"><button class="btn btn-soft" data-action="atlasPass" data-value="reviewed" data-focus-id="atlasPass:reviewed" disabled>✓ 抽查通过 · 点亮（${u.atlasItems.length}项）</button>
+      <button class="btn btn-outline" data-action="atlasPass" data-value="needs_work" data-focus-id="atlasPass:needs_work" disabled>◐ 标为需巩固</button></div></div>` : ''}
     <form class="drawer-foot row" id="dialogue"><input id="tutorInput" aria-label="问题" placeholder="哪里没弄懂？">
       ${btn('mic','语音输入','','outline btn-sm','mic')}<button type="submit" class="btn btn-primary" data-focus-id="send">发送</button></form>`
 }
@@ -177,7 +181,7 @@ function bubble(role,text) {
   return node
 }
 
-export async function sendTurn(text) {
+export async function sendTurn(text,isInit = false) {
   const u = s.tutor
   if (!text || !u || u.busy) return
   u.busy = true
@@ -201,6 +205,12 @@ export async function sendTurn(text) {
     },u.controller.signal)
     u.history.push({ role:'user',text },{ role:'assistant',text:response })
     if (!response) reply.remove()
+    else if (!isInit && u.mode === 'atlas' && u.atlasItems?.length) {
+      u.atlasTurns++
+      for (const b of document.querySelectorAll('[data-action="atlasPass"]')) b.disabled = false
+      const hint = el('atlasOralHint')
+      if (hint) hint.textContent = `已完成 ${u.atlasTurns} 轮抽查 · 可点亮「${u.atlasScopeLabel}」`
+    }
   } catch (error) {
     if (!u.controller.signal.aborted) {
       reply.textContent = error.message

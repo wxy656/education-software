@@ -52,8 +52,8 @@ test("wrong cards, practice errors and negative observations reopen graduated re
     assert.deepEqual(state.unpromptedSuccessTimestamps, []);
     assert.equal(state.lastUnpromptedSuccessAt, undefined);
     assert.equal(state.graduatedAt, undefined);
-    assert.ok(state.repetition.nextReviewAt);
-    assert.equal(buildReviewBatch({ states: [state], asOfIso }).batch.length, 1);
+    assert.equal(state.repetition.nextReviewAt, wrong.submittedAt);
+    assert.equal(buildReviewBatch({ states: [state], asOfIso: wrong.submittedAt }).batch.length, 1);
   }
   for (const status of ["mastered", "cross_day_extracted_stable"] as const) {
     const slip = applyObjectivePracticeAttempt({ ...stable, status }, { ...wrong, errorKind: "careless_calculation" });

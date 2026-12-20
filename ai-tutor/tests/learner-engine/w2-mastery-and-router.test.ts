@@ -186,7 +186,7 @@ test("a confirmed paper-homework gap demotes mastery and schedules near-term rev
   const result = applyTeachingObservation(buffered.state, { ...paper, observationId: "again" }, { misconceptionId: "paper-gap" });
   assert.equal(result.demotedToUnstable, true);
   assert.equal(result.state.status, "unstable");
-  assert.equal(result.state.repetition.nextReviewAt, "2026-12-08T08:06:00.000Z");
+  assert.equal(result.state.repetition.nextReviewAt, paper.createdAt);
   assert.equal(result.misconception?.misconceptionId, "paper-gap");
   assert.equal(result.misconception?.patternSummary, paper.note);
   assert.equal(validateContract("misconceptionRecord", result.misconception).ok, true);

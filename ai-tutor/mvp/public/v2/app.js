@@ -3,14 +3,14 @@ import { api } from './api.js'
 import { icon } from './icons.js'
 import { esc, btn, buttonLabel, byId, toast } from './dom.js'
 import { createFocusController } from './focus-controller.js'
-import { renderHeader, renderMobileTabbar, renderLearnView, loadLearn, bookActions } from './views-home.js'
+import { renderHeader, renderMobileTabbar, renderLearnView, loadLearn, bookActions, seriesIntro } from './views-home.js'
 import { loadDeck, deckActions, deckSpeech, currentDeckItem, searchDeck, addPlaceholder } from './deck.js'
 import { loadReview, reviewView, advanceReview } from './views-review.js'
-import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, mathView } from './views-stages.js'
+import { loadStage, loadLesson, videoView, mountVideo, savePosition, readerView, playPage, lookup, quizView, quizProgress, mathView } from './views-stages.js'
 import { selectOption, answer, scorable } from './questions.js'
 import { loadPapers, papersView, paperActions, closePhotoGrade } from './views-papers.js'
 import { loadSet, exerciseActions, activeExercise } from './exercises.js'
-import { atlasActions, searchAtlas } from './views-atlas.js'
+import { atlasActions, highlightAtlas, searchAtlas } from './views-atlas.js'
 import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
 import { settingsView, settingsActions } from './views-settings.js'
@@ -147,7 +147,7 @@ function closeDrawer() {
   if (s.drawer === 'atlas_node') {
     tutor.stopSpeech()
     if (s.atlasScan?.quiz) tutor.stopRecording(s.atlasScan.quiz)
-    s.atlasScan = s.atlasReplay = null
+    s.atlasScan = s.atlasReplay = s.atlasSources = null
   }
   if (s.drawer === 'ai_copilot') tutor.closeTutor()
   if (s.drawer === 'photo_grade') closePhotoGrade()
@@ -172,6 +172,9 @@ if (viewport) {
   viewport.addEventListener('scroll',updateViewport)
   updateViewport()
 }
+const planHeader = new ResizeObserver(([entry]) => {
+  app.style.setProperty('--plan-top',entry.target.offsetHeight+'px')
+})
 const fullscreenViews = { video:'video', reader:'reader' }
 
 function syncFullscreen() {
@@ -240,6 +243,8 @@ function render(kind) {
   root.dataset.display = s.displayMode
   const bodyHtml = views[view](s.stage)
   app.innerHTML = `${renderHeader()}<main class="main-container">${bodyHtml}</main>${renderMobileTabbar()}`
+  planHeader.disconnect()
+  if (view === 'plan') planHeader.observe(app.querySelector('.topbar'))
   rendered = view
   if (root.dataset.fullscreenView) syncFullscreen()
   syncHash(s)
@@ -301,8 +306,7 @@ function ask(route,prompt) {
   if (s.stageKind === 'math' && !s.math.correct) s.math.hinted = true
   if (s.stageKind === 'quiz' && !s.stage.completion) {
     const t = s.stage
-    if (t.set) t.drafts[t.questionIndex].assisted = true
-    else t.assisted = true
+    if (t.questions.length) t.drafts[t.questionIndex].assisted = true
   }
   if (s.review && s.reviewTab === 'course') {
     s.review.assisted = true
@@ -321,7 +325,7 @@ async function complete(skippedQuiz = false, continuous = false) {
   const result = await api.complete({
     subjectId:t.work.subjectId ?? t.series?.subjectId,workId,seriesId,explicitStuckConceptIds,
     atomId:t.lesson?.primaryAtomId ?? t.segments[t.segment]?.atomId ?? t.mediaItems[0]?.atomId,
-    ...(!t.lesson && { quizResults:t.results.filter(Boolean),skippedQuiz })
+    ...(!t.lesson && { quizResults:t.results,skippedQuiz })
   })
   if (s.stage !== t) return
   const { nextItem,extensionSuggestion } = result
@@ -332,7 +336,7 @@ async function complete(skippedQuiz = false, continuous = false) {
     persist('breakpoints',s.breakpoints)
   }
   if (result.shouldPromptPractice && result.practiceSetId) {
-    try { await loadSet(result.practiceSetId,{ concepts:t.concepts,nextItem,extensionSuggestion }) }
+    try { await loadSet(result.practiceSetId,{ concepts:t.concepts,series:t.series,nextItem,extensionSuggestion }) }
     catch (error) { render('quiz'); throw error }
   } else if (continuous && nextItem) return launchNext(nextItem)
   render('quiz')
@@ -349,7 +353,8 @@ function finish(continuous = false) {
 
 function resetAtlas() {
   Object.assign(s,{ atlasSubjectId:'',atlasSeriesId:'all',atlasModuleId:'',atlasGroupId:'',atlasQuizReturn:null,
-    atlasQuery:'',atlasStatusFilter:'all',atlasZoom:1,atlasNode:null })
+    atlasQuery:'',atlasStatusFilter:'all',atlasZoom:1,atlasOverlay:'',atlasMistakes:false,atlasMatches:null,
+    atlasPlatform:'',atlasWord:'',atlasNode:null })
 }
 
 const atlas = atlasActions({ render,openDrawer,closeDrawer,switchTab,focus })
@@ -455,6 +460,7 @@ async function act(action,value,el) {
     case 'family': persist('spaceId','all'); history.replaceState(null,'','#learn'); return navigate()
     case 'tv': return toggleTV()
     case 'closeDrawer': return closeDrawer()
+    case 'openSeriesIntro': return openDrawer('series_intro','资料简介',seriesIntro(value))
     case 'switchTab': return switchTab(value)
     case 'goLearnTab': byId('toast').hidden = true; return switchTab('learn')
     case 'setAssessSpaceFilter':
@@ -488,7 +494,16 @@ async function act(action,value,el) {
       return switchTab(s.returnTab)
     case 'openSettings': case 'openSettingsMembers': return actions.category()
     case 'openQuizSet':
-      await loadSet(value,t?.completion ? { nextItem:t.nextItem,extensionSuggestion:t.extensionSuggestion } : {})
+      try {
+        await loadSet(value,t?.completion ? { nextItem:t.nextItem,extensionSuggestion:t.extensionSuggestion } : {})
+      } catch (error) {
+        if (String(value).startsWith('atlas-quiz:') && error.status === 404) {
+          s.stage = { expiredAtlasQuiz:true,work:{ title:'图鉴小测验' } }
+          s.review = null
+          return render('quiz')
+        }
+        throw error
+      }
       return render('quiz')
     case 'continueStage':
       tutor.stopRecording(t)
@@ -554,13 +569,7 @@ async function act(action,value,el) {
         audio.currentTime = 0
         return audio.play()
       }
-      if (r?.batch?.[r.index]) {
-        if (!r.q && !r.flipped) {
-          r.flipped = true
-          render()
-        }
-        return tutor.speak(r.q?.prompt ?? r.batch[r.index].displayText)
-      }
+      if (r?.batch?.[r.index]) return tutor.speak(r.q?.prompt ?? r.batch[r.index].displayText)
       return
     case 'pause': if (!video) return
       return video.paused ? video.play() : video.pause()
@@ -621,27 +630,30 @@ async function act(action,value,el) {
       selectOption(u?.variant ?? r?.q ?? activeExercise().questions[activeExercise().questionIndex],el)
       if (!u) {
         const stage = activeExercise()
-        const draft = stage?.set ? stage.drafts[stage.questionIndex] : ((r ?? t).singleDraft ??= {})
+        const draft = r?.q ? r.singleDraft : stage.drafts[stage.questionIndex]
         draft.ids = [...el.closest('.question').querySelectorAll('.quiz-option[aria-pressed=true]')].map(b => b.dataset.value)
+        if (!r?.q && !stage.set) byId('quizProgress').innerHTML = quizProgress(stage)
       }
       return
     case 'hint': {
-      t.assisted = true
+      t.drafts[t.questionIndex].assisted = true
       const hint = document.querySelector('#hint')
       hint.hidden = !hint.hidden
       return
     }
     case 'answer': {
       const q = t.questions[t.questionIndex]
-      if (scorable(q)) {
-        const result = answer(q)
-        if (!result) return
-        t.results[t.questionIndex] = { ...result, assisted:!!t.assisted, attemptId:crypto.randomUUID() }
+      if (scorable(q) && !t.drafts[t.questionIndex].ids.length) return toast('请先选择答案')
+      if (t.questionIndex+1 === t.questions.length) {
+        const missing = t.questions.findIndex((row,i) => scorable(row) && !t.drafts[i].ids.length)
+        if (missing >= 0) return actions.goItem(missing)
+        t.results = t.questions.flatMap((row,i) => {
+          const d = t.drafts[i]
+          return scorable(row) ? [{ ...answer(row,d.ids),assisted:!!d.assisted,attemptId:crypto.randomUUID() }] : []
+        })
+        return complete()
       }
-      if (t.questionIndex + 1 === t.questions.length) return complete()
-      t.singleDraft = {}
       t.questionIndex++
-      t.assisted = false
       render()
       return
     }
@@ -696,7 +708,7 @@ async function dispatch(action,value,el) {
   if (!latestOnly.has(action) && pending.has(action)) return
   if (['exitStage','saveAnswer','confirmPhotoGrade','answer','skipQuiz','finish','page','finishVideo','ended','rate','verified','recall','pass','practice','skip',
     'switchReviewTab','openDeck','review','startReviewSelected','deckAdd','deckRate','deckMarkMastered','deckDelete','deckResume','deckSaveMeaning',
-    'addToDeck','removeFromDeck','mark','revoke','atlasRate','atlasSingle','atlasReset','atlasMark','atlasTest','atlasPass','atlasAll']
+    'addToDeck','removeFromDeck','mark','revoke','atlasRate','atlasSingle','atlasReset','atlasMark','atlasTest','atlasPass','atlasAll','atlasRetryWrong','atlasReopenQuiz','atlasTier','atlasPage']
       .some(key => pending.has(key)) && action !== 'replayMedia') return
   if (s.stageKind === 'reader' && ['exitStage','page','pref','openTutor'].includes(action)) pauseReader()
   if (s.stageKind === 'reader' && (action === 'page' || action === 'pref')) {
@@ -708,7 +720,14 @@ async function dispatch(action,value,el) {
   finally { pending.delete(action) }
 }
 document.addEventListener('input',e => {
-  if (e.target.id === 'atlasSearch') searchAtlas(e.target.value)
+  if (e.target.id === 'atlasScopeSearch') {
+    const query = e.target.value.trim().toLowerCase()
+    for (const section of document.querySelectorAll('.atlas-scope-popover section')) {
+      for (const row of section.querySelectorAll('.atlas-family')) row.hidden = !row.textContent.toLowerCase().includes(query)
+      section.hidden = !section.querySelector('.atlas-family:not([hidden])')
+    }
+  }
+  if (e.target.id === 'atlasSearch' || e.target.id === 'atlasWords') searchAtlas(e.target)
   if (e.target.id === 'deckSearch') searchDeck(e.target.value)
   if (e.target.id === 'response') activeExercise().drafts[activeExercise().questionIndex].text = e.target.value
   if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
@@ -717,6 +736,10 @@ document.addEventListener('input',e => {
     s.math.variantVal = e.target.value
     byId('mathVariantFeedback').textContent = ''
   }
+})
+document.addEventListener('focusin',e => {
+  const stop = e.target.closest?.('.metro-stop')
+  if (stop) highlightAtlas(stop)
 })
 document.addEventListener('pointerdown',e => {
   const button = e.target.closest('[data-action=voiceAnswer]')
@@ -754,6 +777,8 @@ document.addEventListener('mouseup',e => {
   }
 })
 document.addEventListener('click',e => {
+  const scope = byId('atlasScope')
+  if (scope?.open && (!scope.contains(e.target) || e.target.closest('[data-action=atlasSeries]'))) scope.open = false
   if (e.target.matches('.lightbox,.lightbox-viewport')) return closeLightbox()
   if (e.target.matches('.drawer-backdrop')) return closeDrawer()
   const el = e.target.closest('[data-action]')
@@ -780,6 +805,12 @@ window.addEventListener('pagehide',() => {
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if (e.key === 'Escape' && byId('atlasScope')?.open) {
+    const scope = byId('atlasScope')
+    scope.open = false
+    scope.querySelector('summary').focus()
+    return
+  }
   if (s.atlasScan?.quiz && e.key.toLowerCase() === 'r' && !e.target.matches('input,textarea')) dispatch('replayMedia')
   if (e.key === 'Enter' && !e.isComposing && ['deckAddWord','deckAddMeaning','deckEditMeaning'].includes(e.target.id)) {
     e.preventDefault()
