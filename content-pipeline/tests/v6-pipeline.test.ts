@@ -302,7 +302,9 @@ test("v6 CLI builds independent stage files, prepares media and packs both shelf
   await runGraphCli(["pack", "--step2-dir", stage("l2"), "--series", "pu1", ...out("single")]);
   const single = exportKnowledgeGraphPackage(join(stage("single"), "knowledge-graph.sqlite"));
   assert.deepEqual(single.series.map(row => row.seriesId), ["series:pu1"]);
-  assert.equal(single.conceptAliases.length, 0);
+  assert.deepEqual(single.conceptAliases, [
+    { aliasKey: "en:grammar:present_continuous", canonicalKey: "en:grammar:present_continuous_statement" },
+  ]);
   assert.equal(single.atoms.find(atom => atom.atomId === "pu1_u7:w:guide:1:1")!.conflictFlag, false);
   assert.ok(single.works[0].errata?.some(entry => entry.note === "Confirmed against the source."));
   assert.ok(!ids.has("en:grammar:be_verb"));

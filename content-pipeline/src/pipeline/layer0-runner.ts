@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { RawInventory, SeriesPlan } from "@education-software/contracts";
@@ -19,11 +19,14 @@ import { wordsIn } from "../v6/profile.js";
 import { semanticHash } from "../v6/semantic-cache.js";
 import type { ResolvedOpenAiConfig } from "../v6/semantic-config.js";
 import { lockAnchor, type ChapterSource, type LessonPlan, type TextbookSource } from "../v6/source-data.js";
-import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY } from "../v6/task-scheduler.js";
+import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY, type TaskLimiter } from "../v6/task-scheduler.js";
+import { artifactFilePath, artifactIdOf, computeDigest, evaluateArtifact, writeArtifact, type ArtifactEnvelope } from "./artifacts.js";
+import type { PipelineStateDb } from "./state-db.js";
 
 type Options = {
   preparedDir: string; mediaRoot: string; runtimeDir: string; plan: SeriesPlan; taskId: string;
   llmConfig?: ResolvedOpenAiConfig; asrConfig?: AsrConfig; force?: boolean; concurrency?: number;
+  overrideLocked?: boolean; stateDb?: PipelineStateDb; runLimited?: TaskLimiter;
   log?: (message: string) => void; requestJson?: OpenAiJsonRequester; workIds?: readonly string[];
 };
 export type ExtractedWork = {
@@ -33,6 +36,20 @@ export type ExtractedWork = {
   transcript?: Awaited<ReturnType<typeof prepareVideoTranscript>>;
 };
 export type Extraction = { fingerprint: string; works: ExtractedWork[] };
+
+export function readLayer0WorkArtifacts(seriesDir: string, taskId: string) {
+  const legacy = optionalJson<Extraction>(join(seriesDir, "extracted", taskId + ".json"));
+  const works = new Map(legacy?.works.map(work => [work.workId, work]));
+  const envelopes = new Map<string, ArtifactEnvelope<ExtractedWork>>();
+  const dir = join(seriesDir, "layer0", taskId);
+  if (existsSync(dir)) for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const envelope = readJson<ArtifactEnvelope<ExtractedWork>>(join(dir, name));
+    works.set(envelope.data.workId, envelope.data);
+    envelopes.set(envelope.data.workId, envelope);
+  }
+  return { works: [...works.values()], envelopes };
+}
 
 export function resolveLayer0Asr(configPath?: string): AsrConfig | undefined {
   const asr = configPath ? optionalJson<{ asr?: Partial<AsrConfig> & { apiKeyEnv?: string } }>(configPath)?.asr : undefined;
@@ -67,7 +84,8 @@ export function resolveWorks(plan: SeriesPlan, inventory: RawInventory, mediaRoo
 }
 
 export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, taskId, llmConfig, asrConfig,
-  force, log, requestJson, workIds, concurrency = DEFAULT_PIPELINE_CONCURRENCY }: Options) {
+  force, overrideLocked, stateDb, log, requestJson, workIds, concurrency = DEFAULT_PIPELINE_CONCURRENCY,
+  runLimited = createLimiter(concurrency) }: Options) {
   const task = getBlueprint(plan.subjectId, plan.genre).tasks.find(t => t.taskId === taskId);
   if (plan.legacyAdapter || !task || task.dependsOn.length || taskId === "confirm_structure") throw new Error("无效抽取任务 " + taskId);
   const decision = plan.fallbackSelections?.[taskId];
@@ -76,22 +94,36 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
   const target = join(dir, "extracted", taskId + ".json");
   const inventory = readJson<RawInventory>(join(dir, "raw-inventory.json"));
   const inputs = resolveWorks(plan, inventory, mediaRoot).filter(({ work }) => !workIds || workIds.includes(work.workId));
-  const limit = createLimiter(concurrency);
-  const paths = [...new Set(inputs.flatMap(w => w.files.map(f => f.filePath)))];
-  const fingerprints = await Promise.all(paths.map(path => limit(() => mediaFingerprint(path))));
-  const fingerprint = semanticHash([1, taskId, plan, inventory.assets, llmConfig, asrConfig, fingerprints, workIds]);
   const cacheDir = force ? undefined : join(runtimeDir, ".cache", "layer0");
   const videoDir = join(runtimeDir, "video-cache");
-  const incompatible = inputs.flatMap(w => w.select("videos")).filter(v => v.asset.videoCompatible === false);
-  const previous = optionalJson<Extraction>(target);
-  if (!force && previous?.fingerprint === fingerprint &&
-    (taskId !== "prepare_videos" || incompatible.every(v => existsSync(videoCachePath(videoDir, v.assetId))))) {
-    log?.(taskId + " 命中缓存");
-    return;
-  }
   const renderDir = join(runtimeDir, ".cache", "renders");
   const options = { cacheDir, renderDir, llmConfig, requestJson };
-  const works = await Promise.all(inputs.map(({ work: { workId }, select }) => limit(async (): Promise<ExtractedWork> => {
+  const results = await Promise.allSettled(inputs.map(({ work, files, select }) => runLimited(async () => {
+    const { workId } = work;
+    const filePath = artifactFilePath(dir, "layer0", taskId, workId);
+    const ids = new Set([workId, ...work.assets.flatMap(a => a.assetIds), ...files.map(f => f.assetId)]);
+    const errata = (plan.errata ?? []).filter(e => ids.has(e.targetRef) || e.resolvedWorkId === workId);
+    const fingerprints = await Promise.all(files.map(f => mediaFingerprint(f.filePath)));
+    const inputDigest = computeDigest({ taskId, workId, files, fingerprints, decision, errata });
+    const { status, envelope } = evaluateArtifact<ExtractedWork>(filePath, inputDigest, { force, overrideLocked });
+    function record(artifact: ArtifactEnvelope<ExtractedWork>) {
+      const manualLocked = !!artifact.manualLock?.locked;
+      stateDb?.upsertArtifact({ ...artifact, filePath, manualLocked, status: manualLocked ? "locked" : "ready" });
+      return artifact.data;
+    }
+    if (taskId === "prepare_videos") {
+      for (const video of select("videos")) if (video.asset.videoCompatible === false) {
+        const path = videoCachePath(videoDir, video.assetId);
+        if (status === "stale" || status === "missing" || !existsSync(path)) {
+          mkdirSync(videoDir, { recursive: true });
+          await transcodeVideoToH264(video.filePath, path);
+        }
+      }
+    }
+    if (status === "ready" || status === "locked") {
+      log?.(taskId + " · " + workId + " 命中缓存");
+      return record(envelope!);
+    }
     log?.(taskId + " · " + workId);
     const result: ExtractedWork = { workId };
     const read = async ({ filePath: pdfPath, pages, assetId }: ReturnType<typeof select>[number]) =>
@@ -121,14 +153,20 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
       case "extract_assessments":
       case "extract_reader_quizzes": {
         const reader = taskId === "extract_reader_quizzes";
-        const sheets = reader ? select("reader_quizzes", "worksheets") : select("assessments", "worksheet", "worksheets", "unit_assessment");
+        const files = reader ? select("reader_quizzes", "worksheets") : select("assessments", "worksheet", "worksheets", "unit_assessment");
+        const isQuiz = (f: typeof files[number]) => !["worksheet", "worksheets"].includes(f.role) && f.slot !== "worksheets" && f.options?.isAssessment !== false;
+        const sheets = reader ? files.filter(isQuiz) : files;
         const data = await assessmentSheetExtract({ ...options, workId, sheets: sheets.map(f => ({ ...f,
-          isAssessment: !["worksheet", "worksheets"].includes(f.role) && f.slot !== "worksheets" && f.options?.isAssessment !== false })),
+          isAssessment: isQuiz(f) })),
           answerAssets: select("answer_keys"), audioAssets: select("listening_audio").map(f =>
             ({ assetId: f.assetId, localRelPath: f.localRelPath, durationMs: f.asset.durationMs })) });
+        if (reader) for (const file of files.filter(f => !isQuiz(f))) {
+          data.documents.push({ assetId: file.assetId, kind: "worksheet", title: file.localRelPath,
+            sourceAnchor: lockAnchor(file, workId) });
+        }
         Object.assign(result, data);
         result.answerAssetIds = select("answer_keys").map(f => f.assetId);
-        if (reader && !select("reader_quizzes").length) {
+        if (reader && !sheets.length) {
           accept();
           const book = select("reader_pdf")[0];
           const { questions } = await extractJson(options, "generate_reader_quiz", Type.Object({
@@ -183,19 +221,27 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
       }
       case "prepare_videos": {
         const videos = select("videos");
-        for (const video of videos) if (video.asset.videoCompatible === false) {
-          mkdirSync(videoDir, { recursive: true });
-          await transcodeVideoToH264(video.filePath, videoCachePath(videoDir, video.assetId));
-        }
         result.videos = await alignTextbookVideos({ cacheDir, videos: videos.map(({ assetId, localRelPath, options }) =>
           ({ ...options, assetId, localRelPath })) });
         break;
       }
     }
-    return result;
+    return record(writeArtifact(filePath, {
+      artifactId: artifactIdOf("layer0", taskId, workId), stage: "layer0", artifactType: taskId,
+      seriesKey: plan.seriesKey, workId, producerNode: taskId, producerVersion: "1",
+      inputDigest, dependencies: {}, diagnostics: [], data: result,
+    }));
   })));
-  if (workIds && previous) {
-    const merged = new Map([...previous.works, ...works].map(work => [work.workId, work]));
-    writeAtomicJson(target, { fingerprint, works: plan.works.flatMap(w => merged.get(w.workId) ?? []) });
-  } else writeAtomicJson(target, { fingerprint, works });
+  const merged = new Map<string, ExtractedWork>();
+  if (workIds) for (const work of readLayer0WorkArtifacts(dir, taskId).works) {
+    if (!workIds.includes(work.workId)) merged.set(work.workId, work);
+  }
+  const failures: string[] = [];
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") merged.set(result.value.workId, result.value);
+    else failures.push(inputs[i].work.workId + ": " + (result.reason instanceof Error ? result.reason.message : result.reason));
+  });
+  const works = plan.works.flatMap(w => merged.get(w.workId) ?? []);
+  writeAtomicJson(target, { fingerprint: computeDigest(works), works });
+  if (failures.length) throw new Error(taskId + " 抽取失败：" + failures.join("；"));
 }

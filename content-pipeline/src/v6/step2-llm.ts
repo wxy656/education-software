@@ -1,3 +1,4 @@
+import type { PipelineStateDb } from "../pipeline/state-db.js";
 import { Type, type TSchema } from "@sinclair/typebox";
 import type { ConceptAlias, GraphConcept, GraphEdge } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph } from "@education-software/contracts/pipeline-protocols";
@@ -15,6 +16,10 @@ import { cachedTask, stageRequest, validateSemanticJson, type SemanticStageOptio
 export interface AsyncSeriesGraphOptions extends SemanticStageOptions {
   refineSeriesGraph?: (graph: SeriesGraph) => SeriesGraph | Promise<SeriesGraph>;
   generatedAt?: string;
+  artifactsDir?: string;
+  force?: boolean;
+  overrideLocked?: boolean;
+  stateDb?: PipelineStateDb;
 }
 
 const closed = { additionalProperties: false } as const;
@@ -47,7 +52,6 @@ function compatible(a: GraphConcept, b: GraphConcept) {
 }
 
 function applyAliases(graph: SeriesGraph, clusters: GraphConcept[][], suggestions: ConceptAlias[]) {
-  const concepts = new Map(graph.concepts.map(c => [c.conceptId, c]));
   const direct = new Map<string, ConceptAlias>();
   const canonical = (id: string) => {
     while (direct.has(id)) id = direct.get(id)!.canonicalKey;
@@ -65,7 +69,15 @@ function applyAliases(graph: SeriesGraph, clusters: GraphConcept[][], suggestion
     direct.set(aliasKey, { ...alias, sourceSeriesId: graph.series.seriesId });
     to.push(...from);
   }
-  graph.conceptAliases = [...direct.values()].map(alias => ({ ...alias, canonicalKey: canonical(alias.canonicalKey) }));
+  replayAliases(graph, [...direct.values()].map(alias => ({ ...alias, canonicalKey: canonical(alias.canonicalKey) })));
+}
+
+export function replayAliases(graph: SeriesGraph, aliases: ConceptAlias[]) {
+  graph.conceptAliases = aliases;
+  if (!aliases.length) return;
+  const concepts = new Map(graph.concepts.map(c => [c.conceptId, c]));
+  const targets = new Map(aliases.map(a => [a.aliasKey, a.canonicalKey]));
+  const canonical = (id: string) => targets.get(id) ?? id;
   for (const { aliasKey, canonicalKey } of graph.conceptAliases) {
     const from = concepts.get(aliasKey)!;
     const to = concepts.get(canonicalKey)!;
@@ -94,7 +106,7 @@ export async function mergeWithLlm(graph: SeriesGraph, options: AsyncSeriesGraph
       + "Never merge distinct senses (chicken:food vs chicken:animal), decoding words (saw/was, where/were) "
       + "or structures (present_continuous_statement vs present_continuous_wh). Give a short reason.", clusters);
     applyAliases(graph, clusters, result.aliases);
-  }
+  } else if (options.artifactsDir) graph.conceptAliases = [];
   const scan = scanText(graph, true);
   const batches = await Promise.all(Array.from({ length: Math.ceil(scan.pending.length / 30) }, async (_, i) => {
     const batch = scan.pending.slice(i * 30, (i + 1) * 30);
@@ -102,10 +114,33 @@ export async function mergeWithLlm(graph: SeriesGraph, options: AsyncSeriesGraph
       "Confirm only hits whose context demonstrates the target sense or separable phrasal verb usage.", batch);
     return batch.filter(hit => result.confirmedHitIds.includes(hit.hitId)).map(hit => hit.hitId);
   }));
-  scan.apply(new Set(batches.flat()));
+  const confirmedHitIds = batches.flat();
+  scan.apply(new Set(confirmedHitIds));
+  return { conceptAliases: graph.conceptAliases ?? [], confirmedHitIds };
 }
 
-export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[], options: AsyncSeriesGraphOptions) {
+export function storyWorks(graph: SeriesGraph) {
+  return graph.works.map(({ workId, order, title, storyUniverse, characters, storyArcNote, discourseProfile, synopsis }) =>
+    ({ workId, order, title, storyUniverse, characters, storyArcNote, discourseProfile, synopsis }));
+}
+
+export async function storyWithLlm(graph: SeriesGraph, candidates: GraphEdge[], options: AsyncSeriesGraphOptions) {
+  if (!candidates.length) return [];
+  const accepted: GraphEdge[] = [];
+  const pairs = candidates.map(({ fromId, toId }) => ({ fromId, toId }));
+  const ids = new Set(pairs.flatMap(p => [p.fromId, p.toId]));
+  const works = storyWorks(graph).filter(w => ids.has(w.workId));
+  const result = await task(graph, options, "b3_story", stories,
+    "Confirm only genuine forward plot callbacks or continuing arcs with a short recap. Shared topics or recurring characters "
+    + "alone (especially Peppa, George, Mummy and Daddy in authentic video) never suffice. Return [] for independent stories.", { pairs, works });
+  const valid = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
+  for (const edge of result.edges) {
+    if (valid.delete(JSON.stringify([edge.fromId, edge.toId]))) accepted.push({ type: "continues_story", ...edge });
+  }
+  return accepted;
+}
+
+export async function relationsWithLlm(graph: SeriesGraph, options: AsyncSeriesGraphOptions) {
   const { genre, seriesId } = graph.series;
   const inspection = await inspectMaterial({ genre, seriesId, workId: seriesId, seriesConceptCount: graph.concepts.length });
   const [planned = []] = planLlmSteps(inspection, edgeCapabilities);
@@ -156,36 +191,26 @@ export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[],
     }
     return accepted;
   };
-  const story = async () => {
-    if (!candidates.length) return [];
-    const accepted: GraphEdge[] = [];
-    const pairs = candidates.map(({ fromId, toId }) => ({ fromId, toId }));
-    const ids = new Set(pairs.flatMap(p => [p.fromId, p.toId]));
-    const works = graph.works.filter(w => ids.has(w.workId)).map(({ workId, order, title, storyUniverse, characters,
-      storyArcNote, discourseProfile, synopsis }) => ({ workId, order, title, storyUniverse, characters, storyArcNote, discourseProfile, synopsis }));
-    const result = await task(graph, options, "b3_story", stories,
-      "Confirm only genuine forward plot callbacks or continuing arcs with a short recap. Shared topics or recurring characters "
-      + "alone (especially Peppa, George, Mummy and Daddy in authentic video) never suffice. Return [] for independent stories.", { pairs, works });
-    const valid = new Set(pairs.map(p => JSON.stringify([p.fromId, p.toId])));
-    for (const edge of result.edges) {
-      if (valid.delete(JSON.stringify([edge.fromId, edge.toId]))) accepted.push({ type: "continues_story", ...edge });
-    }
-    return accepted;
-  };
   const capabilities = planned.filter(c => inputs[c.produces[0]].length);
   const { grammarRules, phonicsRules, pragmaticsFunctions } = graph.taxonomies.versions;
-  const [slices, storyEdges] = await Promise.all([
-    runBundledLlmStep({
-      capabilities, stage: options, stageName: "step2", scope: seriesId,
-      baseSystemPrompt: genre + ". Use only supplied IDs for each relation. Empty arrays are allowed.",
-      taxonomyVersions: { grammarRules, phonicsRules, pragmaticsFunctions },
-      inputFor: caps => Object.fromEntries(caps.map(({ produces: [key] }) => [key, inputs[key as keyof typeof inputs]])),
-    }),
-    story(),
-  ]);
+  const slices = await runBundledLlmStep({
+    capabilities, stage: options, stageName: "step2", scope: seriesId,
+    baseSystemPrompt: genre + ". Use only supplied IDs for each relation. Empty arrays are allowed.",
+    taxonomyVersions: { grammarRules, phonicsRules, pragmaticsFunctions },
+    inputFor: caps => Object.fromEntries(caps.map(({ produces: [key] }) => [key, inputs[key as keyof typeof inputs]])),
+  });
+  const relations: GraphEdge[] = [];
   for (const { id, produces: [type] } of capabilities) {
     const edges = (slices[id] as Record<string, Pair[]>)[type];
-    graph.edges.push(...(type === "requires" || type === "extends" ? acceptProgression(type, edges) : confirm(type, edges)));
+    relations.push(...(type === "requires" || type === "extends" ? acceptProgression(type, edges) : confirm(type, edges)));
   }
-  graph.edges.push(...storyEdges);
+  return relations;
+}
+
+export async function refineWithLlm(graph: SeriesGraph, candidates: GraphEdge[], options: AsyncSeriesGraphOptions) {
+  const [story, relations] = await Promise.all([
+    storyWithLlm(graph, candidates, options),
+    relationsWithLlm(graph, options),
+  ]);
+  graph.edges.push(...story, ...relations);
 }

@@ -83,7 +83,7 @@ test("按层排序，结合真实库存预规划，拦截红黄任务及依赖�
   const data = await request(board);
   const layers = data.board.tasks.map((t: TargetTaskItem) => t.layer);
   assert.deepEqual(layers,[...layers].sort((a,b) => a-b));
-  assert.equal(layers.at(-1),5);
+  assert.equal(layers.at(-1),6);
   assert.equal(task(data,"confirm_structure").status,"ready");
   assert.equal(task(data,"extract_lesson_plans").status,"fallback_available");
   assert.deepEqual(task(data,"extract_reader_pages").plannedSteps.map(s => s.capabilityId),["pdf_page_render","ocr_page_text"]);

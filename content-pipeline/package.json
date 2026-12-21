@@ -22,6 +22,7 @@
     "test": "tsx --test tests/**/*.test.ts",
     "graph-cli": "tsx src/v6/graph-cli.ts",
     "studio": "tsx studio/server.ts",
+    "studio:auto": "node --import tsx studio/guard.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

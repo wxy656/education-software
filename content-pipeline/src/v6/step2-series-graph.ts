@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { CONTRACT_SCHEMA_VERSION } from "@education-software/contracts";
 import type { GraphConcept, GraphEdge, GraphSeries, GraphTaxonomies, GraphWork } from "@education-software/contracts/graph-protocol";
 import type { SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
@@ -6,7 +7,9 @@ import { checkContract } from "../contract.js";
 import { baseLexeme, grammarRuleId, normalizePrototype, taxonomyFields } from "./canonical-key.js";
 import { unique, wordsIn } from "./profile.js";
 import { scanText } from "./step2-text-scan.js";
-import { mergeWithLlm, refineWithLlm, type AsyncSeriesGraphOptions } from "./step2-llm.js";
+import { artifactIdOf, computeDigest, evaluateArtifact, writeArtifact } from "../pipeline/artifacts.js";
+import { syncArtifact } from "./step1-pipeline.js";
+import { mergeWithLlm, relationsWithLlm, replayAliases, storyWithLlm, storyWorks, type AsyncSeriesGraphOptions } from "./step2-llm.js";
 
 export interface SeriesGraphOptions {
   refineSeriesGraph?: (graph: SeriesGraph) => SeriesGraph;
@@ -75,28 +78,29 @@ const confusable: ReadonlyArray<readonly [string, string]> = [
   ["bath", "bathroom"], ["bed", "bedroom"], ["in_front_of", "behind"], ["can_ability", "can_permission"],
 ];
 
-function knowledgeEdges(graph: SeriesGraph, useRules: boolean): void {
-  const edges = new Map<string, GraphEdge>();
-  const add = (edge: GraphEdge) => edges.set(conceptPairKey(edge), edge);
+function knowledgeEdges(graph: SeriesGraph) {
   const grouped = byPrototype(graph.concepts);
-  const edge = (type: GraphEdge["type"], fromId: string, toId: string) => {
-    if (fromId === toId) return;
-    const ordered = type === "confusable_with" || type === "polysemy_link" ? [fromId, toId].sort() : [fromId, toId];
-    add({ type, fromId: ordered[0], toId: ordered[1] });
-  };
   for (const matches of grouped.values()) {
     for (const [i, from] of matches.entries()) {
       for (const to of matches.slice(i + 1)) {
         if (from.language === to.language && from.subtype === to.subtype && from.sense && to.sense && from.sense !== to.sense) {
-          edge("polysemy_link", from.conceptId, to.conceptId);
+          const [fromId, toId] = [from.conceptId, to.conceptId].sort();
+          graph.edges.push({ type: "polysemy_link", fromId, toId });
         }
       }
     }
   }
-  if (!useRules) {
-    graph.edges.push(...edges.values());
-    return;
-  }
+  return grouped;
+}
+
+function ruleRelations(graph: SeriesGraph, grouped: Map<string, GraphConcept[]>): GraphEdge[] {
+  const edges = new Map<string, GraphEdge>();
+  const edge = (type: GraphEdge["type"], fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    if (type === "confusable_with" && fromId > toId) [fromId, toId] = [toId, fromId];
+    const item = { type, fromId, toId };
+    edges.set(conceptPairKey(item), item);
+  };
   for (const [first, second] of confusable) {
     for (const from of grouped.get(first) ?? []) for (const to of grouped.get(second) ?? []) {
       if (first !== "watch" || from.sense === "noun") edge("confusable_with", from.conceptId, to.conceptId);
@@ -123,9 +127,7 @@ function knowledgeEdges(graph: SeriesGraph, useRules: boolean): void {
     }
   }
 
-  graph.edges.push(...edges.values());
-  edges.clear();
-  if (!textbook && graph.series.genre !== "graded_reader") return;
+  if (!textbook && graph.series.genre !== "graded_reader") return [...edges.values()];
   const { grammarRules, pragmaticsFunctions, phonicsRules } = graph.taxonomies;
   const parents = new Map([...grammarRules, ...pragmaticsFunctions, ...phonicsRules].map(rule => [rule.id, rule.parentId]));
   const progression = graph.concepts.filter(c => c.taxonomyRuleId && ["grammar", "pragmatics", "phonics", "chunk"].includes(c.subtype));
@@ -162,7 +164,7 @@ function knowledgeEdges(graph: SeriesGraph, useRules: boolean): void {
       }
     }
   }
-  graph.edges.push(...edges.values());
+  return [...edges.values()];
 }
 
 function validateClosure(graph: SeriesGraph, series: GraphSeries, profiles: readonly WorkProfile[]): void {
@@ -288,7 +290,8 @@ export function buildSeriesGraph(
 ): SeriesGraph {
   const graph = buildSkeleton(series, profiles, taxonomies, options.generatedAt);
   scanText(graph, false).apply();
-  knowledgeEdges(graph, true);
+  const grouped = knowledgeEdges(graph);
+  graph.edges.push(...ruleRelations(graph, grouped));
   graph.edges.push(...storyCandidates(graph.works));
   const result = options.refineSeriesGraph ? options.refineSeriesGraph(structuredClone(graph)) : graph;
   return validateSeriesGraph(result, series, profiles);
@@ -300,12 +303,52 @@ export async function buildSeriesGraphAsync(
 ): Promise<SeriesGraph> {
   const graph = buildSkeleton(series, profiles, taxonomies, options.generatedAt);
   const llm = options.semanticMode === "llm";
-  if (llm) await mergeWithLlm(graph, options);
-  else scanText(graph, false).apply();
-  knowledgeEdges(graph, !llm);
-  const stories = storyCandidates(graph.works);
-  if (llm) await refineWithLlm(graph, stories, options);
-  else graph.edges.push(...stories);
+  const seriesKey = series.seriesId.replace(/^series:/, "");
+  const stage = options.force ? { ...options, cacheDir: undefined } : options;
+  const digests: Record<string, string> = {};
+  async function artifact<T>(artifactType: string, producerNode: string, input: () => unknown,
+    build: () => Promise<T>, dependencies: Record<string, string> = {}, replay?: (data: T) => void): Promise<T> {
+    if (!options.artifactsDir) return build();
+    const path = join(options.artifactsDir, artifactType, encodeURIComponent(seriesKey) + ".json");
+    const inputDigest = computeDigest([series.genre, llm, input(), dependencies]);
+    const { status, envelope } = evaluateArtifact<T>(path, inputDigest, options);
+    const artifactId = artifactIdOf("step2", artifactType, seriesKey);
+    const hit = status === "ready" || status === "locked";
+    const saved = hit ? envelope! : writeArtifact(path, {
+      artifactId, artifactType, stage: "step2", seriesKey, producerNode, producerVersion: "1",
+      inputDigest, dependencies, diagnostics: [], data: await build(),
+    }, options.readonlyRoots);
+    syncArtifact(options.stateDb, path, saved);
+    digests[artifactType] = saved.contentDigest;
+    if (hit) replay?.(saved.data);
+    return saved.data;
+  }
+
+  async function concepts() {
+    await artifact("merged", "step2_merge", () => [graph.concepts, graph.appearances, graph.textChunks, taxonomies.versions],
+      async () => {
+        if (llm) return mergeWithLlm(graph, stage);
+        scanText(graph, false).apply();
+        return { conceptAliases: [], confirmedHitIds: [] };
+      }, {}, ({ conceptAliases, confirmedHitIds }) => {
+        if (llm || conceptAliases.length) replayAliases(graph, conceptAliases);
+        scanText(graph, llm).apply(new Set(confirmedHitIds));
+      });
+    const grouped = knowledgeEdges(graph);
+    return artifact("relations", "step2_relations", () => [
+      graph.concepts, graph.traps, graph.appearances.map(a => [a.atomId, a.conceptId]),
+      graph.works.map(w => [w.workId, w.order]), graph.atoms.map(a => [a.atomId, a.workId]), taxonomies.versions,
+    ], async () => llm ? relationsWithLlm(graph, stage) : ruleRelations(graph, grouped), { merged: digests.merged });
+  }
+
+  const [relations, storyEdges] = await Promise.all([
+    concepts(),
+    artifact("story-arcs", "b3_story", () => storyWorks(graph), async () => {
+      const candidates = storyCandidates(graph.works);
+      return llm ? storyWithLlm(graph, candidates, stage) : candidates;
+    }),
+  ]);
+  graph.edges.push(...relations, ...storyEdges);
   const result = options.refineSeriesGraph ? await options.refineSeriesGraph(structuredClone(graph)) : graph;
   return validateSeriesGraph(result, series, profiles);
 }

@@ -1,6 +1,15 @@
 *{box-sizing:border-box}
 :root{font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;color:#1c2c40;background:#f2f5f9;--line:#dfe6ef;--blue:#205adc}
-body{margin:0;display:grid;grid-template:72px 1fr/clamp(225px,var(--sidebar,290px),45vw) 6px minmax(0,1fr);height:100vh}
+body{margin:0;display:grid;grid-template:72px auto minmax(0,1fr)/clamp(225px,var(--sidebar,290px),45vw) 6px minmax(0,1fr);height:100vh}
+#scheduler{grid-column:1/-1;background:white;padding:8px 22px;border-bottom:1px solid var(--line)}
+#pools{display:flex;gap:20px;flex:1;overflow:auto}
+#pools span{flex:1;font-size:12px;white-space:nowrap}
+#pools progress{display:block;margin-top:4px}
+#pipeline th,#pipeline button{white-space:nowrap}
+#pipeline td:nth-child(4){min-width:0}
+#pipeline .detail td{max-width:320px}
+#pipeline .detail button{white-space:normal}
+.locked,.stale{background:#fff1ce;color:#945700}
 #divider{cursor:col-resize;touch-action:none}
 #divider:hover,#divider:active{background:#92b1fc}
 body:has(#divider:active){user-select:none}

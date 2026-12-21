@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { SemanticConfigError, type ResolvedOpenAiConfig } from "./semantic-config.js";
 
 export interface OpenAiJsonRequest {
@@ -23,19 +24,27 @@ async function fetchJson(
   const path = `${config.baseUrl.replace(/\/+$/, "")}${endpoint}`;
   const context = `semanticMode "llm": OpenAI API ${init.method} ${endpoint}`;
   const advice = "Check the base URL, credentials, and model, or explicitly switch semanticMode to \"rule\".";
+  let signal = init.signal;
   try {
-    const response = await fetchImpl(path, {
-      ...init, headers: { Authorization: `Bearer ${config.apiKey}`, ...init.headers },
-    });
-    if (!response.ok) {
+    for (;;) {
+      const timeout = AbortSignal.timeout(init.method === "GET" ? 15_000 : config.timeoutMs);
+      signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      const response = await fetchImpl(path, {
+        ...init, signal, headers: { Authorization: `Bearer ${config.apiKey}`, ...init.headers },
+      });
+      if (response.ok) return await response.json();
       const body = (await response.text()).trim().slice(0, 300);
+      if (response.status === 429 && body.includes('"luna_quota_paused"') && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(path).hostname)) {
+        const seconds = Number(response.headers.get("retry-after")) || 900;
+        await delay(Math.max(10, Math.min(seconds, 900)) * 1000, undefined, { signal: init.signal ?? undefined });
+        continue;
+      }
       const RequestError = [408, 429].includes(response.status) || response.status >= 500 ? TransientOpenAiError : SemanticConfigError;
       throw new RequestError(`${context} returned HTTP ${response.status}.${body ? " " + body : ""} ${advice}`, 503);
     }
-    return await response.json();
   } catch (cause) {
     if (cause instanceof SemanticConfigError) throw cause;
-    const detail = init.signal?.aborted ? `was aborted (${init.signal.reason?.name ?? "AbortError"})`
+    const detail = signal?.aborted ? `was aborted (${signal.reason?.name ?? "AbortError"})`
       : cause instanceof SyntaxError ? "returned invalid JSON" : "is unreachable";
     const RequestError = cause instanceof SyntaxError ? SemanticConfigError : TransientOpenAiError;
     throw new RequestError(`${context} ${detail}. ${advice}`, 503, { cause });
@@ -45,7 +54,7 @@ async function fetchJson(
 export async function checkOpenAiReady(
   config: ResolvedOpenAiConfig, fetchImpl = fetch,
 ): Promise<{ ok: true; models?: string[] }> {
-  const result = await fetchJson(config, "/models", fetchImpl, { method: "GET", signal: AbortSignal.timeout(15_000) }) as
+  const result = await fetchJson(config, "/models", fetchImpl, { method: "GET" }) as
     { data?: Array<{ id?: string }> } | null;
   if (!Array.isArray(result?.data) || result.data.some(model => typeof model?.id !== "string" || !model.id.trim())) {
     throw new SemanticConfigError('semanticMode "llm": /models must return a data array of model IDs. Check the OpenAI API base URL or explicitly switch semanticMode to "rule".', 503);
@@ -70,10 +79,9 @@ export async function requestOpenAiJson<T>({
       return { type: "image_url", image_url: { url: `data:${mime};base64,${bytes.toString("base64")}` } };
     })),
   ] : userPrompt;
-  const timeout = AbortSignal.timeout(config.timeoutMs);
   const result = await fetchJson(config, "/chat/completions", fetchImpl, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal,
     body: JSON.stringify({
       model: config.model,
       reasoning_effort: config.reasoningEffort,

@@ -9,6 +9,9 @@ import type { WorkProfile } from "@education-software/contracts/pipeline-protoco
 import { cutAudioClip, extractKeyframeWebp, isWebp, MAX_WEBP_BYTES, resolveFfmpegBinary, syntheticMedia, writeMediaAtomically } from "../atoms/media-ffmpeg.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
+import { artifactIdOf, computeDigest, evaluateArtifact, writeArtifact } from "../pipeline/artifacts.js";
+import type { PipelineStateDb } from "../pipeline/state-db.js";
+import { syncArtifact } from "./step1-pipeline.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
 
 export type MediaMode = "real" | "synthetic";
@@ -175,18 +178,43 @@ async function audibleClip(ffmpegPath: string, path: string, duration: number): 
 
 export async function prepareOfflineMedia(
   profiles: readonly WorkProfile[],
-  { mediaRoot, outDir, mediaMode = "real", errataOverlayPath, concurrency = DEFAULT_PIPELINE_CONCURRENCY, readonlyRoots = [] }: {
+  options: {
     mediaRoot: string; outDir: string; mediaMode?: MediaMode; errataOverlayPath?: string;
     concurrency?: number; readonlyRoots?: readonly string[];
+    artifactsDir?: string; stateDb?: PipelineStateDb; force?: boolean; overrideLocked?: boolean;
   },
 ): Promise<WorkProfile[]> {
+  const { mediaRoot, outDir, mediaMode = "real", errataOverlayPath, concurrency = DEFAULT_PIPELINE_CONCURRENCY,
+    readonlyRoots = [], artifactsDir, stateDb } = options;
   const protectedInputs = [mediaRoot, ...readonlyRoots];
   outputPath(outDir, protectedInputs);
   const overlay = errataOverlayPath ? readJson<ErrataOverlay>(errataOverlayPath) : undefined;
+  const result: WorkProfile[] = structuredClone([...profiles]);
+  const saves: Array<() => void> = [];
+  const todo = result.filter((profile, index) => {
+    if (!artifactsDir) return true;
+    const { workId, seriesId } = profile.work;
+    const path = join(artifactsDir, "profiles", encodeURIComponent(workId) + ".json");
+    const dependencies = { profile: computeDigest(profile) };
+    const inputDigest = computeDigest([dependencies, mediaMode, overlay?.works?.[workId],
+      profile.atoms.map(atom => overlay?.atoms?.[atom.atomId])]);
+    const { status, envelope } = evaluateArtifact<WorkProfile>(path, inputDigest, options);
+    if (status === "ready" || status === "locked") {
+      syncArtifact(stateDb, path, envelope!);
+      result[index] = envelope!.data;
+      return false;
+    }
+    saves.push(() => syncArtifact(stateDb, path, writeArtifact(path, {
+      artifactId: artifactIdOf("prep_media", "profiles", workId), stage: "prep_media", artifactType: "profiles",
+      seriesKey: seriesId.replace(/^series:/, ""), workId, producerNode: "prep_media", producerVersion: "1",
+      inputDigest, dependencies, diagnostics: [], data: profile,
+    }, protectedInputs)));
+    return true;
+  });
+  if (artifactsDir && !todo.length) return result;
   const cachePath = outputPath(join(outDir, "prepared-media-cache.json"), protectedInputs);
   const cache = optionalJson<Record<string, Hashes | { imageSha256: string }>>(cachePath) ?? {};
-  const result: WorkProfile[] = structuredClone([...profiles]);
-  const needsClips = result.some(profile => profile.atoms.some(atom => atom.atomType === "golden_audio_clip"));
+  const needsClips = todo.some(profile => profile.atoms.some(atom => atom.atomType === "golden_audio_clip"));
   const ffmpeg = mediaMode === "real" && needsClips ? resolveFfmpegBinary() : undefined;
   if (needsClips && mediaMode === "real" && !ffmpeg) throw new Error("ffmpeg is required to prepare real clips");
   const pending: Array<{ weight: number; run: () => Promise<void> }> = [];
@@ -285,7 +313,7 @@ export async function prepareOfflineMedia(
     return { slice: { ...slice, ...hashes, audioSyncStatus }, status: "ready" };
   }
 
-  for (const profile of result) {
+  for (const profile of todo) {
     const workPatch = overlay?.works?.[profile.work.workId];
     if (workPatch) {
       const { errata, ...patch } = workPatch;
@@ -328,6 +356,7 @@ export async function prepareOfflineMedia(
   }
   await runWeightedPool(pending, { concurrency, weight: task => task.weight, worker: task => task.run() });
   if (Object.keys(cache).length) writeJson(cachePath, cache, protectedInputs);
-  for (const profile of result) checkContract("workProfile", profile, profile.work.workId);
+  for (const profile of todo) checkContract("workProfile", profile, profile.work.workId);
+  for (const save of saves) save();
   return result;
 }

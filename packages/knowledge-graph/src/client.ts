@@ -30,6 +30,7 @@ import type {
 } from "@education-software/contracts/graph-protocol";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import { aggregateWorksheets } from "./worksheets.js";
+import type { ReferenceTrackAlignmentRecord } from "./reference-tracks.js";
 import { buildDefaultLessonsAndExerciseSets } from "./exercise-sets.js";
 import { isTeacherOnlyAsset } from "./sanitize.js";
 import { linkColumns, normalizeLemma, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns } from "./schema.js";
@@ -73,6 +74,30 @@ export class SqliteKnowledgeGraphClient implements GraphProtocolClient {
   close(): void {
     this.statements.clear();
     this.db.close();
+  }
+
+  getSeriesReferenceAlignments(seriesId: string, trackDomain?: string): ReferenceTrackAlignmentRecord[] {
+    return this.referenceAlignments({ series_id: seriesId, track_domain: trackDomain });
+  }
+
+  listReferenceTrackAlignments(
+    { subjectId, trackDomain }: { subjectId?: string; trackDomain?: string } = {},
+  ): ReferenceTrackAlignmentRecord[] {
+    return this.referenceAlignments({ subject_id: subjectId, track_domain: trackDomain });
+  }
+
+  private referenceAlignments(filter: Record<string, string | undefined>): ReferenceTrackAlignmentRecord[] {
+    if (!this.statement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reference_track_alignments'").get()) return [];
+    const clauses: string[] = [];
+    const parameters: string[] = [];
+    for (const [column, value] of Object.entries(filter)) {
+      if (value === undefined) continue;
+      clauses.push(`${column} = ?`);
+      parameters.push(value);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    return this.statement(`SELECT data FROM reference_track_alignments ${where} ORDER BY series_id, track_domain`)
+      .all(...parameters).map(row => parseData<ReferenceTrackAlignmentRecord>(row.data));
   }
 
   get graphRevision(): string {

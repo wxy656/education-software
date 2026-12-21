@@ -5,15 +5,17 @@ import { videoScenes, videoLanguage } from "./pipeline/capabilities/pedagogy.js"
 import { node, occurrence, setStory, type Pipeline } from "./step1-pipeline.js";
 import { checkClips, checkTerms, checkThemes, requireValid } from "./step1-validator.js";
 
-export async function peppa(builder: ProfileBuilder, source: EpisodeSource, { bundle, path, genre }: Pipeline) {
+export async function peppa(builder: ProfileBuilder, source: EpisodeSource, { bundle, path, genre, runArtifactNode, artifactsDir }: Pipeline) {
   const episode = addEpisodeAtom(builder, source);
   const { work } = builder.profile;
   const durationMs = episode.durationMs!;
   const cues = source.cleanedCues.filter(c => !c.isIntro);
   const dialogue = cues.map(({ index, startMs, endMs, text }) => ({ cueIndex: index, startMs, endMs, text }));
   const videoPath = path(source.video);
-  const result = await bundle([videoScenes, videoLanguage],
-    { dialogue, wordsPerMinute: source.wordsPerMinute }, (row, finalAttempt) => {
+  const visuals = videoPath ? [{ kind: "video" as const, assetId: source.video.assetId, videoPath, durationMs, cues }] : [];
+  const input = { dialogue, wordsPerMinute: source.wordsPerMinute };
+  const result = await runArtifactNode("video_visual_analysis", { story: videoScenes, context: videoLanguage },
+    { ...input, durationMs }, quality => bundle([videoScenes, videoLanguage], input, (row, finalAttempt) => {
       checkThemes(genre, row, finalAttempt);
       checkClips(cues, durationMs, row.goldenClips, finalAttempt);
       checkTerms(genre, row.concepts, false, finalAttempt);
@@ -27,9 +29,11 @@ export async function peppa(builder: ProfileBuilder, source: EpisodeSource, { bu
       }));
       requireValid(finalAttempt && invalid.length < row.concepts.length, "Invalid cueIndex or surfaceForm: " + JSON.stringify(evidence)
         + "。逐项核对 dialogue 的 cueIndex 和原文，改用该句中连续出现的原文，无法核实的概念请移除。");
-      console.warn(work.workId, "排除无法核对字幕原文的概念", evidence);
+      if (artifactsDir) quality.reviewQueue.push({ workId: work.workId, taskId: videoLanguage.id,
+        reason: "Invalid cueIndex or surfaceForm", evidence });
+      else console.warn(work.workId, "排除无法核对字幕原文的概念", evidence);
       for (const use of invalid) row.concepts.splice(row.concepts.indexOf(use), 1);
-    }, videoPath ? [{ kind: "video", assetId: source.video.assetId, videoPath, durationMs, cues }] : []);
+    }, visuals, undefined, input, undefined, quality), [], visuals);
   setStory(work, result);
   work.discourseProfile = { ...result.discourseProfile, punchline: result.discourseProfile.punchline ?? undefined };
   const clips = result.goldenClips.map((clip, i) => {

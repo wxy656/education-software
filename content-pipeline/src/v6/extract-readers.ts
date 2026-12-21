@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { artifactFilePath, artifactIdOf, computeDigest, evaluateArtifact, writeArtifact } from "../pipeline/artifacts.js";
+import type { PipelineStateDb } from "../pipeline/state-db.js";
+import { syncArtifact } from "./step1-pipeline.js";
 import { promisify } from "node:util";
 import type { GraphConcept, StructuredReaderPack, StructuredReaderPage, StructuredReaderToken } from "@education-software/contracts";
 import { resolveFfmpegBinary } from "../atoms/media-ffmpeg.js";
@@ -9,7 +12,7 @@ import { optionalJson, writeJson } from "./io.js";
 import { alignKnownAudio } from "./pipeline/capabilities/media.js";
 import { readingCapabilities, READER_BATCH_SIZE, runReadingEnrichmentBundle } from "./pipeline/capabilities/reading.js";
 import type { SemanticStageOptions } from "./semantic-cache.js";
-import { renderReaderPages, type PreparedReaderPage } from "./media-render.js";
+import { mediaFingerprint, renderReaderPages, type PreparedReaderPage } from "./media-render.js";
 import { isTeacherMetaConcept } from "@education-software/knowledge-graph";
 import { baseLexeme, concept, normalizePrototype, strategiesFor, taxonomyIds, themesFor } from "./canonical-key.js";
 import { detectNames, normalizeOptions, type ProfileBuilder, unique, wordsIn } from "./profile.js";
@@ -111,7 +114,8 @@ export function extractReader({ profile, atom, asset, learn }: ProfileBuilder, s
   for (const item of source.paperItems ?? []) {
     const conflictNote = source.conflicts?.[item.itemRef];
     const generated = item.assessment && item.sourceAnchor.assetId === source.book.assetId && !conflictNote;
-    atom(item.itemRef, generated ? "reader_quiz_item" : "paper_or_oral_item", "fill_in_blank", lockAnchor(item.sourceAnchor, work.workId), {
+    const suffix = item.itemRef.startsWith(work.workId + ":") ? item.itemRef.slice(work.workId.length + 1) : item.itemRef;
+    atom(suffix, generated ? "reader_quiz_item" : "paper_or_oral_item", "fill_in_blank", lockAnchor(item.sourceAnchor, work.workId), {
       ...(generated && { origin: "ai_derived" }),
       prompt: item.promptText, answerKey: item.answerKey == null ? undefined : String(item.answerKey),
       ...(conflictNote && { conflictFlag: true, conflictNote }),
@@ -196,28 +200,31 @@ const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 export function tokenizeReaderPage(text: string, conceptIndex: ReadonlyMap<string, string> = new Map()) {
   const tokens: StructuredReaderToken[] = [];
   const sentences: StructuredReaderPage["sentences"] = [];
-  const chunks = [...conceptIndex.keys()].filter(key => /[ _]/.test(key))
-    .map(key => ({ words: key.split(/[ _]+/), key })).sort((a, b) => b.words.length - a.words.length);
   for (const { segment } of sentenceSegmenter.segment(text)) {
     const sentenceIndex = sentences.length;
     if (!segment.trim()) continue;
     sentences.push({ sentenceIndex, text: segment.trim() });
-    const start = tokens.length;
     for (const piece of segment.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|\s+|./gu) ?? []) {
       const normalized = normalizePrototype(piece);
       tokens.push({ tokenIndex: tokens.length, text: piece, sentenceIndex, isWord: !!normalized,
         ...(normalized && { normalized }) });
     }
-    for (let i = start; i < tokens.length; i++) {
-      const word = tokens[i].normalized;
-      if (!word) continue;
-      const chunk = chunks.find(({ words }) => words.every((part, j) => tokens[i + j * 2]?.normalized === part
-        && (!j || !tokens[i + j * 2 - 1].text.trim())));
-      const id = conceptIndex.get(chunk?.key ?? word) ?? conceptIndex.get(baseLexeme(word));
-      if (id) tokens[i].conceptId = id;
-    }
   }
+  if (conceptIndex.size) tagReaderTokens(tokens, conceptIndex);
   return { sentences, tokens };
+}
+
+function tagReaderTokens(tokens: StructuredReaderToken[], conceptIndex: ReadonlyMap<string, string>) {
+  const chunks = [...conceptIndex.keys()].filter(key => /[ _]/.test(key))
+    .map(key => ({ words: key.split(/[ _]+/), key })).sort((a, b) => b.words.length - a.words.length);
+  for (const [i, token] of tokens.entries()) {
+    const word = token.normalized;
+    if (!word) continue;
+    const chunk = chunks.find(({ words }) => words.every((part, j) => tokens[i + j * 2]?.normalized === part
+      && tokens[i + j * 2].sentenceIndex === token.sentenceIndex && (!j || !tokens[i + j * 2 - 1].text.trim())));
+    const id = conceptIndex.get(chunk?.key ?? word) ?? conceptIndex.get(baseLexeme(word));
+    if (id) token.conceptId = id;
+  }
 }
 
 async function narration(audioPath?: string) {
@@ -287,44 +294,72 @@ async function timeReader({ pages, durationMs, audioPath, cacheDir, alignMode }:
   return { pages, durationMs: duration };
 }
 
-function restoreEnrichment(pages: StructuredReaderPage[], previous: StructuredReaderPage[]) {
+export type ReaderGlossPage = Pick<StructuredReaderPage, "pageNumber" | "pdfPage" | "half" | "text" | "sentences" | "wordGlosses" | "phraseGlosses">;
+
+export function restoreEnrichment(pages: StructuredReaderPage[], previous: ReaderGlossPage[]) {
   const translations = new Map(previous.flatMap(p => p.sentences.filter(s => s.translationZh)
     .map(s => [normalizePrototype(s.text), s.translationZh] as const)));
   for (const page of pages) {
     const old = previous.find(p => p.pdfPage === page.pdfPage && p.half === page.half)
       ?? previous.find(p => page.text && normalizePrototype(p.text) === normalizePrototype(page.text));
+    if (old?.text && !page.text.trim()) {
+      page.text = old.text;
+      Object.assign(page, tokenizeReaderPage(page.text));
+    }
     if (old?.wordGlosses) page.wordGlosses = old.wordGlosses;
     if (old?.phraseGlosses) page.phraseGlosses = old.phraseGlosses;
     for (const sentence of page.sentences) {
       const key = normalizePrototype(sentence.text);
-      const zh = old?.sentences.find(s => normalizePrototype(s.text) === key)?.translationZh ?? translations.get(key);
+      const matched = old?.sentences[sentence.sentenceIndex];
+      const zh = matched && matched.text === sentence.text ? matched.translationZh
+        : old?.sentences.find(s => normalizePrototype(s.text) === key)?.translationZh ?? translations.get(key);
       if (zh) sentence.translationZh = zh;
     }
   }
 }
 
-export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPath, audioAssetId, audioRelPath,
-  audioPath, durationMs, concepts = [], outDir, readonlyRoots = [], includeCover, coverText, preExtractedPages,
-  cacheDir = join(outDir, ".cache"), alignMode, preserveEnrichment = true, llmConfig, requestJson }:
-  Omit<StructuredReaderPack, "pages" | "pageCount" | "generatedAt"> & Pick<SemanticStageOptions, "llmConfig" | "requestJson"> & {
-    includeCover?: boolean; coverText?: string; preExtractedPages?: PreparedReaderPage[];
-    cacheDir?: string; alignMode?: "whisper" | "silence"; preserveEnrichment?: boolean;
-    pdfPath: string; audioPath?: string; outDir: string; readonlyRoots?: readonly string[];
-    concepts?: readonly Pick<GraphConcept, "conceptId" | "prototype" | "displayText" | "lemma">[];
-  }): Promise<StructuredReaderPack> {
-  const index = new Map<string, string>();
-  for (const c of concepts) {
-    for (const form of [c.prototype, c.displayText, c.lemma]) if (form) index.set(normalizePrototype(form), c.conceptId);
+type ReaderIdentity = Pick<StructuredReaderPack, "workId" | "seriesId" | "title">;
+type ReaderAlignment = Pick<StructuredReaderPack, "pages" | "durationMs" | "audioAssetId" | "audioRelPath">;
+type ReaderAssembly = ReaderIdentity & {
+  outDir: string; readonlyRoots?: readonly string[]; preserveEnrichment?: boolean;
+  concepts?: readonly Pick<GraphConcept, "conceptId" | "prototype" | "displayText" | "lemma">[];
+};
+type AlignmentOptions = ReaderIdentity & Omit<ReaderAlignment, "pages"> & Pick<SemanticStageOptions, "llmConfig" | "requestJson"> & {
+  includeCover?: boolean; coverText?: string; preExtractedPages?: PreparedReaderPage[];
+  cacheDir?: string; alignMode?: "whisper" | "silence";
+  pdfPath: string; audioPath?: string; outDir: string; readonlyRoots?: readonly string[];
+  postDir?: string; force?: boolean; overrideLocked?: boolean; stateDb?: PipelineStateDb;
+};
+
+export function postArtifactPath(postDir: string, type: string, workId: string) {
+  return artifactFilePath(basename(postDir) === "post" ? dirname(postDir) : postDir, "post", type, workId);
+}
+
+export async function alignReaderWork(options: AlignmentOptions): Promise<ReaderAlignment> {
+  const { workId, seriesId, title, pdfPath, audioAssetId, audioRelPath, audioPath, durationMs,
+    outDir, readonlyRoots = [], includeCover = true, coverText, preExtractedPages, cacheDir = join(outDir, ".cache"),
+    alignMode, llmConfig, requestJson, postDir, stateDb, force } = options;
+  const artifactType = "reader-alignments";
+  const filePath = postDir && postArtifactPath(postDir, artifactType, workId);
+  const inputDigest = filePath && computeDigest({ pdf: await mediaFingerprint(pdfPath),
+    audio: audioPath && await mediaFingerprint(audioPath), audioAssetId, audioRelPath, durationMs,
+    includeCover, coverText: includeCover && (coverText ?? title), preExtractedPages, alignMode });
+  if (filePath) {
+    const { status, envelope } = evaluateArtifact<ReaderAlignment>(filePath, inputDigest!, options);
+    if (status === "ready" || status === "locked") {
+      syncArtifact(stateDb, filePath, envelope!);
+      return envelope!.data;
+    }
   }
   const images = await renderReaderPages({ pdfPath, workId, outDir, readonlyRoots,
     includeCover, coverFallbackText: coverText ?? title, preExtractedPages });
   if (!images.some(p => !p.isCover)) throw new Error(`No story pages found in ${pdfPath}`);
-  if (llmConfig) {
+  if (llmConfig || (postDir && requestJson)) {
     const scans = images.filter(p => !p.text.trim());
     for (let offset = 0; offset < scans.length; offset += READER_BATCH_SIZE) {
       const batch = scans.slice(offset, offset + READER_BATCH_SIZE);
       const result = await runReadingEnrichmentBundle({
-        stage: { llmConfig, requestJson, cacheDir, readonlyRoots, semanticMode: "llm" },
+        stage: { llmConfig, requestJson, cacheDir, readonlyRoots, semanticMode: "llm" }, force,
         capabilities: readingCapabilities.filter(c => c.id === "ocr_page_text"), scope: `${workId}:scan-${offset}`,
         images: batch.map(p => join(outDir, p.imageRelPath)),
         pages: batch.map(({ pageNumber }) => ({ pageNumber, sentences: [], words: [] })),
@@ -333,17 +368,40 @@ export async function buildStructuredReaderPack({ workId, seriesId, title, pdfPa
     }
   }
   const timing = await timeReader({ durationMs, audioPath, cacheDir, alignMode,
-    pages: images.map(page => ({ ...page, ...tokenizeReaderPage(page.text, index) })) });
-  const { pages } = timing;
-  const previous = preserveEnrichment && loadStructuredReaderPack(outDir, workId);
+    pages: images.map(page => ({ ...page, ...tokenizeReaderPage(page.text) })) });
+  const data: ReaderAlignment = { pages: timing.pages, ...(timing.durationMs && { durationMs: timing.durationMs }),
+    ...(audioAssetId && { audioAssetId }), ...(audioRelPath && { audioRelPath }) };
+  if (filePath) {
+    syncArtifact(stateDb, filePath, writeArtifact(filePath, {
+      artifactId: artifactIdOf("post", artifactType, workId), stage: "post", artifactType, workId,
+      seriesKey: seriesId.replace(/^series:/, ""), producerNode: "align-reader", producerVersion: "1",
+      inputDigest: inputDigest!, dependencies: {}, diagnostics: [], data,
+    }, readonlyRoots));
+  }
+  return data;
+}
+
+export function assembleStructuredReaderPack({ workId, seriesId, title, alignment, enrichment, concepts = [],
+  outDir, readonlyRoots, preserveEnrichment = true }: ReaderAssembly & {
+    alignment: ReaderAlignment; enrichment?: { pages: ReaderGlossPage[] };
+  }): StructuredReaderPack {
+  const index = new Map<string, string>();
+  for (const c of concepts) {
+    for (const form of [c.prototype, c.displayText, c.lemma]) if (form) index.set(normalizePrototype(form), c.conceptId);
+  }
+  const pages = structuredClone(alignment.pages);
+  const previous = enrichment ?? (preserveEnrichment && loadStructuredReaderPack(outDir, workId));
   if (previous) restoreEnrichment(pages, previous.pages);
-  durationMs = timing.durationMs;
-  const pack: StructuredReaderPack = { workId, seriesId, title, pages, pageCount: pages.length,
-    ...(audioAssetId && { audioAssetId }), ...(audioRelPath && { audioRelPath }),
-    ...(durationMs && { durationMs }), generatedAt: new Date().toISOString() };
+  if (index.size) for (const page of pages) tagReaderTokens(page.tokens, index);
+  const pack: StructuredReaderPack = { workId, seriesId, title, ...alignment, pages, pageCount: pages.length,
+    generatedAt: new Date().toISOString() };
   checkContract("structuredReaderPack", pack, workId);
   writeJson(join(outDir, workId + ".json"), pack, readonlyRoots);
   return pack;
+}
+
+export async function buildStructuredReaderPack(options: AlignmentOptions & ReaderAssembly): Promise<StructuredReaderPack> {
+  return assembleStructuredReaderPack({ ...options, alignment: await alignReaderWork(options) });
 }
 
 export function loadStructuredReaderPack(readerPacksDir: string, workId: string): StructuredReaderPack | null {

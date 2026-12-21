@@ -10,13 +10,17 @@ import { outputPath } from "../output-path.js";
 import {
   executePipelineStep, ITEM_BATCH_SIZE, speechDefaults, type DigitizedItems,
 } from "./pipeline/capabilities/index.js";
+import { artifactIdOf, computeDigest, evaluateArtifact, writeArtifact } from "../pipeline/artifacts.js";
+import type { PipelineStateDb } from "../pipeline/state-db.js";
+import { postArtifactPath } from "./extract-readers.js";
+import { fulfilled, syncArtifact } from "./step1-pipeline.js";
 import { writeJson } from "./io.js";
 import { mediaFingerprint } from "./media-render.js";
 import { renderItemIllustration } from "./offline-media-prep.js";
 import type { OpenAiJsonRequester } from "./openai-llm.js";
 import { semanticHash } from "./semantic-cache.js";
 import type { ResolvedOpenAiConfig } from "./semantic-config.js";
-import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY } from "./task-scheduler.js";
+import { createLimiter, DEFAULT_PIPELINE_CONCURRENCY, type TaskLimiter } from "./task-scheduler.js";
 
 export interface DigitizeV23Options {
   graphDb: string;
@@ -32,6 +36,12 @@ export interface DigitizeV23Options {
   ttsBaseUrl?: string;
   ttsApiKey?: string;
   concurrency?: number;
+  postDir?: string;
+  force?: boolean;
+  overrideLocked?: boolean;
+  stateDb?: PipelineStateDb;
+  runLlm?: TaskLimiter;
+  runTts?: TaskLimiter;
 }
 
 function addReaderQuizzes(pkg: KnowledgeGraphPackage, selected: Set<string>) {
@@ -115,6 +125,26 @@ async function synthesize(item: ExerciseItem, options: DigitizeV23Options, serie
   item.audioSource = "synthesized_tts";
 }
 
+type Digitized = DigitizedItems["items"][number];
+type WorkItems = { items: Record<string, { itemDigest: string; digitized: Digitized }> };
+
+function applyDigitized(item: ExerciseItem, { atomId, options, correctOptionIds, ...fields }: Digitized) {
+  if (fields.oralRubric?.sampleResponse === null) {
+    fields.oralRubric = { ...fields.oralRubric };
+    Reflect.deleteProperty(fields.oralRubric, "sampleResponse");
+  }
+  Object.assign(item, Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)));
+  if (fields.matchingPairs && item.interactionFormId === "match_pairs" && item.modality === "objective") {
+    item.modality = "matching";
+    delete item.options;
+    delete item.correctOptionIds;
+  } else if ((item.modality === "objective" || item.modality === "listening") && options && options.length >= 2
+    && correctOptionIds?.length && correctOptionIds.every(id => options.some(option => option.optionId === id))) {
+    item.options = options;
+    item.correctOptionIds = correctOptionIds;
+  }
+}
+
 function counts(values: string[]) {
   const result: Record<string, number> = {};
   for (const value of values) result[value] = (result[value] ?? 0) + 1;
@@ -133,7 +163,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   const semantic = { semanticMode: "llm" as const, requestJson, readonlyRoots: [mediaRoot],
     llmConfig: local ? { ...llmConfig, timeoutMs: Math.max(llmConfig.timeoutMs, 300_000) } : llmConfig,
     cacheDir: options.llmCacheDir ?? join(outDir, ".llm-cache") };
-  const stage = { ...semantic, runLimited: limit };
+  const stage = { ...semantic, runLimited: options.runLlm ?? limit };
   const common = { stage, stageName: "v23-digitize", taxonomyVersions: pkg.taxonomies.versions, fetchImpl };
 
   const mappedVideoUnits: string[] = [];
@@ -172,7 +202,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
   const assets = new Map(pkg.resourceAssets.map(asset => [asset.assetId, asset.localRelPath]));
   const all = exerciseSets.flatMap(set => set.sections.flatMap(section => section.items));
   const items = [...new Set(all)];
-  const batches = new Map<string, ExerciseItem[]>();
+  const byWork = new Map<string, ExerciseItem[]>();
   const imageJobs = new Map<string, Promise<boolean>>();
   const audioJobs = new Map<string, Promise<void>>();
   await Promise.all(items.map(item => limit(async () => {
@@ -183,7 +213,7 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
       await illustrate(item, atom, anchor.localRelPath ?? assets.get(anchor.assetId), options, workSeriesKey(atom.workId), imageJobs);
     }
   })));
-  if (llmConfig || requestJson) for (const item of items) {
+  if (llmConfig || requestJson || options.postDir) for (const item of items) {
     const atom = atoms.get(item.atomId)!;
     const match = item.interactionFormId === "match_pairs";
     const needsPaper = atom.atomType === "paper_or_oral_item" && (
@@ -191,52 +221,92 @@ export async function digitizeV23Graph(options: DigitizeV23Options) {
       || match || item.interactionFormId === "word_card_reorder");
     if (!needsPaper && !(item.modality === "listening" && !item.audioAssetId)
       && !(match && !item.matchingPairs) && item.modality !== "ai_oral_retell") continue;
-    const key = `${atom.workId}:${item.sourceAnchor.assetId}:${item.sectionNo}`;
-    if (!batches.has(key)) batches.set(key, []);
-    batches.get(key)!.push(item);
+    if (!byWork.has(atom.workId)) byWork.set(atom.workId, []);
+    byWork.get(atom.workId)!.push(item);
   }
-  const jobs = [];
-  for (const [scope, rows] of batches) for (let offset = 0; offset < rows.length; offset += ITEM_BATCH_SIZE) {
-    const batch = rows.slice(offset, offset + ITEM_BATCH_SIZE);
-    const images = [...new Set(batch.flatMap(item => item.imageRelPath ? [join(outDir, item.imageRelPath)] : []))].slice(0, 3);
-    jobs.push((async () => {
-      let result;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const slices = await executePipelineStep({ capabilityIds: ["digitize_assessment_items"] }, { ...common,
-            schemaName: "v23_exercise_items", scope: `${scope}:${offset}`, images,
-            input: { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) } });
-          result = slices.digitize_assessment_items as DigitizedItems;
-          break;
-        } catch (error) {
-          if (attempt === 1) {
-            console.warn(`Skipping LLM enrichment for ${scope}:${offset}: ${error instanceof Error ? error.message : String(error)}`);
-            return;
+  const jobs: (() => Promise<void>)[] = [];
+  for (const [workId, rows] of byWork) {
+    const { postDir, stateDb, force } = options;
+    const artifactType = "digitized-items";
+    const filePath = postDir && postArtifactPath(postDir, artifactType, workId);
+    const digests: Record<string, string> = {};
+    if (filePath) for (const item of rows) {
+      const { atomId, prompt, passage, instruction, interactionFormId, sourceAnchor, imageRelPath } = item;
+      const atom = atoms.get(atomId)!;
+      digests[atomId] = computeDigest({ prompt, passage, instruction, interactionFormId, sourceAnchor,
+        options: item.options, correctOptionIds: item.correctOptionIds, sourcePrompt: atom.prompt, sourceOptions: atom.options,
+        answerKey: atom.answerKey, modality: item.modality, audioScript: item.audioScript,
+        draft: atom.preparedAdaptationDraft, image: imageRelPath && await mediaFingerprint(join(outDir, imageRelPath)) });
+    }
+    const inputDigest = computeDigest(digests);
+    const existing = filePath ? evaluateArtifact<WorkItems>(filePath, inputDigest, options) : undefined;
+    const locked = existing?.status === "locked";
+    const data: WorkItems = { items: {} };
+    const batches = new Map<string, ExerciseItem[]>();
+    for (const item of rows) {
+      const saved = existing?.envelope?.data.items[item.atomId];
+      if (saved && (locked || (!force && saved.itemDigest === digests[item.atomId]))) {
+        data.items[item.atomId] = saved;
+        applyDigitized(item, saved.digitized);
+        continue;
+      }
+      if (locked || !(llmConfig || requestJson)) continue;
+      const key = filePath ? workId : `${workId}:${item.sourceAnchor.assetId}:${item.sectionNo}`;
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key)!.push(item);
+    }
+    function save() {
+      if (!filePath) return;
+      const envelope = writeArtifact(filePath, {
+        artifactId: artifactIdOf("post", artifactType, workId), stage: "post", artifactType, workId,
+        seriesKey: workSeriesKey(workId), producerNode: "digitize-items", producerVersion: "1",
+        inputDigest, dependencies: {}, diagnostics: [], data,
+      }, [mediaRoot]);
+      syncArtifact(stateDb, filePath, envelope, Object.keys(data.items).length < Object.keys(digests).length);
+    }
+    if (!batches.size && existing?.envelope) {
+      const partial = Object.keys(data.items).length < Object.keys(digests).length;
+      if (existing.status === "stale" && !partial) save();
+      else syncArtifact(stateDb, filePath!, existing.envelope, partial);
+    }
+    for (const [scope, group] of batches) for (let offset = 0; offset < group.length; offset += ITEM_BATCH_SIZE) {
+      const batch = group.slice(offset, offset + ITEM_BATCH_SIZE);
+      const images = [...new Set(batch.flatMap(item => item.imageRelPath ? [join(outDir, item.imageRelPath)] : []))];
+      jobs.push(async () => {
+        let result;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const slices = await executePipelineStep({ capabilityIds: ["digitize_assessment_items"] }, { ...common,
+              schemaName: "v23_exercise_items", scope: `${scope}:${offset}`, images: filePath ? images : images.slice(0, 3), force,
+              input: { items: batch.map(item => ({ ...item, sourcePrompt: atoms.get(item.atomId)?.prompt })) } });
+            result = slices.digitize_assessment_items as DigitizedItems;
+            break;
+          } catch (error) {
+            if (filePath) throw error;
+            if (attempt === 1) {
+              console.warn(`Skipping LLM enrichment for ${scope}:${offset}: ${error instanceof Error ? error.message : String(error)}`);
+              return;
+            }
           }
         }
-      }
-      if (!result) return;
-      const pending = new Map(batch.map(item => [item.atomId, item]));
-      for (const { atomId, options, correctOptionIds, ...fields } of result.items) {
-        const item = pending.get(atomId);
-        if (!item) continue;
-        pending.delete(atomId);
-        if (fields.oralRubric?.sampleResponse === null) Reflect.deleteProperty(fields.oralRubric, "sampleResponse");
-        Object.assign(item, Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null)));
-        if (fields.matchingPairs && item.interactionFormId === "match_pairs" && item.modality === "objective") {
-          item.modality = "matching";
-          delete item.options;
-          delete item.correctOptionIds;
-        } else if ((item.modality === "objective" || item.modality === "listening") && options && options.length >= 2
-          && correctOptionIds?.length && correctOptionIds.every(id => options.some(option => option.optionId === id))) {
-          item.options = options;
-          item.correctOptionIds = correctOptionIds;
+        const pending = new Map(batch.map(item => [item.atomId, item]));
+        for (const digitized of result!.items) {
+          const { atomId } = digitized;
+          const item = pending.get(atomId);
+          if (!item) continue;
+          pending.delete(atomId);
+          applyDigitized(item, digitized);
+          if (filePath) data.items[atomId] = { itemDigest: digests[atomId], digitized };
         }
-      }
-    })());
+        save();
+        if (filePath && pending.size) throw new Error(`Missing digitized items: ${[...pending.keys()].join(", ")}`);
+      });
+    }
   }
-  await Promise.all(jobs);
-  await Promise.all(items.filter(item => item.modality === "listening").map(item => limit(() => synthesize(item, options, workSeriesKey(atoms.get(item.atomId)!.workId), audioJobs))));
+  (await Promise.allSettled(jobs.map(run => run()))).forEach(fulfilled);
+  const runTts = options.runTts ?? limit;
+  await Promise.all(items.filter(item => item.modality === "listening").map(item =>
+    runTts(() => synthesize(item, options, workSeriesKey(atoms.get(item.atomId)!.workId), audioJobs))));
   for (const set of exerciseSets) set.modalityCounts = counts(set.sections.flatMap(section => section.items.map(item => item.modality)));
   const validation = validateElectronicExerciseSets(exerciseSets);
   if (!validation.ok) throw new Error(validation.errors.join("; "));

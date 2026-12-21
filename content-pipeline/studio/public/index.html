@@ -14,6 +14,12 @@
   <button data-act="intake" class="primary">＋ 接入新资料</button>
   <button data-act="config">模型与语音配置</button>
 </header>
+<div id="scheduler" class="bar">
+  <select id="strategy" aria-label="调度策略">
+    <option value="balanced">均衡</option><option value="module_first">模块优先</option><option value="work_first">作品优先</option>
+  </select>
+  <div id="pools"></div>
+</div>
 <aside>
   <h2>资料系列 <small id="count"></small></h2>
   <button data-act="legacy" hidden>初始化存量 5 套计划</button>

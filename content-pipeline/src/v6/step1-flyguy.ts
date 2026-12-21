@@ -5,13 +5,15 @@ import { chapterStory, chapterLanguage, chapterScaffolds } from "./pipeline/capa
 import { node, occurrence, setStory, type Pipeline } from "./step1-pipeline.js";
 import { checkIds, checkPage, checkTerms, checkThemes, requireValid } from "./step1-validator.js";
 
-export async function flyGuy(builder: ProfileBuilder, source: ChapterSource, { bundle, pdf, genre }: Pipeline) {
+export async function flyGuy(builder: ProfileBuilder, source: ChapterSource, { bundle, pdf, genre, runArtifactNode }: Pipeline) {
   const { chapters, pageText, book } = source;
   const { work } = builder.profile;
   const pages = chapters.flatMap(ch => pdf(book, pageText.filter(p => p.pdfPage >= ch.startPdfPage &&
     p.pdfPage <= ch.endPdfPage).map(p => p.pdfPage)));
-  const result = await bundle([chapterStory, chapterLanguage, chapterScaffolds], { chapters, pageText },
-    (row, finalAttempt) => {
+  const input = { chapters, pageText };
+  const result = await runArtifactNode("chapter_visual_analysis",
+    { story: chapterStory, context: chapterLanguage, scaffolds: chapterScaffolds }, input,
+    quality => bundle([chapterStory, chapterLanguage, chapterScaffolds], input, (row, finalAttempt) => {
       checkThemes(genre, row, finalAttempt);
       checkIds("strategies", row.strategyIds);
       requireValid(row.strategyIds.length <= 2, "Keep at most two strategies");
@@ -28,7 +30,7 @@ export async function flyGuy(builder: ProfileBuilder, source: ChapterSource, { b
       }
       requireValid(row.checkpoints.length === chapters.length && new Set(row.checkpoints.map(c => c.chapterNo)).size === chapters.length,
         "Provide one checkpoint per chapter");
-    }, pages);
+    }, pages, undefined, input, undefined, quality), [], pages);
   const { concepts, checkpoints } = result;
   extractChapters(builder, { ...source, difficultyBand: undefined, checkpoints: checkpoints.map(c => ({
     ...c, expectedKeyPointsZh: { answers: c.expectedKeyPointsZh },

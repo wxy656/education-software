@@ -33,8 +33,11 @@ const roots = {
 const shared = resolve(roots.contentRoot, "user-data/pipeline-config.json");
 const configPath = env.PIPELINE_CONFIG_PATH ? resolve(env.PIPELINE_CONFIG_PATH)
   : existsSync(shared) ? shared : resolve(roots.runtimeDir, "pipeline-config.json");
+const automatic = process.argv[2] === "--auto"
+  ? (await import("./auto.js")).createSupervisor(process.argv.slice(3), roots.preparedDir, configPath)
+  : undefined;
 const server = createStudioServer({
-  ...roots, configPath,
+  ...roots, configPath, automatic,
   async intakeTaskRunner(input) {
     const config = readConfig(configPath);
     const llmConfig = config.llm.apiKey || env[config.llm.apiKeyEnv]
@@ -53,6 +56,11 @@ server.once("error", async (error: NodeJS.ErrnoException) => {
   const health = await fetch(url + "/api/studio/health", { signal: AbortSignal.timeout(2000), redirect: "error" })
     .then(response => response.ok ? response.json() : null).catch(() => null);
   if (health?.ok && Object.entries(roots).every(([key, path]) => health[key] === path)) {
+    if (automatic || health.automatic) {
+      console.error("端口已被占用，未启动新工作台或切换运维模式。");
+      process.exitCode = 1;
+      return;
+    }
     console.log(`内容生产工作台已在运行，请直接打开 ${url}`);
     return;
   }
@@ -62,4 +70,6 @@ server.once("error", async (error: NodeJS.ErrnoException) => {
 server.listen(port, host, () => {
   const address = server.address();
   console.log(`内容生产工作台 http://${host}:${typeof address === "object" && address?.port}`);
+  automatic?.start();
 });
+server.once("close", () => automatic?.stop());

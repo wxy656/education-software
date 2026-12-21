@@ -21,6 +21,7 @@ import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
 import { planSeries, scanSeries } from "../intake/intake-planner.js";
 import { discoverSeriesPlans, readSeriesPlan, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
 import { runLayer0Task, resolveLayer0Asr, type Extraction } from "../pipeline/layer0-runner.js";
+import { loadReferenceTrackAlignments, runReferenceTrackAlignments } from "../pipeline/reference-tracks.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
 import { optionalJson, readJson, writeJson } from "./io.js";
@@ -29,6 +30,7 @@ import type { PreparedReaderPage } from "./media-render.js";
 import { buildStructuredReaderPack } from "./extract-readers.js";
 import { enrichReaderPacks } from "./enrich-readers.js";
 import { digitizeV23Graph } from "./digitize-v23.js";
+import { readStep1Override, repairStep1 } from "./step1-repair.js";
 import { repairPu1 } from "./repair-pu1.js";
 import { prepareOfflineMedia } from "./offline-media-prep.js";
 import { cleanSourceBundles, ENGLISH_SERIES, seriesId } from "./step0-clean.js";
@@ -56,6 +58,7 @@ const commands = {
   "prepare-videos": ["graph-db", "media-root", "out-dir", "series", "concurrency", "force"],
   step0: ["semantic-mode", "prepared-dir", "media-root", "out-dir", ...selectionArgs],
   step1: ["in-dir", "out-dir", "media-root", "concurrency", ...semanticArgs],
+  "repair-step1": ["in-dir", "out-dir", "work-ids", "config", "llm-base-url", "llm-model", "media-root", "llm-cache-dir"],
   "prep-media": ["concurrency", "in-dir", "media-root", "out-dir", "media-mode", "errata"],
   step2: ["prepared-dir", "concurrency", "in-dir", "out-dir", ...semanticArgs],
   step3: ["concurrency", "in-dir", "out-dir", "prepared-dir", "series", "base-graph", ...semanticArgs],
@@ -83,6 +86,7 @@ const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command
   prepare-videos --graph-db <sqlite> --media-root <dir> --out-dir <dir> [--series <ids>] [--concurrency <n>] [--force]
   step0 --prepared-dir <dir> --media-root <dir> --out-dir <dir> [selection options] [--semantic-mode rule|llm]
   step1 --in-dir <step0Dir> --out-dir <dir> [--media-root <dir>] [--concurrency <n>] [semantic options]
+  repair-step1 --in-dir <step0Dir> --out-dir <step1Dir> --config <file> [--work-ids <csv>] [--media-root <dir>]
   prep-media --in-dir <step1Dir> --media-root <dir> --out-dir <dir> [--concurrency <n>] [--media-mode real|synthetic] [--errata <path>]
   step2 --in-dir <step1OrPreppedDir> --out-dir <dir> [--concurrency <n>] [semantic options]
   step3 --in-dir <step2Dir> --out-dir <dir> [--series <id> --prepared-dir <dir> [--base-graph <sqlite>]] [--concurrency <n>] [semantic options]
@@ -262,7 +266,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return;
   }
   const semantic = resolvePipelineConfig({
-    configPath: value("config"), modeOverride: command === "step0" ? undefined : value("semantic-mode"),
+    configPath: value("config"), modeOverride: command === "repair-step1" ? "llm" : command === "step0" ? undefined : value("semantic-mode"),
     concurrencyOverride: value("concurrency"),
     llmOverride: { baseUrl: value("llm-base-url"), model: value("llm-model") },
     defaultMode: command === "check-llm" ? "llm" : "rule",
@@ -315,19 +319,39 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   };
   const step1 = async (bundles: CleanSourceBundle[], directory: string) => {
     console.log(`step1: ${bundles.length} works · ${scheduler.concurrency} workers (LPT)`);
-    const profiles = await runWeightedPool(bundles, {
+    const failures: { workId: string; error: string }[] = [];
+    const results = await runWeightedPool(bundles, {
       concurrency: scheduler.concurrency, weight: estimateWorkWeight,
-      worker: bundle => extractWorkProfileAsync(bundle, semanticOptions),
+      worker: async bundle => {
+        try {
+          const override = llmConfig && readStep1Override(directory, bundle, quality);
+          return override ?? await extractWorkProfileAsync(bundle, { ...semanticOptions, artifactsDir: directory });
+        } catch (error) {
+          const failure = { workId: bundle.work.workId, error: error instanceof Error ? error.message : String(error) };
+          failures.push(failure);
+          write(directory, "failed-works.json", failures);
+          console.error("step1 failed", failure);
+        }
+      },
       onDone: ({ item, workerId, done, total }) => console.log(`step1 [W${workerId} · ${done}/${total}] ${item.work.workId}`),
     });
+    write(directory, "quality-report.json", quality.toReport());
+    const profiles = results.filter(profile => profile !== undefined);
+    if (failures.length) {
+      write(directory, "work-profiles.partial.json", profiles);
+      throw new Error(`step1: ${failures.length}/${bundles.length} failed, see failed-works.json: ` +
+        failures.map(f => f.workId).join(", ") + " — " + failures[0].error);
+    }
     write(directory, "genres.json", Object.fromEntries(bundles.map(b => [b.work.seriesId, b.genre])));
     write(directory, files.profiles, profiles);
-    write(directory, "quality-report.json", quality.toReport());
+    rmSync(outputPath(join(directory, "work-profiles.partial.json"), readonlyRoots), { force: true });
+    rmSync(outputPath(join(directory, "failed-works.json"), readonlyRoots), { force: true });
     write(directory, files.semantic, semanticMeta);
     return profiles;
   };
   const prep = async (profiles: WorkProfile[], input: string, directory: string) => {
     const prepared = await prepareOfflineMedia(profiles, {
+      artifactsDir: directory,
       concurrency: scheduler.mediaConcurrency,
       mediaRoot: requireArg("media-root"), outDir: directory, mediaMode, errataOverlayPath: value("errata"), readonlyRoots,
     });
@@ -356,7 +380,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
       weight: series => estimateSeriesWeight(seriesProfiles(series.seriesId), series.genre),
       worker: async series => {
         const graph = await buildSeriesGraphAsync(series, seriesProfiles(series.seriesId),
-          DEFAULT_ENGLISH_TAXONOMIES, semanticOptions);
+          DEFAULT_ENGLISH_TAXONOMIES, { ...semanticOptions, artifactsDir: directory });
         carryMedia(graph.atoms, input, directory, readonlyRoots);
         const key = plans.find(p => p.seriesId === series.seriesId)?.seriesKey ?? series.seriesId.replace(/^series:/, "");
         const file = join(files.graphs, encodeURIComponent(key) + ".json");
@@ -373,7 +397,10 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     write(directory, files.semantic, combineSemantic(semanticMeta, stageMeta(input)));
   };
   const step3 = async (graphs: SeriesGraph[], directory: string) => {
-    const bridge = await buildShelfBridgeWithMode(graphs, semanticOptions);
+    const [bridge] = await Promise.all([
+      buildShelfBridgeWithMode(graphs, semanticOptions),
+      runReferenceTrackAlignments({ seriesGraphs: graphs, step3Dir: directory, readonlyRoots }),
+    ]);
     write(directory, files.bridge, bridge);
     write(directory, files.semantic, semanticMeta);
     return bridge;
@@ -392,7 +419,12 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const current = new Set(graphs.filter(g => !mediaSeries || mediaSeries.has(g.series.seriesId))
       .flatMap(g => g.works.map(w => w.workId)));
     carryMedia(pkg.atoms.filter(a => current.has(a.workId)), source, directory, readonlyRoots);
-    writeKnowledgeGraphSqlite(path, pkg);
+    const packed = new Set(pkg.series.map(series => series.seriesId));
+    const bridgePath = value("step3-file");
+    const step3Dir = bridgePath ? dirname(bridgePath) : existsSync(join(directory, "step3/reference-tracks"))
+      ? join(directory, "step3") : join(dirname(source), "step3");
+    const alignments = loadReferenceTrackAlignments(step3Dir).filter(row => packed.has(row.seriesId));
+    writeKnowledgeGraphSqlite(path, pkg, alignments);
     writeJson(metaPath, {
       builtAt: pkg.generatedAt, ...provenance, seriesIds: pkg.series.map(series => series.seriesId),
       workCount: pkg.works.length, atomCount: pkg.atoms.length, conceptCount: pkg.concepts.length,
@@ -479,6 +511,13 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   switch (command) {
     case "step0": step0(outDir); break;
     case "step1": await step1(load<CleanSourceBundle>(requireArg("in-dir"), files.bundles, "cleanSourceBundle"), outDir); break;
+    case "repair-step1": {
+      const bundles = load<CleanSourceBundle>(requireArg("in-dir"), files.bundles, "cleanSourceBundle");
+      const summary = await repairStep1(bundles, outDir, semanticOptions, workIds);
+      console.log(JSON.stringify(summary));
+      if (summary.failed || summary.errors) throw new Error("Step 1 repair incomplete. See failed-works.json and quality-report.json");
+      break;
+    }
     case "prep-media": {
       const input = requireArg("in-dir");
       await prep(load<WorkProfile>(input, files.profiles, "workProfile"), input, outDir);

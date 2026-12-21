@@ -55,27 +55,64 @@ export function requireValid(value: unknown, message: string): asserts value {
   if (!value) throw new InvalidSemanticJson(message);
 }
 
+export class Validation {
+  private errors: string[] = [];
+  private review = false;
+
+  check(run: () => void) {
+    try { run(); }
+    catch (error) {
+      if (!(error instanceof InvalidSemanticJson)) throw error;
+      this.review ||= error instanceof Review;
+      this.errors.push(error.message);
+    }
+  }
+
+  require(valid: unknown, message: string) {
+    if (!valid) this.errors.push(message);
+  }
+
+  suggest(message: string) {
+    this.review = true;
+    this.errors.push(message);
+  }
+
+  finish() {
+    if (this.errors.length) throw new (this.review ? Review : InvalidSemanticJson)(this.errors.join("\n"));
+  }
+}
+
 export function checkPu1Coverage(guides: TextbookSource["documents"], row: {
   targets: unknown[]; concepts: { subtype: string; prototype: string }[];
-}) {
+}, onShortfall?: (reason: string) => void) {
+  const errors = new Validation();
   const count = guides.reduce((n, g) => n + (g.vocabulary?.length ?? 0), 0);
   if (count >= 10) {
     const minimum = Math.min(10, Math.ceil(count * 0.4));
-    requireValid(row.targets.length >= minimum, "Expected at least " + minimum + " syllabus targets");
-    requireValid(new Set(row.concepts.map(c => normalizePrototype(c.prototype))).size >= minimum,
-      "Expected at least " + minimum + " distinct normalized concepts");
+    const distinct = new Set(row.concepts.map(c => normalizePrototype(c.prototype))).size;
+    if (row.targets.length < minimum || distinct < minimum) {
+      const words = guides.map(g => ({ assetId: g.assetId, terms: g.vocabulary?.map(v => v.term ?? v.displayText) }));
+      const field = row.targets.length < minimum ? "syllabus targets" : "distinct normalized concepts";
+      const reason = `Expected at least ${minimum} ${field}. Got ${row.targets.length} targets, ${distinct} distinct concepts. `
+        + `分别列出至少 ${minimum} 个不同的教学目标，每个词单列一个 target，给出独立的 concept 和从 0 开始的 targetIndex。不要按主题合并。保留语法目标。原始词表：${JSON.stringify(words)}`;
+      if (onShortfall && distinct) onShortfall(reason);
+      else errors.require(false, reason);
+    }
   }
-  if (guides.some(g => g.grammar?.length)) requireValid(row.concepts.some(c => c.subtype === "grammar" || c.subtype === "pragmatics"),
+  if (guides.some(g => g.grammar?.length)) errors.require(row.concepts.some(c => c.subtype === "grammar" || c.subtype === "pragmatics"),
     "Guide grammar requires a grammar or pragmatics concept");
+  errors.finish();
 }
 
 export function checkIds(table: Table, ids: string[]) {
-  for (const id of ids) requireValid(taxonomyIds(table, [id]).length, "Invalid " + table + " ID: " + id);
+  const invalid = ids.filter(id => !taxonomyIds(table, [id]).length);
+  requireValid(!invalid.length, "Invalid " + table + " ID: " + invalid.join(", "));
 }
 
 export function checkThemes(genre: ContentGenre, row: {
   primaryThemeId: string; secondaryThemeIds: string[];
 }, clamp = false) {
+  if (clamp) row.secondaryThemeIds = taxonomyIds("themes", row.secondaryThemeIds);
   const { primaryThemeId, secondaryThemeIds } = row;
   const ids = [primaryThemeId, ...secondaryThemeIds];
   checkIds("themes", ids);
@@ -91,31 +128,36 @@ const lightVerbs = new Set(("look put get go come take make have give play turn 
 
 type Term = { subtype: string; prototype: string; taxonomyRuleId: string | null };
 export function checkTerms(genre: ContentGenre, terms: Term[], official = false, finalAttempt = false) {
+  const errors = new Validation();
   const live = new Set<string>();
   const chunks = terms.filter(t => t.subtype === "chunk").map(t => normalizePrototype(t.prototype));
-  for (const { subtype, prototype, taxonomyRuleId } of terms) {
+  for (const term of terms) {
+    const { subtype, prototype, taxonomyRuleId } = term;
     const key = normalizePrototype(prototype);
-    requireValid(key, "Empty prototype: " + prototype);
+    errors.require(key, "Empty prototype: " + prototype);
     if (taxonomyRuleId !== null) {
       const tables: Table[] = subtype === "phonics" ? ["phonicsRules"] : subtype === "pragmatics" ? ["pragmaticsFunctions"]
         : subtype === "grammar" ? ["grammarRules"] : ["grammarRules", "phonicsRules", "pragmaticsFunctions"];
-      requireValid(tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length),
+      const valid = tables.some(table => taxonomyIds(table, [taxonomyRuleId]).length);
+      if (!valid && finalAttempt) term.taxonomyRuleId = null;
+      else errors.require(valid,
         `Invalid ${subtype} rule ID: ${taxonomyRuleId} (must be in ${tables.join("/")} or null)`);
     }
     if (official || finalAttempt) continue;
     if (genre === "chapter_book" && [key, taxonomyRuleId].includes("past_simple_narrative")) {
-      throw new Review("Remove generic past_simple_narrative");
+      errors.suggest("Remove generic past_simple_narrative");
     }
     if (["grammar", "pragmatics"].includes(subtype)) live.add(key);
     if (/^(oh|ah|uh|um|hmm|ha|haha|wow|hey|ok|okay|yeah|yes|no|well|oink|snort|peppa|george|mummy|daddy|the|a|an|it|is|are|i|you)$/.test(key)) {
-      throw new Review("Remove conversational noise: " + prototype);
+      errors.suggest("Remove conversational noise: " + prototype);
     }
     if (subtype === "chunk" || inferLexicalFeature(key, "lexeme") !== "content_word" || lightVerbs.has(key)) {
       const container = chunks.find(chunk => chunk !== key && ("_" + chunk + "_").includes("_" + key + "_"));
-      if (container) throw new Review(`Review possible chunk fragment: ${prototype} overlaps with chunk ${container}; remove the shorter fragment or unify both to one prototype`);
+      if (container) errors.suggest(`Review possible chunk fragment: ${prototype} overlaps with chunk ${container}; remove the shorter fragment or unify both to one prototype`);
     }
   }
-  if (live.size > 2) throw new Review("Keep at most two demonstrated grammar/pragmatics targets");
+  if (live.size > 2) errors.suggest("Keep at most two demonstrated grammar/pragmatics targets");
+  errors.finish();
 }
 
 function containsSpan(text: string, span: string) {
@@ -127,33 +169,32 @@ function containsSpan(text: string, span: string) {
   return Boolean(n) && ` ${h} `.includes(` ${n} `);
 }
 
-function hasReorderedLine(pageText: string, quote: string): boolean {
-  const lower = quote.toLowerCase();
-  const tokens = lower.match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (tokens.length < 2) return false;
-  const words = lower.match(/\p{L}{3,}/gu) ?? [];
-  const needed = new Map<string, number>();
-  for (const char of tokens.join("")) needed.set(char, (needed.get(char) ?? 0) + 1);
-
-  const lines = pageText.toLowerCase().split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
-  return lines.some((line, i) => {
-    const window = lines[i + 1] ? line + " " + lines[i + 1] : line;
-    if (words.filter(word => !window.includes(word)).length > 1) return false;
-    const remaining = new Map(needed);
-    for (const char of window) {
-      const count = remaining.get(char);
-      if (count === 1) remaining.delete(char);
-      else if (count) remaining.set(char, count - 1);
-    }
-    return remaining.size === 0;
+function matchesSplitApostrophe(pageText: string, quote: string) {
+  const parts = quoteKey(quote).split("'");
+  if (parts.length !== 2) return false;
+  const [before, after] = parts.map(part => wordsIn(part).join(" "));
+  if (!before || !after) return false;
+  const lines = pageText.toLowerCase().split(/\r?\n/);
+  return lines.some((line, index) => {
+    const runs = line.split(/\s+['’](?:\s+|$)/);
+    if (runs.length !== 2 || wordsIn(runs[0]).join(" ") !== after) return false;
+    if (runs[1]) return wordsIn(runs[1]).join(" ") === before;
+    const [end, ...rest] = wordsIn(lines[index + 1] ?? "");
+    return end?.length === 1 && rest.join(" ") + end === before;
   });
 }
 
-export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdfPage: number; quote: string; surfaceForm: string }) {
+export function checkPage(pages: { pdfPage: number; text: string }[], row: { pdfPage: number; quote: string; surfaceForm: string }, finalAttempt = false) {
+  if (finalAttempt && !pages.some(p => p.pdfPage === row.pdfPage)) {
+    const matches = pages.filter(p => containsSpan(p.text, row.quote));
+    if (matches.length === 1) row.pdfPage = matches[0].pdfPage;
+  }
   const page = pages.find(p => p.pdfPage === row.pdfPage);
-  requireValid(page, "Invalid PDF page " + row.pdfPage);
-  requireValid((containsSpan(page.text, row.quote) || hasReorderedLine(page.text, row.quote)) && containsSpan(row.quote, row.surfaceForm),
-    "No matching quote or surface form on PDF page " + row.pdfPage + ": " + row.quote);
+  requireValid(page, "Invalid PDF page " + row.pdfPage + " for " + row.quote + ". Use pageText.pdfPage from " +
+    pages.map(p => p.pdfPage).join(", ") + "; omit unsupported examples.");
+  requireValid((containsSpan(page.text, row.quote) || matchesSplitApostrophe(page.text, row.quote)) && containsSpan(row.quote, row.surfaceForm),
+    "No matching quote or surface form on PDF page " + row.pdfPage + ": " + row.quote +
+    ". Copy a shorter continuous quote containing '" + row.surfaceForm + "' from pageText or omit this example.");
 }
 
 export function checkClips(cues: Cue[], duration: number, clips: {

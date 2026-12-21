@@ -32,7 +32,7 @@ test("英语四体裁按最长依赖路径分层，同层必选优先并保持�
   assert.equal(blueprints.length, 4);
   for (const blueprint of blueprints) {
     const board = buildSeriesTaskBoard(plan(blueprint.genre));
-    assert.equal(task(board, "publish_incremental").layer, 5);
+    assert.equal(task(board, "publish_incremental").layer, blueprint.genre === "graded_reader" ? 6 : 5);
     if (blueprint.genre === "structured_textbook")
       assert.deepEqual(task(board, "digitize_assessments").dependsOn, ["step2_series_graph"]);
     for (const item of board.tasks) {

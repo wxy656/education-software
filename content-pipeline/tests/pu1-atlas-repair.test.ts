@@ -13,7 +13,7 @@ import { curatePu1 } from "../src/v6/extract-textbook.js";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import { readJson, writeJson } from "../src/v6/io.js";
 import { profileBuilder } from "../src/v6/profile.js";
-import { InvalidSemanticJson } from "../src/v6/semantic-cache.js";
+import { QualityReportCollector } from "../src/v6/step1-validator.js";
 import type { TextbookSource } from "../src/v6/source-data.js";
 import { ENGLISH_SERIES, inventoryAssets } from "../src/v6/step0-clean.js";
 import { extractWorkProfile, extractWorkProfileAsync } from "../src/v6/step1-extract.js";
@@ -33,18 +33,22 @@ const bundle: CleanSourceBundle = {
   sourceAnchors: [book], metadata: { ...source },
 };
 
-test("PU1 rejects a collapsed syllabus even on the final LLM attempt", async () => {
+test("PU1 queues short vocabulary coverage on the last attempt but still requires guide grammar", async () => {
   const row = { primaryThemeId: "family_friends", secondaryThemeIds: [], synopsis: "Family", characters: [],
     storyUniverse: null, storyArcNote: null, storyline: null, discourseProfile: { kind: "textbook_unit", topic: "Family", objectives: [] },
     targets: [{ assetId: "guide", displayText: "mum", examples: [] }],
     concepts: [{ targetIndex: 0, subtype: "lexeme", prototype: "mum", displayText: "mum", meaningBrief: "妈妈",
       sense: null, taxonomyRuleId: null }] };
-  const run = () => extractWorkProfileAsync(bundle, { semanticMode: "llm", requestJson: async () => row });
-  await assert.rejects(run, { constructor: InvalidSemanticJson, message: /syllabus targets/ });
+  const quality = new QualityReportCollector();
+  const input = { ...bundle, metadata: { ...source, documents: [{ ...guide, grammar: [] }] } };
+  const run = () => extractWorkProfileAsync(input, { semanticMode: "llm", quality, requestJson: async () => row });
+  await run();
+  assert.match(String(quality.reviewQueue[0].reason), /syllabus targets/);
   row.targets = row.targets.concat(row.targets, row.targets, row.targets);
-  await assert.rejects(run, /distinct normalized concepts/);
+  await run();
+  assert.match(String(quality.reviewQueue[1].reason), /distinct normalized concepts/);
   row.concepts = guide.vocabulary.map(({ term }) => ({ ...row.concepts[0], prototype: term }));
-  await assert.rejects(run, /grammar or pragmatics/);
+  await assert.rejects(extractWorkProfileAsync(bundle, { semanticMode: "llm", requestJson: async () => row }), /grammar or pragmatics/);
 });
 
 test("PU1 cleans examples, derives taxonomy and separates syllabus vocabulary from story fragments", () => {

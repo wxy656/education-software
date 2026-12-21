@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import type { CleanSourceBundle, WorkProfile } from "@education-software/contrac
 import { planVocabulary } from "../src/v6/extract-readers.js";
 import { checkClips, checkTerms, checkThemes, validatedTask } from "../src/v6/step1-validator.js";
 import { assembleKnowledgeGraphPackage, DEFAULT_ENGLISH_TAXONOMIES } from "@education-software/knowledge-graph";
+import { repairStep1 } from "../src/v6/step1-repair.js";
 import { runGraphCli } from "../src/v6/graph-cli.js";
 import {
   buildSeriesGraphAsync, buildShelfBridgeWithMode, checkOpenAiReady, extractWorkProfile, extractWorkProfileAsync,
@@ -191,8 +192,11 @@ test("video themes retry twice before clamping valid excess IDs", async () => {
     (row, finalAttempt) => checkThemes("authentic_video", row, finalAttempt));
   assert.deepEqual(quality.stage2Retries.map(r => r.attempt), [1, 2]);
   assert.deepEqual(result.secondaryThemeIds, ["sports_hobbies"]);
-  assert.throws(() => checkThemes("authentic_video", { ...scene, secondaryThemeIds: ["sports_hobbies", "invalid"] }, true),
-    /Invalid themes ID: invalid/);
+  const mixed = { ...scene, secondaryThemeIds: ["invalid", "sports_hobbies"] };
+  assert.throws(() => checkThemes("authentic_video", mixed), /Invalid themes ID: invalid/);
+  checkThemes("authentic_video", mixed, true);
+  assert.deepEqual(mixed.secondaryThemeIds, ["sports_hobbies"]);
+  assert.throws(() => checkThemes("authentic_video", { ...scene, primaryThemeId: "invalid" }, true), /Invalid themes/);
 });
 
 test("video tasks retry locally, preserve cue IDs and invalidate only the relevant taxonomy", async t => {
@@ -213,7 +217,7 @@ test("video tasks retry locally, preserve cue IDs and invalidate only the releva
     }
     if (request.schemaName === "video_language_concepts") {
       if (calls.length === 5) return { concepts: [{ ...videoLanguage.concepts[0], cueIndex: -1 }] };
-      assert.match(request.userPrompt, /cueIndex or surfaceForm: -1/);
+      assert.match(request.userPrompt, /cueIndex or surfaceForm: .*"cueIndex":-1/);
       return videoLanguage;
     }
     assert.equal(request.schemaName, "bundle_video_scene_clips__video_language_concepts");
@@ -378,14 +382,21 @@ test("reader inference preserves official atoms and binds quiz attributions to s
           meaningBrief: word === "orange" ? "柑橘" : "释义",
         })) };
     }
-    assert.match(userPrompt, /What did Jo order/);
+    const data = JSON.parse(userPrompt.split("\n")[0]).input;
+    assert.equal(data.targets[0].conceptId, "C1");
+    if (schemaName === "assessment_concept_attribution") {
+      assert.match(userPrompt, /What did Jo order/);
+      assert.deepEqual(data.items.map((item: { atomId: string }) => item.atomId), ["Q1", "Q2", "Q3"]);
+      return { attributions: ["Q1", "Q2", "Q3"].map(atomId => ({ atomId,
+        conceptIds: ["C1"], strategyIds: ["make_inferences"] })) };
+    }
+    assert.equal(schemaName, "bundle_narrative_story_structure__narrative_concept_context");
+    assert.equal(data.items, undefined);
     const pdfPage = ++calls === 1 ? 0 : 4;
     if (calls === 2) assert.match(userPrompt, /Invalid PDF page 0/);
     return { ...scene, discourseProfile: narrative, instances: [],
       chunks: [{ ...appearance, surfaceForm: "order some juice", quote: "Jo will order some juice.", subtype: "chunk",
         pdfPage, displayText: "order some juice", prototype: "order some juice" }],
-      attributions: ["quiz_1", "quiz_6", "worksheet"].map(id => ({ atomId: "raz_fixture:" + id,
-        conceptIds: ["en:lexeme:orange:fruit"], strategyIds: ["make_inferences"] })),
     };
   }) });
   assert.equal(calls, 2);
@@ -405,6 +416,81 @@ test("reader inference preserves official atoms and binds quiz attributions to s
   assert.deepEqual(quizUse.sourceAnchor, result.atoms[1].sourceAnchor);
   assert.equal(result.appearances.find(use => use.conceptId === "en:chunk:fire_truck")?.sourceAnchor.originalItemNo, "Vocabulary");
   assert.equal(result.appearances.find(use => use.conceptId === "en:chunk:order_some_juice")?.sourceAnchor.pdfPage, 4);
+});
+
+test("repair-step1 isolates a failed reader, reuses cached targets and persists verified overrides", async t => {
+  const dir = fixtureDir(t);
+  const reader = (id: string) => bundle("graded_reader", id, {
+    book: anchor(id), quizFlags: {}, lessonPlan: { sourceAnchor: anchor(id), wordCount: 5, vocabulary: { storyWords: ["juice", "milk"] } },
+    uniqueStoryPages: [{ pdfPage: 3, text: "Jo is here." }, { pdfPage: 5, text: "Jo drinks, juice." }],
+  }, [resource(id)]);
+  const bundles = [reader("failed"), reader("healthy")];
+  const plan = { strategyIds: [], unmappedStrategies: [], targets: ["juice", "milk"].map(word => ({
+    ...annotation, subtype: "lexeme", prototype: word, displayText: word, sourceText: word,
+  })) };
+  const context = { ...scene, discourseProfile: narrative, instances: [], chunks: [] };
+  const calls: string[] = [];
+  const baseUrl = await serve(t, async (req, res) => {
+    if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "test" }] }));
+    let body = "";
+    for await (const part of req) body += part;
+    const { messages, response_format } = JSON.parse(body);
+    const { title } = JSON.parse(messages[1].content.split("\n")[0]);
+    calls.push(title);
+    const result = response_format.json_schema.name === "reader_syllabus_targets" ? plan : title === "failed" ? {} : context;
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }));
+  });
+  const config = join(dir, "config.json");
+  const llmConfig = { baseUrl, model: "test", apiKey: "secret", timeoutMs: 5000 };
+  writePipelineConfig(config, { semanticMode: "llm", llm: llmConfig });
+  const run = () => runGraphCli(["step1", "--config", config, "--in-dir", dir, "--out-dir", dir, "--concurrency", "1"]);
+  const read = (file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+  writeFileSync(join(dir, "clean-source-bundles.json"), JSON.stringify(bundles));
+  await assert.rejects(run, /1\/2 failed/);
+  assert.deepEqual(read("failed-works.json").map((f: { workId: string }) => f.workId), ["failed"]);
+  assert.equal(read("work-profiles.partial.json")[0].work.workId, "healthy");
+  assert.deepEqual(calls, ["failed", "failed", "failed", "failed", "healthy", "healthy"]);
+  const mediaRoot = fixtureDir(t);
+  writeFileSync(join(mediaRoot, "failed.pdf"), "fixture");
+  const cacheDir = join(dir, "llm-cache");
+  let rendered = 0, limited = 0;
+  const stats = await repairStep1(bundles, dir, {
+    semanticMode: "llm", llmConfig, cacheDir, mediaRoot,
+    runLimited: async fn => { limited++; return fn(); },
+    runMedia: async fn => { rendered++; return fn(); },
+    renderImages: () => ["pages.jpg"],
+    requestJson: requester(({ schemaName, userPrompt, images }) => {
+      if (schemaName === "repair_reader_quote") {
+        const { pageText, item } = JSON.parse(userPrompt);
+        return { repair: { pdfPage: pageText.pdfPage, quote: "Jo drinks juice.", surfaceForm: item.surfaceForm } };
+      }
+      assert.equal(schemaName, "bundle_narrative_story_structure__narrative_concept_context");
+      assert.deepEqual(images, ["pages.jpg"]);
+      assert.match(userPrompt, /上次失败信息/);
+      return { ...context, instances: ["juice", "milk"].map((surfaceForm, i) => ({
+        conceptId: "C" + (i + 1), pdfPage: 3, surfaceForm, contextBrief: "Jo", collocationTarget: null, quote: "Missing " + surfaceForm,
+      })) };
+    }),
+  });
+  if (stats.failed) assert.fail(read("failed-works.json")[0].error);
+  assert.deepEqual(stats, { repaired: 1, corrected: 1, discarded: 1, failed: 0, errors: 0 });
+  assert.equal(rendered, 1);
+  assert.equal(limited, 1);
+  assert.ok(readdirSync(join(cacheDir, "atomic", "narrative_concept_context")).some(name => name.startsWith("failed-")));
+  assert.equal(existsSync(join(dir, "failed-works.json")), false);
+  const fixed = read("overrides/failed.json");
+  assert.equal(fixed.appearances.at(-1).sourceAnchor.pdfPage, 5);
+  assert.equal(fixed.appearances.at(-1).conceptId, "en:lexeme:juice");
+  calls.length = 0;
+  await run();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(read("work-profiles.json")[0], fixed);
+  assert.equal(read("quality-report.json").reviewQueue.length, 0);
+  bundles[0].work.title = "revised";
+  writeFileSync(join(dir, "clean-source-bundles.json"), JSON.stringify(bundles));
+  await run();
+  assert.deepEqual(calls, ["revised", "revised"]);
+  assert.equal(read("work-profiles.json")[0].work.title, "revised");
 });
 
 function textbookBundle() {
@@ -470,17 +556,18 @@ test("step1 shares the concurrency limit across works and preserves work and bat
     const name = response_format.json_schema.name;
     requests.push(name);
     const itemRef = input.items?.[0].itemRef;
-    const conceptIds = ["en:lexeme:pen:writing_tool"];
+    const conceptIds = ["C1"];
+    const visual = input.items?.[0].hasVisualRequired;
     const result = name === "bundle_course_unit_syllabus__course_concept_normalization" ? {
       discourseProfile: { kind: "textbook_unit", topic: "Tools", objectives: [] }, storyline: null,
       targets: [{ assetId: "guide", displayText: "pen", examples: [] }],
       ...scene, concepts: [{ ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool" }],
     } : name === "course_video_mapping" ? { bindings: [{ atomId: input.videos[0].atomId, conceptIds }] } : {
       links: [{ itemRef, conceptIds, skillDimensionIds: [], evidence: "pen" }],
-      traps: [{ itemRefs: [itemRef], conceptIds, description: itemRef, exampleWrong: null, exampleRight: null, remediationGuidance: null }],
+      traps: [{ itemRefs: [itemRef], conceptIds, description: visual ? "visual" : "listening", exampleWrong: null, exampleRight: null, remediationGuidance: null }],
     };
     peak = Math.max(peak, ++active);
-    await new Promise(resolve => setTimeout(resolve, itemRef && title === ids[0] && itemRef.startsWith("w:") ? 120 : 30));
+    await new Promise(resolve => setTimeout(resolve, visual && title === ids[0] ? 120 : 30));
     active--;
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(result) } }] }));
   });
@@ -492,7 +579,10 @@ test("step1 shares the concurrency limit across works and preserves work and bat
   assert.equal(requests.filter(name => name === "bundle_course_unit_syllabus__course_concept_normalization").length, ids.length);
   const profiles: WorkProfile[] = JSON.parse(readFileSync(join(dir, "work-profiles.json"), "utf8"));
   assert.deepEqual(profiles.map(p => p.work.workId), ids);
-  for (const p of profiles) assert.deepEqual(p.traps.map(trap => trap.description), ["w:guide:1:1", "t:test:2"]);
+  for (const p of profiles) {
+    assert.deepEqual(p.traps.map(trap => trap.description), ["visual", "listening"]);
+    assert.deepEqual(p.traps.map(trap => trap.evidenceAnchors[0].originalItemNo), ["1", "2"]);
+  }
 });
 
 test("textbook inference keeps controlled drafts and locks item links and traps to real itemRefs", async t => {
@@ -500,9 +590,10 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
   const { mediaLimit, llmLimit } = createTaskScheduler(1);
   let rendering = false;
   let batchAttempts = 0;
+  const quality = new QualityReportCollector();
   const mediaRoot = fixtureDir(t);
   writeFileSync(join(mediaRoot, "guide.pdf"), "synthetic");
-  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", mediaRoot,
+  const result = await extractWorkProfileAsync(input, { semanticMode: "llm", mediaRoot, quality,
     runLimited: llmLimit,
     runMedia: fn => mediaLimit(async () => {
       rendering = true;
@@ -519,19 +610,22 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
         ...scene, concepts: [{ ...annotation, subtype: "lexeme", prototype: "pen", displayText: "pen", targetIndex: 0, sense: "writing_tool" }],
       };
       if (schemaName === "course_video_mapping") {
-        const { videos, concepts } = JSON.parse(userPrompt).input;
+        const { videos, concepts } = JSON.parse(userPrompt.split("\n")[0]).input;
         assert.equal(videos[0].durationMs, 40_000);
-        return { bindings: [{ atomId: videos[0].atomId, conceptIds: [concepts[0].conceptId] }] };
+        assert.equal(videos[0].atomId, "V1");
+        assert.equal(concepts[0].conceptId, "C1");
+        return { bindings: [{ atomId: "V1", conceptIds: ["C1", "C99"] }, { atomId: "V99", conceptIds: ["C1"] }] };
       }
       assert.equal(schemaName, "tag_assessment_concepts");
-      const visual = userPrompt.includes("w:guide:1:1");
-      assert.ok(userPrompt.includes('"examples":["a pen","a pen"]'));
+      const { items, concepts } = JSON.parse(userPrompt.split("\n")[0]).input;
+      const visual = items[0].hasVisualRequired;
+      assert.equal(concepts[0].examples, undefined);
       assert.deepEqual(images, visual ? ["injected.jpg"] : []);
-      const itemRef = visual ? "w:guide:1:1" : "t:test:2";
-      assert.ok(userPrompt.includes(itemRef));
-      const conceptIds = ["en:lexeme:pen:writing_tool"];
+      const itemRef = items[0].itemRef;
+      assert.equal(itemRef, "Q1");
+      const conceptIds = [concepts[0].conceptId];
       if (visual && ++batchAttempts === 2) assert.match(userPrompt, /Trap must reference at least one supplied conceptId/);
-      return { links: [{ itemRef, conceptIds, skillDimensionIds: ["written_spelling"], evidence: "Pick up the pen." }],
+      return { links: [{ itemRef, conceptIds, skillDimensionIds: visual ? ["written_spelling"] : ["written_spelling", "bad_skill"], evidence: "Pick up the pen." }],
         traps: visual ? [{ itemRefs: [itemRef], conceptIds: batchAttempts === 1 ? [] : conceptIds, description: "Check the tip.", exampleWrong: "pencil",
           exampleRight: "pen", remediationGuidance: "Check the writing tip." }] : [] };
     }),
@@ -556,19 +650,25 @@ test("textbook inference keeps controlled drafts and locks item links and traps 
   const item = result.atoms.at(-2)!;
   assert.ok(item.preparedAdaptationDraft && item.conflictFlag);
   assert.ok(result.appearances.some(use => use.atomId === item.atomId && use.conceptId === "en:lexeme:pen:writing_tool"));
+  assert.deepEqual(open.skillDimensionIds, ["written_spelling"]);
+  assert.deepEqual(quality.reviewQueue.map(entry => entry.reason), [
+    "Unknown conceptId C99", "Unknown video atomId V99", "Invalid skillDimensions ID: bad_skill",
+  ]);
   assert.equal(batchAttempts, 2);
   assert.equal(result.traps.length, 1);
   assert.deepEqual(result.traps[0].evidenceAnchors, [item.sourceAnchor]);
 });
 
-test("overlapping chunks retry twice while invalid rules remain fatal", async () => {
+test("overlapping chunks retry twice and invalid rules clear only on the final attempt", async () => {
   const quality = new QualityReportCollector();
   const chunks = ["take_a_drink", "comes_to_take_a_drink"].map(prototype => ({ prototype, subtype: "chunk", taxonomyRuleId: null }));
   await validatedTask("peppa_fixture", "language", quality, async () => chunks,
     (terms, finalAttempt) => checkTerms("authentic_video", terms, false, finalAttempt));
   assert.deepEqual(quality.stage2Retries.map(r => r.attempt), [1, 2]);
-  assert.throws(() => checkTerms("authentic_video", [chunks[0], { ...chunks[1], taxonomyRuleId: "invalid" }], false, true),
-    /Invalid chunk rule ID/);
+  const invalid = { ...chunks[1], taxonomyRuleId: "invalid" };
+  assert.throws(() => checkTerms("authentic_video", [invalid]), /Invalid chunk rule ID/);
+  checkTerms("authentic_video", [invalid], false, true);
+  assert.equal(invalid.taxonomyRuleId, null);
 });
 
 test("clip count retries twice and clamps only after validating every clip", async () => {

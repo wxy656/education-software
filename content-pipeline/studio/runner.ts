@@ -6,6 +6,7 @@ import { readConfig } from "./config.js";
 
 type Log = (line: string) => void;
 export type StudioOptions = {
+  automatic?: ReturnType<typeof import("./auto.js").createSupervisor>;
   preparedDir: string; mediaRoot: string; contentRoot: string; runtimeDir: string; configPath?: string;
   intakePlanner?: (input: { seriesKey: string; sourceRoots: string[]; subjectId: string }) => Promise<SeriesPlan>;
   intakeTaskRunner?: (input: { plan: SeriesPlan; taskId: string; force: boolean; log: Log }) => Promise<void>;
@@ -36,14 +37,15 @@ export async function runTask(options: StudioOptions & { configPath: string },
   function launch(args: string[]) {
     return new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, args, { cwd: join(import.meta.dirname, ".."), env });
-      let tail = "";
+      let stderr = "", tail = "";
       for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk: string) => {
         for (const key of secrets) chunk = chunk.replaceAll(key!, "***");
-        tail = chunk.trim().slice(-500);
+        if (stream === child.stderr) stderr = (stderr + chunk).slice(0, 2000);
+        else tail = chunk.trim().slice(-500);
         log(chunk.trimEnd());
       });
       child.on("error", reject);
-      child.on("close", code => code === 0 ? resolve() : reject(new Error(`子进程退出码 ${code} · ${tail}`)));
+      child.on("close", code => code === 0 ? resolve() : reject(new Error(`子进程退出码 ${code} · ${stderr.trim() || tail}`)));
     });
   }
   function cli(command: string, ...args: string[]) {

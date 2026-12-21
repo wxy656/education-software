@@ -11,7 +11,7 @@ import { probeDurations } from "./duration-probe.js";
 import type { SemanticMode } from "./semantic-config.js";
 import { optionalJson, readJson } from "./io.js";
 import { discoverSeriesPlans } from "../intake/series-registry.js";
-import { materializeSeriesFromPlan } from "../pipeline/generic-step0.js";
+import { materializeSeriesFromPlan, writeStep0Bundle } from "../pipeline/generic-step0.js";
 import type { RawInventory, SeriesPlan } from "@education-software/contracts";
 import { loadTextbookBundles, plannedTextbookBundles } from "./textbook-source.js";
 import { lockAnchor, type ChapterSource, type EpisodeSource, type LessonPlan, type ReaderQuiz,
@@ -232,7 +232,8 @@ export function cleanSourceBundles({
       const raw = maybe<RawInventory>(`series/${plan.seriesKey}/raw-inventory.json`);
       if (raw?.schemaVersion) {
         materialized.add(plan.seriesId);
-        return materializeSeriesFromPlan(plan, { preparedDir, mediaRoot, outDir, workIds: requestedWorks, semanticMode, inventory: raw });
+        return materializeSeriesFromPlan(plan, { preparedDir, mediaRoot, outDir, step0Dir: outDir,
+          workIds: requestedWorks, semanticMode, inventory: raw });
       }
       const prepared = maybe<CleanSourceBundle[]>(`series/${plan.seriesKey}/clean-source-bundles.json`);
       if (prepared) return prepared.filter(bundle => selected(bundle.work.workId));
@@ -290,6 +291,10 @@ export function cleanSourceBundles({
     const result = { ...bundle, resourceAssets: bundle.resourceAssets.map(asset => durations.has(asset.assetId)
       ? { ...asset, durationMs: durations.get(asset.assetId) } : asset) };
     checkContract("cleanSourceBundle", result, bundle.work.workId);
+    if (!materialized.has(bundle.work.seriesId)) {
+      const plan = plans.find(p => p.seriesId === bundle.work.seriesId);
+      writeStep0Bundle(outDir, plan?.seriesKey ?? bundle.work.seriesId.slice(7), result, {}, readonlyRoots);
+    }
     return result;
   }).sort((a, b) => available.findIndex(s => s.seriesId === a.work.seriesId)
       - available.findIndex(s => s.seriesId === b.work.seriesId) || a.work.order - b.work.order);

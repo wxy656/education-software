@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 
 const bodyLimit = 50 * 1024 * 1024;
 const roles = new Set(["system", "developer", "user", "assistant"]);
+const quotaError = /usage[_ ]limit[_ ](?:reached|exceeded)|hit your usage limit|insufficient_quota|quota[_ ](?:exceeded|exhausted)|exceeded your current quota|out of credits|额度(?:已)?(?:用尽|用完|耗尽)/i;
 
 class ProxyError extends Error {
   constructor(status, message) {
@@ -160,9 +161,31 @@ export function createCodexOpenAiProxy({
   const executable = /[/\\]/.test(codexBin) ? resolve(codexBin) : codexBin;
   const created = () => Math.floor(Date.now() / 1000);
   const models = { object: "list", data: [{ id: model, object: "model", created: created(), owned_by: "dev-codex-proxy" }] };
+  const probeInterval = 15 * 60_000;
+  let nextProbe = 0;
+  let probeTimer;
 
-  return createServer(async (request, response) => {
+  function pause() {
+    nextProbe = Date.now() + probeInterval;
+    console.warn(`Luna 额度暂停，下次探测 ${new Date(nextProbe).toISOString()}`);
+    probeTimer = setTimeout(async () => {
+      try {
+        const answer = await complete({ model, messages: [{ role: "user", content: "Reply with OK only." }] }, new AbortController(), true);
+        if (!/^ok[.!]?$/i.test(answer.trim())) throw new Error("Unexpected probe response");
+        nextProbe = 0;
+        console.log("Luna 额度已恢复，继续处理");
+      } catch {
+        if (server.listening) pause();
+      }
+    }, probeInterval);
+    probeTimer.unref();
+  }
+
+  const server = createServer(async (request, response) => {
     const pathname = request.url.split("?", 1)[0];
+    if (request.method === "GET" && ["/v1/quota", "/quota"].includes(pathname)) {
+      return sendJson(response, 200, { paused: !!nextProbe, nextProbeAt: nextProbe || null });
+    }
     if (request.method === "GET" && ["/v1/models", "/models"].includes(pathname)) {
       return sendJson(response, 200, models);
     }
@@ -171,38 +194,11 @@ export function createCodexOpenAiProxy({
     }
 
     const controller = new AbortController();
-    const { signal } = controller;
     response.once("close", () => { if (!response.writableEnded) controller.abort(); });
     try {
       const body = await readRequest(request);
       const selectedModel = body.model ?? model;
-      const content = await queue(signal, async () => {
-        const tmpDir = mkdtempSync(join(tmpdir(), "codex-luna-proxy-"));
-        let timer;
-        try {
-          const outputPath = join(tmpDir, "out.txt");
-          const args = ["exec", "--dangerously-bypass-approvals-and-sandbox", "--ephemeral", "--skip-git-repo-check",
-            "-C", tmpDir, "-m", selectedModel, "-c", `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`];
-          const prompt = prepareRequest(body, tmpDir, args);
-          args.push("-o", outputPath, "-");
-          const deadline = new ProxyError(504, `Codex timed out after ${timeout} ms`);
-          timer = setTimeout(() => controller.abort(deadline), timeout);
-          const { code, stderr = "" } = await runCodex({ codexBin: executable, args, prompt, tmpDir, outputPath, signal });
-          const detail = stderr.trim().slice(-1500);
-          if (signal.reason === deadline && detail) deadline.message += `: ${detail}`;
-          signal.throwIfAborted();
-          if (code !== 0) throw new ProxyError(502, detail || `Codex exited with code ${code}`);
-          try {
-            return readFileSync(outputPath, "utf8");
-          } catch (error) {
-            if (error.code !== "ENOENT") throw error;
-            throw new ProxyError(502, detail || "Codex did not produce an output file");
-          }
-        } finally {
-          clearTimeout(timer);
-          rmSync(tmpDir, { recursive: true, force: true });
-        }
-      });
+      const content = await complete(body, controller);
       if (response.destroyed) return;
       sendJson(response, 200, {
         id: `chatcmpl-${randomUUID()}`, object: "chat.completion", created: created(), model: selectedModel,
@@ -210,8 +206,12 @@ export function createCodexOpenAiProxy({
       });
     } catch (error) {
       if (response.destroyed) return;
-      const failure = signal.aborted ? signal.reason : error;
+      const failure = controller.signal.aborted ? controller.signal.reason : error;
       const status = failure instanceof ProxyError ? failure.status : 502;
+      if (status === 429) {
+        response.setHeader("Retry-After", Math.max(10, Math.ceil((nextProbe - Date.now()) / 1000)));
+        return sendJson(response, 429, { error: { message: "Luna quota paused", type: "luna_quota_paused" } });
+      }
       if (status === 413) {
         response.setHeader("Connection", "close");
         request.resume();
@@ -221,6 +221,45 @@ export function createCodexOpenAiProxy({
       });
     }
   });
+  server.on("close", () => clearTimeout(probeTimer));
+  return server;
+
+  function complete(body, controller, probe = false) {
+    const { signal } = controller;
+    const selectedModel = body.model ?? model;
+    return queue(signal, async () => {
+      if (nextProbe && !probe) throw new ProxyError(429, "Luna quota paused");
+      const tmpDir = mkdtempSync(join(tmpdir(), "codex-luna-proxy-"));
+      let timer;
+      try {
+        const outputPath = join(tmpDir, "out.txt");
+        const args = ["exec", "--dangerously-bypass-approvals-and-sandbox", "--ephemeral", "--skip-git-repo-check",
+          "-C", tmpDir, "-m", selectedModel, "-c", `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`];
+        const prompt = prepareRequest(body, tmpDir, args);
+        args.push("-o", outputPath, "-");
+        const deadline = new ProxyError(504, `Codex timed out after ${timeout} ms`);
+        timer = setTimeout(() => controller.abort(deadline), timeout);
+        const { code, stderr = "" } = await runCodex({ codexBin: executable, args, prompt, tmpDir, outputPath, signal });
+        const detail = stderr.trim().slice(-1500);
+        if (signal.reason === deadline && detail) deadline.message += `: ${detail}`;
+        signal.throwIfAborted();
+        if (code !== 0 && selectedModel === model && quotaError.test(detail)) {
+          if (!nextProbe) pause();
+          throw new ProxyError(429, "Luna quota paused");
+        }
+        if (code !== 0) throw new ProxyError(502, detail || `Codex exited with code ${code}`);
+        try {
+          return readFileSync(outputPath, "utf8");
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          throw new ProxyError(502, detail || "Codex did not produce an output file");
+        }
+      } finally {
+        clearTimeout(timer);
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  }
 }
 
 export function startCodexOpenAiProxy(options = {}) {

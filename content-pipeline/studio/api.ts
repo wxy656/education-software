@@ -14,6 +14,7 @@ import { SemanticConfigError } from "../src/v6/semantic-config.js";
 import { publicConfig, readConfig, testConnection } from "./config.js";
 import { runTask, type StudioOptions } from "./runner.js";
 import { inspectArtifacts } from "./artifacts.js";
+import { PipelineEngine } from "../src/pipeline/engine.js";
 
 class HttpError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); }
@@ -51,11 +52,21 @@ function selectTasks(board: SeriesTaskBoard, { mode = "selected", taskIds, force
   return tasks;
 }
 
-export function createStudioApi(options: StudioOptions): RequestListener {
+type PipelineStudioOptions = StudioOptions & { extraTrackDirs?: string[] };
+
+export function createStudioApi(options: PipelineStudioOptions) {
   const { preparedDir, mediaRoot, contentRoot, runtimeDir } = options;
   const shared = join(contentRoot, "user-data/pipeline-config.json");
   const configPath = options.configPath ?? (existsSync(shared) ? shared : join(runtimeDir, "pipeline-config.json"));
   const jobs: Job[] = [];
+  const engine = new PipelineEngine(options);
+  function configure(patch?: Parameters<typeof readConfig>[1]) {
+    const config = readConfig(configPath, patch);
+    if (patch) writeAtomicJson(configPath, config, 0o600);
+    engine.setScheduleStrategy(config.scheduleStrategy!, { ...config.poolLimits, llm_total: config.concurrency });
+    return publicConfig(config);
+  }
+  configure();
   const catalog = () => optionalJson<{ series: { seriesKey: string; seriesId: string }[] }>(join(contentRoot, "catalog.json"))?.series ?? [];
   const legacy = (plans = createLegacyEnglishSeriesPlans(preparedDir)) => plans.filter(p => !existsSync(seriesPlanPath(preparedDir, p.seriesKey)));
   const output = (key: string) => join(runtimeDir, "studio", key);
@@ -118,13 +129,43 @@ export function createStudioApi(options: StudioOptions): RequestListener {
     }
   }
 
-  return async (req, res) => {
+  function enqueue(state: ReturnType<typeof snapshot>, body: RunRequest) {
+    const { board, plan } = state;
+    const tasks = selectTasks(board, body);
+    if (!tasks.length) throw new HttpError(board.blockingReason || "暂无就绪任务");
+    const taskIds = tasks.map(t => t.taskId);
+    if (taskIds.includes("publish_incremental") && jobs.some(j => j.status === "running" && j.taskIds.includes("publish_incremental")))
+      throw new HttpError("其他系列正在发布", 409);
+    const job = newJob(plan.seriesKey, taskIds);
+    setImmediate(() => void execute(job, plan, tasks, body, state));
+    return job;
+  }
+
+  function newJob(seriesKey: string, taskIds: string[]) {
+    const job: Job = { jobId: randomUUID(), seriesKey, taskIds, status: "running", startedAt: now(), logs: [] };
+    jobs.unshift(job);
+    if (jobs.length > 50) jobs.splice(50, jobs.length - 50, ...jobs.slice(50).filter(j => j.status === "running"));
+    return job;
+  }
+
+  options.automatic?.connect(key => {
+    const state = snapshot(readSeriesPlan(preparedDir, key));
+    return { tasks: state.board.tasks, running: jobs.find(j => j.seriesKey === key && j.status === "running") };
+  }, (key, task) => {
+    if (busy(key)) return;
+    const state = snapshot(readSeriesPlan(preparedDir, key));
+    const current = state.board.tasks.find(t => t.taskId === task.taskId);
+    if (current?.status !== task.status || current.lastRun?.jobId !== task.lastRun?.jobId) return;
+    return enqueue(state, { taskIds: [task.taskId] });
+  }, id => engine.pools.isTripped(id));
+
+  const listener: RequestListener = async (req, res) => {
     const send = (data: unknown, status = 200) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify(data));
     };
     try {
-      const path = new URL(req.url!, "http://localhost").pathname;
+      const { pathname: path, searchParams } = new URL(req.url!, "http://localhost");
       const route = req.method + " " + path;
       if (req.method === "GET" && resources.has(path)) {
         const data = readFileSync(join(import.meta.dirname, "public", path === "/" ? "index.html" : path));
@@ -138,7 +179,7 @@ export function createStudioApi(options: StudioOptions): RequestListener {
       switch (route) {
         case "GET /api/studio/health":
           return send({ ok: true, status: "ok", host: req.socket.localAddress, port: req.socket.localPort,
-            preparedDir, mediaRoot, contentRoot, runtimeDir, configPath });
+            preparedDir, mediaRoot, contentRoot, runtimeDir, configPath, automatic: options.automatic?.status });
         case "GET /api/studio/series": {
           const entries = catalog();
           const legacyPlans = createLegacyEnglishSeriesPlans(preparedDir);
@@ -172,12 +213,14 @@ export function createStudioApi(options: StudioOptions): RequestListener {
           return send(savePlan(plan));
         }
         case "GET /api/studio/jobs": return send({ jobs: jobs.map(({ logs, ...job }) => job) });
-        case "GET /api/studio/config": return send(publicConfig(readConfig(configPath)));
-        case "PUT /api/studio/config": {
-          const config = readConfig(configPath, body);
-          writeAtomicJson(configPath, config, 0o600);
-          return send(publicConfig(config));
-        }
+        case "GET /api/studio/config": return send(configure());
+        case "PUT /api/studio/config": return send(configure(body));
+        case "GET /api/studio/scheduler/status":
+          configure();
+          return send(engine.getSchedulerStatus());
+        case "PUT /api/studio/scheduler/strategy":
+          configure({ ...("strategy" in body && { scheduleStrategy: body.strategy }), ...("limits" in body && { poolLimits: body.limits }) });
+          return send(engine.getSchedulerStatus());
         case "POST /api/studio/config/test": return send(await testConnection(readConfig(configPath, body)));
       }
       const jobMatch = path.match(/^\/api\/studio\/jobs\/([^/]+)$/);
@@ -186,11 +229,47 @@ export function createStudioApi(options: StudioOptions): RequestListener {
         if (!job) throw new HttpError("任务不存在", 404);
         return send(job);
       }
-      const match = path.match(/^\/api\/studio\/series\/([^/]+)\/(board|plan|run)$/);
+      const match = path.match(/^\/api\/studio\/series\/([^/]+)\/(board|plan|run|pipeline|nodes|run-nodes|rebuild-state|artifacts\/([^/]+)\/lock)$/);
       if (!match) throw new HttpError("接口不存在", 404);
       const key = decodeURIComponent(match[1]);
       if (/[/\\\0]|^\.{1,2}$/.test(key)) throw new HttpError("无效系列标识");
       if (!existsSync(seriesPlanPath(preparedDir, key))) throw new HttpError("系列不存在", 404);
+      if (!["board", "plan", "run"].includes(match[2])) {
+        const plan = readSeriesPlan(preparedDir, key);
+        if (match[3] && req.method === "PUT") {
+          if (typeof body.locked !== "boolean" || body.note !== undefined && typeof body.note !== "string")
+            throw new HttpError("请提供有效的锁定状态和备注");
+          const artifact = engine.setArtifactLock(plan, decodeURIComponent(match[3]), { locked: body.locked, note: body.note });
+          return send({ artifact });
+        }
+        switch (req.method + " " + match[2]) {
+          case "GET pipeline": return send(engine.inspectSeries(plan));
+          case "GET nodes": {
+            const filter = Object.fromEntries(["stage", "nodeType", "workId", "status"]
+              .filter(k => searchParams.has(k)).map(k => [k, searchParams.get(k)]));
+            return send({ nodes: engine.listNodes(plan, filter) });
+          }
+          case "POST rebuild-state": return send({ restored: engine.rebuildState(plan) });
+          case "POST run-nodes": {
+            const { stage, nodeType, workIds, failedOnly, force, overrideLocked } = body;
+            if (workIds !== undefined && (!Array.isArray(workIds) || !workIds.length || workIds.some(id => typeof id !== "string"))
+              || [force, failedOnly, overrideLocked].some(v => v !== undefined && typeof v !== "boolean"))
+              throw new HttpError("无效的节点运行参数");
+            configure();
+            const job = newJob(key, [nodeType ?? stage ?? "pipeline"]);
+            job.currentTask = job.taskIds[0];
+            const log = (line: string) => job.logs.push(now().slice(11, 19) + "  " + line);
+            void engine.runNodes(plan, { stage, nodeType, workIds, failedOnly, force, overrideLocked,
+              configPath, mediaRoot, contentRoot, extraTrackDirs: options.extraTrackDirs, log }).then(() => { job.status = "completed"; }, error => {
+              job.status = "failed";
+              job.error = message(error);
+              log("失败 · " + job.error);
+            }).finally(() => { job.finishedAt = now(); delete job.currentTask; });
+            return send(job, 202);
+          }
+          default: throw new HttpError("请求方法错误", 405);
+        }
+      }
       if (req.method !== "GET" && busy(key)) throw new HttpError("此系列正在运行任务", 409);
       if (match[2] === "plan" && req.method === "PUT") {
         if (body.seriesKey !== key) throw new HttpError("seriesKey 与路径不一致");
@@ -211,23 +290,16 @@ export function createStudioApi(options: StudioOptions): RequestListener {
           artifacts: state.artifacts });
       }
       if (match[2] !== "run" || req.method !== "POST") throw new HttpError("请求方法错误", 405);
-      const tasks = selectTasks(board, body);
-      if (!tasks.length) throw new HttpError(board.blockingReason || "暂无就绪任务");
-      const taskIds = tasks.map(t => t.taskId);
-      if (taskIds.includes("publish_incremental") && jobs.some(j => j.status === "running" && j.taskIds.includes("publish_incremental")))
-        throw new HttpError("其他系列正在发布", 409);
-      const job: Job = { jobId: randomUUID(), seriesKey: key, taskIds, status: "running", startedAt: now(), logs: [] };
-      jobs.unshift(job);
-      if (jobs.length > 50) jobs.splice(50, jobs.length - 50, ...jobs.slice(50).filter(j => j.status === "running"));
-      send(job, 202);
-      setImmediate(() => void execute(job, plan, tasks, body, state));
+      send(enqueue(state, body), 202);
     } catch (error) {
       send({ error: message(error) }, error instanceof HttpError || error instanceof SemanticConfigError ? error.statusCode
         : error instanceof SyntaxError || error instanceof URIError ? 400 : 500);
     }
   };
+  return Object.assign(listener, { close: () => engine.close() });
 }
 
-export function createStudioServer(options: StudioOptions) {
-  return createServer(createStudioApi(options));
+export function createStudioServer(options: PipelineStudioOptions) {
+  const api = createStudioApi(options);
+  return createServer(api).once("close", api.close);
 }

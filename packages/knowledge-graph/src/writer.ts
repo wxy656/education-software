@@ -15,8 +15,9 @@ import {
 import type { SeriesGraph, ShelfBridge } from "@education-software/contracts/pipeline-protocols";
 import type { ResourceAsset } from "@education-software/contracts/resource-index";
 import {
-  KNOWLEDGE_GRAPH_SCHEMA, linkColumns, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
+  KNOWLEDGE_GRAPH_SCHEMA, REFERENCE_TRACK_SCHEMA, linkColumns, readAliases, readChunks, readLinks, readStats, readTaxonomies, statsColumns,
 } from "./schema.js";
+import type { ReferenceTrackAlignmentRecord } from "./reference-tracks.js";
 import { computeStats, lemmaLinks } from "./derived.js";
 import { mergeSyllabus, normalizeVocabularyTier, sanitizeKnowledgeGraphPackage } from "./sanitize.js";
 
@@ -227,7 +228,36 @@ export function assembleKnowledgeGraphPackage({
   });
 }
 
-export function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage, seriesId?: string): void {
+function insertAlignments(db: DatabaseSync, records: readonly ReferenceTrackAlignmentRecord[]): void {
+  const insert = db.prepare(`INSERT OR REPLACE INTO reference_track_alignments
+    (series_id, subject_id, track_domain, track_a_standard, track_b_standard, reference_node_id, track, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const r of records) {
+    insert.run(r.seriesId, r.subjectId, r.trackDomain, r.trackAStandard, r.trackBStandard,
+      r.referenceNodeId, r.track, JSON.stringify(r));
+  }
+}
+
+export function writeReferenceTrackAlignments(
+  dbOrPath: DatabaseSync | string, records: readonly ReferenceTrackAlignmentRecord[],
+): void {
+  const db = typeof dbOrPath === "string" ? new DatabaseSync(dbOrPath) : dbOrPath;
+  try {
+    db.exec("SAVEPOINT reference_tracks");
+    db.exec(REFERENCE_TRACK_SCHEMA);
+    insertAlignments(db, records);
+    db.exec("RELEASE reference_tracks");
+  } catch (error) {
+    db.exec("ROLLBACK TO reference_tracks; RELEASE reference_tracks");
+    throw error;
+  } finally {
+    if (typeof dbOrPath === "string") db.close();
+  }
+}
+
+export function insertPackage(
+  db: DatabaseSync, pkg: KnowledgeGraphPackage, seriesId?: string, alignments?: readonly ReferenceTrackAlignmentRecord[],
+): void {
   db.exec("BEGIN");
   try {
     if (!seriesId || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='graph_meta'").get()) {
@@ -379,6 +409,7 @@ export function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage, seri
     for (const item of pkg.crossSubtypeLemmaLinks ?? lemmaLinks(merged.concepts)) {
       link.run(item.lemma, item.sightWordConceptId, item.lexemeConceptId);
     }
+    if (alignments) insertAlignments(db, alignments);
     db.exec("COMMIT");
   } catch (error) {
     if (db.isTransaction) db.exec("ROLLBACK");
@@ -386,11 +417,16 @@ export function insertPackage(db: DatabaseSync, pkg: KnowledgeGraphPackage, seri
   }
 }
 
-export function writeKnowledgeGraphSqlite(dbPath: ":memory:", pkg: KnowledgeGraphPackage): DatabaseSync;
-export function writeKnowledgeGraphSqlite(dbPath: string | DatabaseSync, pkg: KnowledgeGraphPackage): void;
+export function writeKnowledgeGraphSqlite(
+  dbPath: ":memory:", pkg: KnowledgeGraphPackage, alignments?: readonly ReferenceTrackAlignmentRecord[],
+): DatabaseSync;
+export function writeKnowledgeGraphSqlite(
+  dbPath: string | DatabaseSync, pkg: KnowledgeGraphPackage, alignments?: readonly ReferenceTrackAlignmentRecord[],
+): void;
 export function writeKnowledgeGraphSqlite(
   dbPath: string | DatabaseSync,
   pkg: KnowledgeGraphPackage,
+  alignments?: readonly ReferenceTrackAlignmentRecord[],
 ): void | DatabaseSync {
   const validation = validateContract("knowledgeGraphPackage", pkg);
   if (!validation.ok) {
@@ -398,13 +434,13 @@ export function writeKnowledgeGraphSqlite(
   }
 
   if (typeof dbPath !== "string") {
-    insertPackage(dbPath, pkg);
+    insertPackage(dbPath, pkg, undefined, alignments);
     return;
   }
   if (dbPath === ":memory:") {
     const db = new DatabaseSync(dbPath);
     try {
-      insertPackage(db, pkg);
+      insertPackage(db, pkg, undefined, alignments);
       return db;
     } catch (error) {
       db.close();
@@ -418,7 +454,7 @@ export function writeKnowledgeGraphSqlite(
   try {
     const db = new DatabaseSync(stagingPath);
     try {
-      insertPackage(db, pkg);
+      insertPackage(db, pkg, undefined, alignments);
     } finally {
       db.close();
     }

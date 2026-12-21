@@ -43,12 +43,14 @@ export function splitBundleOutput(capabilities: readonly AtomicCapability[], raw
 }
 
 export interface BundleRequest extends BundleOptions {
+  constraints?: string;
   capabilities: readonly AtomicCapability[]; stage: SemanticStageOptions; stageName: string; scope: string;
   input?: unknown; images?: readonly string[]; version?: string; taxonomyVersions?: Record<string, string>;
   force?: boolean; jsonObject?: boolean; fetchImpl?: typeof fetch;
   quality?: QualityReportCollector;
-  validate?: (raw: Row, finalAttempt: boolean) => void;
-  inputFor?: (caps: readonly AtomicCapability[], cached: Row) => unknown;
+  validate?: (raw: Row, finalAttempt: boolean, batch?: number) => void;
+  inputFor?: (caps: readonly AtomicCapability[], cached: Row, forRequest?: boolean) => unknown;
+  batches?: { inputs: object[]; arrayKey: string };
   renderImages?: () => Promise<readonly string[]>;
   cacheContext?: unknown;
   complete?: (id: string, slice: unknown) => boolean;
@@ -76,23 +78,36 @@ export async function runBundledLlmStep(options: BundleRequest): Promise<Row> {
     return false;
   });
   if (!missing.length) {
-    validate?.(Object.assign({}, ...Object.values(outputs)), true);
-    return outputs;
+    const row = Object.assign({}, ...Object.values(outputs));
+    validate?.(row, true);
+    return validate ? splitBundleOutput(capabilities, row) : outputs;
   }
   const bundle = assembleLlmBundle(missing, options);
+  if (options.constraints) bundle.systemPrompt += "\n" + options.constraints;
   const images = suppliedImages ?? await options.renderImages?.();
-  const userPrompt = JSON.stringify(inputFor ? inputFor(missing, outputs) : input);
+  const payload = inputFor ? inputFor(missing, outputs, true) : input;
   const ask = stageRequest(stage);
-  const send = async (feedback = "") => {
-    const raw = await ask({ ...bundle, userPrompt: userPrompt + feedback, images, jsonObject, fetchImpl });
-    return Object.assign({}, ...Object.values(outputs), raw) as Row;
-  };
-  const check = (row: Row, final: boolean) => validate?.(row, final);
-  const run = async () => {
+  const request = async (data: unknown, batch?: number) => {
+    const userPrompt = JSON.stringify(data);
+    const send = async (feedback = "") => {
+      const raw = await ask({ ...bundle, userPrompt: userPrompt + feedback, images, jsonObject, fetchImpl });
+      return Object.assign({}, ...Object.values(outputs), raw) as Row;
+    };
+    const check = (row: Row, final: boolean) => validate?.(row, final, batch);
     if (quality) return validatedTask(scope, bundle.schemaName, quality, send, check);
     const row = await send();
     check(row, true);
     return row;
+  };
+  const run = async () => {
+    if (!options.batches) return request(payload);
+    const { inputs, arrayKey } = options.batches;
+    const rows: unknown[] = [];
+    for (const [index, input] of inputs.entries()) {
+      const raw = await request({ ...payload as Row, input }, index);
+      rows.push(...raw[arrayKey] as unknown[]);
+    }
+    return { [arrayKey]: rows };
   };
   const raw = await (stage.runLimited ? stage.runLimited(run) : run());
   const slices = splitBundleOutput(missing, raw);
@@ -100,5 +115,5 @@ export async function runBundledLlmStep(options: BundleRequest): Promise<Row> {
     const path = paths.get(id);
     if (path && complete?.(id, slice) !== false) writeJson(path, slice, readonlyRoots);
   }
-  return { ...outputs, ...slices };
+  return validate && Object.keys(outputs).length ? splitBundleOutput(capabilities, raw) : { ...outputs, ...slices };
 }

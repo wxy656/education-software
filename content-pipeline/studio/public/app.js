@@ -3,10 +3,11 @@ const esc = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<"
 const json = value => JSON.stringify(value, null, 2);
 const dialog = $("dialog"), fields = $("#fields"), output = $("#output"), jobs = $("#jobs");
 const status = { ready:"就绪", fallback_available:"待确认", missing_required:"缺必备", blocked_by_dep:"等待依赖",
-  running:"运行中", completed:"已完成", skipped:"已跳过", failed:"失败" };
+  running:"运行中", completed:"已完成", skipped:"已跳过", failed:"失败", blocked:"等待依赖", stale:"过期", locked:"已锁定" };
 const genres = { structured_textbook:"体系教材", graded_reader:"分级读本", chapter_book:"章节书", authentic_video:"原版视频" };
 let key, current, tab = "logs", timer, noticeTimer, activeJobs = [];
 const selected = new Set(), expanded = new Set();
+let drill, pipeline, nodes;
 const divider = $("#divider");
 document.body.style.setProperty("--sidebar", localStorage.getItem("studio.sidebar"));
 divider.onpointerdown = e => divider.setPointerCapture(e.pointerId);
@@ -41,7 +42,7 @@ function notice(message, success = false) {
 async function refresh(next = key) {
   const { series, canInitLegacy } = await api("/series");
   if (!series.some(s => s.seriesKey === next)) next = series[0]?.seriesKey;
-  if (key !== next) { selected.clear(); expanded.clear(); }
+  if (key !== next) { selected.clear(); expanded.clear(); drill = undefined; }
   key = next;
   $("#count").textContent = series.length;
   $('[data-act="legacy"]').hidden = !canInitLegacy;
@@ -54,14 +55,61 @@ async function refresh(next = key) {
         `<small>${s.completedTasks}/${s.totalTasks}</small><progress value="${s.completedTasks}" max="${s.totalTasks}"></progress>`}</button>`;
     }).join("")).join("");
   if (!key) {
+    scheduler(await api("/scheduler/status"));
     $("#workspace").innerHTML = "<section>暂无系列，请初始化存量计划或接入新资料。</section>";
     return;
   }
-  const data = await api(endpoint("board"));
-  if (next !== key) return;
+  const open = drill;
+  const [data, summary, detail] = await Promise.all([api(endpoint("board")), api(endpoint("pipeline")),
+    open && api(endpoint("nodes?" + new URLSearchParams(open)))]);
+  if (next !== key || open !== drill) return;
+  pipeline = summary;
+  nodes = detail?.nodes;
+  scheduler(summary.scheduler);
   current = data;
   render();
   if (tab === "quality") quality();
+}
+
+function scheduler({ strategy, pools }) {
+  $("#strategy").value = strategy;
+  $("#pools").innerHTML = Object.entries(pools).map(([id,p]) =>
+    `<span title="${esc(p.circuitReason)}">${esc(id)}　${p.active}/${p.limit} · 排队 ${p.queued}
+    ${p.circuitOpen ? badge("failed","熔断") : ""}<progress max="${p.limit}" value="${p.active}"></progress></span>`).join("");
+}
+$("#strategy").onchange = async e => {
+  try { scheduler(await api("/scheduler/strategy","PUT",{ strategy:e.target.value })); }
+  catch (err) { error(err); scheduler(await api("/scheduler/status")); }
+};
+setInterval(() => {
+  if (!document.hidden && !activeJobs.length && document.activeElement !== $("#strategy"))
+    api("/scheduler/status").then(scheduler).catch(error);
+}, 5000);
+
+function workDetails() {
+  return `<tr class="detail"><td colspan="11"><table>
+    <thead><tr><th>作品 ID</th><th>状态</th><th>进度</th><th>最近错误</th><th>正式产物</th><th>操作</th></tr></thead>
+    <tbody>${nodes.map((n,i) => `<tr><td>${esc(n.workId ?? "系列")}</td><td>${badge(n.status,status[n.status])}</td>
+      <td>${n.progressTotal == null ? "—" : n.progressDone + "/" + n.progressTotal}</td><td>${esc(n.lastError)}</td>
+      <td>${n.artifacts.map(a => button(a.manualLocked ? "unlock" : "lock",
+        a.artifactType + (a.manualLocked ? " · 解锁" : " · 人工锁定"),a.artifactId,n.status === "running")).join("") || "—"}</td>
+      <td>${button("retry","补跑",i,["blocked","running","locked"].includes(n.status))}</td></tr>`).join("")}</tbody></table></td></tr>`;
+}
+
+function modules() {
+  return `<section id="pipeline"><div class="bar"><h2>模块级管道进度</h2>${button("rebuild","从磁盘重建状态库")}</div>
+    <div class="scroll"><table><thead><tr>${["阶段","任务类型","执行器","总数","完成","运行中","等待","过期","失败","锁定","快捷操作"]
+      .map(t => "<th>"+t+"</th>").join("")}</tr></thead><tbody>${pipeline.summaries.map((s,i) => {
+      const open = nodes && drill?.nodeType === s.nodeType && drill.stage === s.stage;
+      const tracks = s.nodeType === "step3_reference_track_align" ? pipeline.referenceTrackSummary.map(t =>
+        `<small>${esc(t.domain)} · 挂载 ${t.matched} ${t.unmatched ? badge("partial","未命中 "+t.unmatched+"，请核对系列和级别") : ""}</small>`).join("") : "";
+      return `<tr data-act="drill" data-id="${i}"><td>${s.stage}</td><td>${open ? "▾" : "▸"} ${esc(s.nodeType)}${tracks}</td>
+        <td>${s.executor}</td><td>${s.total}</td><td>${s.completed}</td><td>${s.running}</td>
+        <td title="就绪 ${s.ready} · 等待依赖 ${s.blocked}">${s.ready+s.blocked+s.pending}</td>
+        <td>${s.stale}</td><td>${s.failed}</td><td>${s.locked}</td><td>
+        ${button("readyNodes","运行就绪",i,!s.ready && !s.stale)}${button("failedNodes","补跑失败",i,!s.failed)}
+        ${button("forceNodes","强制重跑",i,s.running+s.locked+s.blocked === s.total)}</td></tr>${open ? workDetails() : ""}`;
+    }).join("")}</tbody></table></div></section>`;
 }
 
 function details(task) {
@@ -120,7 +168,7 @@ function render() {
     }).join("")}</div></section>
     <section><div class="bar"><h2>${historical ? "重新构建" : "目标任务"} · ${b.tasks.length}</h2><small>${esc(b.blockingReason || "已满足发布条件")}</small></div>
     <div class="scroll"><table><thead><tr><th></th><th>层级</th><th>状态</th><th>任务与缺料</th><th>前置依赖</th><th>操作</th></tr></thead>
-    <tbody>${rows}</tbody></table></div></section>`;
+    <tbody>${rows}</tbody></table></div></section>${modules()}`;
 }
 
 function quality() {
@@ -203,6 +251,27 @@ async function save(plan) {
 async function click(act, id) {
   const plan = current?.plan;
   switch (act) {
+    case "drill": {
+      const { stage, nodeType } = pipeline.summaries[id];
+      nodes = undefined;
+      drill = drill?.nodeType === nodeType && drill.stage === stage ? undefined : { stage, nodeType };
+      return refresh();
+    }
+    case "lock": case "unlock":
+      await api(endpoint("artifacts/"+encodeURIComponent(id)+"/lock"),"PUT",{ locked:act === "lock" });
+      return refresh();
+    case "rebuild": {
+      const { restored } = await api(endpoint("rebuild-state"),"POST");
+      notice("已恢复 "+restored+" 项产物",true);
+      return refresh();
+    }
+    case "readyNodes": case "failedNodes": case "forceNodes": case "retry": {
+      const { stage, nodeType, workId } = act === "retry" ? nodes[id] : pipeline.summaries[id];
+      const job = await api(endpoint("run-nodes"),"POST",{ stage,nodeType,workIds:workId ? [workId] : undefined,
+        failedOnly:act === "failedNodes", force:act === "forceNodes" || act === "retry" });
+      await switchTab("logs");
+      return monitor(job.jobId);
+    }
     case "choose": return refresh(id);
     case "legacy": await api("/series/init-legacy","POST"); return refresh();
     case "all": return run();
@@ -237,7 +306,7 @@ async function submit() {
       await save(plan);
       break;
     }
-    case "config": await api("/config","PUT",configData()); break;
+    case "config": await api("/config","PUT",configData()); await refresh(); break;
     case "intake": {
       if (dialog.hasAttribute("aria-busy")) return;
       const data = Object.fromEntries(new FormData($("form")));

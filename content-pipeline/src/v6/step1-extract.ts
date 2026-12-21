@@ -1,4 +1,5 @@
 import type { CleanSourceBundle, WorkProfile } from "@education-software/contracts/pipeline-protocols";
+import { computeDigest, evaluateArtifact } from "../pipeline/artifacts.js";
 import { checkContract } from "../contract.js";
 import { extractChapters, extractReader } from "./extract-readers.js";
 import { extractTextbook } from "./extract-textbook.js";
@@ -8,8 +9,8 @@ import { flyGuy } from "./step1-flyguy.js";
 import { peppa } from "./step1-peppa.js";
 import { pu1 } from "./step1-pu1.js";
 import { raz } from "./step1-raz.js";
-import { pipeline, type Pipeline, type Step1Options } from "./step1-pipeline.js";
-import type { QualityReportCollector } from "./step1-validator.js";
+import { diagnosticsOf, restoreDiagnostics, syncArtifact, pipeline, type Pipeline, type Step1Options } from "./step1-pipeline.js";
+import { QualityReportCollector } from "./step1-validator.js";
 import type { ChapterSource, EpisodeSource, ReaderSource, TextbookSource } from "./source-data.js";
 
 export type { Step1Options, Step1VisualSource } from "./step1-pipeline.js";
@@ -52,9 +53,32 @@ export function extractWorkProfile(bundle: CleanSourceBundle, quality?: QualityR
 
 export async function extractLlmWorkProfile(bundle: CleanSourceBundle, options: Step1Options): Promise<WorkProfile> {
   const builder = profileBuilder(bundle);
-  const tasks = pipeline(bundle, options);
-  await dispatch(bundle, builder, tasks);
-  return finish(bundle, builder.profile, tasks.quality, true);
+  const tasks = pipeline(bundle, options.artifactsDir ? { ...options, quality: new QualityReportCollector() } : options);
+  const { quality } = tasks;
+  let lockedDiagnostics;
+  try {
+    await dispatch(bundle, builder, tasks);
+    const profile = finish(bundle, builder.profile, quality, true);
+    if (!options.artifactsDir) return profile;
+    const dependencies = tasks.digests;
+    const inputDigest = computeDigest([bundle, dependencies]);
+    const path = tasks.step1ArtifactPath("profiles");
+    const { status, envelope } = evaluateArtifact<WorkProfile>(path, inputDigest, {
+      force: options.force || options.forceArtifactTypes?.includes("profiles"), overrideLocked: options.overrideLocked,
+    });
+    const diagnostics = diagnosticsOf(quality);
+    if (status === "locked") {
+      syncArtifact(options.stateDb, path, envelope!);
+      lockedDiagnostics = envelope!.diagnostics;
+      return envelope!.data;
+    }
+    if (status === "ready" && computeDigest(envelope!.diagnostics) === computeDigest(diagnostics)) {
+      syncArtifact(options.stateDb, path, envelope!);
+    } else tasks.saveArtifact("profiles", "assemble_profile", inputDigest, dependencies, profile, diagnostics);
+    return profile;
+  } finally {
+    if (options.artifactsDir && options.quality) restoreDiagnostics(options.quality, lockedDiagnostics ?? diagnosticsOf(quality));
+  }
 }
 
 export async function extractWorkProfileAsync(bundle: CleanSourceBundle, options: Step1Options): Promise<WorkProfile> {

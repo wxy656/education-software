@@ -1,14 +1,17 @@
 import { optionalJson } from "../src/v6/io.js";
 import { DEFAULT_PIPELINE_CONCURRENCY, MAX_PIPELINE_CONCURRENCY } from "../src/v6/task-scheduler.js";
 import { SemanticConfigError } from "../src/v6/semantic-config.js";
+import { ResourcePoolManager, type ResourcePoolId, type ScheduleStrategy } from "../src/pipeline/scheduler.js";
 
 type Service = {
   apiKey?: string; apiKeyEnv: string; baseUrl: string; model: string;
   provider?: string; voice?: string; reasoningEffort?: string; timeoutMs?: number;
 };
-type Config = { semanticMode: "rule" | "llm"; concurrency: number; llm: Service; tts: Service; asr: Service };
+type Config = { semanticMode: "rule" | "llm"; concurrency: number; llm: Service; tts: Service; asr: Service;
+  scheduleStrategy?: ScheduleStrategy; poolLimits?: Partial<Record<ResourcePoolId, number>> };
+const pools = new ResourcePoolManager().getSnapshot();
 const defaults: Config = {
-  semanticMode: "rule", concurrency: DEFAULT_PIPELINE_CONCURRENCY,
+  semanticMode: "rule", concurrency: DEFAULT_PIPELINE_CONCURRENCY, scheduleStrategy: "balanced",
   llm: { baseUrl: "https://api.openai.com/v1", model: "gpt-6-luna",
     reasoningEffort: "high", apiKeyEnv: "OPENAI_API_KEY", timeoutMs: 120000 },
   tts: { provider: "doubao", apiKeyEnv: "DOUBAO_TTS_API_KEY", baseUrl: "", model: "doubao-seed-tts-3.0", voice: "" },
@@ -18,6 +21,16 @@ const defaults: Config = {
 export function readConfig(path: string, patch: Partial<Config> = {}): Config {
   const saved = optionalJson<Config>(path);
   const config = { ...defaults, ...saved, ...patch };
+  if (!["balanced", "module_first", "work_first"].includes(config.scheduleStrategy!))
+    throw new SemanticConfigError("调度策略无效");
+  if (config.poolLimits !== undefined) {
+    if (!config.poolLimits || typeof config.poolLimits !== "object" || Array.isArray(config.poolLimits)
+      || Object.entries(config.poolLimits).some(([key, n]) => !Object.hasOwn(pools, key) || !Number.isSafeInteger(n) || n < 1))
+      throw new SemanticConfigError("资源池名称无效或上限不是正整数");
+    config.poolLimits = { ...saved?.poolLimits, ...config.poolLimits };
+    config.concurrency = patch.concurrency ?? config.poolLimits.llm_total ?? config.concurrency;
+    config.poolLimits.llm_total = config.concurrency;
+  }
   for (const name of ["llm", "tts", "asr"] as const) {
     const preset = { ...defaults[name] };
     if (name === "llm") {
@@ -42,12 +55,12 @@ export function readConfig(path: string, patch: Partial<Config> = {}): Config {
   return config;
 }
 
-export function publicConfig({ semanticMode, concurrency, llm, tts, asr }: Config) {
+export function publicConfig({ semanticMode, concurrency, llm, tts, asr, scheduleStrategy, poolLimits }: Config) {
   function view({ apiKey, ...service }: Service) {
     const hasEnvApiKey = !!process.env[service.apiKeyEnv];
     return { ...service, hasApiKey: !!apiKey || hasEnvApiKey, hasInlineApiKey: !!apiKey, hasEnvApiKey };
   }
-  return { semanticMode, concurrency, llm: view(llm), tts: view(tts), asr: view(asr) };
+  return { semanticMode, concurrency, scheduleStrategy, poolLimits, llm: view(llm), tts: view(tts), asr: view(asr) };
 }
 
 export async function testConnection({ llm }: Config) {
