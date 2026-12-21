@@ -184,7 +184,9 @@ export class DefaultPlanSolver implements PlanSolver {
     const lookahead = new Map<string, NonNullable<LessonBrief["lookaheadFocus"]>>();
     let unit: GraphWorkDetail | undefined;
     let stageProgressLabel: string | undefined;
-    const main = policy.curriculumProfile.mainSeriesId;
+    const preferred = policy.curriculumProfile.mainSeriesId;
+    const main = series.some(s => s.seriesId === preferred && policy.seriesTargets[preferred]) ? preferred
+      : series.find(s => s.genre === "structured_textbook" && policy.seriesTargets[s.seriesId])?.seriesId;
     for (const { seriesId, genre } of series.toSorted((a, b) => Number(b.seriesId === main) - Number(a.seriesId === main))) {
       const target = policy.seriesTargets[seriesId] ?? 0;
       if (!target) continue;

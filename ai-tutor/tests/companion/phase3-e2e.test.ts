@@ -22,7 +22,7 @@ import { LocalDataStore } from '../../src/local-data/index.js';
 
 const execFileAsync = promisify(execFile);
 const tutorRoot = fileURLToPath(new URL('../../', import.meta.url));
-const pipelineRoot = new URL('../../../tools/content-pipeline/', import.meta.url);
+const pipelineRoot = new URL('../../../content-pipeline/', import.meta.url);
 const pipelineEntry = new URL('dist/index.js', pipelineRoot);
 const tutorArgs = ['dist/mvp/server.js'];
 

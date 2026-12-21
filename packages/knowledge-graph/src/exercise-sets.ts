@@ -207,7 +207,8 @@ export function buildDefaultLessonsAndExerciseSets(pkg: Catalog) {
     const classroom: ExerciseItem[] = [], papers: ExerciseItem[] = [];
     const practiceKeys = new Set<string>();
     for (const [assetId, rows] of groupBy(atoms, atom => atom.sourceAnchor.assetId)) {
-      const questions = rows.filter(atom => reader ? atom.atomType === "reader_quiz_item" : questionTypes.has(atom.atomType));
+      const questions = rows.filter(atom => !atom.conflictFlag &&
+        (reader ? atom.atomType === "reader_quiz_item" : questionTypes.has(atom.atomType)));
       if (!questions.length) continue;
       const document = rows.find(atom => atom.atomType === "unit_assessment");
       const path = document?.sourceAnchor.localRelPath ?? questions[0].sourceAnchor.localRelPath ?? assets.get(assetId)?.localRelPath;

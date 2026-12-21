@@ -650,15 +650,16 @@ test('compiled Tutor connects Protocol A, Protocol B and Module 3 across separat
     assert.ok(result.finishedAt && result.logs);
     assert.equal(result.summary.semanticMode, 'rule');
     assert.equal(JSON.parse(await readFile(configPath, 'utf8')).semanticMode, 'rule');
-    assert.deepEqual(result.summary.seriesIds, [importSeriesId]);
+    assert.deepEqual(result.summary.seriesIds, [seriesId, importSeriesId, sideSeries]);
     assert.deepEqual(await request('pipeline/jobs'), { jobs: [result] });
     await request('pipeline/jobs/unknown', undefined, 404);
     const after = await request('pipeline/series');
     assert.deepEqual(after.buildMeta, result.summary);
-    assert.deepEqual(after.mountedSeries, [{
+    assert.deepEqual(after.mountedSeries.filter((s: { seriesId: string }) => s.seriesId !== importSeriesId), before.mountedSeries);
+    assert.deepEqual(after.mountedSeries.filter((s: { seriesId: string }) => s.seriesId === importSeriesId), [{
       seriesId: importSeriesId, title: 'Peppa Pig · Season 1', subjectId: 'english', genre: 'authentic_video', workCount: 1,
     }]);
     assert.equal((await request('graph/works/' + workId)).work.title, 'A Day Outside');
-    await request('graph/works/current', undefined, 404);
+    assert.equal((await request('graph/works/current')).work.title, current.title);
   });
 });

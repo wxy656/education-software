@@ -1,6 +1,21 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { AtomTextHit, ConceptAlias, ConceptStats, CrossSubtypeLemmaLink, GraphTaxonomies } from "@education-software/contracts/graph-protocol";
 
+export const REFERENCE_TRACK_SCHEMA = `
+CREATE TABLE IF NOT EXISTS reference_track_alignments (
+  series_id TEXT NOT NULL,
+  subject_id TEXT NOT NULL,
+  track_domain TEXT NOT NULL,
+  track_a_standard TEXT NOT NULL,
+  track_b_standard TEXT NOT NULL,
+  reference_node_id TEXT NOT NULL,
+  track TEXT NOT NULL CHECK (track IN ('A', 'B')),
+  data TEXT NOT NULL,
+  PRIMARY KEY (series_id, track_domain)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_ref_track_domain ON reference_track_alignments(track_domain, subject_id);
+`;
+
 export const KNOWLEDGE_GRAPH_SCHEMA = `
 CREATE TABLE graph_meta (
   key TEXT PRIMARY KEY,
@@ -228,6 +243,7 @@ CREATE TRIGGER concepts_fts_update AFTER UPDATE ON concepts BEGIN
   INSERT INTO concepts_fts(rowid, concept_id, prototype, display_text, meaning_brief, sense)
   VALUES (new.rowid, new.concept_id, new.prototype, new.display_text, new.meaning_brief, new.sense);
 END;
+${REFERENCE_TRACK_SCHEMA}
 `;
 
 export function readTaxonomies(db: DatabaseSync): GraphTaxonomies {

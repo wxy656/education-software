@@ -15,7 +15,8 @@ const collections: Record<string, string[]> = {
   "series:flyguy": ["fly-guy"],
 };
 
-export function exportSeriesPackSlice(source: string | KnowledgeGraphPackage, seriesId: string): SeriesPackSlice {
+export function exportSeriesPackSlice(source: string | KnowledgeGraphPackage, seriesId: string,
+  options?: { collections?: readonly string[] }): SeriesPackSlice {
   const pkg = typeof source === "string" ? exportKnowledgeGraphPackage(source) : source;
   const belongs = (row: { seriesId: string }) => row.seriesId === seriesId;
   const series = pkg.series.find(belongs);
@@ -47,7 +48,7 @@ export function exportSeriesPackSlice(source: string | KnowledgeGraphPackage, se
       }
     }
   }
-  const names = new Set([seriesId, seriesId.replace(/^series:/, ""), ...(collections[seriesId] ?? [])]);
+  const names = new Set([seriesId, seriesId.replace(/^series:/, ""), ...(options?.collections ?? collections[seriesId] ?? [])]);
   const knownAssets = new Set(pkg.resourceAssets.map(a => a.assetId));
   for (const asset of pkg.resourceAssets) if (names.has(asset.collection)) assetIds.add(asset.assetId);
   const traps = pkg.traps.filter(t => works.some(w => t.trapId.startsWith(w.workId))

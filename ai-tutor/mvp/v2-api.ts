@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -235,7 +236,9 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
     if (flat === null) throw requestError('Forbidden path', 403);
     if (flat) return { file: flat, urlPrefix: prefix };
     if (!contentRoot) return;
-    for (const key of seriesId ? [seriesId.replace(/^series:/, '')] : ['raz_f', 'flyguy']) {
+    const root = join(contentRoot, 'series');
+    if (!existsSync(root)) return;
+    for (const key of seriesId ? [seriesId.replace(/^series:/, '')] : readdirSync(root)) {
       const file = resolveLocalFile(contentRoot, `series/${key}/reader-packs/${name}`);
       if (file) return { file, urlPrefix: prefix + 'series/' + key + '/' };
     }

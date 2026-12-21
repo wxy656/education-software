@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>内容生产工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <h1><i>▤</i> 内容生产工作台</h1>
+  <div id="paths"></div>
+  <button data-act="intake" class="primary">＋ 接入新资料</button>
+  <button data-act="config">模型与语音配置</button>
+</header>
+<div id="scheduler" class="bar">
+  <select id="strategy" aria-label="调度策略">
+    <option value="balanced">均衡</option><option value="module_first">模块优先</option><option value="work_first">作品优先</option>
+  </select>
+  <div id="pools"></div>
+</div>
+<aside>
+  <h2>资料系列 <small id="count"></small></h2>
+  <button data-act="legacy" hidden>初始化存量 5 套计划</button>
+  <nav></nav>
+</aside>
+<div id="divider" role="separator" aria-label="调整资料系列宽度" aria-orientation="vertical"></div>
+<main>
+  <div id="workspace"></div>
+  <section id="monitor">
+    <div class="bar"><button data-act="logs" class="active">任务日志</button><button data-act="quality">质检报告</button>
+    <select id="jobs" aria-label="近期任务"></select></div>
+    <pre id="output"></pre>
+  </section>
+</main>
+<dialog>
+  <form>
+    <div class="bar"><h2></h2><button type="button" data-act="close" aria-label="关闭">✕</button></div>
+    <div id="fields"></div>
+    <output></output>
+    <footer><button type="button" data-act="test">测试连接</button><button type="submit" class="primary">保存</button></footer>
+  </form>
+</dialog>
+<div id="notice" role="alert" hidden></div>
+</body>
+</html>

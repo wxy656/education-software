@@ -1,0 +1,28 @@
+{
+  "name": "@education-software/content-pipeline",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@education-software/contracts": "0.1.0",
+    "@education-software/curriculum-planner": "0.1.0",
+    "@education-software/knowledge-graph": "0.1.0",
+    "@education-software/learner-engine": "0.1.0",
+    "@sinclair/typebox": "^0.34.41",
+    "fflate": "^0.8.3",
+    "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test tests/**/*.test.ts",
+    "graph-cli": "tsx src/v6/graph-cli.ts",
+    "studio": "tsx studio/server.ts",
+    "studio:auto": "node --import tsx studio/guard.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

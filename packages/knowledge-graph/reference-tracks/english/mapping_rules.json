@@ -1,0 +1,517 @@
+{
+  "schema_meta": {
+    "version": "3.0",
+    "domain": "english_k12",
+    "subject": "english",
+    "track_a_standard": "CEFR",
+    "track_b_standard": "InputDifficultyBand",
+    "metric_priority": [
+      "lexile_audio",
+      "lexile",
+      "headwords",
+      "atos"
+    ],
+    "metric_aliases": {
+      "lexile_audio": "lexile"
+    }
+  },
+  "modality_config": {
+    "metric_shifts": {
+      "lexile": { "reading": 0, "audio_only": 60, "audiovisual": 100 }
+    },
+    "category_to_modality": {
+      "graded_reader": "reading",
+      "ela_main": "reading",
+      "vocab": "reading",
+      "picture_book": "reading",
+      "early_reader": "reading",
+      "graded_book": "reading",
+      "bridge_book": "reading",
+      "chapter_book": "reading",
+      "novel": "reading",
+      "nonfiction_book": "reading",
+      "periodical": "reading",
+      "graded_audiobook": "audio_only",
+      "audiobook": "audio_only",
+      "graded_podcast": "audio_only",
+      "graded_animation": "audiovisual",
+      "animation": "audiovisual",
+      "tv_series": "audiovisual",
+      "video": "audiovisual",
+      "documentary": "audiovisual"
+    }
+  },
+  "series_aliases": {
+    "Cambridge English Qualifications": [
+      "Cambridge Exams",
+      "剑桥考级",
+      "剑桥五级",
+      "YLE",
+      "MSE"
+    ],
+    "Power Up": [
+      "PU",
+      "powerup",
+      "剑桥Power Up"
+    ],
+    "Think": [
+      "THiNK",
+      "think",
+      "剑桥Think"
+    ],
+    "Kid's Box": [
+      "KB",
+      "剑桥国际少儿英语"
+    ],
+    "Super Minds": [
+      "SM"
+    ],
+    "Cambridge English Prepare": [
+      "Prepare"
+    ],
+    "National Geographic Look": [
+      "Look",
+      "NGL Look"
+    ],
+    "National Geographic Our World": [
+      "Our World",
+      "OW"
+    ],
+    "National Geographic Time Zones": [
+      "Time Zones",
+      "TZ"
+    ],
+    "National Geographic Impact": [
+      "Impact"
+    ],
+    "National Geographic Perspectives": [
+      "Perspectives"
+    ],
+    "National Geographic Keynote": [
+      "Keynote"
+    ],
+    "Oxford Discover": [
+      "OD"
+    ],
+    "Oxford Discover Futures": [
+      "ODF"
+    ],
+    "New Concept English": [
+      "NCE",
+      "新概念",
+      "新概念英语"
+    ],
+    "National Geographic Reading Explorer": [
+      "RE",
+      "Reading Explorer"
+    ],
+    "National Geographic Great Writing": [
+      "GW",
+      "Great Writing"
+    ],
+    "National Geographic Pathways": [
+      "Pathways"
+    ],
+    "Cambridge Unlock": [
+      "Unlock"
+    ],
+    "Q: Skills for Success": [
+      "Q Skills",
+      "QSkills"
+    ],
+    "Oxford Phonics World": [
+      "OPW"
+    ],
+    "Grammar Friends": [
+      "GF",
+      "牛津语法朋友"
+    ],
+    "Cambridge Grammar in Use": [
+      "Grammar in Use",
+      "剑桥语法在用",
+      "红蓝紫宝书"
+    ],
+    "Reading A-Z": [
+      "RAZ",
+      "raz",
+      "Learning A-Z"
+    ],
+    "Oxford Reading Tree": [
+      "ORT",
+      "牛津树",
+      "牛津阅读树"
+    ],
+    "Heinemann Leveled Readers": [
+      "Heinemann",
+      "海尼曼"
+    ],
+    "Red Rocket Readers": [
+      "Red Rocket",
+      "红火箭"
+    ],
+    "Collins Big Cat": [
+      "Big Cat",
+      "柯林斯大猫",
+      "大猫"
+    ],
+    "National Geographic Kids Readers": [
+      "NG Kids",
+      "国家地理儿童科普"
+    ],
+    "Oxford Bookworms Library": [
+      "Bookworms",
+      "牛津书虫",
+      "书虫"
+    ],
+    "I Can Read!": [
+      "I Can Read",
+      "ICR",
+      "汪培珽I Can Read"
+    ],
+    "Scholastic Branches": [
+      "Branches",
+      "学乐树枝系列",
+      "树枝系列"
+    ],
+    "McGraw-Hill Wonders": [
+      "Wonders",
+      "加州语文"
+    ],
+    "McGraw-Hill StudySync": [
+      "StudySync"
+    ],
+    "National Geographic Reach Higher": [
+      "Reach Higher",
+      "RH"
+    ],
+    "Wonderskills": [
+      "Wonderskills Reading"
+    ],
+    "Wordly Wise 3000": [
+      "WW3000"
+    ],
+    "Little Fox": [
+      "LF",
+      "小狐狸",
+      "小狐狸动画"
+    ],
+    "Listenwise": [
+      "Listenwise Podcasts"
+    ]
+  },
+  "track_a_anchors": [
+    {
+      "id": "CEFR_PRE_A1",
+      "code": "Pre-A1",
+      "label": "Pre-A1",
+      "order": 0,
+      "standard": "CEFR",
+      "exams": [
+        "Pre A1 Starters"
+      ]
+    },
+    {
+      "id": "CEFR_A1",
+      "code": "A1",
+      "label": "A1",
+      "order": 1,
+      "standard": "CEFR",
+      "exams": [
+        "A1 Movers"
+      ]
+    },
+    {
+      "id": "CEFR_A2",
+      "code": "A2",
+      "label": "A2",
+      "order": 2,
+      "standard": "CEFR",
+      "exams": [
+        "A2 Flyers",
+        "A2 Key (KET)"
+      ]
+    },
+    {
+      "id": "CEFR_B1",
+      "code": "B1",
+      "label": "B1",
+      "order": 3,
+      "standard": "CEFR",
+      "exams": [
+        "B1 Preliminary (PET)"
+      ]
+    },
+    {
+      "id": "CEFR_B2",
+      "code": "B2",
+      "label": "B2",
+      "order": 4,
+      "standard": "CEFR",
+      "exams": [
+        "B2 First (FCE)"
+      ]
+    },
+    {
+      "id": "CEFR_C1",
+      "code": "C1",
+      "label": "C1",
+      "order": 5,
+      "standard": "CEFR",
+      "exams": [
+        "C1 Advanced (CAE)"
+      ]
+    },
+    {
+      "id": "CEFR_C2",
+      "code": "C2",
+      "label": "C2",
+      "order": 6,
+      "standard": "CEFR",
+      "exams": [
+        "C2 Proficiency (CPE)"
+      ]
+    }
+  ],
+  "track_b_anchors": [
+    {
+      "id": "R1",
+      "legacy_id": "LEX_BR_160",
+      "label": "R1 (BR-160L)",
+      "order": 0,
+      "metrics": {
+        "lexile": [
+          0,
+          160
+        ],
+        "atos": [
+          0,
+          0.9
+        ]
+      },
+      "basis": "CCSS Grade K (Early)"
+    },
+    {
+      "id": "R2",
+      "legacy_id": "LEX_160_420",
+      "label": "R2 (160L-420L)",
+      "order": 1,
+      "metrics": {
+        "lexile": [
+          160,
+          420
+        ],
+        "atos": [
+          1,
+          2
+        ]
+      },
+      "basis": "CCSS Grade 1 (Early-Mid)"
+    },
+    {
+      "id": "R3",
+      "legacy_id": "LEX_420_540",
+      "label": "R3 (420L-540L)",
+      "order": 2,
+      "metrics": {
+        "lexile": [
+          420,
+          540
+        ],
+        "atos": [
+          2,
+          2.5
+        ]
+      },
+      "basis": "MetaMetrics Pre-A1/A1 Upper Cap"
+    },
+    {
+      "id": "R4",
+      "legacy_id": "LEX_540_800",
+      "label": "R4 (540L-800L)",
+      "order": 3,
+      "metrics": {
+        "lexile": [
+          540,
+          800
+        ],
+        "atos": [
+          2.5,
+          3.5
+        ]
+      },
+      "basis": "MetaMetrics CEFR A2 Band (540L-800L)"
+    },
+    {
+      "id": "R5",
+      "legacy_id": "LEX_800_950",
+      "label": "R5 (800L-950L)",
+      "order": 4,
+      "metrics": {
+        "lexile": [
+          800,
+          950
+        ],
+        "atos": [
+          3.6,
+          4.5
+        ]
+      },
+      "basis": "MetaMetrics CEFR B1 Lower (CCSS G4)"
+    },
+    {
+      "id": "R6",
+      "legacy_id": "LEX_950_1100",
+      "label": "R6 (950L-1100L)",
+      "order": 5,
+      "metrics": {
+        "lexile": [
+          950,
+          1100
+        ],
+        "atos": [
+          4.5,
+          6.9
+        ]
+      },
+      "basis": "MetaMetrics CEFR B1 Upper (CCSS G5-6)"
+    },
+    {
+      "id": "R7",
+      "legacy_id": "LEX_1100_1320",
+      "label": "R7 (1100L-1320L)",
+      "order": 6,
+      "metrics": {
+        "lexile": [
+          1100,
+          1320
+        ],
+        "atos": [
+          7,
+          9
+        ]
+      },
+      "basis": "MetaMetrics CEFR B2 Band (1095L-1320L)"
+    },
+    {
+      "id": "R8",
+      "legacy_id": "LEX_1320_PLUS",
+      "label": "R8 (1320L+)",
+      "order": 7,
+      "metrics": {
+        "lexile": [
+          1320,
+          1800
+        ],
+        "atos": [
+          9,
+          13
+        ]
+      },
+      "basis": "MetaMetrics CEFR C1-C2 Band (1325L+)"
+    }
+  ],
+  "cross_track_primary_map": {
+    "CEFR_PRE_A1": [
+      "R1",
+      "R2"
+    ],
+    "CEFR_A1": [
+      "R3"
+    ],
+    "CEFR_A2": [
+      "R4"
+    ],
+    "CEFR_B1": [
+      "R5",
+      "R6"
+    ],
+    "CEFR_B2": [
+      "R7"
+    ],
+    "CEFR_C1": [
+      "R8"
+    ],
+    "CEFR_C2": [
+      "R8"
+    ]
+  },
+  "edge_config": {
+    "allow_adjacent_offset": 1,
+    "track_b_mount_overlap_threshold": 0.25,
+    "track_b_peer_iou_threshold": 0.2,
+    "weights": {
+      "next_level": 1,
+      "same_stage_same_tier": 1,
+      "same_stage_diff_tier": 0.85,
+      "adjacent_stage_up": 0.6,
+      "adjacent_stage_down": 0.45,
+      "cross_track_primary": 1,
+      "cross_track_primary_tier_secondary": 0.85,
+      "cross_track_adjacent": 0.5,
+      "terminal_transition": 0.9,
+      "child_of": 1
+    }
+  },
+  "terminal_transitions": [
+    {
+      "from": "power_up_b1",
+      "to": "think_b1_plus",
+      "note": "Power Up Level 6 (B1) 完结衔接 Think Level 3 (B1+)"
+    },
+    {
+      "from": "power_up_b1",
+      "to": "think_b2",
+      "note": "Power Up Level 6 (B1) 完结升入 Think Level 4 (B2)"
+    },
+    {
+      "from": "kids_box_a2",
+      "to": "think_b1",
+      "note": "Kid's Box Level 6 (A2) 完结衔接 Think Level 2 (B1)"
+    },
+    {
+      "from": "ngl_look_b1",
+      "to": "ngl_impact_b1_plus",
+      "note": "National Geographic Look Level 6 (B1) 完结衔接 Impact Level 3 (B1+)"
+    },
+    {
+      "from": "ngl_ow_b1",
+      "to": "ngl_impact_b1_plus",
+      "note": "National Geographic Our World Level 6 (B1) 完结衔接 Impact Level 3 (B1+)"
+    },
+    {
+      "from": "oxford_discover_b2",
+      "to": "oxford_discover_futures_b2_plus",
+      "note": "Oxford Discover Level 6 (B2) 完结衔接 Oxford Discover Futures Level 5 (B2+)"
+    },
+    {
+      "from": "heinemann_g2",
+      "to": "raz_grade2",
+      "note": "Heinemann Leveled Readers G2 完结衔接 Reading A-Z Grade 2 (K-P)"
+    },
+    {
+      "from": "heinemann_g2",
+      "to": "ip_magic_tree_house",
+      "note": "Heinemann Leveled Readers G2 完结衔接初章书 Magic Tree House"
+    },
+    {
+      "from": "ort_s8_9",
+      "to": "ip_wimpy_kid",
+      "note": "Oxford Reading Tree 主线完结衔接中章书 Diary of a Wimpy Kid"
+    },
+    {
+      "from": "raz_grade5_plus",
+      "to": "ip_1984",
+      "note": "Reading A-Z X-Z2 完结脱离分级读物，进入无删减原版经典"
+    },
+    {
+      "from": "wonders_g6",
+      "to": "studysync_g7_10",
+      "note": "McGraw-Hill Wonders Grade 6 完结衔接 StudySync Grades 7-10"
+    },
+    {
+      "from": "lf_9",
+      "to": "listenwise_medium",
+      "note": "Little Fox Level 9 通关后衔接 Listenwise 官方听力蓝思播客课程"
+    }
+  ]
+}

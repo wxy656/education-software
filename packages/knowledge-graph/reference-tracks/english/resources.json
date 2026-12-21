@@ -1,0 +1,3889 @@
+[
+  {
+    "id": "exam_starters",
+    "series": "Cambridge English Qualifications",
+    "title": "Pre A1 Starters",
+    "levels": [
+      "Starters",
+      "Pre A1 Starters"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "exam_movers",
+    "series": "Cambridge English Qualifications",
+    "title": "A1 Movers",
+    "levels": [
+      "Movers",
+      "A1 Movers"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "exam_flyers",
+    "series": "Cambridge English Qualifications",
+    "title": "A2 Flyers",
+    "levels": [
+      "Flyers",
+      "A2 Flyers"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "base"
+  },
+  {
+    "id": "exam_ket",
+    "series": "Cambridge English Qualifications",
+    "title": "A2 Key for Schools (KET)",
+    "levels": [
+      "KET",
+      "A2 Key"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "plus"
+  },
+  {
+    "id": "exam_pet",
+    "series": "Cambridge English Qualifications",
+    "title": "B1 Preliminary for Schools (PET)",
+    "levels": [
+      "PET",
+      "B1 Preliminary"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "exam_fce",
+    "series": "Cambridge English Qualifications",
+    "title": "B2 First for Schools (FCE)",
+    "levels": [
+      "FCE",
+      "B2 First"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "exam_cae",
+    "series": "Cambridge English Qualifications",
+    "title": "C1 Advanced (CAE)",
+    "levels": [
+      "CAE",
+      "C1 Advanced"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 7,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "exam_cpe",
+    "series": "Cambridge English Qualifications",
+    "title": "C2 Proficiency (CPE)",
+    "levels": [
+      "CPE",
+      "C2 Proficiency"
+    ],
+    "track": "A",
+    "category": "exam",
+    "seq": 8,
+    "anchor_ids": [
+      "CEFR_C2"
+    ],
+    "official_level": "C2",
+    "tier": "full"
+  },
+  {
+    "id": "power_up_pre_a1",
+    "series": "Power Up",
+    "title": "Power Up Start Smart & Level 1",
+    "levels": [
+      "Start Smart",
+      "Starter",
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "power_up_a1",
+    "series": "Power Up",
+    "title": "Power Up Levels 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "power_up_a2",
+    "series": "Power Up",
+    "title": "Power Up Levels 4-5",
+    "levels": [
+      "4",
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "power_up_b1",
+    "series": "Power Up",
+    "title": "Power Up Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "think_a1",
+    "series": "Think",
+    "title": "Think Starter",
+    "levels": [
+      "Starter",
+      "0"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "think_a2",
+    "series": "Think",
+    "title": "Think Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "think_b1",
+    "series": "Think",
+    "title": "Think Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "think_b1_plus",
+    "series": "Think",
+    "title": "Think Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "think_b2",
+    "series": "Think",
+    "title": "Think Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "think_c1",
+    "series": "Think",
+    "title": "Think Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "kids_box_pre_a1",
+    "series": "Kid's Box",
+    "title": "Kid's Box Starter & Levels 1-2",
+    "levels": [
+      "Starter",
+      "1",
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "kids_box_a1",
+    "series": "Kid's Box",
+    "title": "Kid's Box Levels 3-4",
+    "levels": [
+      "3",
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "kids_box_a2",
+    "series": "Kid's Box",
+    "title": "Kid's Box Levels 5-6",
+    "levels": [
+      "5",
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "super_minds_pre_a1",
+    "series": "Super Minds",
+    "title": "Super Minds Starter & Level 1",
+    "levels": [
+      "Starter",
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "super_minds_a1",
+    "series": "Super Minds",
+    "title": "Super Minds Levels 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "super_minds_a2",
+    "series": "Super Minds",
+    "title": "Super Minds Levels 4-5",
+    "levels": [
+      "4",
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "super_minds_b1",
+    "series": "Super Minds",
+    "title": "Super Minds Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "prepare_a1",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "prepare_a2",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Levels 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "prepare_b1",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "prepare_b1_plus",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "prepare_b2",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Levels 6-7",
+    "levels": [
+      "6",
+      "7"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "prepare_c1",
+    "series": "Cambridge English Prepare",
+    "title": "Prepare Levels 8-9",
+    "levels": [
+      "8",
+      "9"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_look_pre_a1",
+    "series": "National Geographic Look",
+    "title": "Look Starter & Level 1",
+    "levels": [
+      "Starter",
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_look_a1",
+    "series": "National Geographic Look",
+    "title": "Look Levels 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_look_a2",
+    "series": "National Geographic Look",
+    "title": "Look Levels 4-5",
+    "levels": [
+      "4",
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_look_b1",
+    "series": "National Geographic Look",
+    "title": "Look Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_ow_pre_a1",
+    "series": "National Geographic Our World",
+    "title": "Our World Starter & Level 1",
+    "levels": [
+      "Starter",
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_ow_a1",
+    "series": "National Geographic Our World",
+    "title": "Our World Levels 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_ow_a2",
+    "series": "National Geographic Our World",
+    "title": "Our World Levels 4-5",
+    "levels": [
+      "4",
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_ow_b1",
+    "series": "National Geographic Our World",
+    "title": "Our World Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_tz_a1",
+    "series": "National Geographic Time Zones",
+    "title": "Time Zones Starter",
+    "levels": [
+      "Starter",
+      "0"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_tz_a1_plus",
+    "series": "National Geographic Time Zones",
+    "title": "Time Zones Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1+",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_tz_a2",
+    "series": "National Geographic Time Zones",
+    "title": "Time Zones Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_tz_b1",
+    "series": "National Geographic Time Zones",
+    "title": "Time Zones Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_tz_b1_plus",
+    "series": "National Geographic Time Zones",
+    "title": "Time Zones Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_impact_a1",
+    "series": "National Geographic Impact",
+    "title": "Impact Foundation",
+    "levels": [
+      "Foundation",
+      "0"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_impact_a2",
+    "series": "National Geographic Impact",
+    "title": "Impact Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_impact_b1",
+    "series": "National Geographic Impact",
+    "title": "Impact Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_impact_b1_plus",
+    "series": "National Geographic Impact",
+    "title": "Impact Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_impact_b2",
+    "series": "National Geographic Impact",
+    "title": "Impact Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_persp_a2_b1",
+    "series": "National Geographic Perspectives",
+    "title": "Perspectives Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A2",
+      "CEFR_B1"
+    ],
+    "official_level": "A2-B1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_persp_b1",
+    "series": "National Geographic Perspectives",
+    "title": "Perspectives Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1-B1+",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_persp_b2",
+    "series": "National Geographic Perspectives",
+    "title": "Perspectives Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_persp_c1",
+    "series": "National Geographic Perspectives",
+    "title": "Perspectives Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_a1",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_a2",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_b1",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_b2",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_c1",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_keynote_c2",
+    "series": "National Geographic Keynote",
+    "title": "Keynote Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C2"
+    ],
+    "official_level": "C2",
+    "tier": "full"
+  },
+  {
+    "id": "oxford_discover_pre_a1",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Foundation",
+    "levels": [
+      "Foundation",
+      "0"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "oxford_discover_a1",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "base"
+  },
+  {
+    "id": "oxford_discover_a1_plus",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1+",
+    "tier": "plus"
+  },
+  {
+    "id": "oxford_discover_a2",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "oxford_discover_b1",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "oxford_discover_b1_plus",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "oxford_discover_b2",
+    "series": "Oxford Discover",
+    "title": "Oxford Discover Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 7,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "oxford_discover_futures_a2",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "oxford_discover_futures_b1",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "oxford_discover_futures_b1_plus",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1+",
+    "tier": "plus"
+  },
+  {
+    "id": "oxford_discover_futures_b2",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "base"
+  },
+  {
+    "id": "oxford_discover_futures_b2_plus",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2+",
+    "tier": "plus"
+  },
+  {
+    "id": "oxford_discover_futures_c1",
+    "series": "Oxford Discover Futures",
+    "title": "Oxford Discover Futures Level 6",
+    "levels": [
+      "6"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "nce_1",
+    "series": "New Concept English",
+    "title": "New Concept English Book 1",
+    "levels": [
+      "1",
+      "Book 1"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1",
+      "CEFR_A2"
+    ],
+    "official_level": "A1-A2",
+    "tier": "full"
+  },
+  {
+    "id": "nce_2",
+    "series": "New Concept English",
+    "title": "New Concept English Book 2",
+    "levels": [
+      "2",
+      "Book 2"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "nce_3",
+    "series": "New Concept English",
+    "title": "New Concept English Book 3",
+    "levels": [
+      "3",
+      "Book 3"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "nce_4",
+    "series": "New Concept English",
+    "title": "New Concept English Book 4",
+    "levels": [
+      "4",
+      "Book 4"
+    ],
+    "track": "A",
+    "category": "efl_main",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_C1",
+      "CEFR_C2"
+    ],
+    "official_level": "C1-C2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_re_a2",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Foundations",
+    "levels": [
+      "Foundations",
+      "0"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_re_a2_b1",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2",
+      "CEFR_B1"
+    ],
+    "official_level": "A2-B1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_re_b1_b2",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1",
+      "CEFR_B2"
+    ],
+    "official_level": "B1-B2",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_re_b2",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_re_b2_c1",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2",
+      "CEFR_C1"
+    ],
+    "official_level": "B2-C1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_re_c1",
+    "series": "National Geographic Reading Explorer",
+    "title": "Reading Explorer Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_gw_a1_a2",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Foundations",
+    "levels": [
+      "Foundations",
+      "0"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1",
+      "CEFR_A2"
+    ],
+    "official_level": "A1-A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_gw_a2_b1",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2",
+      "CEFR_B1"
+    ],
+    "official_level": "A2-B1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_gw_b1",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_gw_b2",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "base"
+  },
+  {
+    "id": "ngl_gw_b2_c1",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2",
+      "CEFR_C1"
+    ],
+    "official_level": "B2-C1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_gw_c1_c2",
+    "series": "National Geographic Great Writing",
+    "title": "Great Writing Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "writing",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1",
+      "CEFR_C2"
+    ],
+    "official_level": "C1-C2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_pathways_a1_a2",
+    "series": "National Geographic Pathways",
+    "title": "Pathways Foundations",
+    "levels": [
+      "Foundations",
+      "0"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1",
+      "CEFR_A2"
+    ],
+    "official_level": "A1-A2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_pathways_a2_b1",
+    "series": "National Geographic Pathways",
+    "title": "Pathways Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2",
+      "CEFR_B1"
+    ],
+    "official_level": "A2-B1",
+    "tier": "plus"
+  },
+  {
+    "id": "ngl_pathways_b1",
+    "series": "National Geographic Pathways",
+    "title": "Pathways Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_pathways_b2",
+    "series": "National Geographic Pathways",
+    "title": "Pathways Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "ngl_pathways_c1",
+    "series": "National Geographic Pathways",
+    "title": "Pathways Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "unlock_pre_a1",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Basic",
+    "levels": [
+      "Basic",
+      "0"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "plus"
+  },
+  {
+    "id": "unlock_a1",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "unlock_a2",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "unlock_b1",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "full"
+  },
+  {
+    "id": "unlock_b2",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "unlock_c1",
+    "series": "Cambridge Unlock",
+    "title": "Unlock Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "qskills_a1",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Intro",
+    "levels": [
+      "Intro",
+      "0"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "qskills_a2",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Level 1",
+    "levels": [
+      "1"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "qskills_b1",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Level 2",
+    "levels": [
+      "2"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_B1"
+    ],
+    "official_level": "B1",
+    "tier": "base"
+  },
+  {
+    "id": "qskills_b1_plus_b2",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Level 3",
+    "levels": [
+      "3"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 4,
+    "anchor_ids": [
+      "CEFR_B1",
+      "CEFR_B2"
+    ],
+    "official_level": "B1+-B2",
+    "tier": "plus"
+  },
+  {
+    "id": "qskills_b2",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Level 4",
+    "levels": [
+      "4"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 5,
+    "anchor_ids": [
+      "CEFR_B2"
+    ],
+    "official_level": "B2",
+    "tier": "full"
+  },
+  {
+    "id": "qskills_c1",
+    "series": "Q: Skills for Success",
+    "title": "Q: Skills for Success Level 5",
+    "levels": [
+      "5"
+    ],
+    "track": "A",
+    "category": "academic_reading",
+    "seq": 6,
+    "anchor_ids": [
+      "CEFR_C1"
+    ],
+    "official_level": "C1",
+    "tier": "full"
+  },
+  {
+    "id": "opw_pre_a1",
+    "series": "Oxford Phonics World",
+    "title": "Oxford Phonics World Levels 1-5",
+    "levels": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+    ],
+    "track": "A",
+    "category": "phonics",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "gf_pre_a1",
+    "series": "Grammar Friends",
+    "title": "Grammar Friends Levels 1-2",
+    "levels": [
+      "1",
+      "2"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_PRE_A1"
+    ],
+    "official_level": "Pre-A1",
+    "tier": "full"
+  },
+  {
+    "id": "gf_a1",
+    "series": "Grammar Friends",
+    "title": "Grammar Friends Levels 3-4",
+    "levels": [
+      "3",
+      "4"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_A1"
+    ],
+    "official_level": "A1",
+    "tier": "full"
+  },
+  {
+    "id": "gf_a2",
+    "series": "Grammar Friends",
+    "title": "Grammar Friends Levels 5-6",
+    "levels": [
+      "5",
+      "6"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_A2"
+    ],
+    "official_level": "A2",
+    "tier": "full"
+  },
+  {
+    "id": "giu_a1_a2",
+    "series": "Cambridge Grammar in Use",
+    "title": "Essential Grammar in Use",
+    "levels": [
+      "Essential",
+      "Red"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 1,
+    "anchor_ids": [
+      "CEFR_A1",
+      "CEFR_A2"
+    ],
+    "official_level": "A1-A2",
+    "tier": "full"
+  },
+  {
+    "id": "giu_b1_b2",
+    "series": "Cambridge Grammar in Use",
+    "title": "English Grammar in Use",
+    "levels": [
+      "Intermediate",
+      "Blue"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 2,
+    "anchor_ids": [
+      "CEFR_B1",
+      "CEFR_B2"
+    ],
+    "official_level": "B1-B2",
+    "tier": "full"
+  },
+  {
+    "id": "giu_c1_c2",
+    "series": "Cambridge Grammar in Use",
+    "title": "Advanced Grammar in Use",
+    "levels": [
+      "Advanced",
+      "Purple"
+    ],
+    "track": "A",
+    "category": "grammar",
+    "seq": 3,
+    "anchor_ids": [
+      "CEFR_C1",
+      "CEFR_C2"
+    ],
+    "official_level": "C1-C2",
+    "tier": "full"
+  },
+  {
+    "id": "raz_grade_k",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels aa-C",
+    "levels": [
+      "aa",
+      "A",
+      "B",
+      "C"
+    ],
+    "official_band": "Grade K",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "raz_grade1_early",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels D-G",
+    "levels": [
+      "D",
+      "E",
+      "F",
+      "G"
+    ],
+    "official_band": "Grade 1 (Early)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        160,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "raz_grade1_late",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels H-J",
+    "levels": [
+      "H",
+      "I",
+      "J"
+    ],
+    "official_band": "Grade 1 (Late)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        420,
+        530
+      ],
+      "atos": [
+        2,
+        2.4
+      ]
+    }
+  },
+  {
+    "id": "raz_grade2",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels K-P",
+    "levels": [
+      "K",
+      "L",
+      "M",
+      "N",
+      "O",
+      "P"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        510,
+        800
+      ],
+      "atos": [
+        2.5,
+        3.5
+      ]
+    }
+  },
+  {
+    "id": "raz_grade3",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels Q-T",
+    "levels": [
+      "Q",
+      "R",
+      "S",
+      "T"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        660,
+        940
+      ],
+      "atos": [
+        3.6,
+        4.3
+      ]
+    }
+  },
+  {
+    "id": "raz_grade4",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels U-W",
+    "levels": [
+      "U",
+      "V",
+      "W"
+    ],
+    "official_band": "Grade 4",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        820,
+        1030
+      ],
+      "atos": [
+        4.3,
+        5.2
+      ]
+    }
+  },
+  {
+    "id": "raz_grade5_plus",
+    "series": "Reading A-Z",
+    "title": "Reading A-Z Levels X-Z2",
+    "levels": [
+      "X",
+      "Y",
+      "Z",
+      "Z1",
+      "Z2"
+    ],
+    "official_band": "Grade 5+",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 7,
+    "metrics": {
+      "lexile": [
+        890,
+        1120
+      ],
+      "atos": [
+        5.2,
+        6.9
+      ]
+    }
+  },
+  {
+    "id": "ort_s1_2",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 1-2",
+    "levels": [
+      "1",
+      "1+",
+      "2"
+    ],
+    "official_band": "Reception",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.2,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "ort_s3_5",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 3-5",
+    "levels": [
+      "3",
+      "4",
+      "5"
+    ],
+    "official_band": "Year 1",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        160,
+        400
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "ort_s6_7",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 6-7",
+    "levels": [
+      "6",
+      "7"
+    ],
+    "official_band": "Year 2 (Early)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        400,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "id": "ort_s8_9",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 8-9",
+    "levels": [
+      "8",
+      "9"
+    ],
+    "official_band": "Year 2 (Late)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        540,
+        760
+      ],
+      "atos": [
+        2.6,
+        3.6
+      ]
+    }
+  },
+  {
+    "id": "ort_s10_12",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 10-12 (TreeTops)",
+    "levels": [
+      "10",
+      "11",
+      "12"
+    ],
+    "official_band": "Year 3-4",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        780,
+        950
+      ],
+      "atos": [
+        3.6,
+        4.6
+      ]
+    }
+  },
+  {
+    "id": "ort_s13_16",
+    "series": "Oxford Reading Tree",
+    "title": "Oxford Reading Tree Stages 13-16 (TreeTops)",
+    "levels": [
+      "13",
+      "14",
+      "15",
+      "16"
+    ],
+    "official_band": "Year 5-6",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        950,
+        1100
+      ],
+      "atos": [
+        4.6,
+        6.5
+      ]
+    }
+  },
+  {
+    "id": "heinemann_gk",
+    "series": "Heinemann Leveled Readers",
+    "title": "Heinemann Leveled Readers GK",
+    "levels": [
+      "GK",
+      "K"
+    ],
+    "official_band": "Grade K",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        150
+      ],
+      "atos": [
+        0.1,
+        0.8
+      ]
+    }
+  },
+  {
+    "id": "heinemann_g1",
+    "series": "Heinemann Leveled Readers",
+    "title": "Heinemann Leveled Readers G1",
+    "levels": [
+      "G1",
+      "1"
+    ],
+    "official_band": "Grade 1",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        150,
+        410
+      ],
+      "atos": [
+        0.9,
+        1.9
+      ]
+    }
+  },
+  {
+    "id": "heinemann_g2",
+    "series": "Heinemann Leveled Readers",
+    "title": "Heinemann Leveled Readers G2",
+    "levels": [
+      "G2",
+      "2"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        410,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "id": "rr_emergent",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Alphabet, Pink & Red",
+    "levels": [
+      "Alphabet",
+      "Pre-Reading",
+      "Pink",
+      "Red"
+    ],
+    "official_band": "Emergent",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.1,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "rr_early",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Yellow & Blue",
+    "levels": [
+      "Yellow",
+      "Blue"
+    ],
+    "official_band": "Early",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        160,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "rr_early_fluent",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Green, Orange & Turquoise",
+    "levels": [
+      "Green",
+      "Orange",
+      "Turquoise"
+    ],
+    "official_band": "Early-Fluent",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        420,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "id": "rr_fluent_1",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Purple, Gold & Fluency Level 1",
+    "levels": [
+      "Purple",
+      "Gold",
+      "Fluency 1"
+    ],
+    "official_band": "Fluent 1",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        540,
+        790
+      ],
+      "atos": [
+        2.6,
+        3.6
+      ]
+    }
+  },
+  {
+    "id": "rr_fluent_2",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Fluency Level 2",
+    "levels": [
+      "Fluency 2"
+    ],
+    "official_band": "Fluent 2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        800,
+        940
+      ],
+      "atos": [
+        3.6,
+        4.5
+      ]
+    }
+  },
+  {
+    "id": "rr_fluent_3_4",
+    "series": "Red Rocket Readers",
+    "title": "Red Rocket Readers Fluency Levels 3-4",
+    "levels": [
+      "Fluency 3",
+      "Fluency 4"
+    ],
+    "official_band": "Fluent 3-4",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        940,
+        1080
+      ],
+      "atos": [
+        4.5,
+        6.2
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band1",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Lilac-Red",
+    "levels": [
+      "Lilac",
+      "Pink",
+      "Red"
+    ],
+    "official_band": "Book Band 0-2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.1,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band2",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Yellow-Green",
+    "levels": [
+      "Yellow",
+      "Blue",
+      "Green"
+    ],
+    "official_band": "Book Band 3-5",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        160,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band3",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Orange-Purple",
+    "levels": [
+      "Orange",
+      "Turquoise",
+      "Purple"
+    ],
+    "official_band": "Book Band 6-8",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        420,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band4",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Gold-Lime",
+    "levels": [
+      "Gold",
+      "White",
+      "Lime"
+    ],
+    "official_band": "Book Band 9-11",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        540,
+        790
+      ],
+      "atos": [
+        2.6,
+        3.6
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band5",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Copper-Topaz",
+    "levels": [
+      "Copper",
+      "Topaz"
+    ],
+    "official_band": "Book Band 12-13",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        790,
+        950
+      ],
+      "atos": [
+        3.6,
+        4.6
+      ]
+    }
+  },
+  {
+    "id": "bigcat_band6",
+    "series": "Collins Big Cat",
+    "title": "Collins Big Cat Ruby-Pearl",
+    "levels": [
+      "Ruby",
+      "Emerald",
+      "Sapphire",
+      "Diamond",
+      "Pearl"
+    ],
+    "official_band": "Book Band 14-18",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        950,
+        1100
+      ],
+      "atos": [
+        4.6,
+        6.8
+      ]
+    }
+  },
+  {
+    "id": "ngkids_pre",
+    "series": "National Geographic Kids Readers",
+    "title": "National Geographic Kids Readers Pre-reader",
+    "levels": [
+      "Pre-reader",
+      "0"
+    ],
+    "official_band": "Pre-reader",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.3,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "ngkids_1",
+    "series": "National Geographic Kids Readers",
+    "title": "National Geographic Kids Readers Level 1",
+    "levels": [
+      "1"
+    ],
+    "official_band": "Level 1",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        180,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "ngkids_2",
+    "series": "National Geographic Kids Readers",
+    "title": "National Geographic Kids Readers Level 2",
+    "levels": [
+      "2"
+    ],
+    "official_band": "Level 2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        420,
+        580
+      ],
+      "atos": [
+        2,
+        2.8
+      ]
+    }
+  },
+  {
+    "id": "ngkids_3",
+    "series": "National Geographic Kids Readers",
+    "title": "National Geographic Kids Readers Level 3",
+    "levels": [
+      "3"
+    ],
+    "official_band": "Level 3",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        580,
+        820
+      ],
+      "atos": [
+        2.8,
+        3.9
+      ]
+    }
+  },
+  {
+    "id": "bookworms_starter",
+    "series": "Oxford Bookworms Library",
+    "title": "Oxford Bookworms Library Starter",
+    "levels": [
+      "Starter",
+      "0"
+    ],
+    "official_band": "Starter (250 Headwords)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        200,
+        400
+      ],
+      "atos": [
+        1.2,
+        2
+      ]
+    }
+  },
+  {
+    "id": "bookworms_s1",
+    "series": "Oxford Bookworms Library",
+    "title": "Oxford Bookworms Library Stage 1",
+    "levels": [
+      "1"
+    ],
+    "official_band": "Stage 1 (400 Headwords)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        420,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "id": "bookworms_s2_3",
+    "series": "Oxford Bookworms Library",
+    "title": "Oxford Bookworms Library Stages 2-3",
+    "levels": [
+      "2",
+      "3"
+    ],
+    "official_band": "Stages 2-3 (700-1000 Headwords)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        540,
+        780
+      ],
+      "atos": [
+        2.7,
+        3.6
+      ]
+    }
+  },
+  {
+    "id": "bookworms_s4",
+    "series": "Oxford Bookworms Library",
+    "title": "Oxford Bookworms Library Stage 4",
+    "levels": [
+      "4"
+    ],
+    "official_band": "Stage 4 (1400 Headwords)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        780,
+        940
+      ],
+      "atos": [
+        3.7,
+        4.5
+      ]
+    }
+  },
+  {
+    "id": "bookworms_s5_6",
+    "series": "Oxford Bookworms Library",
+    "title": "Oxford Bookworms Library Stages 5-6",
+    "levels": [
+      "5",
+      "6"
+    ],
+    "official_band": "Stages 5-6 (1800-2500 Headwords)",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        940,
+        1100
+      ],
+      "atos": [
+        4.6,
+        6.5
+      ]
+    }
+  },
+  {
+    "id": "icr_my_first",
+    "series": "I Can Read!",
+    "title": "I Can Read! My First",
+    "levels": [
+      "My First",
+      "0"
+    ],
+    "official_band": "Shared Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        220
+      ],
+      "atos": [
+        0.4,
+        1.3
+      ]
+    }
+  },
+  {
+    "id": "icr_1",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 1",
+    "levels": [
+      "1"
+    ],
+    "official_band": "Beginning Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        180,
+        420
+      ],
+      "atos": [
+        1.2,
+        2.2
+      ]
+    }
+  },
+  {
+    "id": "icr_2",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 2",
+    "levels": [
+      "2"
+    ],
+    "official_band": "Reading with Help",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        380,
+        540
+      ],
+      "atos": [
+        2,
+        3
+      ]
+    }
+  },
+  {
+    "id": "icr_3",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 3",
+    "levels": [
+      "3"
+    ],
+    "official_band": "Reading Alone",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        520,
+        720
+      ],
+      "atos": [
+        2.8,
+        3.8
+      ]
+    }
+  },
+  {
+    "id": "icr_4",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 4",
+    "levels": [
+      "4"
+    ],
+    "official_band": "Advanced Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        680,
+        860
+      ],
+      "atos": [
+        3.5,
+        4.5
+      ]
+    }
+  },
+  {
+    "id": "branches_early",
+    "series": "Scholastic Branches",
+    "title": "Scholastic Branches Early Chapter Series",
+    "levels": [
+      "Early Chapter",
+      "K-2"
+    ],
+    "official_band": "Grades K-2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        420,
+        620
+      ],
+      "atos": [
+        2.2,
+        3.4
+      ]
+    }
+  },
+  {
+    "id": "wonders_gk",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade K",
+    "levels": [
+      "GK",
+      "K"
+    ],
+    "official_band": "Grade K",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 0,
+    "metrics": {
+      "lexile": [
+        0,
+        180
+      ],
+      "atos": [
+        0.1,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "wonders_g1",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 1",
+    "levels": [
+      "G1",
+      "1"
+    ],
+    "official_band": "Grade 1",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        190,
+        530
+      ],
+      "atos": [
+        1,
+        2.2
+      ]
+    }
+  },
+  {
+    "id": "wonders_g2",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 2",
+    "levels": [
+      "G2",
+      "2"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        420,
+        650
+      ],
+      "atos": [
+        2.1,
+        3.1
+      ]
+    }
+  },
+  {
+    "id": "wonders_g3",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 3",
+    "levels": [
+      "G3",
+      "3"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        520,
+        820
+      ],
+      "atos": [
+        3,
+        3.9
+      ]
+    }
+  },
+  {
+    "id": "wonders_g4",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 4",
+    "levels": [
+      "G4",
+      "4"
+    ],
+    "official_band": "Grade 4",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        740,
+        940
+      ],
+      "atos": [
+        3.9,
+        4.8
+      ]
+    }
+  },
+  {
+    "id": "wonders_g5",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 5",
+    "levels": [
+      "G5",
+      "5"
+    ],
+    "official_band": "Grade 5",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        830,
+        1010
+      ],
+      "atos": [
+        4.8,
+        5.8
+      ]
+    }
+  },
+  {
+    "id": "wonders_g6",
+    "series": "McGraw-Hill Wonders",
+    "title": "Wonders Grade 6",
+    "levels": [
+      "G6",
+      "6"
+    ],
+    "official_band": "Grade 6",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        925,
+        1070
+      ],
+      "atos": [
+        5.8,
+        6.8
+      ]
+    }
+  },
+  {
+    "id": "studysync_g7_10",
+    "series": "McGraw-Hill StudySync",
+    "title": "StudySync Grades 7-10",
+    "levels": [
+      "G7",
+      "G8",
+      "G9",
+      "G10",
+      "7",
+      "8",
+      "9",
+      "10"
+    ],
+    "official_band": "Grades 7-10",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        1080,
+        1320
+      ],
+      "atos": [
+        7,
+        9
+      ]
+    }
+  },
+  {
+    "id": "studysync_g11_12",
+    "series": "McGraw-Hill StudySync",
+    "title": "StudySync Grades 11-12",
+    "levels": [
+      "G11",
+      "G12",
+      "11",
+      "12",
+      "AP"
+    ],
+    "official_band": "Grades 11-12",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        1320,
+        1600
+      ],
+      "atos": [
+        9,
+        12
+      ]
+    }
+  },
+  {
+    "id": "rh_g1",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 1A-1B",
+    "levels": [
+      "1A",
+      "1B",
+      "1"
+    ],
+    "official_band": "Grade 1",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        180,
+        440
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "rh_g2",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 2A-2B",
+    "levels": [
+      "2A",
+      "2B",
+      "2"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        420,
+        580
+      ],
+      "atos": [
+        2,
+        2.8
+      ]
+    }
+  },
+  {
+    "id": "rh_g3",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 3A-3B",
+    "levels": [
+      "3A",
+      "3B",
+      "3"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        560,
+        800
+      ],
+      "atos": [
+        2.8,
+        3.7
+      ]
+    }
+  },
+  {
+    "id": "rh_g4",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 4A-4B",
+    "levels": [
+      "4A",
+      "4B",
+      "4"
+    ],
+    "official_band": "Grade 4",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        780,
+        940
+      ],
+      "atos": [
+        3.8,
+        4.6
+      ]
+    }
+  },
+  {
+    "id": "rh_g5",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 5A-5B",
+    "levels": [
+      "5A",
+      "5B",
+      "5"
+    ],
+    "official_band": "Grade 5",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        880,
+        1020
+      ],
+      "atos": [
+        4.6,
+        5.8
+      ]
+    }
+  },
+  {
+    "id": "rh_g6",
+    "series": "National Geographic Reach Higher",
+    "title": "Reach Higher 6A-6B",
+    "levels": [
+      "6A",
+      "6B",
+      "6"
+    ],
+    "official_band": "Grade 6",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        960,
+        1100
+      ],
+      "atos": [
+        5.8,
+        6.8
+      ]
+    }
+  },
+  {
+    "id": "ws_starter",
+    "series": "Wonderskills",
+    "title": "Wonderskills Reading Starter 1-3",
+    "levels": [
+      "Starter",
+      "Starter 1",
+      "Starter 2",
+      "Starter 3"
+    ],
+    "official_band": "Starter",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        180,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "ws_basic",
+    "series": "Wonderskills",
+    "title": "Wonderskills Reading Basic 1-3",
+    "levels": [
+      "Basic",
+      "Basic 1",
+      "Basic 2",
+      "Basic 3"
+    ],
+    "official_band": "Basic",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        420,
+        550
+      ],
+      "atos": [
+        2,
+        2.7
+      ]
+    }
+  },
+  {
+    "id": "ws_intermediate",
+    "series": "Wonderskills",
+    "title": "Wonderskills Reading Intermediate 1-3",
+    "levels": [
+      "Intermediate",
+      "Intermediate 1",
+      "Intermediate 2",
+      "Intermediate 3"
+    ],
+    "official_band": "Intermediate",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        550,
+        790
+      ],
+      "atos": [
+        2.8,
+        3.7
+      ]
+    }
+  },
+  {
+    "id": "ws_advanced",
+    "series": "Wonderskills",
+    "title": "Wonderskills Reading Advanced 1-3",
+    "levels": [
+      "Advanced",
+      "Advanced 1",
+      "Advanced 2",
+      "Advanced 3"
+    ],
+    "official_band": "Advanced",
+    "track": "B",
+    "category": "ela_main",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        790,
+        950
+      ],
+      "atos": [
+        3.8,
+        4.8
+      ]
+    }
+  },
+  {
+    "id": "ww3k_k",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Book K",
+    "levels": [
+      "K",
+      "GK"
+    ],
+    "official_band": "Grade K",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 0,
+    "metrics": {
+      "lexile": [
+        0,
+        180
+      ],
+      "atos": [
+        0.2,
+        0.9
+      ]
+    }
+  },
+  {
+    "id": "ww3k_1",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Book 1",
+    "levels": [
+      "1",
+      "G1"
+    ],
+    "official_band": "Grade 1",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        180,
+        420
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "id": "ww3k_2",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Book 2",
+    "levels": [
+      "2",
+      "G2"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        420,
+        560
+      ],
+      "atos": [
+        2,
+        2.7
+      ]
+    }
+  },
+  {
+    "id": "ww3k_3",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Book 3",
+    "levels": [
+      "3",
+      "G3"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        550,
+        800
+      ],
+      "atos": [
+        2.8,
+        3.7
+      ]
+    }
+  },
+  {
+    "id": "ww3k_4",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Book 4",
+    "levels": [
+      "4",
+      "G4"
+    ],
+    "official_band": "Grade 4",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        780,
+        940
+      ],
+      "atos": [
+        3.8,
+        4.6
+      ]
+    }
+  },
+  {
+    "id": "ww3k_5_6",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Books 5-6",
+    "levels": [
+      "5",
+      "6",
+      "G5",
+      "G6"
+    ],
+    "official_band": "Grades 5-6",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        920,
+        1090
+      ],
+      "atos": [
+        4.8,
+        6.5
+      ]
+    }
+  },
+  {
+    "id": "ww3k_7_10",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Books 7-10",
+    "levels": [
+      "7",
+      "8",
+      "9",
+      "10",
+      "G7",
+      "G8",
+      "G9",
+      "G10"
+    ],
+    "official_band": "Grades 7-10",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        1090,
+        1320
+      ],
+      "atos": [
+        7,
+        9.2
+      ]
+    }
+  },
+  {
+    "id": "ww3k_11_12",
+    "series": "Wordly Wise 3000",
+    "title": "Wordly Wise 3000 Books 11-12",
+    "levels": [
+      "11",
+      "12",
+      "G11",
+      "G12"
+    ],
+    "official_band": "Grades 11-12",
+    "track": "B",
+    "category": "vocab",
+    "metric_source": "official_text_lexile",
+    "seq": 7,
+    "metrics": {
+      "lexile": [
+        1320,
+        1500
+      ],
+      "atos": [
+        9.5,
+        12
+      ]
+    }
+  },
+  {
+    "id": "lf_1",
+    "series": "Little Fox",
+    "title": "Little Fox Level 1",
+    "levels": [
+      "1"
+    ],
+    "official_band": "Kinder-Grade 1",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        200
+      ],
+      "atos": [
+        0.1,
+        1.5
+      ]
+    }
+  },
+  {
+    "id": "lf_2",
+    "series": "Little Fox",
+    "title": "Little Fox Level 2",
+    "levels": [
+      "2"
+    ],
+    "official_band": "Grade 1",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        200,
+        350
+      ],
+      "atos": [
+        1.5,
+        2
+      ]
+    }
+  },
+  {
+    "id": "lf_3",
+    "series": "Little Fox",
+    "title": "Little Fox Level 3",
+    "levels": [
+      "3"
+    ],
+    "official_band": "Grades 1-2",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        350,
+        450
+      ],
+      "atos": [
+        2,
+        2.5
+      ]
+    }
+  },
+  {
+    "id": "lf_4",
+    "series": "Little Fox",
+    "title": "Little Fox Level 4",
+    "levels": [
+      "4"
+    ],
+    "official_band": "Grade 2",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        450,
+        550
+      ],
+      "atos": [
+        2.5,
+        3
+      ]
+    }
+  },
+  {
+    "id": "lf_5",
+    "series": "Little Fox",
+    "title": "Little Fox Level 5",
+    "levels": [
+      "5"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        550,
+        700
+      ],
+      "atos": [
+        3,
+        4
+      ]
+    }
+  },
+  {
+    "id": "lf_6",
+    "series": "Little Fox",
+    "title": "Little Fox Level 6",
+    "levels": [
+      "6"
+    ],
+    "official_band": "Grades 3-4",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
+    "metrics": {
+      "lexile": [
+        600,
+        750
+      ],
+      "atos": [
+        3.5,
+        4.5
+      ]
+    }
+  },
+  {
+    "id": "lf_7",
+    "series": "Little Fox",
+    "title": "Little Fox Level 7",
+    "levels": [
+      "7"
+    ],
+    "official_band": "Grades 4-5",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 7,
+    "metrics": {
+      "lexile": [
+        700,
+        850
+      ],
+      "atos": [
+        4,
+        5.5
+      ]
+    }
+  },
+  {
+    "id": "lf_8",
+    "series": "Little Fox",
+    "title": "Little Fox Level 8",
+    "levels": [
+      "8"
+    ],
+    "official_band": "Grades 5-6",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 8,
+    "metrics": {
+      "lexile": [
+        750,
+        950
+      ],
+      "atos": [
+        4.5,
+        6.5
+      ]
+    }
+  },
+  {
+    "id": "lf_9",
+    "series": "Little Fox",
+    "title": "Little Fox Level 9",
+    "levels": [
+      "9"
+    ],
+    "official_band": "Grade 6 (Illustrated Audiobook)",
+    "track": "B",
+    "category": "graded_audiobook",
+    "metric_source": "official_text_lexile",
+    "seq": 9,
+    "metrics": {
+      "lexile": [
+        800,
+        1000
+      ],
+      "atos": [
+        5,
+        7
+      ]
+    }
+  },
+  {
+    "id": "listenwise_low",
+    "series": "Listenwise",
+    "title": "Listenwise Low Listening Level (Grades 2-5)",
+    "levels": [
+      "Low",
+      "Elementary",
+      "G2-G5"
+    ],
+    "official_band": "Low (Lexile Audio 200L-750L)",
+    "track": "B",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        200,
+        750
+      ],
+      "lexile_audio": [
+        200,
+        750
+      ],
+      "atos": [
+        2,
+        4
+      ]
+    }
+  },
+  {
+    "id": "listenwise_medium",
+    "series": "Listenwise",
+    "title": "Listenwise Medium Listening Level (Grades 6-8)",
+    "levels": [
+      "Medium",
+      "Middle School",
+      "G6-G8"
+    ],
+    "official_band": "Medium (Lexile Audio 750L-1150L)",
+    "track": "B",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        750,
+        1150
+      ],
+      "lexile_audio": [
+        750,
+        1150
+      ],
+      "atos": [
+        4.5,
+        7.5
+      ]
+    }
+  },
+  {
+    "id": "listenwise_high",
+    "series": "Listenwise",
+    "title": "Listenwise High Listening Level (Grades 9-12)",
+    "levels": [
+      "High",
+      "High School",
+      "G9-G12"
+    ],
+    "official_band": "High (Lexile Audio 1150L-1700L)",
+    "track": "B",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        1150,
+        1700
+      ],
+      "lexile_audio": [
+        1150,
+        1700
+      ],
+      "atos": [
+        8,
+        12.5
+      ]
+    }
+  }
+]
