@@ -6,18 +6,20 @@
 
 ## V2.4 全局知识图鉴与集中复习
 
-下表路径相对 `/api/v2/subjects/:subjectId/atlas`。GET 可传 `seriesId`，默认 `all`。系列 ID 取自 `scopes[].seriesId`，例如 `series:raz_f`。进度按唯一概念统计，比例取值 0 到 1。普通学习记录只用于详情线索和回看筛选。
+下表路径相对 `/api/v2/subjects/:subjectId/atlas`。除词条来源明细外，GET 可传 `seriesId`，默认 `all`，支持单系列（如 `series:raz_f`）及多季/多级家族聚合范围（如 `family:peppa_pig`）。`GraphSeries` 可选填 `familyKey`（家族标识）、`familyTitle`（家族名）、`levelLabel`（级别或季）。`scopes[]` 带可选 `familyKey / familyLabel / subLabel / seriesIds` 供前端渲染来源级联筛选。后端按 `(graphRevision, subjectId, seriesId)` 缓存静态拓扑、题池与搜索倒排索引，热缓存响应 `< 10ms`。普通学习记录仅用于只读线索、只读筛选和防剧透回看。
 
 | 方法与子路径 | 参数 | 返回 |
 |---|---|---|
-| GET 根路径 | 可选系列 | L0 的 `scopes / activeScope / round / progress / modules`。各板块含总数、展示数、溢出数、`hasFullPage` 和配额内节点。收起 `hiddenByGenre` 板块，空板块展示 `emptyHint` |
-| GET /modules/:moduleId | 可选 `groupId`，取自 `subgroups` 或 `childGroupId` | L1 全量或组内节点、轨道、边和进度 |
-| GET /nodes/:nodeId | 节点 ID | L2 的 `items / traps / replayAnchors / quizAvailability`。PU1 原教材 PDF 离线归档时，可选字段 `paperBookHint` 用一句话提示纸质教材页码，不生成失效链接。逐项按 `conceptId` 标记，`ordinaryClue` 只读。未曝光动画不参与回看和电子抽题 |
-| PUT /marks | `{"marks":[{"conceptId":"cat","status":"reviewed","markSource":"quick_scan"}],"scopeKey":"all"}` | `{marks}`。状态为 `unreviewed / needs_work / reviewed`，来源默认 `manual`，轮次按传入范围读取 |
+| GET 根路径 | 可选 `seriesId` | L0 的 `scopes / activeScope / round / progress / modules`。模块支持 `metro_radial / path_track / medallion_grid / capsule_stream`；节点含 `zone / tier / coords / platformCount / sourceSeriesLabels / relatedNodeIds / hasOrdinaryClue / hasOrdinaryMistake / reviewedConceptIds`；`metro_radial` 附带交际与教材单元 `overlays`。收起 `hiddenByGenre` 板块，空板块展示 `emptyHint` |
+| GET /search | `q`（关键词），可选 `seriesId` | `{query,totalCount,nodeIds,hits}`。全图搜索节点、站台与具体词条，命中项含定位字段 `moduleId / nodeId / platformId? / conceptId? / tier? / tierIndex?`，按匹配度排序返回前 40 条 |
+| GET /modules/:moduleId | 可选 `seriesId`、`groupId`（取自 `subgroups` 或 `childGroupId`） | L1 全量或组内节点、轨道、边、`overlays` 和进度 |
+| GET /nodes/:nodeId | 节点 ID；词汇节点可选 `tier`（默认 `all`，核心词排前；兼容 `core / extension`）、`page`（默认 1）、`pageSize`（默认 30，上限 100）、`q` | L2 的 `items / traps / platforms? / relatedNodes? / vocabPagination? / replayAnchors / quizAvailability / conceptIds / reviewedConceptIds`。`traps[]` 对照历史错题置顶并标 `triggeredHistorically`。`replayAnchors[]` 可带 `startMs`、`endMs`（片段起止毫秒）、`conceptId`（绘本原文定位）和 `unsegmented`（为 true 时标注「整节录播未分段」）。 `reader_page` 严格仅限存在 `reader-packs` 的绘本（绝不返回单元测试卷 PDF）；PU1 纸质教材仅提供纯文本 `paperBookHint`。未曝光动画不参与回看和电子抽题 |
+| GET /concepts/:conceptId/sources | 必填单系列 `seriesId`，缺失返回 400，未知概念或系列返回 404 | 从节点 `items[].sourceSeries[]`（`seriesId / title / count`，保留 `sourceSeriesLabels`）进入。返回 `{conceptId,displayText,meaningBrief,seriesId,seriesTitle,lockedCount,entries}`。按课节、单元、书或集去重，未观看动画只计入 `lockedCount`。每条含标题、已学状态及可选的原文、`replayAnchor` 或 `paperBookHint` |
+| PUT /marks | `{"marks":[{"conceptId":"cat","status":"reviewed","markSource":"quick_scan"}],"scopeKey":"all","seriesId":"all","moduleId":"vocab_clusters","nodeId":"vocab_clusters:farm_animals"}` | `{marks,scopeProgress,moduleProgress?,nodeProgress?,nodeStatus?,platformProgress?}`。返回增量进度供前端原地局部更新 DOM。状态为 `unreviewed / needs_work / reviewed`，来源默认 `manual` |
 | POST /reset | `scope` 为 `subject / series / module / node`，后三种分别传 `seriesId / moduleId / nodeId`，板块和节点可同时限定系列 | `{round,resetCount,previousLitCount}`。仅删除范围内图鉴标记并递增该范围轮次。概念在系列间共享标记 |
-| POST /quiz | 传 `conceptIds`、`nodeId` 或 `moduleId`，可选 `seriesId / maxItems`，默认最多 10 题 | `{available,set,guidanceHint?}`。优先电子题，缺题时有足够释义的词汇可生成四选一题，其余返回 `available:false, set:null` |
+| POST /quiz | 传 `conceptIds`、`nodeId` 或 `moduleId`，可选 `seriesId / maxItems`（默认 10） | `{available,set,guidanceHint?}`。按「`needs_work` > 未复习且平时有线索 > 普通未复习 > 已点亮」权重轮询覆盖并打散；优先电子题，词汇电子题不足 `maxItems` 时用未覆盖词汇的确定性听音选义题补齐，语法/拼读/交际无题返回 `available:false, set:null` |
 
-V06B 沿用 `/api/v2/exercise-sets/:setId`。以 `atlas-quiz:` 开头的动态题组按学习者隔离，内存保留最近 100 套，失效后重新抽题。GET 补齐媒体地址并返回 `attempt:null`。语音题沿用 `POST /evaluate-speech`。调用 `POST /submit-online` 返回 `{attempt:null,marks,aiInterventionNeeded:false,outcome:"completed"}`，正确标记为已复习，同次提交中错题或求助优先标记为需巩固。结算只写 `atlas_review_marks`，不写 `exercise_set_attempts`、`dimensional_mastery` 或 FSRS。重置同样保留所有普通学习记录。
+V06B 沿用 `/api/v2/exercise-sets/:setId`。以 `atlas-quiz:` 开头的动态题组按学习者隔离，内存保留最近 100 套，失效后返回 404 由前端引导一键重开或返回图鉴。GET 补齐媒体地址并返回 `attempt:null`。语音题沿用 `POST /evaluate-speech`。调用 `POST /submit-online` 返回 `{attempt:{totalItems,answeredItems,correctItems,accuracy,itemOutcomes},conceptLabels,marks,scopeProgress,moduleProgress?,nodeProgress?,nodeStatus?,platformProgress?,isAtlasQuiz:true,aiInterventionNeeded,outcome,coachingContext?}`，正确标记为已复习，同次提交中错题或求助优先标记为需巩固。结算只写 `atlas_review_marks`，不写 `exercise_set_attempts`、`dimensional_mastery` 或 FSRS。重置同样保留所有普通学习记录。
 
 ## V01 家庭首页
 
@@ -66,7 +68,7 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | `{"kind":"flashcard","conceptId":"dog","skillDimension":"decoding_reading","isCorrect":true,"evidenceSource":"unprompted_recall","attemptId":"day3","submittedAt":"2026-12-15T08:00:00Z"}` | `{"mastery":{"unitKey":"dog","status":"cross_day_extracted_stable","unpromptedStreakCount":3},"promotedToMastered":false,"promotedToCrossDayStable":true}` |
 | `{"kind":"practice","conceptId":"cat","skillDimension":"decoding_reading","questionId":"q","isCorrect":false,"evidenceSource":"validated_quiz"}` | `{"mastery":{"unitKey":"cat","status":"unstable"},"promotedToMastered":false,"promotedToCrossDayStable":false}` |
 
-**POST /subjects/:subjectId/mastery/human-pass**　请求 `{"conceptId":"cat","skillDimension":"decoding_reading","action":"confirm","confirmedBy":"parent","note":"已口头核对"}`。action 默认为 confirm，confirmedBy 和 note 可省略。响应 `{"mastery":{"status":"unstable","humanOverride":{"pauseReviewReminders":true,"confirmedBy":"parent"}}}`。用同一概念和维度提交 `"action":"revoke"` 恢复提醒，保留原始证据和系统状态。
+**POST /subjects/:subjectId/mastery/human-pass**　请求 `{"conceptId":"cat","skillDimension":"decoding_reading","action":"confirm","confirmedBy":"parent","note":"已口头核对"}`。action 默认为 confirm，confirmedBy 和 note 可省略；当该概念尚无 `dimensional_mastery` 记录（如 `pendingSpotChecks` 待抽查词）时自动初始化基础状态后写入 `humanOverride`（不再返 404）。响应 `{"mastery":{"status":"unstable","humanOverride":{"pauseReviewReminders":true,"confirmedBy":"parent"}}}`。用同一概念和维度提交 `"action":"revoke"` 恢复提醒（无记录时返 404），保留原始证据和系统状态。答错降级为 `unstable` 时 `nextReviewAt` 设为当次 `submittedAt`（当天可立即回炉）。重点速记本 `POST /subjects/:subjectId/deck/:key/review` 同步课程 FSRS 时，仅 `known` 传 `isCorrect: true`（`fuzzy` 与 `unknown` 均传 `false`），且 `evidenceSource` 统一为 `self_rating`。
 
 ## V04 视频、V05 阅读器与单条目小测
 
@@ -77,7 +79,9 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | GET / HEAD /reader-packs/* | `/reader-packs/one.png` 或 `/reader-packs/a.json`。分离打包模式下支持通过 `/reader-packs/series/:seriesKey/*` 前缀 O(1) 定位 | GET 返回图片字节或原始 JSON，如 `{"workId":"a","pageCount":1}`。HEAD 仅返回响应头。页面使用 pack 里的改写 URL |
 | POST /readers/:workId/word-lookup | `{"surfaceText":"Cat","conceptId":"cat","pageNumber":1,"tokenIndex":0,"explicitStuck":true}`，仅 surfaceText 必填，支持单词或短语，去除首尾空白并合并连续空白。可用 revokeStuck 撤回 | `{"workId":"a","conceptId":"cat","signalLevel":"explicit_stuck","lookupCount":3,"displayText":"cat","meaningBrief":"猫","relatedPhrases":[{"phrase":"big cat","glossZh":"大猫"}]}` |
 | POST /readers/:workId/explain-phrase | `{"phrase":"big cat","sentenceText":"I see a big cat.","pageNumber":2,"pageText":"I see a big cat."}`，仅 phrase 必填（1–120 字符，不能全为空白） | 返回 phrase、simpleEnglishExplain、examples（1–3 句）、kidPrompt、parentHintZh 和 source。按需调用模型（live_llm），未配置时使用本地提示（fallback） |
-| POST /items/complete | `{"workId":"a","seriesId":"raz","quizResults":[{"questionId":"q","conceptIds":["cat"],"skillDimension":"decoding_reading","isCorrect":true}]}` | `{"outcome":"passed_silently","aiInterventionNeeded":false,"quizStatus":"submitted","recordedCount":1,"nextItem":{"workId":"b","title":"A Dog"},"extensionSuggestion":null}` |
+| POST /items/complete | `{"workId":"a","seriesId":"raz","quizResults":[{"questionId":"q","conceptIds":["cat"],"skillDimension":"decoding_reading","isCorrect":true}]}` | `{"outcome":"passed_silently","aiInterventionNeeded":false,"quizStatus":"submitted","recordedCount":1,"conceptLabels":{"cat":"cat · 猫"},"nextItem":{"workId":"b","title":"A Dog"},"extensionSuggestion":null}` |
+
+单项测验的 `quizResults[].conceptIds` 必填，可为 `[]`。无知识点的题仍计入判定，任一答错即返回 `needs_ai_coaching`、`aiInterventionNeeded:true`，错题 ID 收入 `coachingContext.wrongQuestionIds`。全部答对且无求助或卡点时返回 `passed_silently`。`conceptLabels` 将知识点 ID 映射为可读名称。
 
 查词时优先取指定页的 phraseGlosses 或 wordGlosses，再查其他页，最后取知识图谱释义。relatedPhrases 列出当前页中包含所查完整单词的短语，无匹配时为空数组。
 
@@ -97,9 +101,9 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 
 | 方法和子路径 | 请求 | 响应 |
 |---|---|---|
-| GET 根路径 | 可带 learnerId | `{set,attempt}`，set.sections[].items[] 含可用的 imageUrl、audioUrl，set.printableUrl 可选。首次 attempt 为 null，提交后含 itemOutcomes、modesUsed、统计和时间 |
+| GET 根路径 | 可带 learnerId | `{set,attempt,conceptLabels}`，`conceptLabels` 为知识点 ID 到可读名称的映射。set.sections[].items[] 含可用的 imageUrl、audioUrl，set.printableUrl 可选。首次 attempt 为 null，提交后含 itemOutcomes、modesUsed、统计和时间 |
 | POST /evaluate-speech | `{"itemKey":"2","transcript":"It is a cat"}`，也可传 audioBase64、mimeType | 返回 passed、transcript、evidenceSource。asr_speech 返回 expectedText、diffTokens，ai_oral_retell 返回 score、feedbackZh、可选 followUpHintZh、matchedKeywords、missingPoints。评估本身不入库 |
-| POST /submit-online | `{"outcomes":[{"itemKey":"1","isCorrect":true}],"markCompleted":false}`，可带 assisted、learnerResponse、transcript、aiFeedback、errorKind、submittedAt | attempt、outcome（passed_silently、needs_ai_coaching 或 completed）、aiInterventionNeeded，需辅导时含 coachingContext，随堂练习有后续课节时可带 nextItem。概念、维度和证据来源按题目确定 |
+| POST /submit-online | `{"outcomes":[{"itemKey":"1","isCorrect":true}],"markCompleted":false}`，可带 assisted、learnerResponse、transcript、aiFeedback、errorKind、submittedAt | attempt、conceptLabels（同 GET）、outcome（passed_silently、needs_ai_coaching 或 completed）、aiInterventionNeeded，需辅导时含 coachingContext，随堂练习有后续课节时可带 nextItem。概念、维度和证据来源按题目确定 |
 | POST /photo-grade/analyze | `{"photos":["data:image/jpeg;base64,YWJj"]}`，1–12 张 PNG、JPEG 或 WebP，请求上限 20 MiB | PhotoGradeDraft 含 setId、analyzedAt、photoRefs、items、可选 summaryZh。未配置模型时预选全对，需人工核对 |
 | POST /photo-grade/confirm | `{"items":[{"itemKey":"4","status":"wrong"}]}`，题目可带 detectedAnswer、errorKind、errorReasonZh，请求可带 photoRefs、submittedAt | 返回 attempt、correctCount、wrongCount。correct 和 wrong 写入，unanswered 保留已有答案。确认后标记完成 |
 
@@ -136,7 +140,10 @@ primaryAction 取「开始」「继续学习」「记进度」「顺延追加」
 | 方法和路径 | 请求示例与参数 | 响应示例 |
 |---|---|---|
 | POST /offline/paper-checkin | `{"workId":"a","atomId":"read","stuckConceptIds":["cat"],"stuckPolarity":"hesitation_or_hint"}`，仅 workId 必填。可带 note、completedAt，卡点也可用 confirmed_gap | 201 `{"ok":true,"workId":"a","atomId":"read","recordedStuckCount":1,"companionQuickCheckUrl":"/companion.html?mode=planned&inputKind=camera&workId=a&atomId=read&checkinId=paper-checkin%3A1&title=A&seriesId=raz"}` |
+| POST /works/:workId/external-completion | 作品 ID 取自路径，其余参数同下 | 同下 |
 | POST /offline/external-completed | `{"workId":"video","atomIds":["watch"],"note":"已在线下看完"}`，省略 atomIds 时记录整部作品 | `{"workId":"video","atomIds":["watch"],"status":"external_completed"}` |
+
+两个接口均支持传 `{"completed":false,"resetCompleted":true}` 将平台已完成的课节标回 `not_started`。可用 `atomIds` 指定课节，`/offline/external-completed` 还需在请求体传 `workId`。
 
 外部完成只更新进度及已有待学列表，不把未观看视频加入可引用素材池。
 
