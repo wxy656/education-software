@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { renameSync, rmSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { exportKnowledgeGraphPackage, exportSeriesPackSlice, importSeriesPack, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
+import { exportKnowledgeGraphPackage, exportSeriesPackSlice, importSeriesPack, SqliteKnowledgeGraphClient, writeKnowledgeGraphSqlite } from '@education-software/knowledge-graph';
 import { contentArgs, contentLayout, planSeriesAssetPaths, sha256File } from './lib/edu-content-layout.mjs';
 import { migrateSeriesMedia } from './migrate-edu-content.mjs';
+import { cleanSeriesCache } from '../dist/pipeline/clean-cache.js';
 
 function writeAtomic(path, data) {
   writeFileSync(path + '.tmp', data);
@@ -13,7 +14,8 @@ function writeAtomic(path, data) {
 
 export function publishIncrementalContent(options) {
   const { contentRoot, runtimeDir, mediaRoot, preparedDir, series = options.seriesIds ?? options.seriesKeys } = options;
-  const pkg = exportKnowledgeGraphPackage(join(runtimeDir, 'knowledge-graph.sqlite'));
+  const runtimeGraph = join(runtimeDir, 'knowledge-graph.sqlite');
+  const pkg = exportKnowledgeGraphPackage(runtimeGraph);
   const layout = contentLayout(pkg, preparedDir, series);
   const { selected, assets, printableAssetIds, owners } = layout;
   const graphPath = join(contentRoot, 'global/knowledge-graph.sqlite');
@@ -28,11 +30,20 @@ export function publishIncrementalContent(options) {
     retained.set(entry.seriesId, { entry, json: readFileSync(path, 'utf8') });
     catalog.series.push(entry);
   }
+  const runtime = SqliteKnowledgeGraphClient.open(runtimeGraph);
+  const alignments = [];
+  try {
+    for (const { seriesId } of selected) alignments.push(...runtime.getSeriesReferenceAlignments(seriesId));
+  } finally {
+    runtime.close();
+  }
   if (series && existsSync(graphPath)) {
     const published = new DatabaseSync(graphPath, { readOnly: true });
     try {
+      const client = new SqliteKnowledgeGraphClient(published);
       for (const { id } of published.prepare('SELECT series_id AS id FROM series').all()) {
-        if (!retained.has(id) && !selected.some(s => s.seriesId === id)) throw new Error(`Missing published slice for ${id}`);
+        if (retained.has(id)) alignments.push(...client.getSeriesReferenceAlignments(id));
+        else if (!selected.some(s => s.seriesId === id)) throw new Error(`Missing published slice for ${id}`);
       }
     } finally {
       published.close();
@@ -106,7 +117,7 @@ export function publishIncrementalContent(options) {
     if (!old) catalog.series.push(entry);
   }
   const stage = graphPath + '.tmp';
-  writeKnowledgeGraphSqlite(stage, pkg);
+  writeKnowledgeGraphSqlite(stage, pkg, alignments);
   const globalDb = new DatabaseSync(stage);
   const rebuilt = new DatabaseSync(':memory:');
   try {
@@ -169,10 +180,16 @@ export function publishIncrementalContent(options) {
 
   renameSync(stage, graphPath);
   writeAtomic(catalogPath, JSON.stringify(catalog, null, 2));
+  if (!options.graphOnly && options.cleanCache !== false) {
+    for (const { seriesKey } of selected) {
+      const { freedBytes } = cleanSeriesCache({ seriesKey, seriesRuntimeDir: runtimeDir, contentRoot });
+      console.log(`[${seriesKey}] 清理缓存释放 ${(freedBytes / 1024 ** 2).toFixed(2)} MiB`);
+    }
+  }
   return catalog;
 }
 
 if (import.meta.main) {
-  const options = contentArgs();
-  publishIncrementalContent({ ...options, graphOnly: !options.series });
+  const options = contentArgs({ 'no-clean-cache': { type: 'boolean' } });
+  publishIncrementalContent({ ...options, graphOnly: !options.series, cleanCache: !options.values['no-clean-cache'] });
 }

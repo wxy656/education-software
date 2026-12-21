@@ -21,6 +21,7 @@ import { createLegacyEnglishSeriesPlans } from "../intake/legacy-plans.js";
 import { planSeries, scanSeries } from "../intake/intake-planner.js";
 import { discoverSeriesPlans, readSeriesPlan, seriesPlanPath, writeSeriesPlan } from "../intake/series-registry.js";
 import { runLayer0Task, resolveLayer0Asr, type Extraction } from "../pipeline/layer0-runner.js";
+import { cleanSeriesCache } from "../pipeline/clean-cache.js";
 import { loadReferenceTrackAlignments, runReferenceTrackAlignments } from "../pipeline/reference-tracks.js";
 import { checkContract } from "../contract.js";
 import { outputPath } from "../output-path.js";
@@ -44,6 +45,7 @@ import { adaptAssessmentSetToTvBank } from "./tv-practice-adapter.js";
 const semanticArgs = ["config", "semantic-mode", "llm-base-url", "llm-model", "llm-cache-dir"];
 const selectionArgs = ["slice", "series", "work-ids"];
 const commands = {
+  "clean-cache": ["series", "runtime-dir", "content-root", "dry-run", "force"],
   "extract-layer0": ["prepared-dir", "media-root", "runtime-dir", "series", "task", "work-ids", "force", "concurrency", "config",
     "llm-base-url", "llm-model", "llm-api-key", "semantic-mode"],
   "intake-scan": ["prepared-dir", "series-key", "media-root", "source-roots"],
@@ -70,6 +72,7 @@ const commands = {
 } as const;
 const usage = `Usage: npm --workspace=content-pipeline run graph-cli -- <command>
 
+  clean-cache [--series <keys>] [--runtime-dir <dir>] [--content-root <dir>] [--dry-run] [--force]
   intake-scan --prepared-dir <dir> --series-key <key> --media-root <dir> --source-roots <dir1,dir2>
   extract-layer0 --prepared-dir <dir> --media-root <dir> --series <key> --task <taskId> [--work-ids <csv>] [--runtime-dir <dir>] [--config <file>] [--force]
   intake-plan --prepared-dir <dir> --series-key <key> [--subject-id english] [--title <title>] [--genre-hint <genre>] --config <file>
@@ -170,7 +173,8 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   }
   if (!Object.hasOwn(commands, command)) throw new Error(`Unknown graph command: ${command}\n${usage}`);
   const { values } = parseArgs({
-    args, options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: key === "force" || key === "json" ? "boolean" : "string" }])),
+    args: command === "clean-cache" && args[0] === "--" ? args.slice(1) : args,
+    options: Object.fromEntries(commands[command as keyof typeof commands].map(key => [key, { type: ["force", "json", "dry-run"].includes(key) ? "boolean" : "string" }])),
   });
   const value = (key: string) => typeof values[key] === "string" ? values[key] : undefined;
   const requireArg = (key: string) => {
@@ -179,6 +183,18 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     return arg;
   };
   const list = (key: string) => value(key)?.split(",").map(id => id.trim()).filter(Boolean);
+  if (command === "clean-cache") {
+    const studio = join(value("runtime-dir") ?? resolve(import.meta.dirname, "../../../runtime-data/english-v6"), "studio");
+    const contentRoot = value("content-root") ?? "/data/edu-content";
+    const keys = list("series") ?? readdirSync(studio, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
+    const series = keys.map(seriesKey => {
+      if (!/^[\w-]+$/.test(seriesKey)) throw new Error(`无效系列标识: ${seriesKey}`);
+      return cleanSeriesCache({ seriesKey, seriesRuntimeDir: join(studio, seriesKey), contentRoot,
+        dryRun: values["dry-run"] === true, force: values.force === true });
+    });
+    console.log(JSON.stringify({ freedBytes: series.reduce((sum, item) => sum + item.freedBytes, 0), series }, null, 2));
+    return;
+  }
   if (command === "extract-layer0") {
     const preparedDir = requireArg("prepared-dir"), key = requireArg("series").replace(/^series:/, "");
     const plan = readSeriesPlan(preparedDir, key);
@@ -399,7 +415,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
   const step3 = async (graphs: SeriesGraph[], directory: string) => {
     const [bridge] = await Promise.all([
       buildShelfBridgeWithMode(graphs, semanticOptions),
-      runReferenceTrackAlignments({ seriesGraphs: graphs, step3Dir: directory, readonlyRoots }),
+      runReferenceTrackAlignments({ seriesGraphs: graphs, plans, llmOptions: semanticOptions, step3Dir: directory, readonlyRoots }),
     ]);
     write(directory, files.bridge, bridge);
     write(directory, files.semantic, semanticMeta);
@@ -423,7 +439,7 @@ export async function runGraphCli([command, ...args]: string[]): Promise<void> {
     const bridgePath = value("step3-file");
     const step3Dir = bridgePath ? dirname(bridgePath) : existsSync(join(directory, "step3/reference-tracks"))
       ? join(directory, "step3") : join(dirname(source), "step3");
-    const alignments = loadReferenceTrackAlignments(step3Dir).filter(row => packed.has(row.seriesId));
+    const alignments = loadReferenceTrackAlignments(step3Dir, plans).filter(row => packed.has(row.seriesId));
     writeKnowledgeGraphSqlite(path, pkg, alignments);
     writeJson(metaPath, {
       builtAt: pkg.generatedAt, ...provenance, seriesIds: pkg.series.map(series => series.seriesId),

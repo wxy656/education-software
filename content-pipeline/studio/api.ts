@@ -3,6 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type RequestListener } from "node:http";
 import { join } from "node:path";
 import type { RawInventory, SeriesPlan, SeriesTaskBoard, TargetTaskItem } from "@education-software/contracts";
+import { listReferenceTrackNodes, ReferenceTrackRegistry, writeReferenceTrackAlignments } from "@education-software/knowledge-graph";
+import { resolvePlanReferenceTrackBinding, runReferenceTrackAlignments } from "../src/pipeline/reference-tracks.js";
+import { setArtifactManualLock } from "../src/pipeline/artifacts.js";
+import { cleanSeriesCache } from "../src/pipeline/clean-cache.js";
 import { getBlueprint } from "../src/blueprints/registry.js";
 import { buildSeriesTaskBoard } from "../src/blueprints/task-board.js";
 import type { TaskRunState } from "../src/blueprints/types.js";
@@ -180,6 +184,15 @@ export function createStudioApi(options: PipelineStudioOptions) {
         case "GET /api/studio/health":
           return send({ ok: true, status: "ok", host: req.socket.localAddress, port: req.socket.localPort,
             preparedDir, mediaRoot, contentRoot, runtimeDir, configPath, automatic: options.automatic?.status });
+        case "GET /api/studio/reference-tracks": {
+          const registry = new ReferenceTrackRegistry().discover(options.extraTrackDirs);
+          const subject = searchParams.get("subjectId");
+          const tracks = subject ? registry.listBySubject(subject) : registry.listDomains().map(d => registry.getByDomain(d)!);
+          return send({ tracks: tracks.map(({ domain, subjectId, kg }) => ({
+            domain, subjectId, trackAStandard: kg.schemaMeta.track_a_standard, trackBStandard: kg.schemaMeta.track_b_standard,
+            nodes: listReferenceTrackNodes(kg), anchors: { A: [...kg.trackAById.keys()], B: [...kg.trackBById.keys()] },
+          })) });
+        }
         case "GET /api/studio/series": {
           const entries = catalog();
           const legacyPlans = createLegacyEnglishSeriesPlans(preparedDir);
@@ -229,7 +242,7 @@ export function createStudioApi(options: PipelineStudioOptions) {
         if (!job) throw new HttpError("任务不存在", 404);
         return send(job);
       }
-      const match = path.match(/^\/api\/studio\/series\/([^/]+)\/(board|plan|run|pipeline|nodes|run-nodes|rebuild-state|artifacts\/([^/]+)\/lock)$/);
+      const match = path.match(/^\/api\/studio\/series\/([^/]+)\/(board|plan|reference-track|run|clean-cache|pipeline|nodes|run-nodes|rebuild-state|artifacts\/([^/]+)\/lock)$/);
       if (!match) throw new HttpError("接口不存在", 404);
       const key = decodeURIComponent(match[1]);
       if (/[/\\\0]|^\.{1,2}$/.test(key)) throw new HttpError("无效系列标识");
@@ -243,6 +256,37 @@ export function createStudioApi(options: PipelineStudioOptions) {
           return send({ artifact });
         }
         switch (req.method + " " + match[2]) {
+          case "POST clean-cache":
+            if (busy(key)) throw new HttpError("此系列正在运行任务", 409);
+            return send(cleanSeriesCache({ seriesKey: key, seriesRuntimeDir: output(key), contentRoot,
+              dryRun: body.dryRun === true, force: body.force === true }));
+          case "PUT reference-track": {
+            if (busy(key)) throw new HttpError("此系列正在运行任务", 409);
+            const { domain, nodeId, series, level, lock = true } = body;
+            if ((!nodeId && !(series && level)) || typeof lock !== "boolean" ||
+              [domain, nodeId, series, level].some(v => v !== undefined && typeof v !== "string"))
+              throw new HttpError("请选择参考节点或指定系列和级别");
+            plan.referenceTrackBinding = { domain, nodeId, series, level, source: "manual" };
+            const { referenceTrackBinding } = await resolvePlanReferenceTrackBinding(plan, options);
+            if (!referenceTrackBinding?.nodeId) throw new HttpError("参考节点不存在或与学科不符");
+            plan.referenceTrackBinding = referenceTrackBinding;
+            if (!nodeId) referenceTrackBinding.level = level;
+            plan.reviewFlags = plan.reviewFlags.filter(f => !(f.severity === "warn" && f.message.startsWith("参考图谱：")));
+            const result = savePlan(plan);
+            const step3Dir = join(output(key), "step3");
+            const root = join(step3Dir, "reference-tracks");
+            if (existsSync(root)) {
+              const { seriesId, subjectId, title, genre } = plan;
+              const aligned = await runReferenceTrackAlignments({ step3Dir, extraTrackDirs: options.extraTrackDirs,
+                plans: [plan], seriesGraphs: [{ series: { seriesId, subjectId, title, genre } }], overrideLocked: true });
+              setArtifactManualLock(join(root, encodeURIComponent(aligned.domains[0]), "alignments.json"), { locked: lock });
+              writeAtomicJson(join(step3Dir, "reference-track-diagnostics.json"), aligned.diagnostics);
+              const db = join(output(key), "knowledge-graph.sqlite");
+              if (existsSync(db)) writeReferenceTrackAlignments(db, aligned.alignments, seriesId);
+              engine.inspectSeries(plan);
+            }
+            return send(result);
+          }
           case "GET pipeline": return send(engine.inspectSeries(plan));
           case "GET nodes": {
             const filter = Object.fromEntries(["stage", "nodeType", "workId", "status"]

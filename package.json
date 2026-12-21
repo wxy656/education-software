@@ -16,6 +16,7 @@
     "status:pipeline": "node content-pipeline/studio/status.mjs",
     "test:pipeline": "npm --workspace=content-pipeline run test",
     "pipeline": "npm --workspace=content-pipeline run graph-cli --",
+    "clean-cache:pipeline": "npm --workspace=content-pipeline run graph-cli -- clean-cache --",
     "build:tutor": "npm --workspace=ai-tutor run build",
     "build:practice": "npm --workspace=practice-app run build",
     "typecheck:practice": "npm --workspace=practice-app run typecheck",

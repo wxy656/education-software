@@ -1,17 +1,35 @@
 {
   "meta": {
-    "version": "2.1",
+    "version": "3.0",
     "domain": "english_k12",
     "subject": "english",
     "track_a_standard": "CEFR",
     "track_b_standard": "InputDifficultyBand",
     "metric_priority": [
+      "lexile_audio",
       "lexile",
       "headwords",
       "atos"
     ],
-    "node_count": 212,
-    "edge_count": 432
+    "metric_aliases": {
+      "lexile_audio": "lexile"
+    },
+    "node_count": 297,
+    "edge_count": 535,
+    "counts_by_node_type": {
+      "TrackA_Anchor": 7,
+      "TrackB_Anchor": 8,
+      "Resource": 194,
+      "Work": 88
+    },
+    "counts_by_edge_type": {
+      "NEXT_STAGE": 13,
+      "MAPS_TO_READING": 20,
+      "BELONGS_TO": 290,
+      "NEXT_LEVEL": 155,
+      "CHILD_OF": 45,
+      "TRANSITIONS_TO": 12
+    }
   },
   "nodes": [
     {
@@ -2226,10 +2244,11 @@
         "B",
         "C"
       ],
+      "official_band": "Grade K",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grade K",
       "metrics": {
         "lexile": [
           0,
@@ -2252,10 +2271,11 @@
         "F",
         "G"
       ],
+      "official_band": "Grade 1 (Early)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grade 1 (Early)",
       "metrics": {
         "lexile": [
           160,
@@ -2277,10 +2297,11 @@
         "I",
         "J"
       ],
+      "official_band": "Grade 1 (Late)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Grade 1 (Late)",
       "metrics": {
         "lexile": [
           420,
@@ -2305,10 +2326,11 @@
         "O",
         "P"
       ],
+      "official_band": "Grade 2",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Grade 2",
       "metrics": {
         "lexile": [
           510,
@@ -2331,10 +2353,11 @@
         "S",
         "T"
       ],
+      "official_band": "Grade 3",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Grade 3",
       "metrics": {
         "lexile": [
           660,
@@ -2356,10 +2379,11 @@
         "V",
         "W"
       ],
+      "official_band": "Grade 4",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Grade 4",
       "metrics": {
         "lexile": [
           820,
@@ -2383,10 +2407,11 @@
         "Z1",
         "Z2"
       ],
+      "official_band": "Grade 5+",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 7,
-      "official_level": "Grade 5+",
       "metrics": {
         "lexile": [
           890,
@@ -2408,10 +2433,11 @@
         "1+",
         "2"
       ],
+      "official_band": "Reception",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Reception",
       "metrics": {
         "lexile": [
           0,
@@ -2433,10 +2459,11 @@
         "4",
         "5"
       ],
+      "official_band": "Year 1",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Year 1",
       "metrics": {
         "lexile": [
           160,
@@ -2457,10 +2484,11 @@
         "6",
         "7"
       ],
+      "official_band": "Year 2 (Early)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Year 2 (Early)",
       "metrics": {
         "lexile": [
           400,
@@ -2481,10 +2509,11 @@
         "8",
         "9"
       ],
+      "official_band": "Year 2 (Late)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Year 2 (Late)",
       "metrics": {
         "lexile": [
           540,
@@ -2506,10 +2535,11 @@
         "11",
         "12"
       ],
+      "official_band": "Year 3-4",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Year 3-4",
       "metrics": {
         "lexile": [
           780,
@@ -2532,10 +2562,11 @@
         "15",
         "16"
       ],
+      "official_band": "Year 5-6",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Year 5-6",
       "metrics": {
         "lexile": [
           950,
@@ -2556,10 +2587,11 @@
         "GK",
         "K"
       ],
+      "official_band": "Grade K",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grade K",
       "metrics": {
         "lexile": [
           0,
@@ -2580,10 +2612,11 @@
         "G1",
         "1"
       ],
+      "official_band": "Grade 1",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grade 1",
       "metrics": {
         "lexile": [
           150,
@@ -2604,10 +2637,11 @@
         "G2",
         "2"
       ],
+      "official_band": "Grade 2",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Grade 2",
       "metrics": {
         "lexile": [
           410,
@@ -2630,10 +2664,11 @@
         "Pink",
         "Red"
       ],
+      "official_band": "Emergent",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Emergent",
       "metrics": {
         "lexile": [
           0,
@@ -2654,10 +2689,11 @@
         "Yellow",
         "Blue"
       ],
+      "official_band": "Early",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Early",
       "metrics": {
         "lexile": [
           160,
@@ -2679,10 +2715,11 @@
         "Orange",
         "Turquoise"
       ],
+      "official_band": "Early-Fluent",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Early-Fluent",
       "metrics": {
         "lexile": [
           420,
@@ -2704,10 +2741,11 @@
         "Gold",
         "Fluency 1"
       ],
+      "official_band": "Fluent 1",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Fluent 1",
       "metrics": {
         "lexile": [
           540,
@@ -2727,10 +2765,11 @@
       "levels": [
         "Fluency 2"
       ],
+      "official_band": "Fluent 2",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Fluent 2",
       "metrics": {
         "lexile": [
           800,
@@ -2751,10 +2790,11 @@
         "Fluency 3",
         "Fluency 4"
       ],
+      "official_band": "Fluent 3-4",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Fluent 3-4",
       "metrics": {
         "lexile": [
           940,
@@ -2776,10 +2816,11 @@
         "Pink",
         "Red"
       ],
+      "official_band": "Book Band 0-2",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Book Band 0-2",
       "metrics": {
         "lexile": [
           0,
@@ -2801,10 +2842,11 @@
         "Blue",
         "Green"
       ],
+      "official_band": "Book Band 3-5",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Book Band 3-5",
       "metrics": {
         "lexile": [
           160,
@@ -2826,10 +2868,11 @@
         "Turquoise",
         "Purple"
       ],
+      "official_band": "Book Band 6-8",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Book Band 6-8",
       "metrics": {
         "lexile": [
           420,
@@ -2851,10 +2894,11 @@
         "White",
         "Lime"
       ],
+      "official_band": "Book Band 9-11",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Book Band 9-11",
       "metrics": {
         "lexile": [
           540,
@@ -2875,10 +2919,11 @@
         "Copper",
         "Topaz"
       ],
+      "official_band": "Book Band 12-13",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Book Band 12-13",
       "metrics": {
         "lexile": [
           790,
@@ -2902,10 +2947,11 @@
         "Diamond",
         "Pearl"
       ],
+      "official_band": "Book Band 14-18",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Book Band 14-18",
       "metrics": {
         "lexile": [
           950,
@@ -2926,10 +2972,11 @@
         "Pre-reader",
         "0"
       ],
+      "official_band": "Pre-reader",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Pre-reader",
       "metrics": {
         "lexile": [
           0,
@@ -2949,10 +2996,11 @@
       "levels": [
         "1"
       ],
+      "official_band": "Level 1",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Level 1",
       "metrics": {
         "lexile": [
           180,
@@ -2972,10 +3020,11 @@
       "levels": [
         "2"
       ],
+      "official_band": "Level 2",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Level 2",
       "metrics": {
         "lexile": [
           420,
@@ -2995,10 +3044,11 @@
       "levels": [
         "3"
       ],
+      "official_band": "Level 3",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Level 3",
       "metrics": {
         "lexile": [
           580,
@@ -3019,10 +3069,11 @@
         "Starter",
         "0"
       ],
+      "official_band": "Starter (250 Headwords)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Starter (250 Headwords)",
       "metrics": {
         "lexile": [
           200,
@@ -3042,10 +3093,11 @@
       "levels": [
         "1"
       ],
+      "official_band": "Stage 1 (400 Headwords)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Stage 1 (400 Headwords)",
       "metrics": {
         "lexile": [
           420,
@@ -3066,10 +3118,11 @@
         "2",
         "3"
       ],
+      "official_band": "Stages 2-3 (700-1000 Headwords)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Stages 2-3 (700-1000 Headwords)",
       "metrics": {
         "lexile": [
           540,
@@ -3089,10 +3142,11 @@
       "levels": [
         "4"
       ],
+      "official_band": "Stage 4 (1400 Headwords)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Stage 4 (1400 Headwords)",
       "metrics": {
         "lexile": [
           780,
@@ -3113,10 +3167,11 @@
         "5",
         "6"
       ],
+      "official_band": "Stages 5-6 (1800-2500 Headwords)",
       "track": "B",
       "category": "graded_reader",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Stages 5-6 (1800-2500 Headwords)",
       "metrics": {
         "lexile": [
           940,
@@ -3130,6 +3185,152 @@
     },
     {
       "type": "Resource",
+      "id": "icr_my_first",
+      "series": "I Can Read!",
+      "title": "I Can Read! My First",
+      "levels": [
+        "My First",
+        "0"
+      ],
+      "official_band": "Shared Reading",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 1,
+      "metrics": {
+        "lexile": [
+          0,
+          220
+        ],
+        "atos": [
+          0.4,
+          1.3
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "icr_1",
+      "series": "I Can Read!",
+      "title": "I Can Read! Level 1",
+      "levels": [
+        "1"
+      ],
+      "official_band": "Beginning Reading",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 2,
+      "metrics": {
+        "lexile": [
+          180,
+          420
+        ],
+        "atos": [
+          1.2,
+          2.2
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "icr_2",
+      "series": "I Can Read!",
+      "title": "I Can Read! Level 2",
+      "levels": [
+        "2"
+      ],
+      "official_band": "Reading with Help",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 3,
+      "metrics": {
+        "lexile": [
+          380,
+          540
+        ],
+        "atos": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "icr_3",
+      "series": "I Can Read!",
+      "title": "I Can Read! Level 3",
+      "levels": [
+        "3"
+      ],
+      "official_band": "Reading Alone",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 4,
+      "metrics": {
+        "lexile": [
+          520,
+          720
+        ],
+        "atos": [
+          2.8,
+          3.8
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "icr_4",
+      "series": "I Can Read!",
+      "title": "I Can Read! Level 4",
+      "levels": [
+        "4"
+      ],
+      "official_band": "Advanced Reading",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 5,
+      "metrics": {
+        "lexile": [
+          680,
+          860
+        ],
+        "atos": [
+          3.5,
+          4.5
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "branches_early",
+      "series": "Scholastic Branches",
+      "title": "Scholastic Branches Early Chapter Series",
+      "levels": [
+        "Early Chapter",
+        "K-2"
+      ],
+      "official_band": "Grades K-2",
+      "track": "B",
+      "category": "graded_reader",
+      "metric_source": "official_text_lexile",
+      "seq": 1,
+      "metrics": {
+        "lexile": [
+          420,
+          620
+        ],
+        "atos": [
+          2.2,
+          3.4
+        ]
+      }
+    },
+    {
+      "type": "Resource",
       "id": "wonders_gk",
       "series": "McGraw-Hill Wonders",
       "title": "Wonders Grade K",
@@ -3137,10 +3338,11 @@
         "GK",
         "K"
       ],
+      "official_band": "Grade K",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 0,
-      "official_level": "Grade K",
       "metrics": {
         "lexile": [
           0,
@@ -3161,10 +3363,11 @@
         "G1",
         "1"
       ],
+      "official_band": "Grade 1",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grade 1",
       "metrics": {
         "lexile": [
           190,
@@ -3185,10 +3388,11 @@
         "G2",
         "2"
       ],
+      "official_band": "Grade 2",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grade 2",
       "metrics": {
         "lexile": [
           420,
@@ -3209,10 +3413,11 @@
         "G3",
         "3"
       ],
+      "official_band": "Grade 3",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Grade 3",
       "metrics": {
         "lexile": [
           520,
@@ -3233,10 +3438,11 @@
         "G4",
         "4"
       ],
+      "official_band": "Grade 4",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Grade 4",
       "metrics": {
         "lexile": [
           740,
@@ -3257,10 +3463,11 @@
         "G5",
         "5"
       ],
+      "official_band": "Grade 5",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Grade 5",
       "metrics": {
         "lexile": [
           830,
@@ -3281,10 +3488,11 @@
         "G6",
         "6"
       ],
+      "official_band": "Grade 6",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Grade 6",
       "metrics": {
         "lexile": [
           925,
@@ -3311,10 +3519,11 @@
         "9",
         "10"
       ],
+      "official_band": "Grades 7-10",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grades 7-10",
       "metrics": {
         "lexile": [
           1080,
@@ -3338,10 +3547,11 @@
         "12",
         "AP"
       ],
+      "official_band": "Grades 11-12",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grades 11-12",
       "metrics": {
         "lexile": [
           1320,
@@ -3363,10 +3573,11 @@
         "1B",
         "1"
       ],
+      "official_band": "Grade 1",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grade 1",
       "metrics": {
         "lexile": [
           180,
@@ -3388,10 +3599,11 @@
         "2B",
         "2"
       ],
+      "official_band": "Grade 2",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grade 2",
       "metrics": {
         "lexile": [
           420,
@@ -3413,10 +3625,11 @@
         "3B",
         "3"
       ],
+      "official_band": "Grade 3",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Grade 3",
       "metrics": {
         "lexile": [
           560,
@@ -3438,10 +3651,11 @@
         "4B",
         "4"
       ],
+      "official_band": "Grade 4",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Grade 4",
       "metrics": {
         "lexile": [
           780,
@@ -3463,10 +3677,11 @@
         "5B",
         "5"
       ],
+      "official_band": "Grade 5",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Grade 5",
       "metrics": {
         "lexile": [
           880,
@@ -3488,10 +3703,11 @@
         "6B",
         "6"
       ],
+      "official_band": "Grade 6",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Grade 6",
       "metrics": {
         "lexile": [
           960,
@@ -3514,10 +3730,11 @@
         "Starter 2",
         "Starter 3"
       ],
+      "official_band": "Starter",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Starter",
       "metrics": {
         "lexile": [
           180,
@@ -3540,10 +3757,11 @@
         "Basic 2",
         "Basic 3"
       ],
+      "official_band": "Basic",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Basic",
       "metrics": {
         "lexile": [
           420,
@@ -3566,10 +3784,11 @@
         "Intermediate 2",
         "Intermediate 3"
       ],
+      "official_band": "Intermediate",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Intermediate",
       "metrics": {
         "lexile": [
           550,
@@ -3592,10 +3811,11 @@
         "Advanced 2",
         "Advanced 3"
       ],
+      "official_band": "Advanced",
       "track": "B",
       "category": "ela_main",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Advanced",
       "metrics": {
         "lexile": [
           790,
@@ -3616,10 +3836,11 @@
         "K",
         "GK"
       ],
+      "official_band": "Grade K",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 0,
-      "official_level": "Grade K",
       "metrics": {
         "lexile": [
           0,
@@ -3640,10 +3861,11 @@
         "1",
         "G1"
       ],
+      "official_band": "Grade 1",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Grade 1",
       "metrics": {
         "lexile": [
           180,
@@ -3664,10 +3886,11 @@
         "2",
         "G2"
       ],
+      "official_band": "Grade 2",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Grade 2",
       "metrics": {
         "lexile": [
           420,
@@ -3688,10 +3911,11 @@
         "3",
         "G3"
       ],
+      "official_band": "Grade 3",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 3,
-      "official_level": "Grade 3",
       "metrics": {
         "lexile": [
           550,
@@ -3712,10 +3936,11 @@
         "4",
         "G4"
       ],
+      "official_band": "Grade 4",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 4,
-      "official_level": "Grade 4",
       "metrics": {
         "lexile": [
           780,
@@ -3738,10 +3963,11 @@
         "G5",
         "G6"
       ],
+      "official_band": "Grades 5-6",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 5,
-      "official_level": "Grades 5-6",
       "metrics": {
         "lexile": [
           920,
@@ -3768,10 +3994,11 @@
         "G9",
         "G10"
       ],
+      "official_band": "Grades 7-10",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 6,
-      "official_level": "Grades 7-10",
       "metrics": {
         "lexile": [
           1090,
@@ -3794,10 +4021,11 @@
         "G11",
         "G12"
       ],
+      "official_band": "Grades 11-12",
       "track": "B",
       "category": "vocab",
+      "metric_source": "official_text_lexile",
       "seq": 7,
-      "official_level": "Grades 11-12",
       "metrics": {
         "lexile": [
           1320,
@@ -3817,18 +4045,19 @@
       "levels": [
         "1"
       ],
+      "official_band": "Kinder-Grade 1",
       "track": "B",
-      "category": "animation",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
       "seq": 1,
-      "official_level": "Level 1",
       "metrics": {
         "lexile": [
           0,
           200
         ],
         "atos": [
-          0.2,
-          1
+          0.1,
+          1.5
         ]
       }
     },
@@ -3840,90 +4069,163 @@
       "levels": [
         "2"
       ],
+      "official_band": "Grade 1",
       "track": "B",
-      "category": "animation",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
       "seq": 2,
-      "official_level": "Level 2",
       "metrics": {
         "lexile": [
-          150,
-          320
+          200,
+          350
         ],
         "atos": [
-          1,
-          1.7
+          1.5,
+          2
         ]
       }
     },
     {
       "type": "Resource",
-      "id": "lf_3_4",
+      "id": "lf_3",
       "series": "Little Fox",
-      "title": "Little Fox Levels 3-4",
+      "title": "Little Fox Level 3",
       "levels": [
-        "3",
+        "3"
+      ],
+      "official_band": "Grades 1-2",
+      "track": "B",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 3,
+      "metrics": {
+        "lexile": [
+          350,
+          450
+        ],
+        "atos": [
+          2,
+          2.5
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "lf_4",
+      "series": "Little Fox",
+      "title": "Little Fox Level 4",
+      "levels": [
         "4"
       ],
+      "official_band": "Grade 2",
       "track": "B",
-      "category": "animation",
-      "seq": 3,
-      "official_level": "Levels 3-4",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 4,
       "metrics": {
         "lexile": [
-          300,
-          560
+          450,
+          550
         ],
         "atos": [
-          1.8,
-          2.8
+          2.5,
+          3
         ]
       }
     },
     {
       "type": "Resource",
-      "id": "lf_5_6",
+      "id": "lf_5",
       "series": "Little Fox",
-      "title": "Little Fox Levels 5-6",
+      "title": "Little Fox Level 5",
       "levels": [
-        "5",
-        "6"
+        "5"
       ],
+      "official_band": "Grade 3",
       "track": "B",
-      "category": "animation",
-      "seq": 4,
-      "official_level": "Levels 5-6",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 5,
       "metrics": {
         "lexile": [
-          520,
-          820
+          550,
+          700
         ],
         "atos": [
-          2.8,
+          3,
           4
         ]
       }
     },
     {
       "type": "Resource",
-      "id": "lf_7_8",
+      "id": "lf_6",
       "series": "Little Fox",
-      "title": "Little Fox Levels 7-8",
+      "title": "Little Fox Level 6",
       "levels": [
-        "7",
-        "8"
+        "6"
       ],
+      "official_band": "Grades 3-4",
       "track": "B",
-      "category": "animation",
-      "seq": 5,
-      "official_level": "Levels 7-8",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 6,
       "metrics": {
         "lexile": [
-          780,
-          1020
+          600,
+          750
+        ],
+        "atos": [
+          3.5,
+          4.5
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "lf_7",
+      "series": "Little Fox",
+      "title": "Little Fox Level 7",
+      "levels": [
+        "7"
+      ],
+      "official_band": "Grades 4-5",
+      "track": "B",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 7,
+      "metrics": {
+        "lexile": [
+          700,
+          850
         ],
         "atos": [
           4,
-          5.8
+          5.5
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "lf_8",
+      "series": "Little Fox",
+      "title": "Little Fox Level 8",
+      "levels": [
+        "8"
+      ],
+      "official_band": "Grades 5-6",
+      "track": "B",
+      "category": "graded_animation",
+      "metric_source": "official_text_lexile",
+      "seq": 8,
+      "metrics": {
+        "lexile": [
+          750,
+          950
+        ],
+        "atos": [
+          4.5,
+          6.5
         ]
       }
     },
@@ -3935,36 +4237,910 @@
       "levels": [
         "9"
       ],
+      "official_band": "Grade 6 (Illustrated Audiobook)",
       "track": "B",
-      "category": "animation",
-      "seq": 6,
-      "official_level": "Level 9",
+      "category": "graded_audiobook",
+      "metric_source": "official_text_lexile",
+      "seq": 9,
       "metrics": {
         "lexile": [
-          980,
-          1150
+          800,
+          1000
         ],
         "atos": [
-          5.8,
-          7.2
+          5,
+          7
         ]
       }
     },
     {
       "type": "Resource",
-      "id": "extra_picture_books",
-      "series": "Authentic Literature",
-      "title": "Emergent Picture Books",
+      "id": "listenwise_low",
+      "series": "Listenwise",
+      "title": "Listenwise Low Listening Level (Grades 2-5)",
       "levels": [
-        "Brown Bear, Brown Bear",
-        "Dear Zoo",
-        "Goodnight Moon",
-        "The Very Hungry Caterpillar"
+        "Low",
+        "Elementary",
+        "G2-G5"
       ],
+      "official_band": "Low (Lexile Audio 200L-750L)",
       "track": "B",
-      "category": "extracurricular",
+      "category": "graded_podcast",
+      "metric_source": "official_audio_lexile",
       "seq": 1,
-      "official_level": "Emergent Picture Books",
+      "metrics": {
+        "lexile": [
+          200,
+          750
+        ],
+        "lexile_audio": [
+          200,
+          750
+        ],
+        "atos": [
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "listenwise_medium",
+      "series": "Listenwise",
+      "title": "Listenwise Medium Listening Level (Grades 6-8)",
+      "levels": [
+        "Medium",
+        "Middle School",
+        "G6-G8"
+      ],
+      "official_band": "Medium (Lexile Audio 750L-1150L)",
+      "track": "B",
+      "category": "graded_podcast",
+      "metric_source": "official_audio_lexile",
+      "seq": 2,
+      "metrics": {
+        "lexile": [
+          750,
+          1150
+        ],
+        "lexile_audio": [
+          750,
+          1150
+        ],
+        "atos": [
+          4.5,
+          7.5
+        ]
+      }
+    },
+    {
+      "type": "Resource",
+      "id": "listenwise_high",
+      "series": "Listenwise",
+      "title": "Listenwise High Listening Level (Grades 9-12)",
+      "levels": [
+        "High",
+        "High School",
+        "G9-G12"
+      ],
+      "official_band": "High (Lexile Audio 1150L-1700L)",
+      "track": "B",
+      "category": "graded_podcast",
+      "metric_source": "official_audio_lexile",
+      "seq": 3,
+      "metrics": {
+        "lexile": [
+          1150,
+          1700
+        ],
+        "lexile_audio": [
+          1150,
+          1700
+        ],
+        "atos": [
+          8,
+          12.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "lf_bat_and_friends",
+      "work_id": "lf_bat_and_friends",
+      "title": "Bat and Friends",
+      "aliases": [
+        "蝙蝠和朋友们"
+      ],
+      "parent_id": "lf_1",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "animals",
+        "daily_life"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_tire_town_school",
+      "work_id": "lf_tire_town_school",
+      "title": "Tire Town School",
+      "aliases": [
+        "轮胎镇学校"
+      ],
+      "parent_id": "lf_1",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "school",
+        "vehicles"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_dino_buddies",
+      "work_id": "lf_dino_buddies",
+      "title": "Dino Buddies",
+      "aliases": [
+        "恐龙好朋友"
+      ],
+      "parent_id": "lf_1",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "dinosaurs",
+        "friendship"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_big_green_forest",
+      "work_id": "lf_big_green_forest",
+      "title": "The Big Green Forest",
+      "aliases": [
+        "大绿森林"
+      ],
+      "parent_id": "lf_1",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "animals",
+        "nature"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_bird_and_kip",
+      "work_id": "lf_bird_and_kip",
+      "title": "Bird and Kip",
+      "aliases": [
+        "小鸟和基普"
+      ],
+      "parent_id": "lf_2",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "animals",
+        "friendship"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_peter_rabbit",
+      "work_id": "lf_peter_rabbit",
+      "title": "The Tale of Peter Rabbit",
+      "aliases": [
+        "彼得兔",
+        "彼得兔的故事"
+      ],
+      "parent_id": "lf_2",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "animals"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_meet_the_animals",
+      "work_id": "lf_meet_the_animals",
+      "title": "Meet the Animals",
+      "aliases": [
+        "认识动物"
+      ],
+      "parent_id": "lf_2",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "nonfiction",
+        "animals"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_space_patrol",
+      "work_id": "lf_space_patrol",
+      "title": "Space Patrol",
+      "aliases": [
+        "太空巡逻队"
+      ],
+      "parent_id": "lf_2",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "scifi",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_wizard_and_cat",
+      "work_id": "lf_wizard_and_cat",
+      "title": "Wizard and Cat",
+      "aliases": [
+        "巫师和猫"
+      ],
+      "parent_id": "lf_3",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "fantasy",
+        "comedy"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_cinderella",
+      "work_id": "lf_cinderella",
+      "title": "Cinderella",
+      "aliases": [
+        "灰姑娘"
+      ],
+      "parent_id": "lf_3",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "fairy_tale",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_snow_white",
+      "work_id": "lf_snow_white",
+      "title": "Snow White and the Seven Dwarfs",
+      "aliases": [
+        "白雪公主"
+      ],
+      "parent_id": "lf_3",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "fairy_tale",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_rocket_girl",
+      "work_id": "lf_rocket_girl",
+      "title": "Rocket Girl",
+      "aliases": [
+        "火箭女孩"
+      ],
+      "parent_id": "lf_4",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "superhero",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_fun_at_kids_central",
+      "work_id": "lf_fun_at_kids_central",
+      "title": "Fun at Kids Central",
+      "aliases": [
+        "儿童中心趣事"
+      ],
+      "parent_id": "lf_4",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "school",
+        "daily_life"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_doctor_dolittle",
+      "work_id": "lf_doctor_dolittle",
+      "title": "The Story of Doctor Dolittle",
+      "aliases": [
+        "杜立特医生",
+        "怪医杜立德"
+      ],
+      "parent_id": "lf_4",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "animals"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_journey_to_the_west",
+      "work_id": "lf_journey_to_the_west",
+      "title": "Journey to the West",
+      "aliases": [
+        "西游记",
+        "小狐狸西游记"
+      ],
+      "parent_id": "lf_5",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_rocket_girl_jttw",
+      "work_id": "lf_rocket_girl_jttw",
+      "title": "Rocket Girl's Journey to the West",
+      "aliases": [
+        "火箭女孩西游记",
+        "火箭女孩的西游记"
+      ],
+      "parent_id": "lf_5",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "superhero",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_three_kingdoms",
+      "work_id": "lf_three_kingdoms",
+      "title": "Romance of the Three Kingdoms",
+      "aliases": [
+        "三国演义",
+        "小狐狸三国演义"
+      ],
+      "parent_id": "lf_5",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "history"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_jungle_book",
+      "work_id": "lf_jungle_book",
+      "title": "The Jungle Book",
+      "aliases": [
+        "丛林之书"
+      ],
+      "parent_id": "lf_5",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_iggy_inventor",
+      "work_id": "lf_iggy_inventor",
+      "title": "Iggy the Incredible Inventor",
+      "aliases": [
+        "发明家伊吉"
+      ],
+      "parent_id": "lf_5",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "science",
+        "comedy"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_monster_academy",
+      "work_id": "lf_monster_academy",
+      "title": "Monster Academy",
+      "aliases": [
+        "怪物学院"
+      ],
+      "parent_id": "lf_6",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "fantasy",
+        "school"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_peter_pan",
+      "work_id": "lf_peter_pan",
+      "title": "Peter Pan",
+      "aliases": [
+        "彼得潘",
+        "小飞侠"
+      ],
+      "parent_id": "lf_6",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "fantasy"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_daddy_long_legs",
+      "work_id": "lf_daddy_long_legs",
+      "title": "Daddy-Long-Legs",
+      "aliases": [
+        "长腿叔叔"
+      ],
+      "parent_id": "lf_6",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "drama"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_ally_on_earth",
+      "work_id": "lf_ally_on_earth",
+      "title": "Ally on Earth",
+      "aliases": [
+        "地球上的艾莉"
+      ],
+      "parent_id": "lf_6",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "scifi",
+        "daily_life"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_red_magic",
+      "work_id": "lf_red_magic",
+      "title": "Red Magic",
+      "aliases": [
+        "红魔法"
+      ],
+      "parent_id": "lf_7",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "fantasy",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_olympic_champion",
+      "work_id": "lf_olympic_champion",
+      "title": "Olympic Champion",
+      "aliases": [
+        "奥运冠军"
+      ],
+      "parent_id": "lf_7",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "sports",
+        "history"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_huckleberry_finn",
+      "work_id": "lf_huckleberry_finn",
+      "title": "The Adventures of Huckleberry Finn",
+      "aliases": [
+        "哈克贝利费恩历险记"
+      ],
+      "parent_id": "lf_7",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_sherlock_holmes",
+      "work_id": "lf_sherlock_holmes",
+      "title": "Sherlock Holmes",
+      "aliases": [
+        "福尔摩斯",
+        "夏洛克福尔摩斯",
+        "小狐狸福尔摩斯"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "mystery",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_oliver_twist",
+      "work_id": "lf_oliver_twist",
+      "title": "Oliver Twist",
+      "aliases": [
+        "雾都孤儿"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "drama"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_jane_eyre",
+      "work_id": "lf_jane_eyre",
+      "title": "Jane Eyre",
+      "aliases": [
+        "简爱"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "drama"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_prince_and_pauper",
+      "work_id": "lf_prince_and_pauper",
+      "title": "The Prince and the Pauper",
+      "aliases": [
+        "王子与贫儿"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_white_fang",
+      "work_id": "lf_white_fang",
+      "title": "White Fang",
+      "aliases": [
+        "白牙",
+        "白芳传奇"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "classic",
+        "animals"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_arsene_lupin",
+      "work_id": "lf_arsene_lupin",
+      "title": "Arsène Lupin",
+      "aliases": [
+        "亚森罗平",
+        "侠盗亚森罗平"
+      ],
+      "parent_id": "lf_8",
+      "umbrella_series": "Little Fox",
+      "media_type": "animation",
+      "genre": [
+        "mystery",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_les_miserables",
+      "work_id": "lf_les_miserables",
+      "title": "Les Misérables",
+      "aliases": [
+        "悲惨世界"
+      ],
+      "parent_id": "lf_9",
+      "umbrella_series": "Little Fox",
+      "media_type": "audiobook",
+      "genre": [
+        "classic",
+        "drama"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_greek_myths",
+      "work_id": "lf_greek_myths",
+      "title": "Greek Myths",
+      "aliases": [
+        "希腊神话"
+      ],
+      "parent_id": "lf_9",
+      "umbrella_series": "Little Fox",
+      "media_type": "audiobook",
+      "genre": [
+        "mythology",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_famous_disasters",
+      "work_id": "lf_famous_disasters",
+      "title": "Famous Disasters",
+      "aliases": [
+        "著名灾难"
+      ],
+      "parent_id": "lf_9",
+      "umbrella_series": "Little Fox",
+      "media_type": "audiobook",
+      "genre": [
+        "nonfiction",
+        "history"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "lf_o_henry",
+      "work_id": "lf_o_henry",
+      "title": "O. Henry Short Stories",
+      "aliases": [
+        "欧亨利",
+        "欧亨利短篇小说"
+      ],
+      "parent_id": "lf_9",
+      "umbrella_series": "Little Fox",
+      "media_type": "audiobook",
+      "genre": [
+        "classic",
+        "short_story"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_biscuit",
+      "work_id": "icr_biscuit",
+      "title": "Biscuit",
+      "aliases": [
+        "饼干狗"
+      ],
+      "parent_id": "icr_my_first",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "animals",
+        "daily_life"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_pete_the_cat",
+      "work_id": "icr_pete_the_cat",
+      "title": "Pete the Cat",
+      "aliases": [
+        "皮特猫"
+      ],
+      "parent_id": "icr_1",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "animals",
+        "humor"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_danny_dinosaur",
+      "work_id": "icr_danny_dinosaur",
+      "title": "Danny and the Dinosaur",
+      "aliases": [
+        "丹尼和恐龙"
+      ],
+      "parent_id": "icr_1",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "dinosaurs",
+        "classic"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_splat_the_cat",
+      "work_id": "icr_splat_the_cat",
+      "title": "Splat the Cat",
+      "aliases": [
+        "啪嗒猫"
+      ],
+      "parent_id": "icr_1",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "animals",
+        "humor"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_frog_and_toad",
+      "work_id": "icr_frog_and_toad",
+      "title": "Frog and Toad",
+      "aliases": [
+        "青蛙和蟾蜍"
+      ],
+      "parent_id": "icr_2",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "classic",
+        "friendship"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "icr_amelia_bedelia",
+      "work_id": "icr_amelia_bedelia",
+      "title": "Amelia Bedelia",
+      "aliases": [
+        "糊涂女佣阿米莉亚"
+      ],
+      "parent_id": "icr_2",
+      "umbrella_series": "I Can Read!",
+      "media_type": "graded_book",
+      "genre": [
+        "humor",
+        "wordplay"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "br_owl_diaries",
+      "work_id": "br_owl_diaries",
+      "title": "Owl Diaries",
+      "aliases": [
+        "猫头鹰日记"
+      ],
+      "parent_id": "branches_early",
+      "umbrella_series": "Scholastic Branches",
+      "media_type": "bridge_book",
+      "genre": [
+        "animals",
+        "diary"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "br_press_start",
+      "work_id": "br_press_start",
+      "title": "Press Start!",
+      "aliases": [
+        "按下开始键"
+      ],
+      "parent_id": "branches_early",
+      "umbrella_series": "Scholastic Branches",
+      "media_type": "bridge_book",
+      "genre": [
+        "gaming",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "br_dragon_masters",
+      "work_id": "br_dragon_masters",
+      "title": "Dragon Masters",
+      "aliases": [
+        "驯龙大师"
+      ],
+      "parent_id": "branches_early",
+      "umbrella_series": "Scholastic Branches",
+      "media_type": "chapter_book",
+      "genre": [
+        "fantasy",
+        "adventure"
+      ]
+    },
+    {
+      "type": "Work",
+      "id": "ip_sss",
+      "work_id": "ip_sss",
+      "title": "Super Simple Songs",
+      "aliases": [
+        "SSS儿歌"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "songs",
+        "nursery"
+      ],
+      "metrics": {
+        "lexile": [
+          0,
+          120
+        ],
+        "atos": [
+          0.1,
+          0.7
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_maisy",
+      "work_id": "ip_maisy",
+      "title": "Maisy",
+      "aliases": [
+        "小鼠波波"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "daily_life",
+        "animals"
+      ],
+      "metrics": {
+        "lexile": [
+          0,
+          150
+        ],
+        "atos": [
+          0.2,
+          0.8
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_penelope",
+      "work_id": "ip_penelope",
+      "title": "Penelope",
+      "aliases": [
+        "蓝色小考拉"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "daily_life",
+        "animals"
+      ],
       "metrics": {
         "lexile": [
           0,
@@ -3977,247 +5153,129 @@
       }
     },
     {
-      "type": "Resource",
-      "id": "extra_early_readers",
-      "series": "Authentic Literature",
-      "title": "Early Readers & Sight-Word Series",
-      "levels": [
-        "Biscuit",
-        "Elephant & Piggie",
-        "Pete the Cat",
-        "Clifford",
-        "Splat the Cat"
+      "type": "Work",
+      "id": "ip_alphablocks",
+      "work_id": "ip_alphablocks",
+      "title": "Alphablocks",
+      "aliases": [
+        "字母积木"
       ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 2,
-      "official_level": "Early Readers",
-      "metrics": {
-        "lexile": [
-          160,
-          400
-        ],
-        "atos": [
-          0.9,
-          1.9
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_bridge_books",
-      "series": "Authentic Literature",
-      "title": "Bridge Books",
-      "levels": [
-        "Frog and Toad",
-        "Henry and Mudge",
-        "Mercy Watson",
-        "Fly Guy",
-        "Nate the Great",
-        "Scholastic Branches"
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "phonics",
+        "educational"
       ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 3,
-      "official_level": "Bridge Books",
-      "metrics": {
-        "lexile": [
-          400,
-          540
-        ],
-        "atos": [
-          2,
-          2.7
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_early_chapters",
-      "series": "Authentic Literature",
-      "title": "Early Chapter Books",
-      "levels": [
-        "Magic Tree House",
-        "Dragon Masters",
-        "A to Z Mysteries",
-        "Junie B. Jones",
-        "My Weird School",
-        "Who Was"
-      ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 4,
-      "official_level": "Early Chapter Books",
-      "metrics": {
-        "lexile": [
-          520,
-          780
-        ],
-        "atos": [
-          2.6,
-          3.6
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_middle_chapters",
-      "series": "Authentic Literature",
-      "title": "Middle Grade Chapter Books",
-      "levels": [
-        "Diary of a Wimpy Kid",
-        "Charlotte's Web",
-        "Matilda",
-        "Charlie and the Chocolate Factory",
-        "I Survived",
-        "Time for Kids"
-      ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 5,
-      "official_level": "Middle Grade Chapter Books",
-      "metrics": {
-        "lexile": [
-          780,
-          950
-        ],
-        "atos": [
-          3.8,
-          5.2
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_ya_novels",
-      "series": "Authentic Literature",
-      "title": "Upper Middle Grade & YA Novels",
-      "levels": [
-        "Harry Potter",
-        "Percy Jackson",
-        "Wonder",
-        "The Giver",
-        "Holes",
-        "The Hunger Games",
-        "The Chronicles of Narnia",
-        "Newsela"
-      ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 6,
-      "official_level": "Upper Middle Grade & YA",
-      "metrics": {
-        "lexile": [
-          880,
-          1080
-        ],
-        "atos": [
-          4.8,
-          6.9
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_classics",
-      "series": "Authentic Literature",
-      "title": "Unabridged Classics & Non-Fiction",
-      "levels": [
-        "1984",
-        "Animal Farm",
-        "To Kill a Mockingbird",
-        "The Lord of the Rings",
-        "Sapiens",
-        "National Geographic Magazine"
-      ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 7,
-      "official_level": "Unabridged Classics (Grade 7-10)",
-      "metrics": {
-        "lexile": [
-          1090,
-          1320
-        ],
-        "atos": [
-          7,
-          9
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "extra_periodicals",
-      "series": "Authentic Literature",
-      "title": "Academic Periodicals & Long-Form Journalism",
-      "levels": [
-        "The Economist",
-        "The New Yorker",
-        "Scientific American",
-        "The New York Times"
-      ],
-      "track": "B",
-      "category": "extracurricular",
-      "seq": 8,
-      "official_level": "University & Periodicals (Grade 11+)",
-      "metrics": {
-        "lexile": [
-          1320,
-          1650
-        ],
-        "atos": [
-          9.5,
-          13
-        ]
-      }
-    },
-    {
-      "type": "Resource",
-      "id": "av_nursery",
-      "series": "Authentic Video",
-      "title": "Nursery Rhymes & Early Phonics Animations",
-      "levels": [
-        "Super Simple Songs",
-        "Maisy",
-        "Penelope",
-        "Yakka Dee",
-        "Alphablocks"
-      ],
-      "track": "B",
-      "category": "animation",
-      "seq": 1,
-      "official_level": "Early Emergent Video",
       "metrics": {
         "lexile": [
           0,
           160
         ],
         "atos": [
-          0.1,
+          0.2,
           0.9
         ]
       }
     },
     {
-      "type": "Resource",
-      "id": "av_preschool",
-      "series": "Authentic Video",
-      "title": "Preschool Everyday-Life Animations",
-      "levels": [
-        "Peppa Pig",
-        "Bluey",
-        "Caillou",
-        "Daniel Tiger's Neighborhood",
-        "Numberblocks"
+      "type": "Work",
+      "id": "ip_numberblocks",
+      "work_id": "ip_numberblocks",
+      "title": "Numberblocks",
+      "aliases": [
+        "数字积木"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 2,
-      "official_level": "Preschool Video",
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "math",
+        "educational"
+      ],
       "metrics": {
         "lexile": [
-          160,
-          420
+          100,
+          320
+        ],
+        "atos": [
+          0.8,
+          1.8
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_peppa_pig",
+      "work_id": "ip_peppa_pig",
+      "title": "Peppa Pig",
+      "aliases": [
+        "小猪佩奇",
+        "粉红猪小妹"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "family",
+        "daily_life"
+      ],
+      "metrics": {
+        "lexile": [
+          250,
+          450
+        ],
+        "atos": [
+          1.2,
+          2.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_bluey",
+      "work_id": "ip_bluey",
+      "title": "Bluey",
+      "aliases": [
+        "布鲁伊"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "family",
+        "daily_life"
+      ],
+      "metrics": {
+        "lexile": [
+          280,
+          480
+        ],
+        "atos": [
+          1.4,
+          2.4
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_caillou",
+      "work_id": "ip_caillou",
+      "title": "Caillou",
+      "aliases": [
+        "卡由"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "family",
+        "daily_life"
+      ],
+      "metrics": {
+        "lexile": [
+          200,
+          400
         ],
         "atos": [
           1,
@@ -4226,24 +5284,24 @@
       }
     },
     {
-      "type": "Resource",
-      "id": "av_early_elem",
-      "series": "Authentic Video",
-      "title": "Early Elementary Story & Kids Science",
-      "levels": [
-        "Ben & Holly's Little Kingdom",
-        "Octonauts",
-        "PAW Patrol",
-        "Curious George",
-        "BrainPOP Jr."
+      "type": "Work",
+      "id": "ip_ben_and_holly",
+      "work_id": "ip_ben_and_holly",
+      "title": "Ben & Holly's Little Kingdom",
+      "aliases": [
+        "本和霍利的小王国",
+        "本和霍利"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 3,
-      "official_level": "Early Elementary Video",
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "fantasy",
+        "comedy"
+      ],
       "metrics": {
         "lexile": [
-          420,
+          400,
           540
         ],
         "atos": [
@@ -4253,54 +5311,548 @@
       }
     },
     {
-      "type": "Resource",
-      "id": "av_science_adv",
-      "series": "Authentic Video",
-      "title": "Elementary Science & Adventure Series",
-      "levels": [
-        "The Magic School Bus",
-        "Wild Kratts",
-        "Hilda",
-        "Horrid Henry",
-        "BrainPOP",
-        "Crash Course Kids"
+      "type": "Work",
+      "id": "ip_octonauts",
+      "work_id": "ip_octonauts",
+      "title": "Octonauts",
+      "aliases": [
+        "海底小纵队"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 4,
-      "official_level": "Elementary Science & Adventure",
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "science",
+        "adventure"
+      ],
       "metrics": {
         "lexile": [
-          540,
-          800
+          420,
+          560
+        ],
+        "atos": [
+          2,
+          2.8
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_paw_patrol",
+      "work_id": "ip_paw_patrol",
+      "title": "PAW Patrol",
+      "aliases": [
+        "汪汪队立大功",
+        "汪汪队"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "adventure",
+        "animals"
+      ],
+      "metrics": {
+        "lexile": [
+          380,
+          520
+        ],
+        "atos": [
+          1.8,
+          2.6
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_magic_school_bus",
+      "work_id": "ip_magic_school_bus",
+      "title": "The Magic School Bus",
+      "aliases": [
+        "神奇校车",
+        "神奇校车动画"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "science",
+        "adventure"
+      ],
+      "metrics": {
+        "lexile": [
+          520,
+          740
         ],
         "atos": [
           2.6,
+          3.6
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_wild_kratts",
+      "work_id": "ip_wild_kratts",
+      "title": "Wild Kratts",
+      "aliases": [
+        "动物兄弟"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "science",
+        "animals"
+      ],
+      "metrics": {
+        "lexile": [
+          550,
+          780
+        ],
+        "atos": [
+          2.8,
           3.8
         ]
       }
     },
     {
-      "type": "Resource",
-      "id": "av_tween_sitcom",
-      "series": "Authentic Video",
-      "title": "Tween Animation, Family Sitcoms & TED-Ed",
-      "levels": [
-        "Gravity Falls",
-        "Avatar: The Last Airbender",
-        "Phineas and Ferb",
-        "Young Sheldon",
-        "Modern Family",
-        "TED-Ed"
+      "type": "Work",
+      "id": "ip_hilda",
+      "work_id": "ip_hilda",
+      "title": "Hilda",
+      "aliases": [
+        "希尔达"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 5,
-      "official_level": "Tween & Sitcom Video",
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "fantasy",
+        "adventure"
+      ],
+      "metrics": {
+        "lexile": [
+          580,
+          800
+        ],
+        "atos": [
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_gravity_falls",
+      "work_id": "ip_gravity_falls",
+      "title": "Gravity Falls",
+      "aliases": [
+        "怪诞小镇"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "mystery",
+        "comedy"
+      ],
+      "metrics": {
+        "lexile": [
+          780,
+          950
+        ],
+        "atos": [
+          3.8,
+          5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_avatar",
+      "work_id": "ip_avatar",
+      "title": "Avatar: The Last Airbender",
+      "aliases": [
+        "降世神通"
+      ],
+      "parent_id": null,
+      "media_type": "animation",
+      "metric_source": "estimated_media",
+      "genre": [
+        "fantasy",
+        "adventure"
+      ],
       "metrics": {
         "lexile": [
           800,
           960
+        ],
+        "atos": [
+          4,
+          5.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_young_sheldon",
+      "work_id": "ip_young_sheldon",
+      "title": "Young Sheldon",
+      "aliases": [
+        "小谢尔顿"
+      ],
+      "parent_id": null,
+      "media_type": "tv_series",
+      "metric_source": "estimated_media",
+      "genre": [
+        "sitcom",
+        "family"
+      ],
+      "metrics": {
+        "lexile": [
+          820,
+          980
+        ],
+        "atos": [
+          4.2,
+          5.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_ted_ed",
+      "work_id": "ip_ted_ed",
+      "title": "TED-Ed",
+      "aliases": [
+        "TED-Ed动画"
+      ],
+      "parent_id": null,
+      "media_type": "video",
+      "metric_source": "estimated_media",
+      "genre": [
+        "science",
+        "educational"
+      ],
+      "metrics": {
+        "lexile": [
+          850,
+          1080
+        ],
+        "atos": [
+          4.5,
+          6.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_bbc_planet_earth",
+      "work_id": "ip_bbc_planet_earth",
+      "title": "BBC Planet Earth",
+      "aliases": [
+        "地球脉动",
+        "BBC纪录片"
+      ],
+      "parent_id": null,
+      "media_type": "documentary",
+      "metric_source": "estimated_media",
+      "genre": [
+        "nature",
+        "documentary"
+      ],
+      "metrics": {
+        "lexile": [
+          1000,
+          1280
+        ],
+        "atos": [
+          6,
+          8.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_ted_talks",
+      "work_id": "ip_ted_talks",
+      "title": "TED Talks",
+      "aliases": [
+        "TED演讲"
+      ],
+      "parent_id": null,
+      "media_type": "video",
+      "metric_source": "estimated_media",
+      "genre": [
+        "academic",
+        "talks"
+      ],
+      "metrics": {
+        "lexile": [
+          1320,
+          1650
+        ],
+        "atos": [
+          9,
+          13
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_brown_bear",
+      "work_id": "ip_brown_bear",
+      "title": "Brown Bear, Brown Bear, What Do You See?",
+      "aliases": [
+        "棕熊棕熊你在看什么",
+        "棕熊"
+      ],
+      "parent_id": null,
+      "media_type": "picture_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "animals",
+        "rhyme"
+      ],
+      "metrics": {
+        "lexile": [
+          0,
+          160
+        ],
+        "atos": [
+          0.5,
+          1.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_dear_zoo",
+      "work_id": "ip_dear_zoo",
+      "title": "Dear Zoo",
+      "aliases": [
+        "亲爱的动物园"
+      ],
+      "parent_id": null,
+      "media_type": "picture_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "animals",
+        "picture_book"
+      ],
+      "metrics": {
+        "lexile": [
+          0,
+          160
+        ],
+        "atos": [
+          0.6,
+          1.3
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_elephant_piggie",
+      "work_id": "ip_elephant_piggie",
+      "title": "Elephant & Piggie",
+      "aliases": [
+        "大象与小猪",
+        "小猪小象"
+      ],
+      "parent_id": null,
+      "media_type": "early_reader",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "humor",
+        "friendship"
+      ],
+      "metrics": {
+        "lexile": [
+          120,
+          340
+        ],
+        "atos": [
+          0.6,
+          1.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_fly_guy",
+      "work_id": "ip_fly_guy",
+      "title": "Fly Guy",
+      "aliases": [
+        "苍蝇小子"
+      ],
+      "parent_id": null,
+      "media_type": "bridge_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "humor",
+        "adventure"
+      ],
+      "metrics": {
+        "lexile": [
+          280,
+          460
+        ],
+        "atos": [
+          1.5,
+          2.3
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_mercy_watson",
+      "work_id": "ip_mercy_watson",
+      "title": "Mercy Watson",
+      "aliases": [
+        "小猪梅西"
+      ],
+      "parent_id": null,
+      "media_type": "bridge_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "humor",
+        "animals"
+      ],
+      "metrics": {
+        "lexile": [
+          450,
+          540
+        ],
+        "atos": [
+          2.5,
+          3.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_nate_the_great",
+      "work_id": "ip_nate_the_great",
+      "title": "Nate the Great",
+      "aliases": [
+        "大侦探内特"
+      ],
+      "parent_id": null,
+      "media_type": "bridge_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "mystery"
+      ],
+      "metrics": {
+        "lexile": [
+          380,
+          540
+        ],
+        "atos": [
+          2,
+          2.8
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_magic_tree_house",
+      "work_id": "ip_magic_tree_house",
+      "title": "Magic Tree House",
+      "aliases": [
+        "神奇树屋"
+      ],
+      "parent_id": null,
+      "media_type": "chapter_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "adventure",
+        "history"
+      ],
+      "metrics": {
+        "lexile": [
+          450,
+          620
+        ],
+        "atos": [
+          2.6,
+          3.6
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_a_to_z_mysteries",
+      "work_id": "ip_a_to_z_mysteries",
+      "title": "A to Z Mysteries",
+      "aliases": [
+        "A到Z神秘案件",
+        "A-Z神秘事件"
+      ],
+      "parent_id": null,
+      "media_type": "chapter_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "mystery"
+      ],
+      "metrics": {
+        "lexile": [
+          520,
+          650
+        ],
+        "atos": [
+          3.2,
+          4
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_my_weird_school",
+      "work_id": "ip_my_weird_school",
+      "title": "My Weird School",
+      "aliases": [
+        "疯狂学校"
+      ],
+      "parent_id": null,
+      "media_type": "chapter_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "humor",
+        "school"
+      ],
+      "metrics": {
+        "lexile": [
+          550,
+          740
+        ],
+        "atos": [
+          3.2,
+          4.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_who_was",
+      "work_id": "ip_who_was",
+      "title": "Who Was?",
+      "aliases": [
+        "名人传记Who Was"
+      ],
+      "parent_id": null,
+      "media_type": "nonfiction_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "biography",
+        "nonfiction"
+      ],
+      "metrics": {
+        "lexile": [
+          600,
+          820
         ],
         "atos": [
           3.8,
@@ -4309,55 +5861,340 @@
       }
     },
     {
-      "type": "Resource",
-      "id": "av_documentaries",
-      "series": "Authentic Video",
-      "title": "Documentaries, Feature Films & News",
-      "levels": [
-        "BBC Planet Earth",
-        "National Geographic Documentaries",
-        "Crash Course",
-        "CNN 10",
-        "The Dragon Prince"
+      "type": "Work",
+      "id": "ip_wimpy_kid",
+      "work_id": "ip_wimpy_kid",
+      "title": "Diary of a Wimpy Kid",
+      "aliases": [
+        "小屁孩日记"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 6,
-      "official_level": "Documentaries & Films",
+      "parent_id": null,
+      "media_type": "chapter_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "humor",
+        "school"
+      ],
       "metrics": {
         "lexile": [
-          980,
-          1280
+          850,
+          1020
         ],
         "atos": [
-          5.5,
-          8.5
+          5,
+          5.8
         ]
       }
     },
     {
-      "type": "Resource",
-      "id": "av_academic_talks",
-      "series": "Authentic Video",
-      "title": "TED Talks, Podcasts & University Lectures",
-      "levels": [
-        "TED Talks",
-        "NPR Podcasts",
-        "BBC Global News Podcast",
-        "The Economist Podcasts",
-        "OpenCourseWare"
+      "type": "Work",
+      "id": "ip_charlottes_web",
+      "work_id": "ip_charlottes_web",
+      "title": "Charlotte's Web",
+      "aliases": [
+        "夏洛的网"
       ],
-      "track": "B",
-      "category": "animation",
-      "seq": 7,
-      "official_level": "Academic Talks & Podcasts",
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "classic",
+        "animals"
+      ],
+      "metrics": {
+        "lexile": [
+          680,
+          750
+        ],
+        "atos": [
+          4.4,
+          4.4
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_matilda",
+      "work_id": "ip_matilda",
+      "title": "Matilda",
+      "aliases": [
+        "玛蒂尔达"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "classic",
+        "humor"
+      ],
+      "metrics": {
+        "lexile": [
+          800,
+          880
+        ],
+        "atos": [
+          5,
+          5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_percy_jackson",
+      "work_id": "ip_percy_jackson",
+      "title": "Percy Jackson & the Olympians",
+      "aliases": [
+        "波西杰克逊"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "fantasy",
+        "mythology"
+      ],
+      "metrics": {
+        "lexile": [
+          680,
+          820
+        ],
+        "atos": [
+          4.3,
+          4.7
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_harry_potter",
+      "work_id": "ip_harry_potter",
+      "title": "Harry Potter",
+      "aliases": [
+        "哈利波特",
+        "哈利·波特"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "fantasy",
+        "adventure"
+      ],
+      "metrics": {
+        "lexile": [
+          880,
+          1030
+        ],
+        "atos": [
+          5.5,
+          7.2
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_wonder",
+      "work_id": "ip_wonder",
+      "title": "Wonder",
+      "aliases": [
+        "奇迹男孩"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "realistic_fiction",
+        "school"
+      ],
+      "metrics": {
+        "lexile": [
+          790,
+          860
+        ],
+        "atos": [
+          4.8,
+          4.8
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_the_giver",
+      "work_id": "ip_the_giver",
+      "title": "The Giver",
+      "aliases": [
+        "记忆传授人"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "dystopia",
+        "scifi"
+      ],
+      "metrics": {
+        "lexile": [
+          760,
+          860
+        ],
+        "atos": [
+          5.7,
+          5.7
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_hunger_games",
+      "work_id": "ip_hunger_games",
+      "title": "The Hunger Games",
+      "aliases": [
+        "饥饿游戏"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "dystopia",
+        "adventure"
+      ],
+      "metrics": {
+        "lexile": [
+          810,
+          920
+        ],
+        "atos": [
+          5.3,
+          5.6
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_1984",
+      "work_id": "ip_1984",
+      "title": "1984",
+      "aliases": [
+        "一九八四"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "classic",
+        "dystopia"
+      ],
+      "metrics": {
+        "lexile": [
+          1090,
+          1150
+        ],
+        "atos": [
+          8.9,
+          8.9
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_mockingbird",
+      "work_id": "ip_mockingbird",
+      "title": "To Kill a Mockingbird",
+      "aliases": [
+        "杀死一只知更鸟"
+      ],
+      "parent_id": null,
+      "media_type": "novel",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "classic",
+        "drama"
+      ],
+      "metrics": {
+        "lexile": [
+          870,
+          1120
+        ],
+        "atos": [
+          5.6,
+          7.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_sapiens",
+      "work_id": "ip_sapiens",
+      "title": "Sapiens: A Brief History of Humankind",
+      "aliases": [
+        "人类简史"
+      ],
+      "parent_id": null,
+      "media_type": "nonfiction_book",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "history",
+        "nonfiction"
+      ],
+      "metrics": {
+        "lexile": [
+          1180,
+          1320
+        ],
+        "atos": [
+          8.5,
+          9.5
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_economist",
+      "work_id": "ip_economist",
+      "title": "The Economist",
+      "aliases": [
+        "经济学人"
+      ],
+      "parent_id": null,
+      "media_type": "periodical",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "news",
+        "economics"
+      ],
+      "metrics": {
+        "lexile": [
+          1320,
+          1600
+        ],
+        "atos": [
+          10,
+          13
+        ]
+      }
+    },
+    {
+      "type": "Work",
+      "id": "ip_new_yorker",
+      "work_id": "ip_new_yorker",
+      "title": "The New Yorker",
+      "aliases": [
+        "纽约客"
+      ],
+      "parent_id": null,
+      "media_type": "periodical",
+      "metric_source": "official_text_lexile",
+      "genre": [
+        "culture",
+        "journalism"
+      ],
       "metrics": {
         "lexile": [
           1320,
           1650
         ],
         "atos": [
-          9,
+          10,
           13
         ]
       }
@@ -6034,20 +7871,8 @@
     },
     {
       "source": "raz_grade_k",
-      "target": "R1",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "raz_grade_k",
       "target": "raz_grade1_early",
       "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "raz_grade1_early",
-      "target": "R2",
-      "type": "BELONGS_TO",
       "weight": 1
     },
     {
@@ -6058,14 +7883,674 @@
     },
     {
       "source": "raz_grade1_late",
-      "target": "R3",
+      "target": "raz_grade2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "raz_grade2",
+      "target": "raz_grade3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "raz_grade3",
+      "target": "raz_grade4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "raz_grade4",
+      "target": "raz_grade5_plus",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ort_s1_2",
+      "target": "ort_s3_5",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ort_s3_5",
+      "target": "ort_s6_7",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ort_s6_7",
+      "target": "ort_s8_9",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ort_s8_9",
+      "target": "ort_s10_12",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ort_s10_12",
+      "target": "ort_s13_16",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "heinemann_gk",
+      "target": "heinemann_g1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "heinemann_g1",
+      "target": "heinemann_g2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rr_emergent",
+      "target": "rr_early",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rr_early",
+      "target": "rr_early_fluent",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rr_early_fluent",
+      "target": "rr_fluent_1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rr_fluent_1",
+      "target": "rr_fluent_2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rr_fluent_2",
+      "target": "rr_fluent_3_4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bigcat_band1",
+      "target": "bigcat_band2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bigcat_band2",
+      "target": "bigcat_band3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bigcat_band3",
+      "target": "bigcat_band4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bigcat_band4",
+      "target": "bigcat_band5",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bigcat_band5",
+      "target": "bigcat_band6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ngkids_pre",
+      "target": "ngkids_1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ngkids_1",
+      "target": "ngkids_2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ngkids_2",
+      "target": "ngkids_3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bookworms_starter",
+      "target": "bookworms_s1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bookworms_s1",
+      "target": "bookworms_s2_3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bookworms_s2_3",
+      "target": "bookworms_s4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "bookworms_s4",
+      "target": "bookworms_s5_6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "icr_my_first",
+      "target": "icr_1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "icr_1",
+      "target": "icr_2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "icr_2",
+      "target": "icr_3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "icr_3",
+      "target": "icr_4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_gk",
+      "target": "wonders_g1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_g1",
+      "target": "wonders_g2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_g2",
+      "target": "wonders_g3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_g3",
+      "target": "wonders_g4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_g4",
+      "target": "wonders_g5",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "wonders_g5",
+      "target": "wonders_g6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "studysync_g7_10",
+      "target": "studysync_g11_12",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rh_g1",
+      "target": "rh_g2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rh_g2",
+      "target": "rh_g3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rh_g3",
+      "target": "rh_g4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rh_g4",
+      "target": "rh_g5",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "rh_g5",
+      "target": "rh_g6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ws_starter",
+      "target": "ws_basic",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ws_basic",
+      "target": "ws_intermediate",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ws_intermediate",
+      "target": "ws_advanced",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_k",
+      "target": "ww3k_1",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_1",
+      "target": "ww3k_2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_2",
+      "target": "ww3k_3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_3",
+      "target": "ww3k_4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_4",
+      "target": "ww3k_5_6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_5_6",
+      "target": "ww3k_7_10",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "ww3k_7_10",
+      "target": "ww3k_11_12",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_1",
+      "target": "lf_2",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_2",
+      "target": "lf_3",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_3",
+      "target": "lf_4",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_4",
+      "target": "lf_5",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_5",
+      "target": "lf_6",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_6",
+      "target": "lf_7",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_7",
+      "target": "lf_8",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_8",
+      "target": "lf_9",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "listenwise_low",
+      "target": "listenwise_medium",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "listenwise_medium",
+      "target": "listenwise_high",
+      "type": "NEXT_LEVEL",
+      "weight": 1
+    },
+    {
+      "source": "lf_bat_and_friends",
+      "target": "lf_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_tire_town_school",
+      "target": "lf_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_dino_buddies",
+      "target": "lf_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_big_green_forest",
+      "target": "lf_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_bird_and_kip",
+      "target": "lf_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_peter_rabbit",
+      "target": "lf_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_meet_the_animals",
+      "target": "lf_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_space_patrol",
+      "target": "lf_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_wizard_and_cat",
+      "target": "lf_3",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_cinderella",
+      "target": "lf_3",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_snow_white",
+      "target": "lf_3",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_rocket_girl",
+      "target": "lf_4",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_fun_at_kids_central",
+      "target": "lf_4",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_doctor_dolittle",
+      "target": "lf_4",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_journey_to_the_west",
+      "target": "lf_5",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_rocket_girl_jttw",
+      "target": "lf_5",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_three_kingdoms",
+      "target": "lf_5",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_jungle_book",
+      "target": "lf_5",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_iggy_inventor",
+      "target": "lf_5",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_monster_academy",
+      "target": "lf_6",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_peter_pan",
+      "target": "lf_6",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_daddy_long_legs",
+      "target": "lf_6",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_ally_on_earth",
+      "target": "lf_6",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_red_magic",
+      "target": "lf_7",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_olympic_champion",
+      "target": "lf_7",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_huckleberry_finn",
+      "target": "lf_7",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_sherlock_holmes",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_oliver_twist",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_jane_eyre",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_prince_and_pauper",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_white_fang",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_arsene_lupin",
+      "target": "lf_8",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_les_miserables",
+      "target": "lf_9",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_greek_myths",
+      "target": "lf_9",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_famous_disasters",
+      "target": "lf_9",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "lf_o_henry",
+      "target": "lf_9",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_biscuit",
+      "target": "icr_my_first",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_pete_the_cat",
+      "target": "icr_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_danny_dinosaur",
+      "target": "icr_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_splat_the_cat",
+      "target": "icr_1",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_frog_and_toad",
+      "target": "icr_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "icr_amelia_bedelia",
+      "target": "icr_2",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "br_owl_diaries",
+      "target": "branches_early",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "br_press_start",
+      "target": "branches_early",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "br_dragon_masters",
+      "target": "branches_early",
+      "type": "CHILD_OF",
+      "weight": 1
+    },
+    {
+      "source": "raz_grade_k",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "raz_grade1_early",
+      "target": "R2",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
       "source": "raz_grade1_late",
-      "target": "raz_grade2",
-      "type": "NEXT_LEVEL",
+      "target": "R3",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
@@ -6078,12 +8563,6 @@
       "source": "raz_grade2",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "raz_grade2",
-      "target": "raz_grade3",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6099,12 +8578,6 @@
       "weight": 0.933
     },
     {
-      "source": "raz_grade3",
-      "target": "raz_grade4",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "raz_grade4",
       "target": "R5",
       "type": "BELONGS_TO",
@@ -6115,12 +8588,6 @@
       "target": "R6",
       "type": "BELONGS_TO",
       "weight": 0.533
-    },
-    {
-      "source": "raz_grade4",
-      "target": "raz_grade5_plus",
-      "type": "NEXT_LEVEL",
-      "weight": 1
     },
     {
       "source": "raz_grade5_plus",
@@ -6141,21 +8608,9 @@
       "weight": 1
     },
     {
-      "source": "ort_s1_2",
-      "target": "ort_s3_5",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ort_s3_5",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ort_s3_5",
-      "target": "ort_s6_7",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6165,33 +8620,15 @@
       "weight": 1
     },
     {
-      "source": "ort_s6_7",
-      "target": "ort_s8_9",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ort_s8_9",
       "target": "R4",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "ort_s8_9",
-      "target": "ort_s10_12",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ort_s10_12",
       "target": "R5",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ort_s10_12",
-      "target": "ort_s13_16",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6207,22 +8644,10 @@
       "weight": 1
     },
     {
-      "source": "heinemann_gk",
-      "target": "heinemann_g1",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "heinemann_g1",
       "target": "R2",
       "type": "BELONGS_TO",
       "weight": 0.962
-    },
-    {
-      "source": "heinemann_g1",
-      "target": "heinemann_g2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
     },
     {
       "source": "heinemann_g2",
@@ -6237,21 +8662,9 @@
       "weight": 1
     },
     {
-      "source": "rr_emergent",
-      "target": "rr_early",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "rr_early",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "rr_early",
-      "target": "rr_early_fluent",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6261,33 +8674,15 @@
       "weight": 1
     },
     {
-      "source": "rr_early_fluent",
-      "target": "rr_fluent_1",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "rr_fluent_1",
       "target": "R4",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "rr_fluent_1",
-      "target": "rr_fluent_2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "rr_fluent_2",
       "target": "R5",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "rr_fluent_2",
-      "target": "rr_fluent_3_4",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6303,21 +8698,9 @@
       "weight": 1
     },
     {
-      "source": "bigcat_band1",
-      "target": "bigcat_band2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "bigcat_band2",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "bigcat_band2",
-      "target": "bigcat_band3",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6327,33 +8710,15 @@
       "weight": 1
     },
     {
-      "source": "bigcat_band3",
-      "target": "bigcat_band4",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "bigcat_band4",
       "target": "R4",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "bigcat_band4",
-      "target": "bigcat_band5",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "bigcat_band5",
       "target": "R5",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "bigcat_band5",
-      "target": "bigcat_band6",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6369,21 +8734,9 @@
       "weight": 1
     },
     {
-      "source": "ngkids_pre",
-      "target": "ngkids_1",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ngkids_1",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ngkids_1",
-      "target": "ngkids_2",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6399,12 +8752,6 @@
       "weight": 0.25
     },
     {
-      "source": "ngkids_2",
-      "target": "ngkids_3",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ngkids_3",
       "target": "R4",
       "type": "BELONGS_TO",
@@ -6417,21 +8764,9 @@
       "weight": 1
     },
     {
-      "source": "bookworms_starter",
-      "target": "bookworms_s1",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "bookworms_s1",
       "target": "R3",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "bookworms_s1",
-      "target": "bookworms_s2_3",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6441,22 +8776,10 @@
       "weight": 1
     },
     {
-      "source": "bookworms_s2_3",
-      "target": "bookworms_s4",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "bookworms_s4",
       "target": "R5",
       "type": "BELONGS_TO",
       "weight": 0.933
-    },
-    {
-      "source": "bookworms_s4",
-      "target": "bookworms_s5_6",
-      "type": "NEXT_LEVEL",
-      "weight": 1
     },
     {
       "source": "bookworms_s5_6",
@@ -6465,15 +8788,69 @@
       "weight": 1
     },
     {
-      "source": "wonders_gk",
+      "source": "icr_my_first",
       "target": "R1",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
+      "source": "icr_my_first",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.273
+    },
+    {
+      "source": "icr_1",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "icr_2",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.25
+    },
+    {
+      "source": "icr_2",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "icr_3",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.9
+    },
+    {
+      "source": "icr_4",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.667
+    },
+    {
+      "source": "icr_4",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.4
+    },
+    {
+      "source": "branches_early",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "branches_early",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.4
+    },
+    {
       "source": "wonders_gk",
-      "target": "wonders_g1",
-      "type": "NEXT_LEVEL",
+      "target": "R1",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
@@ -6489,12 +8866,6 @@
       "weight": 0.917
     },
     {
-      "source": "wonders_g1",
-      "target": "wonders_g2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "wonders_g2",
       "target": "R3",
       "type": "BELONGS_TO",
@@ -6507,21 +8878,9 @@
       "weight": 0.478
     },
     {
-      "source": "wonders_g2",
-      "target": "wonders_g3",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "wonders_g3",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "wonders_g3",
-      "target": "wonders_g4",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6537,12 +8896,6 @@
       "weight": 0.933
     },
     {
-      "source": "wonders_g4",
-      "target": "wonders_g5",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "wonders_g5",
       "target": "R5",
       "type": "BELONGS_TO",
@@ -6555,12 +8908,6 @@
       "weight": 0.4
     },
     {
-      "source": "wonders_g5",
-      "target": "wonders_g6",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "wonders_g6",
       "target": "R6",
       "type": "BELONGS_TO",
@@ -6570,12 +8917,6 @@
       "source": "studysync_g7_10",
       "target": "R7",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "studysync_g7_10",
-      "target": "studysync_g11_12",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6591,12 +8932,6 @@
       "weight": 0.923
     },
     {
-      "source": "rh_g1",
-      "target": "rh_g2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "rh_g2",
       "target": "R3",
       "type": "BELONGS_TO",
@@ -6609,21 +8944,9 @@
       "weight": 0.25
     },
     {
-      "source": "rh_g2",
-      "target": "rh_g3",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "rh_g3",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "rh_g3",
-      "target": "rh_g4",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6631,12 +8954,6 @@
       "target": "R5",
       "type": "BELONGS_TO",
       "weight": 0.933
-    },
-    {
-      "source": "rh_g4",
-      "target": "rh_g5",
-      "type": "NEXT_LEVEL",
-      "weight": 1
     },
     {
       "source": "rh_g5",
@@ -6649,12 +8966,6 @@
       "target": "R6",
       "type": "BELONGS_TO",
       "weight": 0.5
-    },
-    {
-      "source": "rh_g5",
-      "target": "rh_g6",
-      "type": "NEXT_LEVEL",
-      "weight": 1
     },
     {
       "source": "rh_g6",
@@ -6669,33 +8980,15 @@
       "weight": 1
     },
     {
-      "source": "ws_starter",
-      "target": "ws_basic",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ws_basic",
       "target": "R3",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "ws_basic",
-      "target": "ws_intermediate",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ws_intermediate",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ws_intermediate",
-      "target": "ws_advanced",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6711,21 +9004,9 @@
       "weight": 1
     },
     {
-      "source": "ww3k_k",
-      "target": "ww3k_1",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ww3k_1",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ww3k_1",
-      "target": "ww3k_2",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6735,21 +9016,9 @@
       "weight": 1
     },
     {
-      "source": "ww3k_2",
-      "target": "ww3k_3",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ww3k_3",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ww3k_3",
-      "target": "ww3k_4",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6759,33 +9028,15 @@
       "weight": 0.933
     },
     {
-      "source": "ww3k_4",
-      "target": "ww3k_5_6",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ww3k_5_6",
       "target": "R6",
       "type": "BELONGS_TO",
       "weight": 0.933
     },
     {
-      "source": "ww3k_5_6",
-      "target": "ww3k_7_10",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "ww3k_7_10",
       "target": "R7",
       "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "ww3k_7_10",
-      "target": "ww3k_11_12",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
@@ -6801,259 +9052,457 @@
       "weight": 1
     },
     {
-      "source": "lf_1",
-      "target": "lf_2",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
       "source": "lf_2",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 0.941
-    },
-    {
-      "source": "lf_2",
-      "target": "lf_3_4",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
-      "source": "lf_3_4",
+      "source": "lf_3",
       "target": "R2",
       "type": "BELONGS_TO",
-      "weight": 0.462
+      "weight": 0.7
     },
     {
-      "source": "lf_3_4",
+      "source": "lf_3",
       "target": "R3",
       "type": "BELONGS_TO",
-      "weight": 1
+      "weight": 0.3
     },
     {
-      "source": "lf_3_4",
-      "target": "lf_5_6",
-      "type": "NEXT_LEVEL",
-      "weight": 1
+      "source": "lf_4",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.9
     },
     {
-      "source": "lf_5_6",
+      "source": "lf_5",
       "target": "R4",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "lf_5_6",
-      "target": "lf_7_8",
-      "type": "NEXT_LEVEL",
+      "source": "lf_6",
+      "target": "R4",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "lf_7_8",
+      "source": "lf_7",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.667
+    },
+    {
+      "source": "lf_7",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.333
+    },
+    {
+      "source": "lf_8",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.25
+    },
+    {
+      "source": "lf_8",
       "target": "R5",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "lf_7_8",
-      "target": "R6",
+      "source": "lf_9",
+      "target": "R5",
       "type": "BELONGS_TO",
-      "weight": 0.467
-    },
-    {
-      "source": "lf_7_8",
-      "target": "lf_9",
-      "type": "NEXT_LEVEL",
       "weight": 1
     },
     {
       "source": "lf_9",
       "target": "R6",
       "type": "BELONGS_TO",
-      "weight": 0.8
+      "weight": 0.333
     },
     {
-      "source": "lf_9",
+      "source": "listenwise_low",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.846
+    },
+    {
+      "source": "listenwise_low",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "listenwise_low",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.808
+    },
+    {
+      "source": "listenwise_medium",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "listenwise_medium",
+      "target": "R6",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "listenwise_high",
       "target": "R7",
       "type": "BELONGS_TO",
-      "weight": 0.294
+      "weight": 0.773
     },
     {
-      "source": "extra_picture_books",
+      "source": "listenwise_high",
+      "target": "R8",
+      "type": "BELONGS_TO",
+      "weight": 0.792
+    },
+    {
+      "source": "ip_sss",
       "target": "R1",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_picture_books",
-      "target": "extra_early_readers",
-      "type": "NEXT_LEVEL",
+      "source": "ip_maisy",
+      "target": "R1",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_early_readers",
+      "source": "ip_penelope",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_alphablocks",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_numberblocks",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 0.375
+    },
+    {
+      "source": "ip_numberblocks",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.727
+    },
+    {
+      "source": "ip_peppa_pig",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.85
+    },
+    {
+      "source": "ip_peppa_pig",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.25
+    },
+    {
+      "source": "ip_bluey",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.7
+    },
+    {
+      "source": "ip_bluey",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.5
+    },
+    {
+      "source": "ip_caillou",
       "target": "R2",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_early_readers",
-      "target": "extra_bridge_books",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "extra_bridge_books",
+      "source": "ip_ben_and_holly",
       "target": "R3",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_bridge_books",
-      "target": "extra_early_chapters",
-      "type": "NEXT_LEVEL",
+      "source": "ip_octonauts",
+      "target": "R3",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_early_chapters",
+      "source": "ip_paw_patrol",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.286
+    },
+    {
+      "source": "ip_paw_patrol",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.833
+    },
+    {
+      "source": "ip_magic_school_bus",
       "target": "R4",
       "type": "BELONGS_TO",
-      "weight": 0.923
+      "weight": 0.909
     },
     {
-      "source": "extra_early_chapters",
-      "target": "extra_middle_chapters",
-      "type": "NEXT_LEVEL",
+      "source": "ip_wild_kratts",
+      "target": "R4",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_middle_chapters",
+      "source": "ip_hilda",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_gravity_falls",
       "target": "R5",
       "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_middle_chapters",
-      "target": "extra_ya_novels",
-      "type": "NEXT_LEVEL",
+      "source": "ip_avatar",
+      "target": "R5",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "extra_ya_novels",
+      "source": "ip_young_sheldon",
       "target": "R5",
       "type": "BELONGS_TO",
-      "weight": 0.467
+      "weight": 0.867
     },
     {
-      "source": "extra_ya_novels",
+      "source": "ip_ted_ed",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.667
+    },
+    {
+      "source": "ip_ted_ed",
       "target": "R6",
       "type": "BELONGS_TO",
       "weight": 0.867
     },
     {
-      "source": "extra_ya_novels",
-      "target": "extra_classics",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "extra_classics",
-      "target": "R7",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "extra_classics",
-      "target": "extra_periodicals",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "extra_periodicals",
-      "target": "R8",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_nursery",
-      "target": "R1",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_nursery",
-      "target": "av_preschool",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "av_preschool",
-      "target": "R2",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_preschool",
-      "target": "av_early_elem",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "av_early_elem",
-      "target": "R3",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_early_elem",
-      "target": "av_science_adv",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "av_science_adv",
-      "target": "R4",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_science_adv",
-      "target": "av_tween_sitcom",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "av_tween_sitcom",
-      "target": "R5",
-      "type": "BELONGS_TO",
-      "weight": 1
-    },
-    {
-      "source": "av_tween_sitcom",
-      "target": "av_documentaries",
-      "type": "NEXT_LEVEL",
-      "weight": 1
-    },
-    {
-      "source": "av_documentaries",
+      "source": "ip_bbc_planet_earth",
       "target": "R6",
       "type": "BELONGS_TO",
-      "weight": 0.8
+      "weight": 0.667
     },
     {
-      "source": "av_documentaries",
+      "source": "ip_bbc_planet_earth",
       "target": "R7",
       "type": "BELONGS_TO",
       "weight": 0.818
     },
     {
-      "source": "av_documentaries",
-      "target": "av_academic_talks",
-      "type": "NEXT_LEVEL",
+      "source": "ip_ted_talks",
+      "target": "R8",
+      "type": "BELONGS_TO",
       "weight": 1
     },
     {
-      "source": "av_academic_talks",
+      "source": "ip_brown_bear",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_dear_zoo",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_elephant_piggie",
+      "target": "R1",
+      "type": "BELONGS_TO",
+      "weight": 0.25
+    },
+    {
+      "source": "ip_elephant_piggie",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.818
+    },
+    {
+      "source": "ip_fly_guy",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.778
+    },
+    {
+      "source": "ip_fly_guy",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.333
+    },
+    {
+      "source": "ip_mercy_watson",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_nate_the_great",
+      "target": "R2",
+      "type": "BELONGS_TO",
+      "weight": 0.25
+    },
+    {
+      "source": "ip_nate_the_great",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_magic_tree_house",
+      "target": "R3",
+      "type": "BELONGS_TO",
+      "weight": 0.75
+    },
+    {
+      "source": "ip_magic_tree_house",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.471
+    },
+    {
+      "source": "ip_a_to_z_mysteries",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.846
+    },
+    {
+      "source": "ip_my_weird_school",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_who_was",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.909
+    },
+    {
+      "source": "ip_wimpy_kid",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.667
+    },
+    {
+      "source": "ip_wimpy_kid",
+      "target": "R6",
+      "type": "BELONGS_TO",
+      "weight": 0.467
+    },
+    {
+      "source": "ip_charlottes_web",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_matilda",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_percy_jackson",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.857
+    },
+    {
+      "source": "ip_harry_potter",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.467
+    },
+    {
+      "source": "ip_harry_potter",
+      "target": "R6",
+      "type": "BELONGS_TO",
+      "weight": 0.533
+    },
+    {
+      "source": "ip_wonder",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.857
+    },
+    {
+      "source": "ip_the_giver",
+      "target": "R4",
+      "type": "BELONGS_TO",
+      "weight": 0.4
+    },
+    {
+      "source": "ip_the_giver",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.6
+    },
+    {
+      "source": "ip_hunger_games",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_1984",
+      "target": "R7",
+      "type": "BELONGS_TO",
+      "weight": 0.833
+    },
+    {
+      "source": "ip_mockingbird",
+      "target": "R5",
+      "type": "BELONGS_TO",
+      "weight": 0.533
+    },
+    {
+      "source": "ip_mockingbird",
+      "target": "R6",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_sapiens",
+      "target": "R7",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_economist",
+      "target": "R8",
+      "type": "BELONGS_TO",
+      "weight": 1
+    },
+    {
+      "source": "ip_new_yorker",
       "target": "R8",
       "type": "BELONGS_TO",
       "weight": 1
@@ -7109,24 +9558,24 @@
     },
     {
       "source": "heinemann_g2",
-      "target": "extra_early_chapters",
+      "target": "ip_magic_tree_house",
       "type": "TRANSITIONS_TO",
       "weight": 0.9,
-      "note": "Heinemann Leveled Readers G2 完结衔接初章书 (Magic Tree House 等)"
+      "note": "Heinemann Leveled Readers G2 完结衔接初章书 Magic Tree House"
     },
     {
       "source": "ort_s8_9",
-      "target": "extra_middle_chapters",
+      "target": "ip_wimpy_kid",
       "type": "TRANSITIONS_TO",
       "weight": 0.9,
-      "note": "Oxford Reading Tree 主线完结衔接中章书"
+      "note": "Oxford Reading Tree 主线完结衔接中章书 Diary of a Wimpy Kid"
     },
     {
       "source": "raz_grade5_plus",
-      "target": "extra_classics",
+      "target": "ip_1984",
       "type": "TRANSITIONS_TO",
       "weight": 0.9,
-      "note": "Reading A-Z X-Z2 完结脱离分级读物，进入无删减原版文学与社科"
+      "note": "Reading A-Z X-Z2 完结脱离分级读物，进入无删减原版经典"
     },
     {
       "source": "wonders_g6",
@@ -7134,6 +9583,13 @@
       "type": "TRANSITIONS_TO",
       "weight": 0.9,
       "note": "McGraw-Hill Wonders Grade 6 完结衔接 StudySync Grades 7-10"
+    },
+    {
+      "source": "lf_9",
+      "target": "listenwise_medium",
+      "type": "TRANSITIONS_TO",
+      "weight": 0.9,
+      "note": "Little Fox Level 9 通关后衔接 Listenwise 官方听力蓝思播客课程"
     }
   ]
 }

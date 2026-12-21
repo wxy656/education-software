@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { RawInventory, SeriesPlan } from "@education-software/contracts";
-import { buildDefaultLessonsAndExerciseSets } from "@education-software/knowledge-graph";
+import { buildDefaultLessonsAndExerciseSets, type ReferenceTrackAlignmentRecord } from "@education-software/knowledge-graph";
 import type { CleanSourceBundle, SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { getBlueprint } from "../blueprints/registry.js";
 import { optionalJson } from "../v6/io.js";
@@ -14,7 +14,7 @@ export type DagNode = TaskNode & { topoDepth: number; artifacts: ArtifactRecord[
 export interface SeriesDagSnapshot {
   nodes: DagNode[];
   stageGates: Record<StageId, boolean>;
-  referenceTrackSummary: { domain: string; matched: number; unmatched: number }[];
+  referenceTrackSummary: { domain: string; matched: number; unmatched: number; binding: SeriesPlan["referenceTrackBinding"] }[];
 }
 
 export const finished = (node: TaskNode) => node.status === "completed" || node.status === "locked";
@@ -62,12 +62,17 @@ export function buildSeriesDagNodes(plan: SeriesPlan, { preparedDir, runtimeDir,
   if (existsSync(trackRoot)) for (const dir of readdirSync(trackRoot, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
     const path = join(trackRoot, dir.name, "alignments.json");
-    const saved = readArtifact<{ seriesId: string }[]>(path);
+    const domain = decodeURIComponent(dir.name);
+    if (plan.referenceTrackBinding?.domain && plan.referenceTrackBinding.domain !== domain) continue;
+    const saved = readArtifact<ReferenceTrackAlignmentRecord[]>(path);
     if (!saved) continue;
     trackPaths.push(join(trackRoot, dir.name, "graph.json"), path);
-    referenceTrackSummary.push({ domain: decodeURIComponent(dir.name),
-      matched: saved.data.filter(row => row.seriesId === plan.seriesId).length,
-      unmatched: saved.diagnostics.filter(d => d.entry.seriesId === plan.seriesId).length });
+    const row = saved.data.find(r => r.seriesId === plan.seriesId);
+    const miss = saved.diagnostics.find(d => d.entry.seriesId === plan.seriesId && d.entry.reason === "reference_track_unmatched")?.entry;
+    referenceTrackSummary.push({ domain, matched: Number(!!row), unmatched: Number(!!miss),
+      binding: row ? { domain, nodeId: row.referenceNodeId, series: row.matchedSeries, source: row.matchSource,
+        confidence: row.confidence, reason: row.matchReason } : { domain, reason: miss?.detail as string,
+        suggestedTrack: miss?.suggestedTrack as "A" | "B", suggestedAnchorId: miss?.suggestedAnchorId as string } });
   }
 
   function add(stage: StageId, nodeType: string, executor: ResourcePoolId, workId: string | undefined,

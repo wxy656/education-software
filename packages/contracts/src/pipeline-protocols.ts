@@ -45,6 +45,13 @@ export type RawInventory = Static<typeof RawInventorySchema>;
 export const SeriesPlanSchema = Type.Object({
   schemaVersion: Type.Literal("1.0.0"), ...SeriesIdentity,
   collections: Type.Array(Text, { minItems: 1, uniqueItems: true }), sourceRoots: Strings,
+  referenceTrackBinding: Type.Optional(Type.Object({
+    domain: Type.Optional(Text), nodeId: Type.Optional(Text), series: Type.Optional(Text), level: Type.Optional(Text),
+    source: Type.Optional(Type.Union([Type.Literal("manual"), Type.Literal("rule"), Type.Literal("llm")])),
+    confidence: Type.Optional(Type.Union([Type.Literal("high"), Type.Literal("medium"), Type.Literal("low")])),
+    reason: Type.Optional(Text), suggestedTrack: Type.Optional(Type.Union([Type.Literal("A"), Type.Literal("B")])),
+    suggestedAnchorId: Type.Optional(Text),
+  }, Closed)),
   pedagogyMeta: Type.Optional(Type.Object({
     storyUniverse: Type.Optional(Text), recurringCharacters: Type.Optional(Strings), defaultSkillDimensions: Type.Optional(Strings),
   }, Closed)),

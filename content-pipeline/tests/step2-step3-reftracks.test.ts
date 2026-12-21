@@ -119,6 +119,7 @@ test("Step 3 aligns multiple subjects and domains, preserves locks and packs SQL
   }
   const seriesGraphs = [
     ["pu1", "english", "Power Up 1"], ["raz_f", "english", "Reading A–Z · Level F"],
+    ["flyguy", "english", "苍蝇小子"], ["wizard_cat", "english", "巫师和猫"],
     ["business", "english", "Business"], ["jp", "japanese", "日本語 N5"], ["unknown", "english", "Unknown"],
   ].map(([key, subjectId, title]) => {
     const seriesId = "series:" + key;
@@ -130,7 +131,10 @@ test("Step 3 aligns multiple subjects and domains, preserves locks and packs SQL
     overrides: { "series:business": { domain: "english_business", nodeId: "ml" } } };
   const { alignments, diagnostics, domains } = await runReferenceTrackAlignments(options);
   assert.deepEqual(domains, ["english_business", "english_k12", "japanese_jlpt"]);
-  assert.deepEqual(alignments.map(row => row.referenceNodeId), ["ml", "power_up_pre_a1", "raz_grade1_early", "jp5"]);
+  assert.deepEqual(alignments.map(row => row.referenceNodeId), ["ml", "power_up_pre_a1", "raz_grade1_early", "ip_fly_guy", "lf_wizard_and_cat", "jp5"]);
+  assert.equal(alignments[3].metricSource, "official_text_lexile");
+  assert.equal(alignments[4].parentNodeId, "lf_3");
+  assert.ok(alignments[4].nextLevelWorks?.length);
   assert.deepEqual(diagnostics.map(d => [d.queue, d.entry.seriesId]), [["reviewQueue", "series:unknown"]]);
   for (const domain of domains) {
     const dir = join(step3Dir, "reference-tracks", domain);
@@ -150,7 +154,7 @@ test("Step 3 aligns multiple subjects and domains, preserves locks and packs SQL
   const client = SqliteKnowledgeGraphClient.open(join(root, "knowledge-graph.sqlite"));
   t.after(() => client.close());
   for (const row of saved) assert.deepEqual(client.getSeriesReferenceAlignments(row.seriesId), [row]);
-  assert.deepEqual(client.listReferenceTrackAlignments({ subjectId: "japanese" }), [saved[3]]);
-  assert.equal(client.listReferenceTrackAlignments({ trackDomain: "english_k12" }).length, 2);
+  assert.deepEqual(client.listReferenceTrackAlignments({ subjectId: "japanese" }), [saved[5]]);
+  assert.equal(client.listReferenceTrackAlignments({ trackDomain: "english_k12" }).length, 4);
   assert.deepEqual(client.getSeriesReferenceAlignments("series:unknown"), []);
 });

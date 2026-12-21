@@ -71,7 +71,9 @@ export function migrateSeriesMedia({ contentRoot, mediaRoot, runtimeDir, prepare
       continue;
     }
     const cache = join(runtimeDir, 'video-cache', safeCacheName(assetId) + '.mp4');
-    copyAsset(item.sourceKind === 'video-cache' && existsSync(cache) ? cache : join(mediaRoot, localRelPath), dst);
+    const cached = item.sourceKind === 'video-cache' && existsSync(cache);
+    if (item.sourceKind === 'video-cache' && !cached && existsSync(dst)) continue;
+    copyAsset(cached ? cache : join(mediaRoot, localRelPath), dst);
   }
   const prepared = join(runtimeDir, 'prepared-media');
   const readerRoot = join(runtimeDir, 'reader-packs');

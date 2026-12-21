@@ -1868,17 +1868,18 @@
       "B",
       "C"
     ],
+    "official_band": "Grade K",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grade K",
     "metrics": {
       "lexile": [
         0,
         160
       ],
       "atos": [
-        0.0,
+        0,
         0.9
       ]
     }
@@ -1893,18 +1894,19 @@
       "F",
       "G"
     ],
+    "official_band": "Grade 1 (Early)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grade 1 (Early)",
     "metrics": {
       "lexile": [
         160,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -1917,17 +1919,18 @@
       "I",
       "J"
     ],
+    "official_band": "Grade 1 (Late)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Grade 1 (Late)",
     "metrics": {
       "lexile": [
         420,
         530
       ],
       "atos": [
-        2.0,
+        2,
         2.4
       ]
     }
@@ -1944,10 +1947,11 @@
       "O",
       "P"
     ],
+    "official_band": "Grade 2",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Grade 2",
     "metrics": {
       "lexile": [
         510,
@@ -1969,10 +1973,11 @@
       "S",
       "T"
     ],
+    "official_band": "Grade 3",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Grade 3",
     "metrics": {
       "lexile": [
         660,
@@ -1993,10 +1998,11 @@
       "V",
       "W"
     ],
+    "official_band": "Grade 4",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Grade 4",
     "metrics": {
       "lexile": [
         820,
@@ -2019,10 +2025,11 @@
       "Z1",
       "Z2"
     ],
+    "official_band": "Grade 5+",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 7,
-    "official_level": "Grade 5+",
     "metrics": {
       "lexile": [
         890,
@@ -2043,10 +2050,11 @@
       "1+",
       "2"
     ],
+    "official_band": "Reception",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Reception",
     "metrics": {
       "lexile": [
         0,
@@ -2067,18 +2075,19 @@
       "4",
       "5"
     ],
+    "official_band": "Year 1",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Year 1",
     "metrics": {
       "lexile": [
         160,
         400
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -2090,17 +2099,18 @@
       "6",
       "7"
     ],
+    "official_band": "Year 2 (Early)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Year 2 (Early)",
     "metrics": {
       "lexile": [
         400,
         540
       ],
       "atos": [
-        2.0,
+        2,
         2.6
       ]
     }
@@ -2113,10 +2123,11 @@
       "8",
       "9"
     ],
+    "official_band": "Year 2 (Late)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Year 2 (Late)",
     "metrics": {
       "lexile": [
         540,
@@ -2137,10 +2148,11 @@
       "11",
       "12"
     ],
+    "official_band": "Year 3-4",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Year 3-4",
     "metrics": {
       "lexile": [
         780,
@@ -2162,10 +2174,11 @@
       "15",
       "16"
     ],
+    "official_band": "Year 5-6",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Year 5-6",
     "metrics": {
       "lexile": [
         950,
@@ -2185,10 +2198,11 @@
       "GK",
       "K"
     ],
+    "official_band": "Grade K",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grade K",
     "metrics": {
       "lexile": [
         0,
@@ -2208,10 +2222,11 @@
       "G1",
       "1"
     ],
+    "official_band": "Grade 1",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grade 1",
     "metrics": {
       "lexile": [
         150,
@@ -2231,17 +2246,18 @@
       "G2",
       "2"
     ],
+    "official_band": "Grade 2",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Grade 2",
     "metrics": {
       "lexile": [
         410,
         540
       ],
       "atos": [
-        2.0,
+        2,
         2.6
       ]
     }
@@ -2256,10 +2272,11 @@
       "Pink",
       "Red"
     ],
+    "official_band": "Emergent",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Emergent",
     "metrics": {
       "lexile": [
         0,
@@ -2279,18 +2296,19 @@
       "Yellow",
       "Blue"
     ],
+    "official_band": "Early",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Early",
     "metrics": {
       "lexile": [
         160,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -2303,17 +2321,18 @@
       "Orange",
       "Turquoise"
     ],
+    "official_band": "Early-Fluent",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Early-Fluent",
     "metrics": {
       "lexile": [
         420,
         540
       ],
       "atos": [
-        2.0,
+        2,
         2.6
       ]
     }
@@ -2327,10 +2346,11 @@
       "Gold",
       "Fluency 1"
     ],
+    "official_band": "Fluent 1",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Fluent 1",
     "metrics": {
       "lexile": [
         540,
@@ -2349,10 +2369,11 @@
     "levels": [
       "Fluency 2"
     ],
+    "official_band": "Fluent 2",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Fluent 2",
     "metrics": {
       "lexile": [
         800,
@@ -2372,10 +2393,11 @@
       "Fluency 3",
       "Fluency 4"
     ],
+    "official_band": "Fluent 3-4",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Fluent 3-4",
     "metrics": {
       "lexile": [
         940,
@@ -2396,10 +2418,11 @@
       "Pink",
       "Red"
     ],
+    "official_band": "Book Band 0-2",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Book Band 0-2",
     "metrics": {
       "lexile": [
         0,
@@ -2420,18 +2443,19 @@
       "Blue",
       "Green"
     ],
+    "official_band": "Book Band 3-5",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Book Band 3-5",
     "metrics": {
       "lexile": [
         160,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -2444,17 +2468,18 @@
       "Turquoise",
       "Purple"
     ],
+    "official_band": "Book Band 6-8",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Book Band 6-8",
     "metrics": {
       "lexile": [
         420,
         540
       ],
       "atos": [
-        2.0,
+        2,
         2.6
       ]
     }
@@ -2468,10 +2493,11 @@
       "White",
       "Lime"
     ],
+    "official_band": "Book Band 9-11",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Book Band 9-11",
     "metrics": {
       "lexile": [
         540,
@@ -2491,10 +2517,11 @@
       "Copper",
       "Topaz"
     ],
+    "official_band": "Book Band 12-13",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Book Band 12-13",
     "metrics": {
       "lexile": [
         790,
@@ -2517,10 +2544,11 @@
       "Diamond",
       "Pearl"
     ],
+    "official_band": "Book Band 14-18",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Book Band 14-18",
     "metrics": {
       "lexile": [
         950,
@@ -2540,10 +2568,11 @@
       "Pre-reader",
       "0"
     ],
+    "official_band": "Pre-reader",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Pre-reader",
     "metrics": {
       "lexile": [
         0,
@@ -2562,18 +2591,19 @@
     "levels": [
       "1"
     ],
+    "official_band": "Level 1",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Level 1",
     "metrics": {
       "lexile": [
         180,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -2584,17 +2614,18 @@
     "levels": [
       "2"
     ],
+    "official_band": "Level 2",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Level 2",
     "metrics": {
       "lexile": [
         420,
         580
       ],
       "atos": [
-        2.0,
+        2,
         2.8
       ]
     }
@@ -2606,10 +2637,11 @@
     "levels": [
       "3"
     ],
+    "official_band": "Level 3",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Level 3",
     "metrics": {
       "lexile": [
         580,
@@ -2629,10 +2661,11 @@
       "Starter",
       "0"
     ],
+    "official_band": "Starter (250 Headwords)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Starter (250 Headwords)",
     "metrics": {
       "lexile": [
         200,
@@ -2640,7 +2673,7 @@
       ],
       "atos": [
         1.2,
-        2.0
+        2
       ]
     }
   },
@@ -2651,17 +2684,18 @@
     "levels": [
       "1"
     ],
+    "official_band": "Stage 1 (400 Headwords)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Stage 1 (400 Headwords)",
     "metrics": {
       "lexile": [
         420,
         540
       ],
       "atos": [
-        2.0,
+        2,
         2.6
       ]
     }
@@ -2674,10 +2708,11 @@
       "2",
       "3"
     ],
+    "official_band": "Stages 2-3 (700-1000 Headwords)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Stages 2-3 (700-1000 Headwords)",
     "metrics": {
       "lexile": [
         540,
@@ -2696,10 +2731,11 @@
     "levels": [
       "4"
     ],
+    "official_band": "Stage 4 (1400 Headwords)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Stage 4 (1400 Headwords)",
     "metrics": {
       "lexile": [
         780,
@@ -2719,10 +2755,11 @@
       "5",
       "6"
     ],
+    "official_band": "Stages 5-6 (1800-2500 Headwords)",
     "track": "B",
     "category": "graded_reader",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Stages 5-6 (1800-2500 Headwords)",
     "metrics": {
       "lexile": [
         940,
@@ -2735,6 +2772,146 @@
     }
   },
   {
+    "id": "icr_my_first",
+    "series": "I Can Read!",
+    "title": "I Can Read! My First",
+    "levels": [
+      "My First",
+      "0"
+    ],
+    "official_band": "Shared Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        0,
+        220
+      ],
+      "atos": [
+        0.4,
+        1.3
+      ]
+    }
+  },
+  {
+    "id": "icr_1",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 1",
+    "levels": [
+      "1"
+    ],
+    "official_band": "Beginning Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 2,
+    "metrics": {
+      "lexile": [
+        180,
+        420
+      ],
+      "atos": [
+        1.2,
+        2.2
+      ]
+    }
+  },
+  {
+    "id": "icr_2",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 2",
+    "levels": [
+      "2"
+    ],
+    "official_band": "Reading with Help",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        380,
+        540
+      ],
+      "atos": [
+        2,
+        3
+      ]
+    }
+  },
+  {
+    "id": "icr_3",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 3",
+    "levels": [
+      "3"
+    ],
+    "official_band": "Reading Alone",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
+    "metrics": {
+      "lexile": [
+        520,
+        720
+      ],
+      "atos": [
+        2.8,
+        3.8
+      ]
+    }
+  },
+  {
+    "id": "icr_4",
+    "series": "I Can Read!",
+    "title": "I Can Read! Level 4",
+    "levels": [
+      "4"
+    ],
+    "official_band": "Advanced Reading",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        680,
+        860
+      ],
+      "atos": [
+        3.5,
+        4.5
+      ]
+    }
+  },
+  {
+    "id": "branches_early",
+    "series": "Scholastic Branches",
+    "title": "Scholastic Branches Early Chapter Series",
+    "levels": [
+      "Early Chapter",
+      "K-2"
+    ],
+    "official_band": "Grades K-2",
+    "track": "B",
+    "category": "graded_reader",
+    "metric_source": "official_text_lexile",
+    "seq": 1,
+    "metrics": {
+      "lexile": [
+        420,
+        620
+      ],
+      "atos": [
+        2.2,
+        3.4
+      ]
+    }
+  },
+  {
     "id": "wonders_gk",
     "series": "McGraw-Hill Wonders",
     "title": "Wonders Grade K",
@@ -2742,10 +2919,11 @@
       "GK",
       "K"
     ],
+    "official_band": "Grade K",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 0,
-    "official_level": "Grade K",
     "metrics": {
       "lexile": [
         0,
@@ -2765,17 +2943,18 @@
       "G1",
       "1"
     ],
+    "official_band": "Grade 1",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grade 1",
     "metrics": {
       "lexile": [
         190,
         530
       ],
       "atos": [
-        1.0,
+        1,
         2.2
       ]
     }
@@ -2788,10 +2967,11 @@
       "G2",
       "2"
     ],
+    "official_band": "Grade 2",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grade 2",
     "metrics": {
       "lexile": [
         420,
@@ -2811,17 +2991,18 @@
       "G3",
       "3"
     ],
+    "official_band": "Grade 3",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Grade 3",
     "metrics": {
       "lexile": [
         520,
         820
       ],
       "atos": [
-        3.0,
+        3,
         3.9
       ]
     }
@@ -2834,10 +3015,11 @@
       "G4",
       "4"
     ],
+    "official_band": "Grade 4",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Grade 4",
     "metrics": {
       "lexile": [
         740,
@@ -2857,10 +3039,11 @@
       "G5",
       "5"
     ],
+    "official_band": "Grade 5",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Grade 5",
     "metrics": {
       "lexile": [
         830,
@@ -2880,10 +3063,11 @@
       "G6",
       "6"
     ],
+    "official_band": "Grade 6",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Grade 6",
     "metrics": {
       "lexile": [
         925,
@@ -2909,18 +3093,19 @@
       "9",
       "10"
     ],
+    "official_band": "Grades 7-10",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grades 7-10",
     "metrics": {
       "lexile": [
         1080,
         1320
       ],
       "atos": [
-        7.0,
-        9.0
+        7,
+        9
       ]
     }
   },
@@ -2935,18 +3120,19 @@
       "12",
       "AP"
     ],
+    "official_band": "Grades 11-12",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grades 11-12",
     "metrics": {
       "lexile": [
         1320,
         1600
       ],
       "atos": [
-        9.0,
-        12.0
+        9,
+        12
       ]
     }
   },
@@ -2959,18 +3145,19 @@
       "1B",
       "1"
     ],
+    "official_band": "Grade 1",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grade 1",
     "metrics": {
       "lexile": [
         180,
         440
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -2983,17 +3170,18 @@
       "2B",
       "2"
     ],
+    "official_band": "Grade 2",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grade 2",
     "metrics": {
       "lexile": [
         420,
         580
       ],
       "atos": [
-        2.0,
+        2,
         2.8
       ]
     }
@@ -3007,10 +3195,11 @@
       "3B",
       "3"
     ],
+    "official_band": "Grade 3",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Grade 3",
     "metrics": {
       "lexile": [
         560,
@@ -3031,10 +3220,11 @@
       "4B",
       "4"
     ],
+    "official_band": "Grade 4",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Grade 4",
     "metrics": {
       "lexile": [
         780,
@@ -3055,10 +3245,11 @@
       "5B",
       "5"
     ],
+    "official_band": "Grade 5",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Grade 5",
     "metrics": {
       "lexile": [
         880,
@@ -3079,10 +3270,11 @@
       "6B",
       "6"
     ],
+    "official_band": "Grade 6",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Grade 6",
     "metrics": {
       "lexile": [
         960,
@@ -3104,18 +3296,19 @@
       "Starter 2",
       "Starter 3"
     ],
+    "official_band": "Starter",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Starter",
     "metrics": {
       "lexile": [
         180,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -3129,17 +3322,18 @@
       "Basic 2",
       "Basic 3"
     ],
+    "official_band": "Basic",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Basic",
     "metrics": {
       "lexile": [
         420,
         550
       ],
       "atos": [
-        2.0,
+        2,
         2.7
       ]
     }
@@ -3154,10 +3348,11 @@
       "Intermediate 2",
       "Intermediate 3"
     ],
+    "official_band": "Intermediate",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Intermediate",
     "metrics": {
       "lexile": [
         550,
@@ -3179,10 +3374,11 @@
       "Advanced 2",
       "Advanced 3"
     ],
+    "official_band": "Advanced",
     "track": "B",
     "category": "ela_main",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Advanced",
     "metrics": {
       "lexile": [
         790,
@@ -3202,10 +3398,11 @@
       "K",
       "GK"
     ],
+    "official_band": "Grade K",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 0,
-    "official_level": "Grade K",
     "metrics": {
       "lexile": [
         0,
@@ -3225,18 +3422,19 @@
       "1",
       "G1"
     ],
+    "official_band": "Grade 1",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Grade 1",
     "metrics": {
       "lexile": [
         180,
         420
       ],
       "atos": [
-        1.0,
-        2.0
+        1,
+        2
       ]
     }
   },
@@ -3248,17 +3446,18 @@
       "2",
       "G2"
     ],
+    "official_band": "Grade 2",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Grade 2",
     "metrics": {
       "lexile": [
         420,
         560
       ],
       "atos": [
-        2.0,
+        2,
         2.7
       ]
     }
@@ -3271,10 +3470,11 @@
       "3",
       "G3"
     ],
+    "official_band": "Grade 3",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 3,
-    "official_level": "Grade 3",
     "metrics": {
       "lexile": [
         550,
@@ -3294,10 +3494,11 @@
       "4",
       "G4"
     ],
+    "official_band": "Grade 4",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 4,
-    "official_level": "Grade 4",
     "metrics": {
       "lexile": [
         780,
@@ -3319,10 +3520,11 @@
       "G5",
       "G6"
     ],
+    "official_band": "Grades 5-6",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 5,
-    "official_level": "Grades 5-6",
     "metrics": {
       "lexile": [
         920,
@@ -3348,17 +3550,18 @@
       "G9",
       "G10"
     ],
+    "official_band": "Grades 7-10",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 6,
-    "official_level": "Grades 7-10",
     "metrics": {
       "lexile": [
         1090,
         1320
       ],
       "atos": [
-        7.0,
+        7,
         9.2
       ]
     }
@@ -3373,10 +3576,11 @@
       "G11",
       "G12"
     ],
+    "official_band": "Grades 11-12",
     "track": "B",
     "category": "vocab",
+    "metric_source": "official_text_lexile",
     "seq": 7,
-    "official_level": "Grades 11-12",
     "metrics": {
       "lexile": [
         1320,
@@ -3384,7 +3588,7 @@
       ],
       "atos": [
         9.5,
-        12.0
+        12
       ]
     }
   },
@@ -3395,18 +3599,19 @@
     "levels": [
       "1"
     ],
+    "official_band": "Kinder-Grade 1",
     "track": "B",
-    "category": "animation",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
     "seq": 1,
-    "official_level": "Level 1",
     "metrics": {
       "lexile": [
         0,
         200
       ],
       "atos": [
-        0.2,
-        1.0
+        0.1,
+        1.5
       ]
     }
   },
@@ -3417,87 +3622,157 @@
     "levels": [
       "2"
     ],
+    "official_band": "Grade 1",
     "track": "B",
-    "category": "animation",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
     "seq": 2,
-    "official_level": "Level 2",
     "metrics": {
       "lexile": [
-        150,
-        320
+        200,
+        350
       ],
       "atos": [
-        1.0,
-        1.7
+        1.5,
+        2
       ]
     }
   },
   {
-    "id": "lf_3_4",
+    "id": "lf_3",
     "series": "Little Fox",
-    "title": "Little Fox Levels 3-4",
+    "title": "Little Fox Level 3",
     "levels": [
-      "3",
+      "3"
+    ],
+    "official_band": "Grades 1-2",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        350,
+        450
+      ],
+      "atos": [
+        2,
+        2.5
+      ]
+    }
+  },
+  {
+    "id": "lf_4",
+    "series": "Little Fox",
+    "title": "Little Fox Level 4",
+    "levels": [
       "4"
     ],
+    "official_band": "Grade 2",
     "track": "B",
-    "category": "animation",
-    "seq": 3,
-    "official_level": "Levels 3-4",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 4,
     "metrics": {
       "lexile": [
-        300,
-        560
+        450,
+        550
       ],
       "atos": [
-        1.8,
-        2.8
+        2.5,
+        3
       ]
     }
   },
   {
-    "id": "lf_5_6",
+    "id": "lf_5",
     "series": "Little Fox",
-    "title": "Little Fox Levels 5-6",
+    "title": "Little Fox Level 5",
     "levels": [
-      "5",
+      "5"
+    ],
+    "official_band": "Grade 3",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 5,
+    "metrics": {
+      "lexile": [
+        550,
+        700
+      ],
+      "atos": [
+        3,
+        4
+      ]
+    }
+  },
+  {
+    "id": "lf_6",
+    "series": "Little Fox",
+    "title": "Little Fox Level 6",
+    "levels": [
       "6"
     ],
+    "official_band": "Grades 3-4",
     "track": "B",
-    "category": "animation",
-    "seq": 4,
-    "official_level": "Levels 5-6",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 6,
     "metrics": {
       "lexile": [
-        520,
-        820
+        600,
+        750
       ],
       "atos": [
-        2.8,
-        4.0
+        3.5,
+        4.5
       ]
     }
   },
   {
-    "id": "lf_7_8",
+    "id": "lf_7",
     "series": "Little Fox",
-    "title": "Little Fox Levels 7-8",
+    "title": "Little Fox Level 7",
     "levels": [
-      "7",
-      "8"
+      "7"
     ],
+    "official_band": "Grades 4-5",
     "track": "B",
-    "category": "animation",
-    "seq": 5,
-    "official_level": "Levels 7-8",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 7,
     "metrics": {
       "lexile": [
-        780,
-        1020
+        700,
+        850
       ],
       "atos": [
-        4.0,
-        5.8
+        4,
+        5.5
+      ]
+    }
+  },
+  {
+    "id": "lf_8",
+    "series": "Little Fox",
+    "title": "Little Fox Level 8",
+    "levels": [
+      "8"
+    ],
+    "official_band": "Grades 5-6",
+    "track": "B",
+    "category": "graded_animation",
+    "metric_source": "official_text_lexile",
+    "seq": 8,
+    "metrics": {
+      "lexile": [
+        750,
+        950
+      ],
+      "atos": [
+        4.5,
+        6.5
       ]
     }
   },
@@ -3508,415 +3783,106 @@
     "levels": [
       "9"
     ],
+    "official_band": "Grade 6 (Illustrated Audiobook)",
     "track": "B",
-    "category": "animation",
-    "seq": 6,
-    "official_level": "Level 9",
-    "metrics": {
-      "lexile": [
-        980,
-        1150
-      ],
-      "atos": [
-        5.8,
-        7.2
-      ]
-    }
-  },
-  {
-    "id": "extra_picture_books",
-    "series": "Authentic Literature",
-    "title": "Emergent Picture Books",
-    "levels": [
-      "Brown Bear, Brown Bear",
-      "Dear Zoo",
-      "Goodnight Moon",
-      "The Very Hungry Caterpillar"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 1,
-    "official_level": "Emergent Picture Books",
-    "metrics": {
-      "lexile": [
-        0,
-        160
-      ],
-      "atos": [
-        0.2,
-        0.9
-      ]
-    }
-  },
-  {
-    "id": "extra_early_readers",
-    "series": "Authentic Literature",
-    "title": "Early Readers & Sight-Word Series",
-    "levels": [
-      "Biscuit",
-      "Elephant & Piggie",
-      "Pete the Cat",
-      "Clifford",
-      "Splat the Cat"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 2,
-    "official_level": "Early Readers",
-    "metrics": {
-      "lexile": [
-        160,
-        400
-      ],
-      "atos": [
-        0.9,
-        1.9
-      ]
-    }
-  },
-  {
-    "id": "extra_bridge_books",
-    "series": "Authentic Literature",
-    "title": "Bridge Books",
-    "levels": [
-      "Frog and Toad",
-      "Henry and Mudge",
-      "Mercy Watson",
-      "Fly Guy",
-      "Nate the Great",
-      "Scholastic Branches"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 3,
-    "official_level": "Bridge Books",
-    "metrics": {
-      "lexile": [
-        400,
-        540
-      ],
-      "atos": [
-        2.0,
-        2.7
-      ]
-    }
-  },
-  {
-    "id": "extra_early_chapters",
-    "series": "Authentic Literature",
-    "title": "Early Chapter Books",
-    "levels": [
-      "Magic Tree House",
-      "Dragon Masters",
-      "A to Z Mysteries",
-      "Junie B. Jones",
-      "My Weird School",
-      "Who Was"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 4,
-    "official_level": "Early Chapter Books",
-    "metrics": {
-      "lexile": [
-        520,
-        780
-      ],
-      "atos": [
-        2.6,
-        3.6
-      ]
-    }
-  },
-  {
-    "id": "extra_middle_chapters",
-    "series": "Authentic Literature",
-    "title": "Middle Grade Chapter Books",
-    "levels": [
-      "Diary of a Wimpy Kid",
-      "Charlotte's Web",
-      "Matilda",
-      "Charlie and the Chocolate Factory",
-      "I Survived",
-      "Time for Kids"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 5,
-    "official_level": "Middle Grade Chapter Books",
-    "metrics": {
-      "lexile": [
-        780,
-        950
-      ],
-      "atos": [
-        3.8,
-        5.2
-      ]
-    }
-  },
-  {
-    "id": "extra_ya_novels",
-    "series": "Authentic Literature",
-    "title": "Upper Middle Grade & YA Novels",
-    "levels": [
-      "Harry Potter",
-      "Percy Jackson",
-      "Wonder",
-      "The Giver",
-      "Holes",
-      "The Hunger Games",
-      "The Chronicles of Narnia",
-      "Newsela"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 6,
-    "official_level": "Upper Middle Grade & YA",
-    "metrics": {
-      "lexile": [
-        880,
-        1080
-      ],
-      "atos": [
-        4.8,
-        6.9
-      ]
-    }
-  },
-  {
-    "id": "extra_classics",
-    "series": "Authentic Literature",
-    "title": "Unabridged Classics & Non-Fiction",
-    "levels": [
-      "1984",
-      "Animal Farm",
-      "To Kill a Mockingbird",
-      "The Lord of the Rings",
-      "Sapiens",
-      "National Geographic Magazine"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 7,
-    "official_level": "Unabridged Classics (Grade 7-10)",
-    "metrics": {
-      "lexile": [
-        1090,
-        1320
-      ],
-      "atos": [
-        7.0,
-        9.0
-      ]
-    }
-  },
-  {
-    "id": "extra_periodicals",
-    "series": "Authentic Literature",
-    "title": "Academic Periodicals & Long-Form Journalism",
-    "levels": [
-      "The Economist",
-      "The New Yorker",
-      "Scientific American",
-      "The New York Times"
-    ],
-    "track": "B",
-    "category": "extracurricular",
-    "seq": 8,
-    "official_level": "University & Periodicals (Grade 11+)",
-    "metrics": {
-      "lexile": [
-        1320,
-        1650
-      ],
-      "atos": [
-        9.5,
-        13.0
-      ]
-    }
-  },
-  {
-    "id": "av_nursery",
-    "series": "Authentic Video",
-    "title": "Nursery Rhymes & Early Phonics Animations",
-    "levels": [
-      "Super Simple Songs",
-      "Maisy",
-      "Penelope",
-      "Yakka Dee",
-      "Alphablocks"
-    ],
-    "track": "B",
-    "category": "animation",
-    "seq": 1,
-    "official_level": "Early Emergent Video",
-    "metrics": {
-      "lexile": [
-        0,
-        160
-      ],
-      "atos": [
-        0.1,
-        0.9
-      ]
-    }
-  },
-  {
-    "id": "av_preschool",
-    "series": "Authentic Video",
-    "title": "Preschool Everyday-Life Animations",
-    "levels": [
-      "Peppa Pig",
-      "Bluey",
-      "Caillou",
-      "Daniel Tiger's Neighborhood",
-      "Numberblocks"
-    ],
-    "track": "B",
-    "category": "animation",
-    "seq": 2,
-    "official_level": "Preschool Video",
-    "metrics": {
-      "lexile": [
-        160,
-        420
-      ],
-      "atos": [
-        1.0,
-        2.0
-      ]
-    }
-  },
-  {
-    "id": "av_early_elem",
-    "series": "Authentic Video",
-    "title": "Early Elementary Story & Kids Science",
-    "levels": [
-      "Ben & Holly's Little Kingdom",
-      "Octonauts",
-      "PAW Patrol",
-      "Curious George",
-      "BrainPOP Jr."
-    ],
-    "track": "B",
-    "category": "animation",
-    "seq": 3,
-    "official_level": "Early Elementary Video",
-    "metrics": {
-      "lexile": [
-        420,
-        540
-      ],
-      "atos": [
-        2.0,
-        2.6
-      ]
-    }
-  },
-  {
-    "id": "av_science_adv",
-    "series": "Authentic Video",
-    "title": "Elementary Science & Adventure Series",
-    "levels": [
-      "The Magic School Bus",
-      "Wild Kratts",
-      "Hilda",
-      "Horrid Henry",
-      "BrainPOP",
-      "Crash Course Kids"
-    ],
-    "track": "B",
-    "category": "animation",
-    "seq": 4,
-    "official_level": "Elementary Science & Adventure",
-    "metrics": {
-      "lexile": [
-        540,
-        800
-      ],
-      "atos": [
-        2.6,
-        3.8
-      ]
-    }
-  },
-  {
-    "id": "av_tween_sitcom",
-    "series": "Authentic Video",
-    "title": "Tween Animation, Family Sitcoms & TED-Ed",
-    "levels": [
-      "Gravity Falls",
-      "Avatar: The Last Airbender",
-      "Phineas and Ferb",
-      "Young Sheldon",
-      "Modern Family",
-      "TED-Ed"
-    ],
-    "track": "B",
-    "category": "animation",
-    "seq": 5,
-    "official_level": "Tween & Sitcom Video",
+    "category": "graded_audiobook",
+    "metric_source": "official_text_lexile",
+    "seq": 9,
     "metrics": {
       "lexile": [
         800,
-        960
+        1000
       ],
       "atos": [
-        3.8,
-        5.2
+        5,
+        7
       ]
     }
   },
   {
-    "id": "av_documentaries",
-    "series": "Authentic Video",
-    "title": "Documentaries, Feature Films & News",
+    "id": "listenwise_low",
+    "series": "Listenwise",
+    "title": "Listenwise Low Listening Level (Grades 2-5)",
     "levels": [
-      "BBC Planet Earth",
-      "National Geographic Documentaries",
-      "Crash Course",
-      "CNN 10",
-      "The Dragon Prince"
+      "Low",
+      "Elementary",
+      "G2-G5"
     ],
+    "official_band": "Low (Lexile Audio 200L-750L)",
     "track": "B",
-    "category": "animation",
-    "seq": 6,
-    "official_level": "Documentaries & Films",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 1,
     "metrics": {
       "lexile": [
-        980,
-        1280
+        200,
+        750
+      ],
+      "lexile_audio": [
+        200,
+        750
       ],
       "atos": [
-        5.5,
-        8.5
+        2,
+        4
       ]
     }
   },
   {
-    "id": "av_academic_talks",
-    "series": "Authentic Video",
-    "title": "TED Talks, Podcasts & University Lectures",
+    "id": "listenwise_medium",
+    "series": "Listenwise",
+    "title": "Listenwise Medium Listening Level (Grades 6-8)",
     "levels": [
-      "TED Talks",
-      "NPR Podcasts",
-      "BBC Global News Podcast",
-      "The Economist Podcasts",
-      "OpenCourseWare"
+      "Medium",
+      "Middle School",
+      "G6-G8"
     ],
+    "official_band": "Medium (Lexile Audio 750L-1150L)",
     "track": "B",
-    "category": "animation",
-    "seq": 7,
-    "official_level": "Academic Talks & Podcasts",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 2,
     "metrics": {
       "lexile": [
-        1320,
-        1650
+        750,
+        1150
+      ],
+      "lexile_audio": [
+        750,
+        1150
       ],
       "atos": [
-        9.0,
-        13.0
+        4.5,
+        7.5
+      ]
+    }
+  },
+  {
+    "id": "listenwise_high",
+    "series": "Listenwise",
+    "title": "Listenwise High Listening Level (Grades 9-12)",
+    "levels": [
+      "High",
+      "High School",
+      "G9-G12"
+    ],
+    "official_band": "High (Lexile Audio 1150L-1700L)",
+    "track": "B",
+    "category": "graded_podcast",
+    "metric_source": "official_audio_lexile",
+    "seq": 3,
+    "metrics": {
+      "lexile": [
+        1150,
+        1700
+      ],
+      "lexile_audio": [
+        1150,
+        1700
+      ],
+      "atos": [
+        8,
+        12.5
       ]
     }
   }

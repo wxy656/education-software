@@ -15,6 +15,7 @@ export interface SchemaMeta {
   track_a_standard: string;
   track_b_standard: string;
   metric_priority?: string[];
+  metric_aliases?: Record<string, string>;
 }
 
 export interface TrackAAnchor {
@@ -63,6 +64,7 @@ export interface EdgeWeights {
   cross_track_primary_tier_secondary: number;
   cross_track_adjacent: number;
   terminal_transition: number;
+  child_of?: number;
 }
 
 export interface EdgeConfig {
@@ -89,6 +91,8 @@ export interface ResourceUnit {
   anchor_id?: string;
   anchor_ids?: string[];
   official_level?: string;
+  metric_source?: string;
+  official_band?: string;
   tier?: TrackATier;
   metrics?: MetricsMap;
   next_id?: string | null;
@@ -97,6 +101,19 @@ export interface ResourceUnit {
   domain?: string;
 }
 
+export interface WorkBrief {
+  work_id: string;
+  title: string;
+  aliases?: string[];
+  media_type: string;
+  genre?: string[];
+}
+
+export type WorkUnit = WorkBrief & { tags?: string[]; domain?: string } & (
+  | { parent_id: string; umbrella_series?: string }
+  | { parent_id: null; metrics?: MetricsMap; anchor_id?: string; anchor_ids?: string[]; metric_source?: string }
+);
+
 export interface MappingRules {
   schema_meta: SchemaMeta;
   series_aliases?: Record<string, string[]>;
@@ -104,12 +121,13 @@ export interface MappingRules {
   track_b_anchors: TrackBAnchor[];
   cross_track_primary_map?: Record<string, string[]>;
   cross_track_edges?: CrossTrackEdgeInput[];
-  edge_config?: Partial<EdgeConfig> & { weights?: Partial<EdgeWeights> };
+  edge_config?: Partial<Omit<EdgeConfig, "weights">> & { weights?: Partial<EdgeWeights> };
   terminal_transitions?: TerminalTransition[];
 }
 
 export interface DualTrackBundle extends MappingRules {
   resources: ResourceUnit[];
+  works?: WorkUnit[];
 }
 
 export interface AlignFilter {
@@ -131,6 +149,8 @@ export interface NextResourceRef {
 }
 
 export interface TrackAPeerItem {
+  entity_type?: "Resource" | "Work";
+  metric_source?: string;
   id: string;
   series: string;
   title: string;
@@ -143,6 +163,8 @@ export interface TrackAPeerItem {
 }
 
 export interface TrackBPeerItem {
+  entity_type?: "Resource" | "Work";
+  metric_source?: string;
   id: string;
   series: string;
   title: string;
@@ -155,6 +177,8 @@ export interface TrackBPeerItem {
 }
 
 export interface CrossTrackAlignedItem {
+  entity_type?: "Resource" | "Work";
+  metric_source?: string;
   id: string;
   series: string;
   title: string;
@@ -167,6 +191,8 @@ export interface CrossTrackAlignedItem {
 }
 
 export interface AlignmentResult {
+  query_type: "resource";
+  children_works?: WorkBrief[];
   source: ResourceUnit;
   mounted_anchors: string[] | MountedTrackBAnchor[];
   next_in_series: NextResourceRef[];
@@ -182,10 +208,35 @@ export interface AlignmentResult {
   };
 }
 
+export interface WorkAlignmentResult {
+  query_type: "child_work" | "standalone_work";
+  work: WorkUnit;
+  inherited_parent?: ResourceUnit;
+  effective_metrics?: MetricsMap;
+  effective_metric_source?: string;
+  mounted_anchors: MountedTrackBAnchor[];
+  next_in_series: NextResourceRef[];
+  sibling_works: WorkBrief[];
+  next_level_works: WorkBrief[];
+  terminal_transitions: TerminalTransition[];
+  same_track_peers: TrackBPeerItem[];
+  cross_track_aligned: CrossTrackAlignedItem[];
+}
+
+export interface SeriesOverviewResult {
+  query_type: "series_overview";
+  official_series: string;
+  nodes: Array<NextResourceRef & { track: TrackId; children_count: number }>;
+}
+
+export type QueryResult = AlignmentResult | WorkAlignmentResult | SeriesOverviewResult;
+
 export interface ExportedGraph {
   meta: SchemaMeta & {
     node_count: number;
     edge_count: number;
+    counts_by_node_type: Record<string, number>;
+    counts_by_edge_type: Record<string, number>;
   };
   nodes: Array<Record<string, unknown>>;
   edges: Array<Record<string, unknown>>;
@@ -201,6 +252,7 @@ const DEFAULT_WEIGHTS: EdgeWeights = {
   cross_track_primary_tier_secondary: 0.85,
   cross_track_adjacent: 0.5,
   terminal_transition: 0.9,
+  child_of: 1,
 };
 
 const DEFAULT_EDGE_CONFIG: EdgeConfig = {
@@ -273,6 +325,11 @@ export class DualTrackKG {
   readonly rules: MappingRules;
   readonly resourcesList: ResourceUnit[];
   readonly resources = new Map<string, ResourceUnit>();
+  readonly worksList: WorkUnit[];
+  readonly works = new Map<string, WorkUnit>();
+  readonly parentToChildren = new Map<string, WorkBrief[]>();
+  private readonly entities = new Map<string, ResourceUnit>();
+  private readonly workIndex = new Map<string, string>();
   readonly cfg: EdgeConfig;
 
   readonly trackAById = new Map<string, TrackAAnchor>();
@@ -294,10 +351,11 @@ export class DualTrackKG {
 
   private readonly metricPriority: string[];
 
-  static fromFiles(rulesPath: string, resourcesPath: string): DualTrackKG {
+  static fromFiles(rulesPath: string, resourcesPath: string, worksPath?: string): DualTrackKG {
     const rules = JSON.parse(readFileSync(rulesPath, "utf-8")) as MappingRules;
     const resources = JSON.parse(readFileSync(resourcesPath, "utf-8")) as ResourceUnit[];
-    return new DualTrackKG({ ...rules, resources });
+    const works = worksPath ? JSON.parse(readFileSync(worksPath, "utf-8")) as WorkUnit[] : undefined;
+    return new DualTrackKG({ ...rules, resources, works });
   }
 
   static fromBundleFile(bundlePath: string): DualTrackKG {
@@ -321,9 +379,24 @@ export class DualTrackKG {
 
     for (const r of this.resourcesList) {
       this.resources.set(r.id, r);
+      this.entities.set(r.id, r);
       const list = this.seriesResources.get(r.series) ?? [];
       list.push(r);
       this.seriesResources.set(r.series, list);
+    }
+
+    this.worksList = bundle.works ?? [];
+    for (const work of this.worksList) {
+      const { work_id, title, aliases, media_type, genre, parent_id } = work;
+      this.works.set(work_id, work);
+      for (const name of [work_id, title, ...(aliases ?? [])]) this.workIndex.set(matchKey(name), work_id);
+      if (parent_id === null) {
+        this.entities.set(work_id, { ...work, id: work_id, track: "B", series: title, category: media_type });
+      } else {
+        const children = this.parentToChildren.get(parent_id) ?? [];
+        children.push({ work_id, title, aliases, media_type, genre });
+        this.parentToChildren.set(parent_id, children);
+      }
     }
 
     for (const anchor of bundle.track_a_anchors) {
@@ -351,16 +424,25 @@ export class DualTrackKG {
   }
 
   private getMetricOrder(metrics: MetricsMap): string[] {
-    const keys = Object.keys(metrics);
+    const keys = Object.keys(metrics).filter(key => metrics[key] != null);
     const prioritized = this.metricPriority.filter((k) => keys.includes(k));
     const remaining = keys.filter((k) => !prioritized.includes(k));
     return [...prioritized, ...remaining];
   }
 
-  private pickSharedMetric(a: MetricsMap | undefined, b: MetricsMap | undefined): string | undefined {
+  private metricKey(metrics: MetricsMap | undefined, key: string): string | undefined {
+    if (!metrics) return undefined;
+    const aliases = this.schemaMeta.metric_aliases;
+    if (!aliases) return metrics[key] == null ? undefined : key;
+    const scale = aliases[key] ?? key;
+    return this.getMetricOrder(metrics).find(k => (aliases[k] ?? k) === scale);
+  }
+
+  private sharedIoU(a?: MetricsMap, b?: MetricsMap): number | undefined {
     if (!a || !b) return undefined;
     for (const key of this.getMetricOrder(a)) {
-      if (b[key] !== undefined) return key;
+      const other = this.metricKey(b, key);
+      if (other) return intervalIoU(a[key], b[other]);
     }
     return undefined;
   }
@@ -372,15 +454,21 @@ export class DualTrackKG {
     const errors: string[] = [];
     const seenIds = new Set<string>();
 
-    for (const r of this.resourcesList) {
-      if (!r.id) {
-        errors.push("存在缺失 id 的资源记录");
-      } else if (seenIds.has(r.id)) {
-        errors.push(`重复的资源 id: ${r.id}`);
-      } else {
-        seenIds.add(r.id);
+    for (const id of [
+      ...this.rules.track_a_anchors.map(a => a.id), ...this.rules.track_b_anchors.map(a => a.id),
+      ...this.resourcesList.map(r => r.id), ...this.worksList.map(w => w.work_id),
+    ]) {
+      if (!id) errors.push("存在缺失 id 的节点");
+      else if (seenIds.has(id)) errors.push(`重复的节点 id: ${id}`);
+      seenIds.add(id);
+    }
+    for (const work of this.worksList) {
+      if (work.parent_id !== null && this.resources.get(work.parent_id)?.track !== "B") {
+        errors.push(`作品 ${work.work_id} 的 parent_id 必须指向轨道 B 资源: ${work.parent_id}`);
       }
+    }
 
+    for (const r of this.entities.values()) {
       if (r.track === "A") {
         const refs = resourceAnchorRefs(r);
         if (refs.length === 0) {
@@ -450,10 +538,10 @@ export class DualTrackKG {
     }
 
     for (const t of this.rules.terminal_transitions ?? []) {
-      if (!this.resources.has(t.from)) {
+      if (!this.resources.has(t.from) && !this.works.has(t.from)) {
         errors.push(`terminal_transitions 起点 ID 不存在: ${t.from}`);
       }
-      if (!this.resources.has(t.to)) {
+      if (!this.resources.has(t.to) && !this.works.has(t.to)) {
         errors.push(`terminal_transitions 终点 ID 不存在: ${t.to}`);
       }
     }
@@ -529,7 +617,7 @@ export class DualTrackKG {
   private mountResources(): void {
     const threshold = this.cfg.track_b_mount_overlap_threshold;
 
-    for (const r of this.resourcesList) {
+    for (const r of this.entities.values()) {
       if (r.track === "A") {
         const resolvedIds: string[] = [];
         for (const ref of resourceAnchorRefs(r)) {
@@ -551,7 +639,7 @@ export class DualTrackKG {
 
         if (!r.metrics) continue;
         const metricKey = this.getMetricOrder(r.metrics).find((key) =>
-          this.rules.track_b_anchors.some((anchor) => anchor.metrics?.[key] !== undefined),
+          this.rules.track_b_anchors.some((anchor) => this.metricKey(anchor.metrics, key) !== undefined),
         );
         if (!metricKey) continue;
 
@@ -560,8 +648,9 @@ export class DualTrackKG {
         const candidates: MountedTrackBAnchor[] = [];
 
         for (const anchor of this.rules.track_b_anchors) {
-          const bandInterval = anchor.metrics?.[metricKey];
-          if (!bandInterval) continue;
+          const key = this.metricKey(anchor.metrics, metricKey);
+          if (!key) continue;
+          const bandInterval = anchor.metrics![key];
           const ov = intervalOverlap(resInterval, bandInterval);
           const bandSpan = Math.max(1.0, bandInterval[1] - bandInterval[0]);
           const score = Math.max(ov / resSpan, ov / bandSpan);
@@ -745,17 +834,12 @@ export class DualTrackKG {
       throw new Error(`Resource not found: '${resId}'`);
     }
 
-    const nextIds = this.nextLevelMap.get(resId) ?? [];
-    const nextInSeries: NextResourceRef[] = nextIds
-      .map((nid) => this.resources.get(nid))
-      .filter((n): n is ResourceUnit => n !== undefined)
-      .map((n) => ({ id: n.id, title: resourceTitle(n), levels: resourceLevels(n) }));
-
     if (res.track === "A") {
       return {
+        query_type: "resource",
         source: res,
         mounted_anchors: this.resourceToTrackA.get(resId) ?? [],
-        next_in_series: nextInSeries,
+        next_in_series: this.nextResources(resId),
         terminal_transitions: this.terminalMap.get(resId) ?? [],
         same_track_peers: this.queryTrackAPeers(res, filter),
         cross_track_aligned: this.queryAToB(res, filter),
@@ -763,13 +847,69 @@ export class DualTrackKG {
     }
 
     return {
+      query_type: "resource",
       source: res,
+      children_works: this.parentToChildren.get(resId) ?? [],
+      ...this.alignTrackB(res, filter),
+    };
+  }
+
+  private nextResources(id: string): NextResourceRef[] {
+    return (this.nextLevelMap.get(id) ?? []).map(nextId => {
+      const next = this.resources.get(nextId)!;
+      return { id: nextId, title: resourceTitle(next), levels: resourceLevels(next) };
+    });
+  }
+
+  private alignTrackB(res: ResourceUnit, filter?: AlignFilter) {
+    const resId = res.id;
+    return {
+      next_in_series: this.nextResources(resId),
       mounted_anchors: this.resourceToTrackB.get(resId) ?? [],
-      next_in_series: nextInSeries,
       terminal_transitions: this.terminalMap.get(resId) ?? [],
       same_track_peers: this.queryTrackBPeers(res, filter),
       cross_track_aligned: this.queryBToA(res, filter),
     };
+  }
+
+  alignWork(workId: string, filter?: AlignFilter): WorkAlignmentResult {
+    const work = this.works.get(workId);
+    if (!work) throw new Error(`Work not found: '${workId}'`);
+    const res = this.entities.get(work.parent_id ?? workId)!;
+    const alignment = this.alignTrackB(res, filter);
+    return {
+      ...alignment,
+      query_type: work.parent_id === null ? "standalone_work" : "child_work",
+      work,
+      ...(work.parent_id !== null && { inherited_parent: res }),
+      effective_metrics: res.metrics,
+      effective_metric_source: res.metric_source,
+      sibling_works: (this.parentToChildren.get(res.id) ?? []).filter(w => w.work_id !== workId),
+      next_level_works: alignment.next_in_series.flatMap(({ id }) => this.parentToChildren.get(id) ?? []),
+      terminal_transitions: work.parent_id === null ? alignment.terminal_transitions :
+        [...alignment.terminal_transitions, ...(this.terminalMap.get(workId) ?? [])],
+    };
+  }
+
+  findWorkId(name: string): string | undefined {
+    return this.works.has(name) ? name : this.workIndex.get(matchKey(name));
+  }
+
+  query(keyword: string, level?: string, filter?: AlignFilter): QueryResult {
+    if (level?.trim()) return this.alignByLevel(keyword, level, filter);
+    const key = keyword.trim();
+    if (this.resources.has(key)) return this.alignResource(key, filter);
+    const workId = this.findWorkId(key);
+    if (workId) return this.alignWork(workId, filter);
+    const series = this.aliasToSeries.get(key.toLowerCase());
+    if (!series) throw new Error(`Unknown work, resource or series: '${keyword}'`);
+    const nodes = [...this.seriesResources.get(series)!]
+      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+      .map(r => ({
+        id: r.id, title: resourceTitle(r), levels: resourceLevels(r), track: r.track,
+        children_count: this.parentToChildren.get(r.id)?.length ?? 0,
+      }));
+    return { query_type: "series_overview", official_series: series, nodes };
   }
 
   alignByLevel(seriesQuery: string, levelQuery?: string, filter?: AlignFilter): AlignmentResult {
@@ -784,6 +924,16 @@ export class DualTrackKG {
       node_levels: resourceLevels(matched),
     };
     return result;
+  }
+
+  private peerInfo(res: ResourceUnit) {
+    const entity_type: "Work" | "Resource" = this.works.has(res.id) ? "Work" : "Resource";
+    return {
+      id: res.id, entity_type, series: res.series, title: resourceTitle(res),
+      levels: resourceLevels(res), category: res.category,
+      ...(res.metric_source && { metric_source: res.metric_source }),
+      ...(res.tags && { tags: res.tags }),
+    };
   }
 
   private queryTrackAPeers(res: ResourceUnit, filter?: AlignFilter): TrackAPeerItem[] {
@@ -827,15 +977,10 @@ export class DualTrackKG {
         const existing = peers.get(pid);
         if (!existing || weight > existing.weight) {
           peers.set(pid, {
-            id: pid,
-            series: p.series,
-            title: resourceTitle(p),
-            levels: resourceLevels(p),
-            category: p.category,
+            ...this.peerInfo(p),
             official_level: p.official_level,
             offset,
             weight,
-            ...(p.tags ? { tags: p.tags } : {}),
           });
         }
       }
@@ -861,21 +1006,16 @@ export class DualTrackKG {
         }
 
         for (const { id: bid, score: mountScore } of this.trackBToResources.get(edge.track_b_id) ?? []) {
-          const bRes = this.resources.get(bid);
-          if (!bRes || !this.matchesFilter(bRes, filter)) continue;
+          const bRes = this.entities.get(bid)!;
+          if (!this.matchesFilter(bRes, filter)) continue;
           const finalWeight = roundTo(baseWeight * (0.7 + 0.3 * mountScore), 3);
           const existing = aligned.get(bid);
           if (!existing || finalWeight > existing.weight) {
             aligned.set(bid, {
-              id: bid,
-              series: bRes.series,
-              title: resourceTitle(bRes),
-              levels: resourceLevels(bRes),
-              category: bRes.category,
+              ...this.peerInfo(bRes),
               via_anchor: edge.track_b_id,
               offset: edge.offset,
               weight: finalWeight,
-              ...(bRes.tags ? { tags: bRes.tags } : {}),
             });
           }
         }
@@ -892,23 +1032,16 @@ export class DualTrackKG {
     const mountedBandIds = new Set(mounted.map((m) => m.anchor_id));
 
     // Same-stage peers via shared metric IoU (or shared mounted anchor fallback when no numeric metric is shared)
-    for (const other of this.resourcesList) {
+    for (const other of this.entities.values()) {
       if (other.track !== "B" || other.series === res.series || !this.matchesFilter(other, filter)) continue;
-      const sharedMetric = this.pickSharedMetric(res.metrics, other.metrics);
-
-      if (sharedMetric && res.metrics && other.metrics) {
-        const iou = intervalIoU(res.metrics[sharedMetric], other.metrics[sharedMetric]);
+      const iou = this.sharedIoU(res.metrics, other.metrics);
+      if (iou !== undefined) {
         if (iou >= iouThreshold) {
           peers.set(other.id, {
-            id: other.id,
-            series: other.series,
-            title: resourceTitle(other),
-            levels: resourceLevels(other),
-            category: other.category,
+            ...this.peerInfo(other),
             metrics: other.metrics,
             offset: 0,
             weight: roundTo(0.6 + 0.4 * iou, 3),
-            ...(other.tags ? { tags: other.tags } : {}),
           });
         }
       } else {
@@ -919,15 +1052,10 @@ export class DualTrackKG {
         if (overlapScores.length > 0) {
           const best = Math.max(...overlapScores);
           peers.set(other.id, {
-            id: other.id,
-            series: other.series,
-            title: resourceTitle(other),
-            levels: resourceLevels(other),
-            category: other.category,
+            ...this.peerInfo(other),
             ...(other.metrics ? { metrics: other.metrics } : {}),
             offset: 0,
             weight: roundTo(0.7 + 0.3 * best, 3),
-            ...(other.tags ? { tags: other.tags } : {}),
           });
         }
       }
@@ -952,21 +1080,16 @@ export class DualTrackKG {
         const adjAnchor = this.trackBByOrder.get(adjOrder);
         if (!adjAnchor) continue;
         for (const { id: oid, score: mountScore } of this.trackBToResources.get(adjAnchor.id) ?? []) {
-          const other = this.resources.get(oid);
-          if (!other || other.series === res.series || peers.has(oid) || !this.matchesFilter(other, filter)) {
+          const other = this.entities.get(oid)!;
+          if (other.series === res.series || peers.has(oid) || !this.matchesFilter(other, filter)) {
             continue;
           }
           const base = offset > 0 ? this.cfg.weights.adjacent_stage_up : this.cfg.weights.adjacent_stage_down;
           peers.set(oid, {
-            id: oid,
-            series: other.series,
-            title: resourceTitle(other),
-            levels: resourceLevels(other),
-            category: other.category,
+            ...this.peerInfo(other),
             ...(other.metrics ? { metrics: other.metrics } : {}),
             offset,
             weight: roundTo(base * mountScore, 3),
-            ...(other.tags ? { tags: other.tags } : {}),
           });
         }
       }
@@ -998,15 +1121,10 @@ export class DualTrackKG {
           const existing = aligned.get(aid);
           if (!existing || finalWeight > existing.weight) {
             aligned.set(aid, {
-              id: aid,
-              series: aRes.series,
-              title: resourceTitle(aRes),
-              levels: resourceLevels(aRes),
-              category: aRes.category,
+              ...this.peerInfo(aRes),
               via_anchor: edge.track_a_id,
               offset: -edge.offset,
               weight: finalWeight,
-              ...(aRes.tags ? { tags: aRes.tags } : {}),
             });
           }
         }
@@ -1080,15 +1198,6 @@ export class DualTrackKG {
             weight: 1.0,
           });
         }
-      } else {
-        for (const { anchor_id, score } of this.resourceToTrackB.get(r.id) ?? []) {
-          edges.push({
-            source: r.id,
-            target: anchor_id,
-            type: "BELONGS_TO",
-            weight: score,
-          });
-        }
       }
 
       for (const nid of this.nextLevelMap.get(r.id) ?? []) {
@@ -1098,6 +1207,18 @@ export class DualTrackKG {
           type: "NEXT_LEVEL",
           weight: this.cfg.weights.next_level,
         });
+      }
+    }
+
+    for (const work of this.worksList) {
+      nodes.push({ type: "Work", id: work.work_id, ...work });
+      if (work.parent_id !== null) {
+        edges.push({ source: work.work_id, target: work.parent_id, type: "CHILD_OF", weight: this.cfg.weights.child_of });
+      }
+    }
+    for (const [source, mounts] of this.resourceToTrackB) {
+      for (const { anchor_id, score } of mounts) {
+        edges.push({ source, target: anchor_id, type: "BELONGS_TO", weight: score });
       }
     }
 
@@ -1111,11 +1232,19 @@ export class DualTrackKG {
       });
     }
 
+    function countTypes(items: Array<Record<string, unknown>>) {
+      const counts: Record<string, number> = {};
+      for (const { type } of items) counts[String(type)] = (counts[String(type)] ?? 0) + 1;
+      return counts;
+    }
+
     const graph: ExportedGraph = {
       meta: {
         ...this.schemaMeta,
         node_count: nodes.length,
         edge_count: edges.length,
+        counts_by_node_type: countTypes(nodes),
+        counts_by_edge_type: countTypes(edges),
       },
       nodes,
       edges,
@@ -1129,6 +1258,15 @@ export class DualTrackKG {
 }
 
 export interface ReferenceTrackAlignmentRecord {
+  entityType?: "Resource" | "Work";
+  parentNodeId?: string;
+  metricSource?: string;
+  childrenWorks?: WorkBrief[];
+  siblingWorks?: WorkBrief[];
+  nextLevelWorks?: WorkBrief[];
+  matchSource?: "manual" | "rule" | "llm";
+  confidence?: "high" | "medium" | "low";
+  matchReason?: string;
   seriesId: string;
   subjectId: string;
   trackDomain: string;
@@ -1166,7 +1304,8 @@ export class ReferenceTrackRegistry {
         const path = join(file.parentPath, file.name);
         if (file.name === "mapping_rules.json") {
           const resources = join(file.parentPath, "resources.json");
-          if (existsSync(resources)) this.registerFiles(path, resources);
+          const works = join(file.parentPath, "works_catalog.json");
+          if (existsSync(resources)) this.registerFiles(path, resources, existsSync(works) ? works : undefined);
         } else if (file.name === "bundle.json" || file.name.endsWith(".bundle.json")) {
           this.register(DualTrackKG.fromBundleFile(path), [path]);
         }
@@ -1179,8 +1318,10 @@ export class ReferenceTrackRegistry {
     return this.register(new DualTrackKG(bundle), sourceFiles);
   }
 
-  registerFiles(rulesPath: string, resourcesPath: string): RegisteredReferenceTrack {
-    return this.register(DualTrackKG.fromFiles(rulesPath, resourcesPath), [rulesPath, resourcesPath]);
+  registerFiles(rulesPath: string, resourcesPath: string, worksPath?: string): RegisteredReferenceTrack {
+    const files = [rulesPath, resourcesPath];
+    if (worksPath) files.push(worksPath);
+    return this.register(DualTrackKG.fromFiles(rulesPath, resourcesPath, worksPath), files);
   }
 
   private register(kg: DualTrackKG, sourceFiles: string[]): RegisteredReferenceTrack {
@@ -1209,11 +1350,53 @@ export class ReferenceTrackRegistry {
   }
 }
 
+function workGroup(kg: DualTrackKG, work: WorkUnit) {
+  return work.parent_id === null ? `Work: ${work.media_type}` : kg.resources.get(work.parent_id)!.series;
+}
+
+export function summarizeReferenceSeriesCatalog(kg: DualTrackKG) {
+  const catalog = new Map(Array.from(kg.seriesResources, ([series, items]) => [series, {
+    series, aliases: kg.rules.series_aliases?.[series] ?? [], track: items[0].track,
+    categories: [...new Set(items.map(item => item.category))],
+    sampleLevels: items.flatMap(resourceLevels).slice(0, 6),
+  }] as const));
+  for (const work of kg.worksList) {
+    if (work.parent_id !== null) continue;
+    const series = workGroup(kg, work);
+    if (!catalog.has(series)) {
+      catalog.set(series, { series, aliases: [], track: "B", categories: [work.media_type], sampleLevels: [] });
+    }
+    const item = catalog.get(series)!;
+    if (item.sampleLevels.length < 6) item.sampleLevels.push(work.title);
+  }
+  return [...catalog.values()];
+}
+
+export function listReferenceTrackNodes(kg: DualTrackKG, seriesFilter?: readonly string[]) {
+  const anchors = (id: string) => (kg.resourceToTrackB.get(id) ?? []).map(a => a.anchor_id);
+  const resources = kg.resourcesList.filter(r => !seriesFilter || seriesFilter.includes(r.series)).map(r => ({
+    entityType: "Resource" as const, aliases: kg.rules.series_aliases?.[r.series] ?? [], parentId: null,
+    id: r.id, series: r.series, title: resourceTitle(r), levels: resourceLevels(r), track: r.track, category: r.category,
+    anchors: r.track === "A" ? kg.resourceToTrackA.get(r.id)! : anchors(r.id),
+  }));
+  const works = kg.worksList.filter(w => !seriesFilter || seriesFilter.includes(workGroup(kg, w))).map(w => ({
+    entityType: "Work" as const, aliases: w.aliases ?? [], parentId: w.parent_id,
+    id: w.work_id, series: workGroup(kg, w), title: w.title, levels: w.parent_id ? resourceLevels(kg.resources.get(w.parent_id)!) : [],
+    track: "B" as const, category: w.media_type, anchors: anchors(w.parent_id ?? w.work_id),
+  }));
+  return [...resources, ...works];
+}
+
 function matchKey(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[\s\p{P}]+/gu, "");
 }
 
-function inferResourceId(kg: DualTrackKG, names: string[], level?: string): string | undefined {
+function videoCategory(category: string) {
+  return /(^|_)(video|animation|tv_series|documentary)(_|$)/i.test(category);
+}
+
+function inferResourceId(kg: DualTrackKG, names: string[], level?: string, video = false): string | undefined {
+  const eligible = (r: ResourceUnit) => !video || videoCategory(r.category);
   const aliases = Array.from(kg.aliasToSeries, ([name, series]) => ({ key: matchKey(name), series }))
     .sort((a, b) => b.key.length - a.key.length);
   for (const name of names) {
@@ -1222,47 +1405,76 @@ function inferResourceId(kg: DualTrackKG, names: string[], level?: string): stri
       const suffix = name === key ? level : name.slice(key.length);
       if (suffix) {
         const id = kg.lookupLevel(series, suffix);
-        if (id) return id;
+        if (id && eligible(kg.resources.get(id)!)) return id;
       } else {
         const items = kg.seriesResources.get(series)!;
-        if (items.length === 1) return items[0].id;
+        if (items.length === 1 && eligible(items[0])) return items[0].id;
       }
     }
-    const matches = kg.resourcesList.filter(r => matchKey(resourceTitle(r)) === name ||
-      matchKey(r.id) === name || resourceLevels(r).some(l => matchKey(l) === name));
+    const matches = kg.resourcesList.filter(r => eligible(r) && (matchKey(resourceTitle(r)) === name ||
+      matchKey(r.id) === name || resourceLevels(r).some(l => (video || /[\s\p{P}]/u.test(l)) && matchKey(l) === name)));
     if (matches.length === 1) return matches[0].id;
   }
 }
 
 export function matchSeriesToReferenceTrack(
-  series: { seriesId: string; subjectId: string; title: string; familyTitle?: string; levelLabel?: string },
+  series: { seriesId: string; subjectId: string; title: string; genre?: string; familyTitle?: string; levelLabel?: string },
   kg: DualTrackKG,
   { override, filter }: {
-    override?: { nodeId?: string; series?: string; level?: string };
+    override?: { nodeId?: string; series?: string; level?: string; source?: ReferenceTrackAlignmentRecord["matchSource"] };
     filter?: AlignFilter;
   } = {},
 ): ReferenceTrackAlignmentRecord | null {
   const meta = kg.schemaMeta;
   if (meta.subject && meta.subject !== series.subjectId) return null;
-  const manualLocked = Boolean(override?.nodeId || (override?.series && override.level));
+  const explicit = override?.nodeId || (override?.series && override.level);
+  const matchSource = explicit ? override?.source ?? "manual" : "rule";
+  const video = series.genre === "authentic_video";
   let id = override?.nodeId;
   if (!id && override?.series && override.level) {
     const official = kg.aliasToSeries.get(override.series.trim().toLowerCase());
     id = official && kg.lookupLevel(official, override.level);
   } else if (!id) {
-    const names = [series.familyTitle ?? "", series.title, series.seriesId.replace(/^series:/, "")];
-    id = inferResourceId(kg, names.map(matchKey).filter(Boolean), series.levelLabel);
+    const slug = series.seriesId.replace(/^series:/, "");
+    const names = [series.title, series.familyTitle ?? "", slug];
+    const stripped = names.map(name => name.replace(/(?:[\s·._-]*(?:[(（][^()（）]*[)）]|(?:season|series|s)\s*\d+))+$/i, ""));
+    const keys = [...names, ...stripped].map(matchKey).filter(Boolean);
+    for (const key of keys) {
+      id = kg.findWorkId(key);
+      if (id) break;
+    }
+    if (!id && slug.includes("_")) {
+      const compact = matchKey(stripped[2]);
+      const matches = kg.worksList.filter(w =>
+        matchKey(w.title.replace(/\band\b/gi, "")) === compact ||
+        (/_s\d+$/i.test(slug) && videoCategory(w.media_type) && matchKey(w.title.split(" ")[0]) === compact));
+      if (matches.length === 1) id = matches[0].work_id;
+    }
+    id ??= inferResourceId(kg, keys, series.levelLabel, video);
   }
-  if (!id || !kg.resources.has(id)) return null;
-  const result = kg.alignResource(id, filter);
-  const { source } = result;
+  if (!id) return null;
+  const work = kg.works.get(id);
+  const resource = kg.resources.get(id);
+  const category = work?.media_type ?? resource?.category;
+  if (!category || (video && !videoCategory(category))) return null;
+  const result = work ? kg.alignWork(id, filter) : kg.alignResource(id, filter);
+  const source = result.query_type === "resource" ? result.source : result.inherited_parent;
+  const metricSource = result.query_type === "resource" ? result.source.metric_source : result.effective_metric_source;
   return {
     seriesId: series.seriesId, subjectId: series.subjectId, trackDomain: meta.domain,
     trackAStandard: meta.track_a_standard, trackBStandard: meta.track_b_standard,
-    referenceNodeId: source.id, matchedSeries: source.series, matchedLevels: resourceLevels(source),
-    track: source.track, mountedAnchors: result.mounted_anchors, nextInSeries: result.next_in_series,
+    referenceNodeId: id, matchedSeries: source?.series ?? work!.title, matchedLevels: source?.levels ?? [],
+    ...(metricSource && { metricSource }),
+    ...(result.query_type === "resource" ? {
+      entityType: "Resource", ...(result.children_works && { childrenWorks: result.children_works }),
+    } : {
+      entityType: "Work", ...(source && { parentNodeId: source.id }),
+      siblingWorks: result.sibling_works, nextLevelWorks: result.next_level_works,
+    }),
+    nextInSeries: result.next_in_series,
+    track: source?.track ?? "B", mountedAnchors: result.mounted_anchors,
     terminalTransitions: result.terminal_transitions, sameTrackPeers: result.same_track_peers,
     crossTrackAligned: result.cross_track_aligned,
-    ...(manualLocked && { manualLocked }),
+    matchSource, ...(matchSource === "manual" && { manualLocked: true }),
   };
 }

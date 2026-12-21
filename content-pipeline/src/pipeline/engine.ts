@@ -5,15 +5,18 @@ import type { SeriesPlan } from "@education-software/contracts";
 import type { CleanSourceBundle, SeriesGraph, WorkProfile } from "@education-software/contracts/pipeline-protocols";
 import { assembleKnowledgeGraphPackage, exportKnowledgeGraphPackage, exportSeriesPackSlice,
   writeKnowledgeGraphSqlite, writeReferenceTrackAlignments } from "@education-software/knowledge-graph";
+import { readConfig } from "../studio/config.js";
 import { digitizeV23Graph } from "../v6/digitize-v23.js";
 import { enrichReaderWork } from "../v6/enrich-readers.js";
 import { alignReaderWork, assembleStructuredReaderPack } from "../v6/extract-readers.js";
 import { optionalJson, readJson, writeJson } from "../v6/io.js";
 import { prepareOfflineMedia } from "../v6/offline-media-prep.js";
+import { executePipelineStep, speechDefaults } from "../v6/pipeline/capabilities/index.js";
 import { findReaderNarration } from "../v6/pipeline/inspect.js";
 import { prepareVideosForBrowser } from "../v6/prepare-videos.js";
 import { profileBuilder } from "../v6/profile.js";
-import { resolveOpenAiConfig, type PipelineSemanticConfig } from "../v6/semantic-config.js";
+import { semanticHash } from "../v6/semantic-cache.js";
+import { resolveOpenAiConfig } from "../v6/semantic-config.js";
 import type { ChapterSource, ReaderSource, TextbookSource } from "../v6/source-data.js";
 import { cleanSourceBundles } from "../v6/step0-clean.js";
 import { extractWorkProfileAsync, type Step1Options } from "../v6/step1-extract.js";
@@ -36,9 +39,6 @@ type Roots = { preparedDir: string; runtimeDir: string };
 type RunOptions = {
   stage?: StageId; nodeType?: string; workIds?: string[]; failedOnly?: boolean; force?: boolean; overrideLocked?: boolean;
   configPath: string; mediaRoot: string; contentRoot: string; extraTrackDirs?: string[]; log?: (line: string) => void;
-};
-type Config = PipelineSemanticConfig & {
-  tts?: { provider?: "openai" | "doubao" | "none" | "auto"; voice?: string; baseUrl?: string; apiKey?: string; apiKeyEnv: string };
 };
 
 async function extractBranch(source: CleanSourceBundle, node: DagNode, options: Step1Options) {
@@ -221,12 +221,14 @@ export class PipelineEngine {
     const { mediaRoot, configPath, force, overrideLocked, log } = options;
     const { nodeType, stage, workId: id } = node;
     const workId = id!;
-    const config = optionalJson<Config>(configPath) ?? { semanticMode: "rule" };
+    const config = readConfig(configPath);
     const { semanticMode, tts } = config;
     const stateDb = this.stateDb;
     const common = { force, overrideLocked, stateDb };
-    const cacheDir = join(dir, ".cache");
-    const runLimited = node.executor === "local_cpu" && (stage === "step1" || stage === "step2")
+    const step0 = join(dir, "step0"), step1 = join(dir, "step1"), prep = join(dir, "prep-media");
+    const step2 = join(dir, "step2"), postDir = join(dir, "post"), step3Dir = join(dir, "step3");
+    const cacheDir = stage === "step1" ? join(step1, "llm-cache") : stage === "step2" ? join(step2, "llm-cache") : join(dir, ".cache");
+    const runLimited = node.executor === "local_cpu" && (stage === "step1" || stage === "step2" || stage === "step3")
       ? (<T>(fn: () => Promise<T>) => this.pools.run("llm_text", fn)) : createLimiter(1);
     const llm = () => resolveOpenAiConfig({ ...config, semanticMode: "llm" });
     const semantic = () => ({ ...common, semanticMode, cacheDir, runLimited, llmConfig: semanticMode === "llm" ? llm() : undefined });
@@ -236,12 +238,10 @@ export class PipelineEngine {
         artifactId: artifactIdOf(stage, artifactType, id ?? seriesKey), stage, artifactType, seriesKey, workId: id,
         producerNode: nodeType, producerVersion: "1", inputDigest: computeDigest(dependencies), dependencies, diagnostics: [], data,
       });
-    const step0 = join(dir, "step0"), step1 = join(dir, "step1"), prep = join(dir, "prep-media");
-    const step2 = join(dir, "step2"), postDir = join(dir, "post"), step3Dir = join(dir, "step3");
     const graphPath = file("step2", "series-graphs", seriesKey);
     const graphDb = join(dir, "knowledge-graph.sqlite");
     if (stage === "layer0") {
-      const key = config.llm?.apiKey || process.env[config.llm?.apiKeyEnv ?? "OPENAI_API_KEY"];
+      const key = config.llm.apiKey || process.env[config.llm.apiKeyEnv];
       return runLayer0Task({ ...common, preparedDir, mediaRoot, runtimeDir: dir, plan, taskId: nodeType,
         workIds: [workId], runLimited, llmConfig: key ? llm() : undefined, asrConfig: resolveLayer0Asr(configPath), log });
     }
@@ -302,10 +302,11 @@ export class PipelineEngine {
     }
     const graph = readJson<SeriesGraph>(graphPath);
     if (nodeType === "step3_reference_track_align") {
-      const result = await runReferenceTrackAlignments({ ...common, seriesGraphs: [graph], step3Dir, extraTrackDirs: options.extraTrackDirs });
+      const result = await runReferenceTrackAlignments({ ...common, seriesGraphs: [graph], plans: [plan],
+        llmOptions: semantic(), step3Dir, extraTrackDirs: options.extraTrackDirs });
       writeJson(join(step3Dir, "reference-track-diagnostics.json"), result.diagnostics);
-      if (existsSync(graphDb)) writeReferenceTrackAlignments(graphDb, result.alignments);
-      log?.("参考域 " + result.domains.join("、") + " · 命中 " + result.alignments.length + " · 未命中 " + result.diagnostics.length);
+      if (existsSync(graphDb)) writeReferenceTrackAlignments(graphDb, result.alignments, seriesId);
+      log?.("参考域 " + result.domains.join("、") + " · 命中 " + result.alignments.length + " · 待复核 " + result.diagnostics.length);
       return;
     }
     if (stage === "step3") {
@@ -319,12 +320,13 @@ export class PipelineEngine {
       const pkg = assembleKnowledgeGraphPackage({ seriesGraphs: graphs, taxonomies: graph.taxonomies, shelfBridge: bridge });
       const current = existsSync(graphDb) && exportKnowledgeGraphPackage(graphDb);
       if (current) Object.assign(pkg, { lessons: current.lessons, exerciseSets: current.exerciseSets });
-      writeKnowledgeGraphSqlite(graphDb, pkg, loadReferenceTrackAlignments(step3Dir));
+      writeKnowledgeGraphSqlite(graphDb, pkg, loadReferenceTrackAlignments(step3Dir, [plan]));
       writeJson(join(dir, "quality-report.json"), { ...optionalJson<object>(join(step1, "quality-report.json")),
         generatedAt: new Date().toISOString(), cycleDowngrades: bridge.cycleReviewQueue });
       return;
     }
     const post = { ...common, postDir, workId, seriesKey, cacheDir };
+    const ttsApiKey = tts.apiKey || process.env[tts.apiKeyEnv];
     if (nodeType === "post_prepare_videos") {
       const temp = mkdtempSync(join(dir, ".temp-video-"));
       try {
@@ -347,8 +349,8 @@ export class PipelineEngine {
       try {
         const report = await digitizeV23Graph({ ...post, ...semantic(), graphDb, mediaRoot, outDir: temp,
           workIds: [workId], runLlm: runLimited, runTts: fn => this.pools.run("remote_tts", fn),
-          ttsProvider: tts?.provider === "auto" ? "doubao" : tts?.provider, ttsBaseUrl: tts?.baseUrl || undefined,
-          ttsApiKey: tts?.apiKey || tts && process.env[tts.apiKeyEnv], ttsVoice: tts?.voice });
+          ttsProvider: tts.provider === "none" || tts.provider === "openai" ? tts.provider : "doubao",
+          ttsBaseUrl: tts.baseUrl || undefined, ttsApiKey, ttsVoice: tts.voice || undefined });
         const result = exportKnowledgeGraphPackage(join(temp, "knowledge-graph.sqlite"));
         const current = exportKnowledgeGraphPackage(graphDb);
         const merge = <T extends { workId: string }>(old: T[] = [], next: T[] = []) =>
@@ -361,7 +363,7 @@ export class PipelineEngine {
           delete current.conceptStats;
         }
         if (existsSync(join(temp, "prepared-media"))) cpSync(join(temp, "prepared-media"), join(dir, "prepared-media"), { recursive: true });
-        writeKnowledgeGraphSqlite(graphDb, current, loadReferenceTrackAlignments(step3Dir));
+        writeKnowledgeGraphSqlite(graphDb, current, loadReferenceTrackAlignments(step3Dir, [plan]));
         writeJson(join(dir, "v23-digitize-report.json"), { ...report, lessons: current.lessons.length,
           exerciseSets: current.exerciseSets.length, seriesId: { [seriesId]: current.exerciseSets.filter(s => s.seriesId === seriesId).length } });
         if (!existsSync(file(stage, "digitized-items"))) save("digitized-items", { items: {}, report });
@@ -375,9 +377,22 @@ export class PipelineEngine {
       const book = graph.resourceAssets.find(a => a.assetId === source.book.assetId)!;
       const audio = graph.resourceAssets.find(a => a.assetId === source.audio?.assetId)
         ?? findReaderNarration(graph.resourceAssets, book, plan.genre === "chapter_book" ? workId : undefined);
+      const preExtractedPages = "pageText" in source ? source.pageText : source.uniqueStoryPages;
+      let audioRelPath = audio?.localRelPath;
+      let audioPath = audioRelPath && join(mediaRoot, audioRelPath);
+      if (!audio && plan.genre === "graded_reader" && plan.fallbackSelections?.align_reader_audio === "accept") {
+        const text = preExtractedPages?.map(p => p.text).join("\n").trim();
+        if (text) {
+          const { model, voice } = speechDefaults("doubao", tts.voice || undefined);
+          audioRelPath = join("prepared-media", seriesKey + "-audio", semanticHash([model, voice, text]) + ".mp3");
+          const outputPath = audioPath = join(dir, audioRelPath);
+          if (!existsSync(outputPath)) await this.pools.run("remote_tts", () =>
+            executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] },
+              { speech: { provider: "doubao", text, voice, outputPath, baseUrl: tts.baseUrl || undefined, apiKey: ttsApiKey } }));
+        }
+      }
       await alignReaderWork({ ...post, seriesId, title, outDir, pdfPath: join(mediaRoot, book.localRelPath),
-        audioPath: audio && join(mediaRoot, audio.localRelPath), audioAssetId: audio?.assetId, audioRelPath: audio?.localRelPath,
-        preExtractedPages: "pageText" in source ? source.pageText : source.uniqueStoryPages });
+        audioPath, audioAssetId: audio?.assetId, audioRelPath, preExtractedPages });
       return;
     }
     const alignment = readArtifact<Awaited<ReturnType<typeof alignReaderWork>>>(file(stage, "reader-alignments"))!;

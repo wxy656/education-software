@@ -114,7 +114,7 @@ export async function runLayer0Task({ preparedDir, mediaRoot, runtimeDir, plan, 
     if (taskId === "prepare_videos") {
       for (const video of select("videos")) if (video.asset.videoCompatible === false) {
         const path = videoCachePath(videoDir, video.assetId);
-        if (status === "stale" || status === "missing" || !existsSync(path)) {
+        if (force || status === "stale" || !existsSync(path)) {
           mkdirSync(videoDir, { recursive: true });
           await transcodeVideoToH264(video.filePath, path);
         }

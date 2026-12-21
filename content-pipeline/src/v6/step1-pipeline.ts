@@ -192,7 +192,8 @@ export function pipeline(bundle: CleanSourceBundle, options: Step1Options) {
     const systemPrompt = "依据给定原文和图片做少儿英语教研。仅用给定标尺 ID，未收录的规则保留 displayText，taxonomyRuleId 填 null。"
       + "释义用中文。无依据的可选集合返回 []，不凑数。";
     const slices = await runBundledLlmStep({
-      capabilities, quality: nodeQuality, force: !!artifactsDir, stage: { ...options, readonlyRoots }, stageName: "step1", scope: workId,
+      capabilities, quality: nodeQuality, force: Boolean(options.force || options.forceArtifactTypes?.length),
+      stage: { ...options, readonlyRoots }, stageName: "step1", scope: workId,
       baseSystemPrompt: systemPrompt, taxonomyVersions, cacheContext: [sources, fingerprints], constraints, batches,
       inputFor: (missing, cached, forRequest) => {
         const keys = new Set(missing.flatMap(c => c.taxonomies ?? []));

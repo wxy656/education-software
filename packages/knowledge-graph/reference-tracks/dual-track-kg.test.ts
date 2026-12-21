@@ -9,20 +9,58 @@ const k12RulesPath = resolve(baseDir, "english/mapping_rules.json");
 const k12ResourcesPath = resolve(baseDir, "english/resources.json");
 
 describe("DualTrackKG — English K-12 dataset", () => {
-  const kg = DualTrackKG.fromFiles(k12RulesPath, k12ResourcesPath);
+  const kg = DualTrackKG.fromFiles(k12RulesPath, k12ResourcesPath, resolve(baseDir, "english/works_catalog.json"));
 
-  it("validates cleanly and exports 212 nodes and 432 edges", () => {
+  it("validates cleanly and exports 297 nodes and 535 edges", () => {
     assert.deepEqual(kg.validateData(), []);
     assert.equal(kg.schemaMeta.domain, "english_k12");
-    assert.equal(kg.resourcesList.length, 197);
-    assert.equal(kg.seriesResources.size, 38);
+    assert.equal(kg.resourcesList.length, 194);
+    assert.equal(kg.seriesResources.size, 39);
 
     const graph = kg.exportGraph();
-    assert.equal(graph.meta.node_count, 212);
-    assert.equal(graph.meta.edge_count, 432);
-    assert.equal(graph.nodes.filter((n) => n.type === "TrackA_Anchor").length, 7);
-    assert.equal(graph.nodes.filter((n) => n.type === "TrackB_Anchor").length, 8);
-    assert.equal(graph.nodes.filter((n) => n.type === "Resource").length, 197);
+    assert.equal(graph.meta.node_count, 297);
+    assert.equal(graph.meta.edge_count, 535);
+    assert.deepEqual(graph.meta.counts_by_node_type, { TrackA_Anchor: 7, TrackB_Anchor: 8, Resource: 194, Work: 88 });
+    assert.deepEqual(graph.meta.counts_by_edge_type, {
+      NEXT_STAGE: 13, MAPS_TO_READING: 20, BELONGS_TO: 290, NEXT_LEVEL: 155, CHILD_OF: 45, TRANSITIONS_TO: 12,
+    });
+    assert.ok(graph.edges.some(e => e.source === "lf_wizard_and_cat" && e.target === "lf_3" && e.type === "CHILD_OF"));
+    assert.ok(graph.edges.some(e => e.source === "ip_peppa_pig" && e.type === "BELONGS_TO"));
+  });
+
+  it("queries series, children, independent works and audio metrics", () => {
+    const overview = kg.query("Little Fox");
+    assert.equal(overview.query_type, "series_overview");
+    assert.equal(overview.nodes.length, 9);
+    const level = kg.query("Little Fox", "4");
+    assert.equal(level.query_type, "resource");
+    assert.equal(level.source.id, "lf_4");
+    assert.equal(level.children_works?.length, overview.nodes[3].children_count);
+    for (const [name, parent] of [["西游记", "lf_5"], ["Wizard and Cat", "lf_3"]]) {
+      const result = kg.query(name);
+      assert.equal(result.query_type, "child_work");
+      assert.equal(result.inherited_parent?.id, parent);
+      const resource = kg.alignResource(parent);
+      assert.deepEqual(result.effective_metrics, resource.source.metrics);
+      assert.deepEqual(result.mounted_anchors, resource.mounted_anchors);
+      assert.deepEqual(result.same_track_peers, resource.same_track_peers);
+      assert.deepEqual(result.cross_track_aligned, resource.cross_track_aligned);
+      assert.ok(result.sibling_works.every(w => w.work_id !== result.work.work_id));
+      assert.ok(result.next_level_works.length);
+    }
+    for (const [name, id] of [["小猪佩奇", "ip_peppa_pig"], ["苍蝇小子", "ip_fly_guy"]]) {
+      const result = kg.query(name);
+      assert.equal(result.query_type, "standalone_work");
+      assert.equal(result.work.work_id, id);
+      assert.deepEqual(kg.query(id), result);
+      assert.ok(result.same_track_peers.some(p => p.entity_type === "Resource" && p.metric_source));
+      assert.ok(result.cross_track_aligned.some(p => p.entity_type === "Resource"));
+    }
+    const audio = kg.query("listenwise_medium");
+    assert.equal(audio.query_type, "resource");
+    assert.equal(audio.source.metric_source, "official_audio_lexile");
+    assert.deepEqual((audio.mounted_anchors as MountedTrackBAnchor[]).map(m => [m.anchor_id, m.metric]),
+      [["R5", "lexile_audio"], ["R6", "lexile_audio"]]);
   });
 
   it("matches baseline alignment for Track A and Track B alias queries", () => {
@@ -31,7 +69,7 @@ describe("DualTrackKG — English K-12 dataset", () => {
     assert.deepEqual(pu3.mounted_anchors, ["CEFR_A1"]);
     assert.equal(pu3.next_in_series[0]?.id, "power_up_a2");
     assert.equal(pu3.same_track_peers[0]?.title, "A1 Movers");
-    assert.equal(pu3.cross_track_aligned[0]?.title, "Bridge Books");
+    assert.ok(pu3.cross_track_aligned.some(p => p.id === "ip_fly_guy" && p.entity_type === "Work"));
 
     const razL = kg.alignByLevel("RAZ", "L");
     assert.equal(razL.query_matched?.matched_node_id, "raz_grade2");
@@ -48,7 +86,7 @@ describe("DualTrackKG — English K-12 dataset", () => {
 
     const ort8 = kg.alignByLevel("牛津树", "Stage 8");
     assert.equal(ort8.query_matched?.matched_node_id, "ort_s8_9");
-    assert.equal(ort8.terminal_transitions[0]?.to, "extra_middle_chapters");
+    assert.equal(ort8.terminal_transitions[0]?.to, "ip_wimpy_kid");
   });
 });
 
@@ -91,7 +129,7 @@ describe("DualTrackKG — Generic abstractions (adult/business, sparsity, single
         track: "A",
         anchor_id: "CEFR_A2",
         tier: "plus",
-        cefr_exact: "A2+",
+        official_level: "A2+",
         category: "coursebook",
         next_id: "ml_int",
         tags: ["business", "adult"],
@@ -103,7 +141,7 @@ describe("DualTrackKG — Generic abstractions (adult/business, sparsity, single
         track: "A",
         anchor_id: "CEFR_B1",
         tier: "base",
-        cefr_exact: "B1",
+        official_level: "B1",
         category: "coursebook",
         next_id: null,
         tags: ["business", "adult"],
@@ -182,6 +220,26 @@ describe("DualTrackKG — Generic abstractions (adult/business, sparsity, single
     );
   });
 
+  it("supports optional works, aliased metrics, filters and transitions in a business bundle", () => {
+    const kg = new DualTrackKG({
+      ...businessBundle,
+      schema_meta: { ...businessBundle.schema_meta, metric_priority: ["spoken", "headwords"], metric_aliases: { spoken: "headwords" } },
+      works: [
+        { work_id: "talk", title: "Talk", parent_id: null, media_type: "audio", tags: ["speech"],
+          metrics: { spoken: [1200, 1400], headwords: [2000, 3000] } },
+        { work_id: "episode", title: "Episode", parent_id: "bbc_work_podcast", media_type: "audio" },
+      ],
+      terminal_transitions: [{ from: "bbc_work_podcast", to: "talk" }, { from: "talk", to: "episode" }],
+    });
+    assert.deepEqual(kg.validateData(), []);
+    const talk = kg.alignWork("talk");
+    assert.deepEqual(talk.mounted_anchors.map(m => m.metric), ["spoken", "spoken"]);
+    assert.equal(talk.terminal_transitions[0].to, "episode");
+    assert.equal(kg.alignWork("episode").terminal_transitions[0].to, "talk");
+    assert.equal(talk.same_track_peers.find(p => p.id === "cambridge_reader_l3")?.weight, 1);
+    assert.deepEqual(kg.alignResource("cambridge_reader_l3", { tags: ["speech"] }).same_track_peers.map(p => [p.id, p.weight]), [["talk", 1]]);
+  });
+
   it("works for non-English progression anchors (e.g., JLPT N5-N4) without code changes", () => {
     const jlptBundle: DualTrackBundle = {
       schema_meta: {
@@ -214,6 +272,33 @@ describe("DualTrackKG — Generic abstractions (adult/business, sparsity, single
     const res = kg.alignResource("minna_1");
     assert.equal(res.cross_track_aligned[0]?.id, "tadoku_lv0");
     assert.equal(res.cross_track_aligned[0]?.offset, 0);
+    assert.equal(kg.works.size, 0);
+    const extended = new DualTrackKG({ ...jlptBundle, works: [
+      { work_id: "story", title: "物語", parent_id: null, media_type: "book", anchor_ids: ["T1"] },
+    ] });
+    assert.deepEqual(extended.validateData(), []);
+    assert.deepEqual(extended.alignWork("story").mounted_anchors, [{ anchor_id: "T1", score: 1 }]);
+  });
+
+  it("rejects ID collisions, invalid parents, invalid mounts and dangling transitions", () => {
+    const base = { title: "Work", media_type: "audio" };
+    const errors = new DualTrackKG({
+      ...businessBundle,
+      works: [
+        { ...base, work_id: "ml_int", parent_id: "bbc_work_podcast" },
+        { ...base, work_id: "R4", parent_id: "bbc_work_podcast" },
+        { ...base, work_id: "wrong_track", parent_id: "ml_int" },
+        { ...base, work_id: "orphan", parent_id: "missing" },
+        { ...base, work_id: "unmounted", parent_id: null },
+        { ...base, work_id: "bad_anchor", parent_id: null, anchor_id: "R0" },
+        { ...base, work_id: "bad_metric", parent_id: null, metrics: { headwords: [1000, 10] } },
+      ],
+      terminal_transitions: [{ from: "unknown_from", to: "unknown_to" }],
+    }).validateData();
+    for (const id of ["ml_int", "R4", "wrong_track", "orphan", "unmounted", "bad_anchor", "bad_metric", "unknown_from", "unknown_to"]) {
+      assert.ok(errors.some(error => error.includes(id)), id);
+    }
+    assert.equal(errors.length, 9);
   });
 
   it("reports validation errors for invalid metric intervals and broken next_id links", () => {

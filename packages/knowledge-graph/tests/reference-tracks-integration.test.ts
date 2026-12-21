@@ -56,9 +56,9 @@ test("discovers built-in and nested external bundles by domain and subject", t =
   assert.deepEqual(registry.listDomains(), ["english_business", "english_k12", "japanese_jlpt"]);
   assert.deepEqual(registry.listBySubject("english").map(x => x.domain).sort(), ["english_business", "english_k12"]);
   const builtIn = registry.getByDomain("english_k12")!;
-  assert.equal(builtIn.sourceFiles.length, 2);
+  assert.equal(builtIn.sourceFiles.length, 3);
   const { meta } = builtIn.kg.exportGraph();
-  assert.deepEqual([meta.node_count, meta.edge_count], [212, 432]);
+  assert.deepEqual([meta.node_count, meta.edge_count], [297, 535]);
   const work = registry.getByDomain("english_business")!;
   assert.deepEqual(work.sourceFiles, [businessPath]);
   const result = matchSeriesToReferenceTrack({
@@ -76,17 +76,36 @@ test("matches titles, compact series IDs, unique level names and explicit overri
   for (const [title, seriesId, expected] of [
     ["Power Up 1", "series:pu1", "power_up_pre_a1"],
     ["Reading A–Z · Level F", "series:raz_f", "raz_grade1_early"],
-    ["Fly Guy", "series:flyguy", "extra_bridge_books"],
+    ["PU 2", "series:pu2", "power_up_a1"],
+    ["PU 3", "series:pu3", "power_up_a1"],
+    ["RAZ G", "series:raz_g", "raz_grade1_early"],
+    ["RAZ H", "series:raz_h", "raz_grade1_late"],
+    ["RAZ I", "series:raz_i", "raz_grade1_late"],
+    ["RAZ J", "series:raz_j", "raz_grade1_late"],
+    ["RAZ K", "series:raz_k", "raz_grade2"],
+    ["巫师和猫", "series:wizard_cat", "lf_wizard_and_cat"],
+    ["Fly Guy", "series:flyguy", "ip_fly_guy"],
   ]) {
     assert.equal(matchSeriesToReferenceTrack({ ...pu, title, seriesId: "series:unknown" }, kg)?.referenceNodeId, expected);
     assert.equal(matchSeriesToReferenceTrack({ ...pu, title: "Unknown", seriesId }, kg)?.referenceNodeId, expected);
+  }
+  for (let i = 1; i <= 5; i++) {
+    const match = matchSeriesToReferenceTrack({ ...pu, title: "Unknown", seriesId: "series:peppa_s" + i, genre: "authentic_video" }, kg);
+    assert.equal(match?.referenceNodeId, "ip_peppa_pig");
+    assert.equal(match.entityType, "Work");
+    assert.equal(match.matchSource, "rule");
+  }
+  for (const title of ["小猪佩奇", "Peppa Pig · Season 1", "Peppa Pig Season 4 (English)"]) {
+    const match = matchSeriesToReferenceTrack({ ...pu, title, seriesId: "series:unknown", genre: "authentic_video" }, kg);
+    assert.equal(match?.referenceNodeId, "ip_peppa_pig");
+    assert.equal(match.matchSource, "rule");
   }
   assert.equal(matchSeriesToReferenceTrack({ ...pu, title: "Unknown", seriesId: "series:unknown" }, kg), null);
   assert.equal(matchSeriesToReferenceTrack({ ...pu, title: "Puzzles", seriesId: "series:puzzles", levelLabel: "1" }, kg), null);
   const override = { series: "RAZ", level: "F" };
   assert.equal(matchSeriesToReferenceTrack(pu, kg, { override })?.referenceNodeId, "raz_grade1_early");
-  const locked = matchSeriesToReferenceTrack(pu, kg, { override: { ...override, nodeId: "extra_bridge_books" } })!;
-  assert.equal(locked.referenceNodeId, "extra_bridge_books");
+  const locked = matchSeriesToReferenceTrack(pu, kg, { override: { ...override, nodeId: "ip_fly_guy" } })!;
+  assert.equal(locked.referenceNodeId, "ip_fly_guy");
   assert.equal(locked.manualLocked, true);
 });
 

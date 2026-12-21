@@ -239,12 +239,13 @@ function insertAlignments(db: DatabaseSync, records: readonly ReferenceTrackAlig
 }
 
 export function writeReferenceTrackAlignments(
-  dbOrPath: DatabaseSync | string, records: readonly ReferenceTrackAlignmentRecord[],
+  dbOrPath: DatabaseSync | string, records: readonly ReferenceTrackAlignmentRecord[], replaceSeriesId?: string,
 ): void {
   const db = typeof dbOrPath === "string" ? new DatabaseSync(dbOrPath) : dbOrPath;
   try {
     db.exec("SAVEPOINT reference_tracks");
     db.exec(REFERENCE_TRACK_SCHEMA);
+    if (replaceSeriesId) db.prepare("DELETE FROM reference_track_alignments WHERE series_id = ?").run(replaceSeriesId);
     insertAlignments(db, records);
     db.exec("RELEASE reference_tracks");
   } catch (error) {

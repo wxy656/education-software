@@ -1,0 +1,1682 @@
+[
+  {
+    "work_id": "lf_bat_and_friends",
+    "title": "Bat and Friends",
+    "aliases": [
+      "蝙蝠和朋友们"
+    ],
+    "parent_id": "lf_1",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "animals",
+      "daily_life"
+    ]
+  },
+  {
+    "work_id": "lf_tire_town_school",
+    "title": "Tire Town School",
+    "aliases": [
+      "轮胎镇学校"
+    ],
+    "parent_id": "lf_1",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "school",
+      "vehicles"
+    ]
+  },
+  {
+    "work_id": "lf_dino_buddies",
+    "title": "Dino Buddies",
+    "aliases": [
+      "恐龙好朋友"
+    ],
+    "parent_id": "lf_1",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "dinosaurs",
+      "friendship"
+    ]
+  },
+  {
+    "work_id": "lf_big_green_forest",
+    "title": "The Big Green Forest",
+    "aliases": [
+      "大绿森林"
+    ],
+    "parent_id": "lf_1",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "animals",
+      "nature"
+    ]
+  },
+  {
+    "work_id": "lf_bird_and_kip",
+    "title": "Bird and Kip",
+    "aliases": [
+      "小鸟和基普"
+    ],
+    "parent_id": "lf_2",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "animals",
+      "friendship"
+    ]
+  },
+  {
+    "work_id": "lf_peter_rabbit",
+    "title": "The Tale of Peter Rabbit",
+    "aliases": [
+      "彼得兔",
+      "彼得兔的故事"
+    ],
+    "parent_id": "lf_2",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "animals"
+    ]
+  },
+  {
+    "work_id": "lf_meet_the_animals",
+    "title": "Meet the Animals",
+    "aliases": [
+      "认识动物"
+    ],
+    "parent_id": "lf_2",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "nonfiction",
+      "animals"
+    ]
+  },
+  {
+    "work_id": "lf_space_patrol",
+    "title": "Space Patrol",
+    "aliases": [
+      "太空巡逻队"
+    ],
+    "parent_id": "lf_2",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "scifi",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_wizard_and_cat",
+    "title": "Wizard and Cat",
+    "aliases": [
+      "巫师和猫"
+    ],
+    "parent_id": "lf_3",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "fantasy",
+      "comedy"
+    ]
+  },
+  {
+    "work_id": "lf_cinderella",
+    "title": "Cinderella",
+    "aliases": [
+      "灰姑娘"
+    ],
+    "parent_id": "lf_3",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "fairy_tale",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_snow_white",
+    "title": "Snow White and the Seven Dwarfs",
+    "aliases": [
+      "白雪公主"
+    ],
+    "parent_id": "lf_3",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "fairy_tale",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_rocket_girl",
+    "title": "Rocket Girl",
+    "aliases": [
+      "火箭女孩"
+    ],
+    "parent_id": "lf_4",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "superhero",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_fun_at_kids_central",
+    "title": "Fun at Kids Central",
+    "aliases": [
+      "儿童中心趣事"
+    ],
+    "parent_id": "lf_4",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "school",
+      "daily_life"
+    ]
+  },
+  {
+    "work_id": "lf_doctor_dolittle",
+    "title": "The Story of Doctor Dolittle",
+    "aliases": [
+      "杜立特医生",
+      "怪医杜立德"
+    ],
+    "parent_id": "lf_4",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "animals"
+    ]
+  },
+  {
+    "work_id": "lf_journey_to_the_west",
+    "title": "Journey to the West",
+    "aliases": [
+      "西游记",
+      "小狐狸西游记"
+    ],
+    "parent_id": "lf_5",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_rocket_girl_jttw",
+    "title": "Rocket Girl's Journey to the West",
+    "aliases": [
+      "火箭女孩西游记",
+      "火箭女孩的西游记"
+    ],
+    "parent_id": "lf_5",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "superhero",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_three_kingdoms",
+    "title": "Romance of the Three Kingdoms",
+    "aliases": [
+      "三国演义",
+      "小狐狸三国演义"
+    ],
+    "parent_id": "lf_5",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "history"
+    ]
+  },
+  {
+    "work_id": "lf_jungle_book",
+    "title": "The Jungle Book",
+    "aliases": [
+      "丛林之书"
+    ],
+    "parent_id": "lf_5",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_iggy_inventor",
+    "title": "Iggy the Incredible Inventor",
+    "aliases": [
+      "发明家伊吉"
+    ],
+    "parent_id": "lf_5",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "science",
+      "comedy"
+    ]
+  },
+  {
+    "work_id": "lf_monster_academy",
+    "title": "Monster Academy",
+    "aliases": [
+      "怪物学院"
+    ],
+    "parent_id": "lf_6",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "fantasy",
+      "school"
+    ]
+  },
+  {
+    "work_id": "lf_peter_pan",
+    "title": "Peter Pan",
+    "aliases": [
+      "彼得潘",
+      "小飞侠"
+    ],
+    "parent_id": "lf_6",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "fantasy"
+    ]
+  },
+  {
+    "work_id": "lf_daddy_long_legs",
+    "title": "Daddy-Long-Legs",
+    "aliases": [
+      "长腿叔叔"
+    ],
+    "parent_id": "lf_6",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "drama"
+    ]
+  },
+  {
+    "work_id": "lf_ally_on_earth",
+    "title": "Ally on Earth",
+    "aliases": [
+      "地球上的艾莉"
+    ],
+    "parent_id": "lf_6",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "scifi",
+      "daily_life"
+    ]
+  },
+  {
+    "work_id": "lf_red_magic",
+    "title": "Red Magic",
+    "aliases": [
+      "红魔法"
+    ],
+    "parent_id": "lf_7",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "fantasy",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_olympic_champion",
+    "title": "Olympic Champion",
+    "aliases": [
+      "奥运冠军"
+    ],
+    "parent_id": "lf_7",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "sports",
+      "history"
+    ]
+  },
+  {
+    "work_id": "lf_huckleberry_finn",
+    "title": "The Adventures of Huckleberry Finn",
+    "aliases": [
+      "哈克贝利费恩历险记"
+    ],
+    "parent_id": "lf_7",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_sherlock_holmes",
+    "title": "Sherlock Holmes",
+    "aliases": [
+      "福尔摩斯",
+      "夏洛克福尔摩斯",
+      "小狐狸福尔摩斯"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "mystery",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_oliver_twist",
+    "title": "Oliver Twist",
+    "aliases": [
+      "雾都孤儿"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "drama"
+    ]
+  },
+  {
+    "work_id": "lf_jane_eyre",
+    "title": "Jane Eyre",
+    "aliases": [
+      "简爱"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "drama"
+    ]
+  },
+  {
+    "work_id": "lf_prince_and_pauper",
+    "title": "The Prince and the Pauper",
+    "aliases": [
+      "王子与贫儿"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "lf_white_fang",
+    "title": "White Fang",
+    "aliases": [
+      "白牙",
+      "白芳传奇"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "classic",
+      "animals"
+    ]
+  },
+  {
+    "work_id": "lf_arsene_lupin",
+    "title": "Arsène Lupin",
+    "aliases": [
+      "亚森罗平",
+      "侠盗亚森罗平"
+    ],
+    "parent_id": "lf_8",
+    "umbrella_series": "Little Fox",
+    "media_type": "animation",
+    "genre": [
+      "mystery",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_les_miserables",
+    "title": "Les Misérables",
+    "aliases": [
+      "悲惨世界"
+    ],
+    "parent_id": "lf_9",
+    "umbrella_series": "Little Fox",
+    "media_type": "audiobook",
+    "genre": [
+      "classic",
+      "drama"
+    ]
+  },
+  {
+    "work_id": "lf_greek_myths",
+    "title": "Greek Myths",
+    "aliases": [
+      "希腊神话"
+    ],
+    "parent_id": "lf_9",
+    "umbrella_series": "Little Fox",
+    "media_type": "audiobook",
+    "genre": [
+      "mythology",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "lf_famous_disasters",
+    "title": "Famous Disasters",
+    "aliases": [
+      "著名灾难"
+    ],
+    "parent_id": "lf_9",
+    "umbrella_series": "Little Fox",
+    "media_type": "audiobook",
+    "genre": [
+      "nonfiction",
+      "history"
+    ]
+  },
+  {
+    "work_id": "lf_o_henry",
+    "title": "O. Henry Short Stories",
+    "aliases": [
+      "欧亨利",
+      "欧亨利短篇小说"
+    ],
+    "parent_id": "lf_9",
+    "umbrella_series": "Little Fox",
+    "media_type": "audiobook",
+    "genre": [
+      "classic",
+      "short_story"
+    ]
+  },
+  {
+    "work_id": "icr_biscuit",
+    "title": "Biscuit",
+    "aliases": [
+      "饼干狗"
+    ],
+    "parent_id": "icr_my_first",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "animals",
+      "daily_life"
+    ]
+  },
+  {
+    "work_id": "icr_pete_the_cat",
+    "title": "Pete the Cat",
+    "aliases": [
+      "皮特猫"
+    ],
+    "parent_id": "icr_1",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "animals",
+      "humor"
+    ]
+  },
+  {
+    "work_id": "icr_danny_dinosaur",
+    "title": "Danny and the Dinosaur",
+    "aliases": [
+      "丹尼和恐龙"
+    ],
+    "parent_id": "icr_1",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "dinosaurs",
+      "classic"
+    ]
+  },
+  {
+    "work_id": "icr_splat_the_cat",
+    "title": "Splat the Cat",
+    "aliases": [
+      "啪嗒猫"
+    ],
+    "parent_id": "icr_1",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "animals",
+      "humor"
+    ]
+  },
+  {
+    "work_id": "icr_frog_and_toad",
+    "title": "Frog and Toad",
+    "aliases": [
+      "青蛙和蟾蜍"
+    ],
+    "parent_id": "icr_2",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "classic",
+      "friendship"
+    ]
+  },
+  {
+    "work_id": "icr_amelia_bedelia",
+    "title": "Amelia Bedelia",
+    "aliases": [
+      "糊涂女佣阿米莉亚"
+    ],
+    "parent_id": "icr_2",
+    "umbrella_series": "I Can Read!",
+    "media_type": "graded_book",
+    "genre": [
+      "humor",
+      "wordplay"
+    ]
+  },
+  {
+    "work_id": "br_owl_diaries",
+    "title": "Owl Diaries",
+    "aliases": [
+      "猫头鹰日记"
+    ],
+    "parent_id": "branches_early",
+    "umbrella_series": "Scholastic Branches",
+    "media_type": "bridge_book",
+    "genre": [
+      "animals",
+      "diary"
+    ]
+  },
+  {
+    "work_id": "br_press_start",
+    "title": "Press Start!",
+    "aliases": [
+      "按下开始键"
+    ],
+    "parent_id": "branches_early",
+    "umbrella_series": "Scholastic Branches",
+    "media_type": "bridge_book",
+    "genre": [
+      "gaming",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "br_dragon_masters",
+    "title": "Dragon Masters",
+    "aliases": [
+      "驯龙大师"
+    ],
+    "parent_id": "branches_early",
+    "umbrella_series": "Scholastic Branches",
+    "media_type": "chapter_book",
+    "genre": [
+      "fantasy",
+      "adventure"
+    ]
+  },
+  {
+    "work_id": "ip_sss",
+    "title": "Super Simple Songs",
+    "aliases": [
+      "SSS儿歌"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "songs",
+      "nursery"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        120
+      ],
+      "atos": [
+        0.1,
+        0.7
+      ]
+    }
+  },
+  {
+    "work_id": "ip_maisy",
+    "title": "Maisy",
+    "aliases": [
+      "小鼠波波"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "daily_life",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        150
+      ],
+      "atos": [
+        0.2,
+        0.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_penelope",
+    "title": "Penelope",
+    "aliases": [
+      "蓝色小考拉"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "daily_life",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.2,
+        0.9
+      ]
+    }
+  },
+  {
+    "work_id": "ip_alphablocks",
+    "title": "Alphablocks",
+    "aliases": [
+      "字母积木"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "phonics",
+      "educational"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.2,
+        0.9
+      ]
+    }
+  },
+  {
+    "work_id": "ip_numberblocks",
+    "title": "Numberblocks",
+    "aliases": [
+      "数字积木"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "math",
+      "educational"
+    ],
+    "metrics": {
+      "lexile": [
+        100,
+        320
+      ],
+      "atos": [
+        0.8,
+        1.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_peppa_pig",
+    "title": "Peppa Pig",
+    "aliases": [
+      "小猪佩奇",
+      "粉红猪小妹"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "family",
+      "daily_life"
+    ],
+    "metrics": {
+      "lexile": [
+        250,
+        450
+      ],
+      "atos": [
+        1.2,
+        2.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_bluey",
+    "title": "Bluey",
+    "aliases": [
+      "布鲁伊"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "family",
+      "daily_life"
+    ],
+    "metrics": {
+      "lexile": [
+        280,
+        480
+      ],
+      "atos": [
+        1.4,
+        2.4
+      ]
+    }
+  },
+  {
+    "work_id": "ip_caillou",
+    "title": "Caillou",
+    "aliases": [
+      "卡由"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "family",
+      "daily_life"
+    ],
+    "metrics": {
+      "lexile": [
+        200,
+        400
+      ],
+      "atos": [
+        1,
+        2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_ben_and_holly",
+    "title": "Ben & Holly's Little Kingdom",
+    "aliases": [
+      "本和霍利的小王国",
+      "本和霍利"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "fantasy",
+      "comedy"
+    ],
+    "metrics": {
+      "lexile": [
+        400,
+        540
+      ],
+      "atos": [
+        2,
+        2.6
+      ]
+    }
+  },
+  {
+    "work_id": "ip_octonauts",
+    "title": "Octonauts",
+    "aliases": [
+      "海底小纵队"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "science",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        420,
+        560
+      ],
+      "atos": [
+        2,
+        2.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_paw_patrol",
+    "title": "PAW Patrol",
+    "aliases": [
+      "汪汪队立大功",
+      "汪汪队"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "adventure",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        380,
+        520
+      ],
+      "atos": [
+        1.8,
+        2.6
+      ]
+    }
+  },
+  {
+    "work_id": "ip_magic_school_bus",
+    "title": "The Magic School Bus",
+    "aliases": [
+      "神奇校车",
+      "神奇校车动画"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "science",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        520,
+        740
+      ],
+      "atos": [
+        2.6,
+        3.6
+      ]
+    }
+  },
+  {
+    "work_id": "ip_wild_kratts",
+    "title": "Wild Kratts",
+    "aliases": [
+      "动物兄弟"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "science",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        550,
+        780
+      ],
+      "atos": [
+        2.8,
+        3.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_hilda",
+    "title": "Hilda",
+    "aliases": [
+      "希尔达"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "fantasy",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        580,
+        800
+      ],
+      "atos": [
+        3,
+        4
+      ]
+    }
+  },
+  {
+    "work_id": "ip_gravity_falls",
+    "title": "Gravity Falls",
+    "aliases": [
+      "怪诞小镇"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "mystery",
+      "comedy"
+    ],
+    "metrics": {
+      "lexile": [
+        780,
+        950
+      ],
+      "atos": [
+        3.8,
+        5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_avatar",
+    "title": "Avatar: The Last Airbender",
+    "aliases": [
+      "降世神通"
+    ],
+    "parent_id": null,
+    "media_type": "animation",
+    "metric_source": "estimated_media",
+    "genre": [
+      "fantasy",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        800,
+        960
+      ],
+      "atos": [
+        4,
+        5.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_young_sheldon",
+    "title": "Young Sheldon",
+    "aliases": [
+      "小谢尔顿"
+    ],
+    "parent_id": null,
+    "media_type": "tv_series",
+    "metric_source": "estimated_media",
+    "genre": [
+      "sitcom",
+      "family"
+    ],
+    "metrics": {
+      "lexile": [
+        820,
+        980
+      ],
+      "atos": [
+        4.2,
+        5.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_ted_ed",
+    "title": "TED-Ed",
+    "aliases": [
+      "TED-Ed动画"
+    ],
+    "parent_id": null,
+    "media_type": "video",
+    "metric_source": "estimated_media",
+    "genre": [
+      "science",
+      "educational"
+    ],
+    "metrics": {
+      "lexile": [
+        850,
+        1080
+      ],
+      "atos": [
+        4.5,
+        6.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_bbc_planet_earth",
+    "title": "BBC Planet Earth",
+    "aliases": [
+      "地球脉动",
+      "BBC纪录片"
+    ],
+    "parent_id": null,
+    "media_type": "documentary",
+    "metric_source": "estimated_media",
+    "genre": [
+      "nature",
+      "documentary"
+    ],
+    "metrics": {
+      "lexile": [
+        1000,
+        1280
+      ],
+      "atos": [
+        6,
+        8.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_ted_talks",
+    "title": "TED Talks",
+    "aliases": [
+      "TED演讲"
+    ],
+    "parent_id": null,
+    "media_type": "video",
+    "metric_source": "estimated_media",
+    "genre": [
+      "academic",
+      "talks"
+    ],
+    "metrics": {
+      "lexile": [
+        1320,
+        1650
+      ],
+      "atos": [
+        9,
+        13
+      ]
+    }
+  },
+  {
+    "work_id": "ip_brown_bear",
+    "title": "Brown Bear, Brown Bear, What Do You See?",
+    "aliases": [
+      "棕熊棕熊你在看什么",
+      "棕熊"
+    ],
+    "parent_id": null,
+    "media_type": "picture_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "animals",
+      "rhyme"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.5,
+        1.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_dear_zoo",
+    "title": "Dear Zoo",
+    "aliases": [
+      "亲爱的动物园"
+    ],
+    "parent_id": null,
+    "media_type": "picture_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "animals",
+      "picture_book"
+    ],
+    "metrics": {
+      "lexile": [
+        0,
+        160
+      ],
+      "atos": [
+        0.6,
+        1.3
+      ]
+    }
+  },
+  {
+    "work_id": "ip_elephant_piggie",
+    "title": "Elephant & Piggie",
+    "aliases": [
+      "大象与小猪",
+      "小猪小象"
+    ],
+    "parent_id": null,
+    "media_type": "early_reader",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "humor",
+      "friendship"
+    ],
+    "metrics": {
+      "lexile": [
+        120,
+        340
+      ],
+      "atos": [
+        0.6,
+        1.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_fly_guy",
+    "title": "Fly Guy",
+    "aliases": [
+      "苍蝇小子"
+    ],
+    "parent_id": null,
+    "media_type": "bridge_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "humor",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        280,
+        460
+      ],
+      "atos": [
+        1.5,
+        2.3
+      ]
+    }
+  },
+  {
+    "work_id": "ip_mercy_watson",
+    "title": "Mercy Watson",
+    "aliases": [
+      "小猪梅西"
+    ],
+    "parent_id": null,
+    "media_type": "bridge_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "humor",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        450,
+        540
+      ],
+      "atos": [
+        2.5,
+        3.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_nate_the_great",
+    "title": "Nate the Great",
+    "aliases": [
+      "大侦探内特"
+    ],
+    "parent_id": null,
+    "media_type": "bridge_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "mystery"
+    ],
+    "metrics": {
+      "lexile": [
+        380,
+        540
+      ],
+      "atos": [
+        2,
+        2.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_magic_tree_house",
+    "title": "Magic Tree House",
+    "aliases": [
+      "神奇树屋"
+    ],
+    "parent_id": null,
+    "media_type": "chapter_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "adventure",
+      "history"
+    ],
+    "metrics": {
+      "lexile": [
+        450,
+        620
+      ],
+      "atos": [
+        2.6,
+        3.6
+      ]
+    }
+  },
+  {
+    "work_id": "ip_a_to_z_mysteries",
+    "title": "A to Z Mysteries",
+    "aliases": [
+      "A到Z神秘案件",
+      "A-Z神秘事件"
+    ],
+    "parent_id": null,
+    "media_type": "chapter_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "mystery"
+    ],
+    "metrics": {
+      "lexile": [
+        520,
+        650
+      ],
+      "atos": [
+        3.2,
+        4
+      ]
+    }
+  },
+  {
+    "work_id": "ip_my_weird_school",
+    "title": "My Weird School",
+    "aliases": [
+      "疯狂学校"
+    ],
+    "parent_id": null,
+    "media_type": "chapter_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "humor",
+      "school"
+    ],
+    "metrics": {
+      "lexile": [
+        550,
+        740
+      ],
+      "atos": [
+        3.2,
+        4.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_who_was",
+    "title": "Who Was?",
+    "aliases": [
+      "名人传记Who Was"
+    ],
+    "parent_id": null,
+    "media_type": "nonfiction_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "biography",
+      "nonfiction"
+    ],
+    "metrics": {
+      "lexile": [
+        600,
+        820
+      ],
+      "atos": [
+        3.8,
+        5.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_wimpy_kid",
+    "title": "Diary of a Wimpy Kid",
+    "aliases": [
+      "小屁孩日记"
+    ],
+    "parent_id": null,
+    "media_type": "chapter_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "humor",
+      "school"
+    ],
+    "metrics": {
+      "lexile": [
+        850,
+        1020
+      ],
+      "atos": [
+        5,
+        5.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_charlottes_web",
+    "title": "Charlotte's Web",
+    "aliases": [
+      "夏洛的网"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "classic",
+      "animals"
+    ],
+    "metrics": {
+      "lexile": [
+        680,
+        750
+      ],
+      "atos": [
+        4.4,
+        4.4
+      ]
+    }
+  },
+  {
+    "work_id": "ip_matilda",
+    "title": "Matilda",
+    "aliases": [
+      "玛蒂尔达"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "classic",
+      "humor"
+    ],
+    "metrics": {
+      "lexile": [
+        800,
+        880
+      ],
+      "atos": [
+        5,
+        5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_percy_jackson",
+    "title": "Percy Jackson & the Olympians",
+    "aliases": [
+      "波西杰克逊"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "fantasy",
+      "mythology"
+    ],
+    "metrics": {
+      "lexile": [
+        680,
+        820
+      ],
+      "atos": [
+        4.3,
+        4.7
+      ]
+    }
+  },
+  {
+    "work_id": "ip_harry_potter",
+    "title": "Harry Potter",
+    "aliases": [
+      "哈利波特",
+      "哈利·波特"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "fantasy",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        880,
+        1030
+      ],
+      "atos": [
+        5.5,
+        7.2
+      ]
+    }
+  },
+  {
+    "work_id": "ip_wonder",
+    "title": "Wonder",
+    "aliases": [
+      "奇迹男孩"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "realistic_fiction",
+      "school"
+    ],
+    "metrics": {
+      "lexile": [
+        790,
+        860
+      ],
+      "atos": [
+        4.8,
+        4.8
+      ]
+    }
+  },
+  {
+    "work_id": "ip_the_giver",
+    "title": "The Giver",
+    "aliases": [
+      "记忆传授人"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "dystopia",
+      "scifi"
+    ],
+    "metrics": {
+      "lexile": [
+        760,
+        860
+      ],
+      "atos": [
+        5.7,
+        5.7
+      ]
+    }
+  },
+  {
+    "work_id": "ip_hunger_games",
+    "title": "The Hunger Games",
+    "aliases": [
+      "饥饿游戏"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "dystopia",
+      "adventure"
+    ],
+    "metrics": {
+      "lexile": [
+        810,
+        920
+      ],
+      "atos": [
+        5.3,
+        5.6
+      ]
+    }
+  },
+  {
+    "work_id": "ip_1984",
+    "title": "1984",
+    "aliases": [
+      "一九八四"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "classic",
+      "dystopia"
+    ],
+    "metrics": {
+      "lexile": [
+        1090,
+        1150
+      ],
+      "atos": [
+        8.9,
+        8.9
+      ]
+    }
+  },
+  {
+    "work_id": "ip_mockingbird",
+    "title": "To Kill a Mockingbird",
+    "aliases": [
+      "杀死一只知更鸟"
+    ],
+    "parent_id": null,
+    "media_type": "novel",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "classic",
+      "drama"
+    ],
+    "metrics": {
+      "lexile": [
+        870,
+        1120
+      ],
+      "atos": [
+        5.6,
+        7.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_sapiens",
+    "title": "Sapiens: A Brief History of Humankind",
+    "aliases": [
+      "人类简史"
+    ],
+    "parent_id": null,
+    "media_type": "nonfiction_book",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "history",
+      "nonfiction"
+    ],
+    "metrics": {
+      "lexile": [
+        1180,
+        1320
+      ],
+      "atos": [
+        8.5,
+        9.5
+      ]
+    }
+  },
+  {
+    "work_id": "ip_economist",
+    "title": "The Economist",
+    "aliases": [
+      "经济学人"
+    ],
+    "parent_id": null,
+    "media_type": "periodical",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "news",
+      "economics"
+    ],
+    "metrics": {
+      "lexile": [
+        1320,
+        1600
+      ],
+      "atos": [
+        10,
+        13
+      ]
+    }
+  },
+  {
+    "work_id": "ip_new_yorker",
+    "title": "The New Yorker",
+    "aliases": [
+      "纽约客"
+    ],
+    "parent_id": null,
+    "media_type": "periodical",
+    "metric_source": "official_text_lexile",
+    "genre": [
+      "culture",
+      "journalism"
+    ],
+    "metrics": {
+      "lexile": [
+        1320,
+        1650
+      ],
+      "atos": [
+        10,
+        13
+      ]
+    }
+  }
+]

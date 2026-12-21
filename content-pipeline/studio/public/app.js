@@ -86,8 +86,24 @@ setInterval(() => {
     api("/scheduler/status").then(scheduler).catch(error);
 }, 5000);
 
+function referenceBinding() {
+  const binding = current.plan.referenceTrackBinding;
+  const tracks = pipeline.referenceTrackSummary;
+  return binding?.nodeId || binding?.series && binding.level ? binding : tracks.find(t => t.matched)?.binding ?? binding ?? tracks[0]?.binding;
+}
+
+function referencePanel() {
+  const b = referenceBinding();
+  const bound = b?.nodeId || b?.series && b.level;
+  const label = bound ? [b.series,b.level,b.nodeId] : [b ? "未命中" : "待匹配",
+    b?.suggestedTrack && "建议轨道 " + b.suggestedTrack,b?.suggestedAnchorId];
+  return `<p>参考图谱　${esc([b?.domain,...label,b?.source,b?.confidence,b?.reason].filter(Boolean).join(" · "))}
+    ${button("reference","修改参考绑定","",busy())}
+    ${button("confirmReference","确认并锁定","",busy() || !bound)}</p>`;
+}
+
 function workDetails() {
-  return `<tr class="detail"><td colspan="11"><table>
+  return `<tr class="detail"><td colspan="11">${drill.nodeType === "step3_reference_track_align" ? referencePanel() : ""}<table>
     <thead><tr><th>作品 ID</th><th>状态</th><th>进度</th><th>最近错误</th><th>正式产物</th><th>操作</th></tr></thead>
     <tbody>${nodes.map((n,i) => `<tr><td>${esc(n.workId ?? "系列")}</td><td>${badge(n.status,status[n.status])}</td>
       <td>${n.progressTotal == null ? "—" : n.progressDone + "/" + n.progressTotal}</td><td>${esc(n.lastError)}</td>
@@ -156,7 +172,7 @@ function render() {
   const rows = b.tasks.map(row).join("");
   $("#workspace").innerHTML = `<section><h2>${esc(p.title)} ${publishedEntry ? badge("completed","已发布") : ""}</h2>
     <p>${esc(p.seriesId)}　·　${p.genre}　·　${esc(p.sourceRoots.join(" / ") || p.legacyAdapter?.preparedRelDir)}</p>
-    ${reviewSummary(p)}
+    ${referencePanel()}${reviewSummary(p)}
     ${historical ? `<p>已发布版本 · ${publishedEntry.worksCount} 部作品 · ${publishedEntry.lessonsCount} 节课 · ${publishedEntry.exerciseSetsCount} 套练习。下方任务仅用于重新构建。</p>` : ""}
     <div class="actions">${button("all","按顺序运行全部就绪","",busy() || !b.tasks.some(t => t.status === "ready" && t.taskId !== "publish_incremental"),"primary")}
     ${button("selected","运行勾选任务","",busy() || !selected.size)}${button("edit","编辑 series-plan.json","",busy())}
@@ -251,6 +267,24 @@ async function save(plan) {
 async function click(act, id) {
   const plan = current?.plan;
   switch (act) {
+    case "reference": {
+      const { tracks } = await api("/reference-tracks?subjectId=" + encodeURIComponent(plan.subjectId));
+      if (plan.seriesKey !== key) return;
+      const binding = referenceBinding();
+      const groups = tracks.map(t => `<optgroup label="${esc(t.domain + " · " + t.trackAStandard + " / " + t.trackBStandard)}">
+        ${t.nodes.map(n => `<option data-domain="${esc(t.domain)}" value="${esc(n.id)}"
+          ${binding?.domain === t.domain && binding.nodeId === n.id ? "selected" : ""}>
+          ${esc([n.series,n.title,n.levels.join(" / "),n.track,n.anchors.join(", "),n.id].filter(Boolean).join(" · "))}</option>`).join("")}
+        </optgroup>`).join("");
+      return modal("reference","修改参考绑定",`<label>参考节点<select required name="nodeId">
+        <option value="">${groups ? "请选择参考节点" : "此学科暂无参考图谱"}</option>${groups}</select></label>
+        <label><input type="checkbox" name="lock" checked>确认并锁定</label>`);
+    }
+    case "confirmReference": {
+      const { domain, nodeId, series, level } = referenceBinding();
+      await api(endpoint("reference-track"),"PUT",{ domain,nodeId,series,level,lock:true });
+      return refresh();
+    }
     case "drill": {
       const { stage, nodeType } = pipeline.summaries[id];
       nodes = undefined;
@@ -300,6 +334,13 @@ async function click(act, id) {
 }
 async function submit() {
   switch (dialog.dataset.kind) {
+    case "reference": {
+      const option = fields.querySelector("select").selectedOptions[0];
+      await api(endpoint("reference-track"),"PUT",{ domain:option.dataset.domain,nodeId:option.value,
+        lock:fields.querySelector("[name=lock]").checked });
+      await refresh();
+      break;
+    }
     case "edit": {
       const plan = JSON.parse($("textarea").value);
       if ($("#clearBlocks")?.checked) plan.reviewFlags = plan.reviewFlags.filter(f => f.severity !== "block");

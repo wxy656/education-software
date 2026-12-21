@@ -1,15 +1,19 @@
 {
   "schema_meta": {
-    "version": "2.1",
+    "version": "3.0",
     "domain": "english_k12",
     "subject": "english",
     "track_a_standard": "CEFR",
     "track_b_standard": "InputDifficultyBand",
     "metric_priority": [
+      "lexile_audio",
       "lexile",
       "headwords",
       "atos"
-    ]
+    ],
+    "metric_aliases": {
+      "lexile_audio": "lexile"
+    }
   },
   "series_aliases": {
     "Cambridge English Qualifications": [
@@ -133,6 +137,16 @@
       "牛津书虫",
       "书虫"
     ],
+    "I Can Read!": [
+      "I Can Read",
+      "ICR",
+      "汪培珽I Can Read"
+    ],
+    "Scholastic Branches": [
+      "Branches",
+      "学乐树枝系列",
+      "树枝系列"
+    ],
     "McGraw-Hill Wonders": [
       "Wonders",
       "加州语文"
@@ -152,20 +166,11 @@
     ],
     "Little Fox": [
       "LF",
+      "小狐狸",
       "小狐狸动画"
     ],
-    "Authentic Literature": [
-      "课外书",
-      "章节书",
-      "原版书",
-      "外刊",
-      "Extracurricular Reading"
-    ],
-    "Authentic Video": [
-      "原版动画",
-      "纪录片",
-      "播客",
-      "英文动画"
+    "Listenwise": [
+      "Listenwise Podcasts"
     ]
   },
   "track_a_anchors": [
@@ -253,7 +258,7 @@
           160
         ],
         "atos": [
-          0.0,
+          0,
           0.9
         ]
       },
@@ -270,8 +275,8 @@
           420
         ],
         "atos": [
-          1.0,
-          2.0
+          1,
+          2
         ]
       },
       "basis": "CCSS Grade 1 (Early-Mid)"
@@ -287,7 +292,7 @@
           540
         ],
         "atos": [
-          2.0,
+          2,
           2.5
         ]
       },
@@ -355,8 +360,8 @@
           1320
         ],
         "atos": [
-          7.0,
-          9.0
+          7,
+          9
         ]
       },
       "basis": "MetaMetrics CEFR B2 Band (1095L-1320L)"
@@ -372,8 +377,8 @@
           1800
         ],
         "atos": [
-          9.0,
-          13.0
+          9,
+          13
         ]
       },
       "basis": "MetaMetrics CEFR C1-C2 Band (1325L+)"
@@ -409,15 +414,16 @@
     "track_b_mount_overlap_threshold": 0.25,
     "track_b_peer_iou_threshold": 0.2,
     "weights": {
-      "next_level": 1.0,
-      "same_stage_same_tier": 1.0,
+      "next_level": 1,
+      "same_stage_same_tier": 1,
       "same_stage_diff_tier": 0.85,
       "adjacent_stage_up": 0.6,
       "adjacent_stage_down": 0.45,
-      "cross_track_primary": 1.0,
+      "cross_track_primary": 1,
       "cross_track_primary_tier_secondary": 0.85,
       "cross_track_adjacent": 0.5,
-      "terminal_transition": 0.9
+      "terminal_transition": 0.9,
+      "child_of": 1
     }
   },
   "terminal_transitions": [
@@ -458,23 +464,28 @@
     },
     {
       "from": "heinemann_g2",
-      "to": "extra_early_chapters",
-      "note": "Heinemann Leveled Readers G2 完结衔接初章书 (Magic Tree House 等)"
+      "to": "ip_magic_tree_house",
+      "note": "Heinemann Leveled Readers G2 完结衔接初章书 Magic Tree House"
     },
     {
       "from": "ort_s8_9",
-      "to": "extra_middle_chapters",
-      "note": "Oxford Reading Tree 主线完结衔接中章书"
+      "to": "ip_wimpy_kid",
+      "note": "Oxford Reading Tree 主线完结衔接中章书 Diary of a Wimpy Kid"
     },
     {
       "from": "raz_grade5_plus",
-      "to": "extra_classics",
-      "note": "Reading A-Z X-Z2 完结脱离分级读物，进入无删减原版文学与社科"
+      "to": "ip_1984",
+      "note": "Reading A-Z X-Z2 完结脱离分级读物，进入无删减原版经典"
     },
     {
       "from": "wonders_g6",
       "to": "studysync_g7_10",
       "note": "McGraw-Hill Wonders Grade 6 完结衔接 StudySync Grades 7-10"
+    },
+    {
+      "from": "lf_9",
+      "to": "listenwise_medium",
+      "note": "Little Fox Level 9 通关后衔接 Listenwise 官方听力蓝思播客课程"
     }
   ]
 }

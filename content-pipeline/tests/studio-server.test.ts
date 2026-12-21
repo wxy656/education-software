@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,19 @@ async function fixture(t: TestContext, extra = {}) {
 }
 const board = "/series/demo/board", save = "/series/demo/plan", run = "/series/demo/run";
 const task = (data: { board: { tasks: TargetTaskItem[] } }, id: string) => data.board.tasks.find(t => t.taskId === id)!;
+
+test("工作台预览并强制清理单系列媒体缓存", async t => {
+  const { runtimeDir, request } = await fixture(t);
+  const file = join(runtimeDir, "studio/demo/reader-packs/book.json");
+  writeJson(file, {});
+  const endpoint = "/series/demo/clean-cache";
+  const preview = await request(endpoint, "POST", { dryRun: true, force: true });
+  assert.deepEqual(preview.removedPaths, ["reader-packs"]);
+  assert.ok(existsSync(file));
+  const result = await request(endpoint, "POST", { force: true });
+  assert.equal(result.freedBytes, preview.freedBytes);
+  assert.ok(!existsSync(file));
+});
 
 test("工作台静态资源和实际监听端口", async t => {
   const { url, preparedDir, request } = await fixture(t);
@@ -106,6 +119,7 @@ test("确认与跳过补全、结构核对落盘、前置执行器挂接和下�
   const job = await request(run,"POST",{ taskIds:["extract_reader_pages","confirm_structure"] },202);
   assert.equal(job.taskIds[0],"confirm_structure");
   await request(run,"POST",{ mode:"all_ready" },409);
+  await request("/series/demo/clean-cache", "POST", {}, 409);
   release();
   assert.equal((await wait(job.jobId)).status,"completed");
   const state = readJson<Record<string,{status:string}>>(join(dir,"task-state.json"));
