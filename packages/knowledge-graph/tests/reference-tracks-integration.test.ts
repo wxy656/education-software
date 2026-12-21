@@ -109,6 +109,25 @@ test("matches titles, compact series IDs, unique level names and explicit overri
   assert.equal(locked.manualLocked, true);
 });
 
+test("persists objective and modality-adjusted anchors for a matched work", t => {
+  const { kg } = new ReferenceTrackRegistry().discover().getByDomain("english_k12")!;
+  const match = matchSeriesToReferenceTrack({ ...pu, title: "小猪佩奇", seriesId: "series:peppa_s1" }, kg)!;
+  assert.equal(match.modality, "audiovisual");
+  assert.equal(match.modalityShift, 100);
+  assert.deepEqual(match.alignedMetrics, { lexile: [150, 350], atos: [1.2, 2.2] });
+  assert.deepEqual(match.alignedAnchors, [{ anchor_id: "R2", score: 0.95, metric: "lexile" }]);
+  assert.deepEqual(match.mountedAnchors, kg.resourceToTrackB.get("ip_peppa_pig"));
+  const pkg = assembleKnowledgeGraphPackage({ taxonomies: DEFAULT_ENGLISH_TAXONOMIES, seriesGraphs: [] });
+  const client = new SqliteKnowledgeGraphClient(writeKnowledgeGraphSqlite(":memory:", pkg, [match]));
+  t.after(() => client.close());
+  const [stored] = client.getSeriesReferenceAlignments(match.seriesId);
+  assert.equal(stored.modality, match.modality);
+  assert.equal(stored.modalityShift, match.modalityShift);
+  assert.deepEqual(stored.alignedMetrics, match.alignedMetrics);
+  assert.deepEqual(stored.alignedAnchors, match.alignedAnchors);
+  assert.deepEqual(stored.mountedAnchors, match.mountedAnchors);
+});
+
 test("writes multiple domains per series and upgrades a legacy database idempotently", t => {
   const registry = new ReferenceTrackRegistry().discover();
   const first = matchSeriesToReferenceTrack(pu, registry.getByDomain("english_k12")!.kg)!;

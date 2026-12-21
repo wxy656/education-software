@@ -15,6 +15,12 @@
 
 A 轨资源通过 `anchor_id` 或 `anchor_ids` 绑定锚点。B 轨资源和独立作品优先使用显式锚点，否则按 `metric_priority` 选择可用的 `metrics` 区间。可用 `metric_aliases` 声明共享标尺，挂载和同轨 IoU 都遵循该配置。`metric_source` 记录指标来源。推荐可按 `AlignFilter` 的 `domains`、`tags` 和 `categories` 筛选。
 
+## 输入模态偏移
+
+领域可在 `mapping_rules.json` 中配置 `modality_config`。`category_to_modality` 将 B 轨资源的 `category` 和作品的 `media_type` 映射到 `reading`、`audio_only` 或 `audiovisual`。`metric_shifts` 按共享标尺和模态指定从指标区间两端减去的数值。英语 K-12 的 `lexile` 标尺分别减去 0、60、100，`lexile_audio` 共用该规则，`atos` 保持原值。
+
+配置后，推荐默认使用 `aligned_metrics` 和 `aligned_anchors`。子作品按自身模态调整继承的指标。原始指标、`mounted_anchors` 和导出的 `BELONGS_TO` 边保持客观值。`AlignFilter` 可用 `applyModalityShift: false` 关闭偏移，或用 `modalityShiftOverride: { audiovisual: 0 }` 仅覆盖本次查询中已配置标尺的视听偏移。未配置的领域沿用客观对齐。
+
 ## 英语 K-12 v3.0
 
 `english/` 含 39 个系列、194 个资源、45 部子作品和 43 部独立作品。加上 7 个 CEFR 锚点和 8 个 R1–R8 输入难度锚点，共 297 个节点、535 条显式边。Little Fox 覆盖 1–9 级。Listenwise 优先使用官方听力蓝思 `lexile_audio`，通过别名与 `lexile` 共用标尺。

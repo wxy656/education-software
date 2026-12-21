@@ -15,6 +15,32 @@
       "lexile_audio": "lexile"
     }
   },
+  "modality_config": {
+    "metric_shifts": {
+      "lexile": { "reading": 0, "audio_only": 60, "audiovisual": 100 }
+    },
+    "category_to_modality": {
+      "graded_reader": "reading",
+      "ela_main": "reading",
+      "vocab": "reading",
+      "picture_book": "reading",
+      "early_reader": "reading",
+      "graded_book": "reading",
+      "bridge_book": "reading",
+      "chapter_book": "reading",
+      "novel": "reading",
+      "nonfiction_book": "reading",
+      "periodical": "reading",
+      "graded_audiobook": "audio_only",
+      "audiobook": "audio_only",
+      "graded_podcast": "audio_only",
+      "graded_animation": "audiovisual",
+      "animation": "audiovisual",
+      "tv_series": "audiovisual",
+      "video": "audiovisual",
+      "documentary": "audiovisual"
+    }
+  },
   "series_aliases": {
     "Cambridge English Qualifications": [
       "Cambridge Exams",

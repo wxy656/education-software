@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DualTrackKG, type DualTrackBundle, type MountedTrackBAnchor } from "./dual-track-kg.js";
+import { DualTrackKG, intervalIoU, type DualTrackBundle, type MountedTrackBAnchor } from "./dual-track-kg.js";
 
 const baseDir = dirname(fileURLToPath(import.meta.url));
 const k12RulesPath = resolve(baseDir, "english/mapping_rules.json");
@@ -61,6 +61,69 @@ describe("DualTrackKG — English K-12 dataset", () => {
     assert.equal(audio.source.metric_source, "official_audio_lexile");
     assert.deepEqual((audio.mounted_anchors as MountedTrackBAnchor[]).map(m => [m.anchor_id, m.metric]),
       [["R5", "lexile_audio"], ["R6", "lexile_audio"]]);
+  });
+
+  it("keeps objective metrics and mounts while aligning works and audio resources", () => {
+    for (const [id, raw, shifted, originalBands, bands] of [
+      ["ip_peppa_pig", [250, 450], [150, 350], ["R2", "R3"], ["R2"]],
+      ["lf_wizard_and_cat", [350, 450], [250, 350], ["R2", "R3"], ["R2"]],
+      ["ip_bluey", [280, 480], [180, 380], ["R2", "R3"], ["R2"]],
+      ["lf_rocket_girl", [450, 550], [350, 450], ["R3"], ["R2", "R3"]],
+      ["lf_journey_to_the_west", [550, 700], [450, 600], ["R4"], ["R3", "R4"]],
+      ["lf_9", [800, 1000], [740, 940], ["R5", "R6"], ["R4", "R5"]],
+      ["listenwise_medium", [750, 1150], [690, 1090], ["R5", "R6"], ["R4", "R5", "R6"]],
+    ] as const) {
+      const r = kg.query(id);
+      assert.ok(r.query_type !== "series_overview");
+      const metrics = r.query_type === "resource" ? r.source.metrics : r.effective_metrics;
+      assert.deepEqual(metrics?.lexile, raw);
+      assert.deepEqual(r.aligned_metrics?.lexile, shifted);
+      assert.deepEqual(r.aligned_metrics?.atos, metrics?.atos);
+      assert.equal(r.modality, raw[0] - shifted[0] === 60 ? "audio_only" : "audiovisual");
+      assert.equal(r.modality_shift, raw[0] - shifted[0]);
+      assert.deepEqual((r.mounted_anchors as MountedTrackBAnchor[]).map(m => m.anchor_id), originalBands);
+      assert.deepEqual(r.aligned_anchors?.map(m => m.anchor_id), bands);
+    }
+    const audio = kg.alignResource("listenwise_medium");
+    assert.deepEqual(audio.aligned_metrics?.lexile_audio, [690, 1090]);
+    assert.ok(audio.aligned_anchors?.every(m => m.metric === "lexile_audio"));
+    const graph = kg.exportGraph();
+    assert.equal(graph.nodes.find(n => n.id === "lf_wizard_and_cat")?.modality, "audiovisual");
+    assert.equal(graph.nodes.find(n => n.id === "lf_9")?.modality, "audio_only");
+    assert.deepEqual(graph.edges.filter(e => e.source === "ip_peppa_pig" && e.type === "BELONGS_TO")
+      .map(e => e.target), ["R2", "R3"]);
+  });
+
+  it("ranks PU 3 animations by aligned bands and preserves same-modality IoU", () => {
+    const categories = ["animation", "graded_animation"];
+    const items = kg.alignByLevel("PU", "3", { categories }).cross_track_aligned;
+    assert.deepEqual(items.slice(0, 3).map(x => x.id), ["ip_magic_school_bus", "lf_5", "ip_wild_kratts"]);
+    const peppa = items.find(x => x.id === "ip_peppa_pig")!;
+    assert.deepEqual([peppa.via_anchor, peppa.modality, peppa.modality_shift], ["R2", "audiovisual", 100]);
+    assert.deepEqual(peppa.metrics?.lexile, [250, 450]);
+    assert.deepEqual(peppa.aligned_metrics?.lexile, [150, 350]);
+    for (const [id, other] of [["ip_peppa_pig", "ip_bluey"], ["ip_bluey", "ip_peppa_pig"]]) {
+      const source = kg.alignWork(id);
+      const peer = source.same_track_peers.find(p => p.id === other)!;
+      assert.equal(intervalIoU(source.aligned_metrics!.lexile, peer.aligned_metrics!.lexile).toFixed(4), "0.7391");
+      assert.deepEqual([peer.offset, peer.weight, peer.modality_shift], [0, 0.896, 100]);
+    }
+  });
+
+  it("isolates disabled and overridden shifts from default alignment", () => {
+    const off = { applyModalityShift: false };
+    const zero = { modalityShiftOverride: { audiovisual: 0, audio_only: 0 } };
+    const raw = kg.alignWork("ip_peppa_pig", off);
+    assert.equal(raw.modality_shift, 0);
+    assert.deepEqual(raw.aligned_metrics, raw.effective_metrics);
+    assert.deepEqual(raw.aligned_anchors, raw.mounted_anchors);
+    assert.deepEqual(kg.alignWork("ip_peppa_pig", zero), raw);
+    const pu = kg.alignByLevel("PU", "3", off);
+    assert.deepEqual(kg.alignByLevel("PU", "3", zero), pu);
+    assert.equal(pu.cross_track_aligned.find(x => x.id === "ip_peppa_pig")?.via_anchor, "R3");
+    const large = kg.alignWork("ip_sss", { modalityShiftOverride: { audiovisual: 1000 } });
+    assert.deepEqual(large.aligned_metrics, { lexile: [0, 1], atos: [0.1, 0.7] });
+    assert.deepEqual(kg.alignWork("ip_sss").aligned_metrics?.lexile, [0, 20]);
   });
 
   it("matches baseline alignment for Track A and Track B alias queries", () => {
@@ -218,6 +281,41 @@ describe("DualTrackKG — Generic abstractions (adult/business, sparsity, single
       businessOnly.cross_track_aligned.map((a) => a.id),
       ["bbc_work_podcast"],
     );
+  });
+
+  it("shifts custom scales by child media type and validates modality rules", () => {
+    const bundle: DualTrackBundle = {
+      ...businessBundle,
+      schema_meta: { ...businessBundle.schema_meta, domain: "japanese_audio", subject: "japanese",
+        metric_aliases: { spoken: "headwords" } },
+      modality_config: {
+        metric_shifts: { headwords: { audio_only: 600 } },
+        category_to_modality: { graded_reader: "reading", podcast: "audio_only", narration: "audio_only", talk: "audio_only" },
+      },
+      works: [
+        { work_id: "child", title: "朗読", parent_id: "cambridge_reader_l3", media_type: "narration" },
+        { work_id: "speech", title: "会話", parent_id: null, media_type: "talk", metrics: { spoken: [1200, 1400] } },
+      ],
+    };
+    const kg = new DualTrackKG(bundle);
+    assert.deepEqual(kg.validateData(), []);
+    const child = kg.alignWork("child");
+    assert.deepEqual(child.effective_metrics, { headwords: [1200, 1400] });
+    assert.deepEqual(child.aligned_metrics, { headwords: [600, 800] });
+    assert.deepEqual(child.aligned_anchors?.map(m => m.anchor_id), ["R3"]);
+    assert.equal(child.same_track_peers.find(p => p.id === "speech")?.weight, 1);
+    assert.deepEqual(kg.alignWork("speech").aligned_metrics, { spoken: [600, 800] });
+    assert.deepEqual(kg.alignResource("bbc_work_podcast").aligned_anchors, [{ anchor_id: "R5", score: 1 }]);
+    const plain = new DualTrackKG(businessBundle);
+    assert.ok(!("modality" in plain.alignResource("cambridge_reader_l3")));
+    assert.ok(plain.exportGraph().nodes.every(n => !("modality" in n)));
+    const errors = new DualTrackKG({ ...bundle, modality_config: {
+      category_to_modality: { graded_reader: "reading", podcast: "invalid" as never },
+      metric_shifts: { headwords: { audio_only: Infinity, reading: NaN } },
+    } }).validateData();
+    for (const key of ["bbc_work_podcast", "child", "speech", "headwords.audio_only", "headwords.reading"]) {
+      assert.ok(errors.some(error => error.includes(key)));
+    }
   });
 
   it("supports optional works, aliased metrics, filters and transitions in a business bundle", () => {

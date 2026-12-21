@@ -114,7 +114,15 @@ export type WorkUnit = WorkBrief & { tags?: string[]; domain?: string } & (
   | { parent_id: null; metrics?: MetricsMap; anchor_id?: string; anchor_ids?: string[]; metric_source?: string }
 );
 
+export type InputModality = "reading" | "audio_only" | "audiovisual";
+
+export interface ModalityConfig {
+  metric_shifts: Record<string, Partial<Record<InputModality, number>>>;
+  category_to_modality: Record<string, InputModality>;
+}
+
 export interface MappingRules {
+  modality_config?: ModalityConfig;
   schema_meta: SchemaMeta;
   series_aliases?: Record<string, string[]>;
   track_a_anchors: TrackAAnchor[];
@@ -131,6 +139,8 @@ export interface DualTrackBundle extends MappingRules {
 }
 
 export interface AlignFilter {
+  applyModalityShift?: boolean;
+  modalityShiftOverride?: Partial<Record<InputModality, number>>;
   domains?: readonly string[];
   tags?: readonly string[];
   categories?: readonly string[];
@@ -162,7 +172,23 @@ export interface TrackAPeerItem {
   tags?: string[];
 }
 
-export interface TrackBPeerItem {
+interface ModalityMetrics {
+  modality?: InputModality;
+  modality_shift?: number;
+  aligned_metrics?: MetricsMap;
+}
+
+interface ModalityAlignment extends ModalityMetrics {
+  aligned_anchors?: MountedTrackBAnchor[];
+}
+
+interface TrackBIndex {
+  alignedMetrics?: Map<string, ModalityMetrics>;
+  alignedTrackB: Map<string, MountedTrackBAnchor[]>;
+  trackBToAligned: Map<string, Array<{ id: string; score: number; metric?: string }>>;
+}
+
+export interface TrackBPeerItem extends ModalityMetrics {
   entity_type?: "Resource" | "Work";
   metric_source?: string;
   id: string;
@@ -176,7 +202,8 @@ export interface TrackBPeerItem {
   tags?: string[];
 }
 
-export interface CrossTrackAlignedItem {
+export interface CrossTrackAlignedItem extends ModalityMetrics {
+  metrics?: MetricsMap;
   entity_type?: "Resource" | "Work";
   metric_source?: string;
   id: string;
@@ -190,7 +217,7 @@ export interface CrossTrackAlignedItem {
   tags?: string[];
 }
 
-export interface AlignmentResult {
+export interface AlignmentResult extends ModalityAlignment {
   query_type: "resource";
   children_works?: WorkBrief[];
   source: ResourceUnit;
@@ -208,7 +235,7 @@ export interface AlignmentResult {
   };
 }
 
-export interface WorkAlignmentResult {
+export interface WorkAlignmentResult extends ModalityAlignment {
   query_type: "child_work" | "standalone_work";
   work: WorkUnit;
   inherited_parent?: ResourceUnit;
@@ -320,6 +347,13 @@ function compareByWeightOffsetTitle(
   return a.title < b.title ? -1 : a.title > b.title ? 1 : 0;
 }
 
+function shiftInterval(interval: MetricInterval, shift: number): MetricInterval {
+  if (shift === 0) return interval;
+  const [lo, hi] = interval;
+  const nextLo = Math.max(0, lo - shift);
+  return [nextLo, Math.max(nextLo + 1, hi - shift)];
+}
+
 export class DualTrackKG {
   readonly schemaMeta: SchemaMeta;
   readonly rules: MappingRules;
@@ -340,8 +374,12 @@ export class DualTrackKG {
 
   readonly trackAToResources = new Map<string, string[]>();
   readonly resourceToTrackA = new Map<string, string[]>();
-  readonly trackBToResources = new Map<string, Array<{ id: string; score: number; metric?: string }>>();
+  readonly trackBToResources: TrackBIndex["trackBToAligned"] = new Map();
   readonly resourceToTrackB = new Map<string, MountedTrackBAnchor[]>();
+  private readonly objectiveIndex: TrackBIndex = {
+    alignedTrackB: this.resourceToTrackB, trackBToAligned: this.trackBToResources,
+  };
+  private readonly defaultAlignedIndex: TrackBIndex;
   readonly crossTrackEdges: CrossTrackEdge[] = [];
   readonly nextLevelMap = new Map<string, string[]>();
   readonly terminalMap = new Map<string, TerminalTransition[]>();
@@ -414,6 +452,7 @@ export class DualTrackKG {
 
     this.buildLookupIndex();
     this.mountResources();
+    this.defaultAlignedIndex = bundle.modality_config ? this.buildAlignedIndex() : this.objectiveIndex;
     this.buildCrossTrackEdges();
     this.buildSeriesChains();
     this.buildTerminalTransitions();
@@ -430,12 +469,41 @@ export class DualTrackKG {
     return [...prioritized, ...remaining];
   }
 
+  private canonicalMetricScale(key: string): string {
+    return this.schemaMeta.metric_aliases?.[key] ?? key;
+  }
+
   private metricKey(metrics: MetricsMap | undefined, key: string): string | undefined {
     if (!metrics) return undefined;
-    const aliases = this.schemaMeta.metric_aliases;
-    if (!aliases) return metrics[key] == null ? undefined : key;
-    const scale = aliases[key] ?? key;
-    return this.getMetricOrder(metrics).find(k => (aliases[k] ?? k) === scale);
+    if (!this.schemaMeta.metric_aliases) return metrics[key] == null ? undefined : key;
+    const scale = this.canonicalMetricScale(key);
+    return this.getMetricOrder(metrics).find(k => this.canonicalMetricScale(k) === scale);
+  }
+
+  private resolveModality(category: string) {
+    return this.rules.modality_config?.category_to_modality[category];
+  }
+
+  private getMetricShift(key: string, modality?: InputModality, filter?: AlignFilter): number {
+    if (!modality || filter?.applyModalityShift === false) return 0;
+    const shifts = this.rules.modality_config!.metric_shifts[this.canonicalMetricScale(key)];
+    return shifts ? filter?.modalityShiftOverride?.[modality] ?? shifts[modality] ?? 0 : 0;
+  }
+
+  private primaryMetric(metrics: MetricsMap) {
+    return this.getMetricOrder(metrics).find(key =>
+      this.rules.track_b_anchors.some(anchor => this.metricKey(anchor.metrics, key) !== undefined),
+    );
+  }
+
+  private computeAlignedMetrics(metrics: MetricsMap | undefined, modality?: InputModality, filter?: AlignFilter): ModalityMetrics {
+    if (!modality) return {};
+    if (!metrics) return { modality, modality_shift: 0 };
+    const primary = this.primaryMetric(metrics);
+    const aligned_metrics = Object.fromEntries(Object.entries(metrics).map(([key, interval]) =>
+      [key, shiftInterval(interval, this.getMetricShift(key, modality, filter))],
+    ));
+    return { modality, modality_shift: primary ? this.getMetricShift(primary, modality, filter) : 0, aligned_metrics };
   }
 
   private sharedIoU(a?: MetricsMap, b?: MetricsMap): number | undefined {
@@ -453,6 +521,21 @@ export class DualTrackKG {
   validateData(): string[] {
     const errors: string[] = [];
     const seenIds = new Set<string>();
+    const config = this.rules.modality_config;
+    if (config) {
+      const checkModality = (id: string, category: string) => {
+        if (!["reading", "audio_only", "audiovisual"].includes(config.category_to_modality[category])) {
+          errors.push(`${id} 的 category_to_modality 映射缺失或非法: ${category}`);
+        }
+      };
+      for (const r of this.entities.values()) if (r.track === "B") checkModality(r.id, r.category);
+      for (const w of this.worksList) if (w.parent_id !== null) checkModality(w.work_id, w.media_type);
+      for (const [scale, shifts] of Object.entries(config.metric_shifts)) {
+        for (const [key, shift] of Object.entries(shifts)) {
+          if (!Number.isFinite(shift)) errors.push(`metric_shifts.${scale}.${key} 必须为有限数字`);
+        }
+      }
+    }
 
     for (const id of [
       ...this.rules.track_a_anchors.map(a => a.id), ...this.rules.track_b_anchors.map(a => a.id),
@@ -615,8 +698,6 @@ export class DualTrackKG {
   // 2. Dynamic mounting onto Track A / Track B anchors
   // ------------------------------------------------------------------
   private mountResources(): void {
-    const threshold = this.cfg.track_b_mount_overlap_threshold;
-
     for (const r of this.entities.values()) {
       if (r.track === "A") {
         const resolvedIds: string[] = [];
@@ -630,51 +711,68 @@ export class DualTrackKG {
         }
         this.resourceToTrackA.set(r.id, resolvedIds);
       } else {
-        const explicitAnchors = resourceAnchorRefs(r).filter((id) => this.trackBById.has(id));
-        if (explicitAnchors.length > 0) {
-          const mounted = explicitAnchors.map<MountedTrackBAnchor>((anchor_id) => ({ anchor_id, score: 1.0 }));
-          this.recordTrackBMounts(r.id, mounted);
-          continue;
-        }
-
-        if (!r.metrics) continue;
-        const metricKey = this.getMetricOrder(r.metrics).find((key) =>
-          this.rules.track_b_anchors.some((anchor) => this.metricKey(anchor.metrics, key) !== undefined),
-        );
-        if (!metricKey) continue;
-
-        const resInterval = r.metrics[metricKey];
-        const resSpan = Math.max(1.0, resInterval[1] - resInterval[0]);
-        const candidates: MountedTrackBAnchor[] = [];
-
-        for (const anchor of this.rules.track_b_anchors) {
-          const key = this.metricKey(anchor.metrics, metricKey);
-          if (!key) continue;
-          const bandInterval = anchor.metrics![key];
-          const ov = intervalOverlap(resInterval, bandInterval);
-          const bandSpan = Math.max(1.0, bandInterval[1] - bandInterval[0]);
-          const score = Math.max(ov / resSpan, ov / bandSpan);
-          if (score > 0) {
-            candidates.push({ anchor_id: anchor.id, score: roundTo(score, 3), metric: metricKey });
-          }
-        }
-
-        let mounted = candidates.filter((c) => c.score >= threshold);
-        if (mounted.length === 0 && candidates.length > 0) {
-          mounted = [candidates.reduce((best, cur) => (cur.score > best.score ? cur : best))];
-        }
-        this.recordTrackBMounts(r.id, mounted);
+        const mounted = this.mountTrackBMetrics(r, r.metrics);
+        this.recordTrackBMounts(this.objectiveIndex, r.id, mounted);
       }
     }
   }
 
-  private recordTrackBMounts(resId: string, mounted: MountedTrackBAnchor[]): void {
-    this.resourceToTrackB.set(resId, mounted);
-    for (const m of mounted) {
-      const list = this.trackBToResources.get(m.anchor_id) ?? [];
-      list.push({ id: resId, score: m.score, metric: m.metric });
-      this.trackBToResources.set(m.anchor_id, list);
+  private mountTrackBMetrics(res: ResourceUnit, metrics?: MetricsMap): MountedTrackBAnchor[] | undefined {
+    const explicit = resourceAnchorRefs(res).filter(id => this.trackBById.has(id));
+    if (explicit.length) return explicit.map(anchor_id => ({ anchor_id, score: 1 }));
+    if (!metrics) return;
+    const metricKey = this.primaryMetric(metrics);
+    if (!metricKey) return;
+
+    const threshold = this.cfg.track_b_mount_overlap_threshold;
+    const resInterval = metrics[metricKey];
+    const resSpan = Math.max(1.0, resInterval[1] - resInterval[0]);
+    const candidates: MountedTrackBAnchor[] = [];
+
+    for (const anchor of this.rules.track_b_anchors) {
+      const key = this.metricKey(anchor.metrics, metricKey);
+      if (!key) continue;
+      const bandInterval = anchor.metrics![key];
+      const ov = intervalOverlap(resInterval, bandInterval);
+      const bandSpan = Math.max(1.0, bandInterval[1] - bandInterval[0]);
+      const score = Math.max(ov / resSpan, ov / bandSpan);
+      if (score > 0) {
+        candidates.push({ anchor_id: anchor.id, score: roundTo(score, 3), metric: metricKey });
+      }
     }
+
+    let mounted = candidates.filter((c) => c.score >= threshold);
+    if (mounted.length === 0 && candidates.length > 0) {
+      mounted = [candidates.reduce((best, cur) => (cur.score > best.score ? cur : best))];
+    }
+    return mounted;
+  }
+
+  private recordTrackBMounts(index: TrackBIndex, resId: string, mounted?: MountedTrackBAnchor[]): void {
+    if (!mounted) return;
+    index.alignedTrackB.set(resId, mounted);
+    for (const m of mounted) {
+      const list = index.trackBToAligned.get(m.anchor_id) ?? [];
+      list.push({ id: resId, score: m.score, metric: m.metric });
+      index.trackBToAligned.set(m.anchor_id, list);
+    }
+  }
+
+  private buildAlignedIndex(filter?: AlignFilter): TrackBIndex {
+    const alignedMetrics = new Map<string, ModalityMetrics>();
+    const index: TrackBIndex = { alignedMetrics, alignedTrackB: new Map(), trackBToAligned: new Map() };
+    for (const res of this.entities.values()) {
+      if (res.track !== "B") continue;
+      const aligned = this.computeAlignedMetrics(res.metrics, this.resolveModality(res.category), filter);
+      alignedMetrics.set(res.id, aligned);
+      this.recordTrackBMounts(index, res.id, this.mountTrackBMetrics(res, aligned.aligned_metrics));
+    }
+    return index;
+  }
+
+  private trackBIndex(filter?: AlignFilter): TrackBIndex {
+    if (!this.rules.modality_config || filter?.applyModalityShift === false) return this.objectiveIndex;
+    return filter?.modalityShiftOverride ? this.buildAlignedIndex(filter) : this.defaultAlignedIndex;
   }
 
   // ------------------------------------------------------------------
@@ -861,14 +959,28 @@ export class DualTrackKG {
     });
   }
 
-  private alignTrackB(res: ResourceUnit, filter?: AlignFilter) {
+  private alignedInfo(res: ResourceUnit, index: TrackBIndex): ModalityMetrics {
+    if (index.alignedMetrics) return index.alignedMetrics.get(res.id)!;
+    const modality = this.resolveModality(res.category);
+    return modality ? { modality, modality_shift: 0, ...(res.metrics && { aligned_metrics: res.metrics }) } : {};
+  }
+
+  private alignTrackB(res: ResourceUnit, filter?: AlignFilter, category = res.category) {
     const resId = res.id;
+    const index = this.trackBIndex(filter);
+    const modality = this.resolveModality(category);
+    const sameModality = modality === this.resolveModality(res.category);
+    const aligned = sameModality ? this.alignedInfo(res, index) : this.computeAlignedMetrics(res.metrics, modality, filter);
+    const mounted = sameModality || index === this.objectiveIndex
+      ? index.alignedTrackB.get(resId) ?? []
+      : this.mountTrackBMetrics(res, aligned.aligned_metrics) ?? [];
     return {
+      ...(modality && { ...aligned, aligned_anchors: mounted }),
       next_in_series: this.nextResources(resId),
       mounted_anchors: this.resourceToTrackB.get(resId) ?? [],
       terminal_transitions: this.terminalMap.get(resId) ?? [],
-      same_track_peers: this.queryTrackBPeers(res, filter),
-      cross_track_aligned: this.queryBToA(res, filter),
+      same_track_peers: this.queryTrackBPeers(res, aligned.aligned_metrics ?? res.metrics, mounted, index, filter),
+      cross_track_aligned: this.queryBToA(mounted, filter),
     };
   }
 
@@ -876,7 +988,7 @@ export class DualTrackKG {
     const work = this.works.get(workId);
     if (!work) throw new Error(`Work not found: '${workId}'`);
     const res = this.entities.get(work.parent_id ?? workId)!;
-    const alignment = this.alignTrackB(res, filter);
+    const alignment = this.alignTrackB(res, filter, work.media_type);
     return {
       ...alignment,
       query_type: work.parent_id === null ? "standalone_work" : "child_work",
@@ -990,6 +1102,7 @@ export class DualTrackKG {
   }
 
   private queryAToB(res: ResourceUnit, filter?: AlignFilter): CrossTrackAlignedItem[] {
+    const index = this.trackBIndex(filter);
     const mountedIds = this.resourceToTrackA.get(res.id) ?? [];
     const resTier = res.tier ?? "full";
     const aligned = new Map<string, CrossTrackAlignedItem>();
@@ -1005,7 +1118,7 @@ export class DualTrackKG {
           }
         }
 
-        for (const { id: bid, score: mountScore } of this.trackBToResources.get(edge.track_b_id) ?? []) {
+        for (const { id: bid, score: mountScore } of index.trackBToAligned.get(edge.track_b_id) ?? []) {
           const bRes = this.entities.get(bid)!;
           if (!this.matchesFilter(bRes, filter)) continue;
           const finalWeight = roundTo(baseWeight * (0.7 + 0.3 * mountScore), 3);
@@ -1013,6 +1126,8 @@ export class DualTrackKG {
           if (!existing || finalWeight > existing.weight) {
             aligned.set(bid, {
               ...this.peerInfo(bRes),
+              ...(bRes.metrics && { metrics: bRes.metrics }),
+              ...this.alignedInfo(bRes, index),
               via_anchor: edge.track_b_id,
               offset: edge.offset,
               weight: finalWeight,
@@ -1025,27 +1140,29 @@ export class DualTrackKG {
     return [...aligned.values()].sort(compareByWeightOffsetTitle);
   }
 
-  private queryTrackBPeers(res: ResourceUnit, filter?: AlignFilter): TrackBPeerItem[] {
+  private queryTrackBPeers(res: ResourceUnit, metrics: MetricsMap | undefined, mounted: MountedTrackBAnchor[],
+    index: TrackBIndex, filter?: AlignFilter): TrackBPeerItem[] {
     const peers = new Map<string, TrackBPeerItem>();
     const iouThreshold = this.cfg.track_b_peer_iou_threshold;
-    const mounted = this.resourceToTrackB.get(res.id) ?? [];
     const mountedBandIds = new Set(mounted.map((m) => m.anchor_id));
 
     // Same-stage peers via shared metric IoU (or shared mounted anchor fallback when no numeric metric is shared)
     for (const other of this.entities.values()) {
       if (other.track !== "B" || other.series === res.series || !this.matchesFilter(other, filter)) continue;
-      const iou = this.sharedIoU(res.metrics, other.metrics);
+      const aligned = this.alignedInfo(other, index);
+      const iou = this.sharedIoU(metrics, aligned.aligned_metrics ?? other.metrics);
       if (iou !== undefined) {
         if (iou >= iouThreshold) {
           peers.set(other.id, {
             ...this.peerInfo(other),
+            ...aligned,
             metrics: other.metrics,
             offset: 0,
             weight: roundTo(0.6 + 0.4 * iou, 3),
           });
         }
       } else {
-        const otherMounted = this.resourceToTrackB.get(other.id) ?? [];
+        const otherMounted = index.alignedTrackB.get(other.id) ?? [];
         const overlapScores = otherMounted
           .filter((m) => mountedBandIds.has(m.anchor_id))
           .map((m) => m.score);
@@ -1053,6 +1170,7 @@ export class DualTrackKG {
           const best = Math.max(...overlapScores);
           peers.set(other.id, {
             ...this.peerInfo(other),
+            ...aligned,
             ...(other.metrics ? { metrics: other.metrics } : {}),
             offset: 0,
             weight: roundTo(0.7 + 0.3 * best, 3),
@@ -1079,7 +1197,7 @@ export class DualTrackKG {
         if (adjOrder < minB || adjOrder > maxB) continue;
         const adjAnchor = this.trackBByOrder.get(adjOrder);
         if (!adjAnchor) continue;
-        for (const { id: oid, score: mountScore } of this.trackBToResources.get(adjAnchor.id) ?? []) {
+        for (const { id: oid, score: mountScore } of index.trackBToAligned.get(adjAnchor.id) ?? []) {
           const other = this.entities.get(oid)!;
           if (other.series === res.series || peers.has(oid) || !this.matchesFilter(other, filter)) {
             continue;
@@ -1087,6 +1205,7 @@ export class DualTrackKG {
           const base = offset > 0 ? this.cfg.weights.adjacent_stage_up : this.cfg.weights.adjacent_stage_down;
           peers.set(oid, {
             ...this.peerInfo(other),
+            ...this.alignedInfo(other, index),
             ...(other.metrics ? { metrics: other.metrics } : {}),
             offset,
             weight: roundTo(base * mountScore, 3),
@@ -1098,10 +1217,10 @@ export class DualTrackKG {
     return [...peers.values()].sort(compareByWeightOffsetTitle);
   }
 
-  private queryBToA(res: ResourceUnit, filter?: AlignFilter): CrossTrackAlignedItem[] {
+  private queryBToA(mounted: MountedTrackBAnchor[], filter?: AlignFilter): CrossTrackAlignedItem[] {
     const aligned = new Map<string, CrossTrackAlignedItem>();
 
-    for (const { anchor_id: bandId, score: mountScore } of this.resourceToTrackB.get(res.id) ?? []) {
+    for (const { anchor_id: bandId, score: mountScore } of mounted) {
       for (const edge of this.crossTrackEdges) {
         if (edge.track_b_id !== bandId) continue;
 
@@ -1187,7 +1306,8 @@ export class DualTrackKG {
     }
 
     for (const r of this.resourcesList) {
-      nodes.push({ type: "Resource", ...r });
+      const modality = r.track === "B" && this.resolveModality(r.category);
+      nodes.push({ type: "Resource", ...r, ...(modality && { modality }) });
       if (r.track === "A") {
         for (const anchorId of this.resourceToTrackA.get(r.id) ?? []) {
           edges.push({
@@ -1211,7 +1331,8 @@ export class DualTrackKG {
     }
 
     for (const work of this.worksList) {
-      nodes.push({ type: "Work", id: work.work_id, ...work });
+      const modality = this.resolveModality(work.media_type);
+      nodes.push({ type: "Work", id: work.work_id, ...work, ...(modality && { modality }) });
       if (work.parent_id !== null) {
         edges.push({ source: work.work_id, target: work.parent_id, type: "CHILD_OF", weight: this.cfg.weights.child_of });
       }
@@ -1277,6 +1398,10 @@ export interface ReferenceTrackAlignmentRecord {
   matchedLevels: string[];
   track: TrackId;
   mountedAnchors: string[] | MountedTrackBAnchor[];
+  modality?: InputModality;
+  modalityShift?: number;
+  alignedMetrics?: MetricsMap;
+  alignedAnchors?: MountedTrackBAnchor[];
   nextInSeries: NextResourceRef[];
   terminalTransitions: TerminalTransition[];
   sameTrackPeers: TrackAPeerItem[] | TrackBPeerItem[];
@@ -1473,6 +1598,11 @@ export function matchSeriesToReferenceTrack(
     }),
     nextInSeries: result.next_in_series,
     track: source?.track ?? "B", mountedAnchors: result.mounted_anchors,
+    ...(result.modality && {
+      modality: result.modality, modalityShift: result.modality_shift,
+      ...(result.aligned_metrics && { alignedMetrics: result.aligned_metrics }),
+      alignedAnchors: result.aligned_anchors,
+    }),
     terminalTransitions: result.terminal_transitions, sameTrackPeers: result.same_track_peers,
     crossTrackAligned: result.cross_track_aligned,
     matchSource, ...(matchSource === "manual" && { manualLocked: true }),
