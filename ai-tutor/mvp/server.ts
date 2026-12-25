@@ -467,6 +467,31 @@ async function servePractice(req: IncomingMessage, res: ServerResponse, pathname
   return serveLibraryMedia(req, res, file, { 'Content-Type': fileContentType(relative) });
 }
 
+const ADVISOR_CONTEXT_STRING_KEYS = new Set([
+  'source', 'selectedStageGroup', 'focusReferenceNodeId', 'focusTargetLevel', 'completedSeriesId',
+]);
+
+function parseAdvisorContext(raw: unknown): Record<string, string | boolean> | undefined {
+  if (raw === undefined) return undefined;
+  const rec = asRecord(raw);
+  if (!rec) throw requestError('Invalid advisor context');
+  const parsed: Record<string, string | boolean> = {};
+  for (const [key, value] of Object.entries(rec)) {
+    if (/url$/i.test(key)) throw requestError('Invalid advisor context');
+    if (value === undefined) continue;
+    if (key === 'applyModalityShift') {
+      if (typeof value !== 'boolean') throw requestError('Invalid advisor context');
+      parsed[key] = value;
+    } else if (ADVISOR_CONTEXT_STRING_KEYS.has(key)) {
+      if (!isText(value)) throw requestError('Invalid advisor context');
+      parsed[key] = value;
+    } else {
+      throw requestError('Invalid advisor context');
+    }
+  }
+  return Object.keys(parsed).length ? parsed : undefined;
+}
+
 async function advisorChat(req: IncomingMessage, res: ServerResponse, input?: Record<string, unknown> & { learnerId: string }) {
   const unavailable = () => send(res, 503, { error: '学习规划顾问服务未启动，您仍可直接在本页表单调整排课。' });
   if (!dshGateway.isConfigured()) return unavailable();
@@ -474,6 +499,7 @@ async function advisorChat(req: IncomingMessage, res: ServerResponse, input?: Re
   const { subjectId = 'english', text, clarificationResponse } = body;
   const conversationId = input ? body.sessionId : body.conversationId;
   if (!isText(conversationId) || !isText(subjectId)) throw requestError('Invalid advisor session');
+  const context = parseAdvisorContext(body.context);
   const learnerId = input?.learnerId ?? getStore().readLearner()!.learnerId;
   const actor = { memberId: learnerId, role: 'guardian' as const };
   const target = { learnerId, autonomyTier: 'guided_child' as const, sessionId: conversationId, subjectId,
@@ -490,7 +516,7 @@ async function advisorChat(req: IncomingMessage, res: ServerResponse, input?: Re
   try {
     const upstream = await dshGateway.proxySse('/v1/advisor/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-      body: JSON.stringify({ runId, conversationId, text, clarificationResponse, actor, target, mcpToken: token }),
+      body: JSON.stringify({ runId, conversationId, text, clarificationResponse, actor, target, mcpToken: token, ...(context && { context }) }),
     });
     if (!upstream.ok && input) return unavailable();
     if (!upstream.ok) return send(res, upstream.status, await upstream.json());
@@ -540,9 +566,9 @@ async function speak(req: IncomingMessage, res: ServerResponse, body: Record<str
 function resolvePreparedMedia(relative: string) {
   const file = resolveLocalFile(preparedMediaDir, relative);
   if (file !== undefined || !contentRoot) return file;
-  const peppa = relative.match(/^peppa\/([a-z0-9_]+)\/(.+)$/);
+  const peppa = relative.match(/^peppa\/([a-zA-Z0-9_-]+)\/(.+)$/);
   if (peppa) return resolveLocalFile(path.join(contentRoot, 'series', peppa[1], 'prepared-media'), peppa[2]);
-  const match = relative.match(/^([a-z0-9_]+)(?:-items|-audio)?\//);
+  const match = relative.match(/^([a-zA-Z0-9_-]+?)(?:-items|-audio)?\//);
   if (match) return resolveLocalFile(path.join(contentRoot, 'series', match[1], 'prepared-media'), relative);
 }
 

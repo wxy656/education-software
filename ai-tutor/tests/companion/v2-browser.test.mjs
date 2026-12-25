@@ -53,7 +53,8 @@ import { state } from '../../mvp/public/v2/state.js'
 import { parseRoute, syncHash } from '../../mvp/public/v2/router.js'
 import { planView, editorView, queuePatch, insightsSubView, nodeView } from '../../mvp/public/v2/views-manage.js'
 import { settingsView } from '../../mvp/public/v2/views-settings.js'
-import { proposalView } from '../../mvp/public/v2/advisor.js'
+import { proposalView, advisorPanel, openAdvisorDrawer, pauseAdvisor, sanitizeAdvisorContext } from '../../mvp/public/v2/advisor.js'
+import { catalogView, referenceDetailView, searchCatalog, clearCatalogSearchDropdown, resetCatalogState } from '../../mvp/public/v2/views-catalog.js'
 import { playbackDefault } from '../../mvp/public/v2/views-stages.js'
 
 test('Planning and settings escape lesson, analytics, settings and proposal data', () => {
@@ -77,7 +78,9 @@ test('Planning and settings escape lesson, analytics, settings and proposal data
   state.planSubTab = 'schedule'
   const schedule = planView()
   assert.match(schedule,/plan-subnav[^]*?aria-current="page">学习计划[^]*?知识图鉴[^]*?跨资料诊断<\/button><\/nav>[^]*?<h1>学习计划<\/h1>/)
-  assert.match(schedule,/planner-split[\s\S]*advisorInput/)
+  assert.doesNotMatch(schedule,/planner-split/)
+  assert.match(schedule,/openOfflineCheckin[\s\S]*登记线下进度[\s\S]*openAdvisorDrawer[\s\S]*AI 规划顾问/)
+  assert.match(advisorPanel(),/advisorInput[\s\S]*advisorLog[\s\S]*proposal/)
   state.manage = { spaces:[{ activeMaterialCount:1, gapIds:[x],conceptMatrix:{ dims:['reading'],rows:[
     { conceptId:x,displayText:x,dimStates:{ reading:'unstable' } }] },seriesSummary:[{ title:x,completedPaperCount:3,paperAccuracy:0.88 }] }] }
   Object.assign(state,{ planSubTab:'insights',insightsMode:'diagnostics' })
@@ -194,7 +197,7 @@ test('Digital desk launches individual lessons and checks in on the book card', 
   assert.equal(html.match(/data-action="openSeriesIntro" data-value="PU"/g).length,2)
   assert.equal(html.match(/data-action="openSeriesIntro" data-value="raz"/g).length,2)
   assert.match(html,/开始播放[\s\S]*开始阅读/)
-  assert.match(seriesIntro('PU'),/封面插图[\s\S]*Power Up[\s\S]*剩余 4 项[\s\S]*学习模式[\s\S]*开始播放[\s\S]*查看目录与编排/)
+  assert.match(seriesIntro('PU'),/封面插图[\s\S]*Power Up[\s\S]*剩余 4 项[\s\S]*学习模式[\s\S]*开始播放[\s\S]*编排本套课节[\s\S]*移出队列/)
   focusMaterial.completedCount = state.subject.activeMaterials[2].completedCount = 1
   assert.match(subjectHome(),/继续播放[\s\S]*继续阅读/)
   assert.match(html,/shelf-item" data-subject-id="english"[\s\S]*目录与编排/)
@@ -472,31 +475,40 @@ test('Reader renders sentence translations, playback modes and contextual phrase
   assert.match(readerView(t),/aria-pressed="true" data-action="pref" data-value="manual"[\s\S]*猫咪/)
 })
 
-test('Schedule tabs show all series and only offer explicit selection for available materials', () => {
+test('Schedule tabs render 3 WeRead tabs without 挂起 copy and normalize legacy group keys', t => {
+  t.after(() => { state.scheduleGroup = 'active' })
   const lists = {
-    active:[{ seriesId:'pu1',status:'active',title:'Power Up 1',nextPriority:{},remainingCount:62 }],
-    paused:[{ seriesId:'p1',status:'paused',title:'Paused Course',remainingCount:5 }],
-    available:[{ seriesId:'a1',status:'available',title:'Available Course',remainingCount:10 }]
+    active:[{ seriesId:'pu1',status:'active',title:'Power Up 1',genre:'structured_textbook',nextPriority:{},remainingCount:62,catalogTotalCount:72,catalogCompletedCount:10,catalogProgressRatio:10/72 }],
+    paused:[{ seriesId:'p1',status:'paused',title:'Paused Course',genre:'graded_reader',remainingCount:5,catalogTotalCount:20,catalogCompletedCount:8,catalogProgressRatio:0.4 }],
+    available:[{ seriesId:'a1',status:'available',title:'Available Course',genre:'graded_reader',remainingCount:10,catalogTotalCount:10,catalogCompletedCount:0,catalogProgressRatio:0 }],
+    completed:[{ seriesId:'c1',status:'active',title:'Done Book',genre:'graded_reader',remainingCount:0,catalogTotalCount:12,catalogCompletedCount:12,catalogProgressRatio:1,isCatalogCompleted:true,isArchivedCompleted:true,referenceAlignmentSummary:{ stageLabel:'Pre-A1 进阶 · R2' } }],
   }
   state.manage = { lists }
+  state.catalogData = null
   state.planSubTab = 'schedule'
   state.scheduleGroup = 'active'
   const active = planView()
-  assert.match(active,/在学队列 \(1\)[\s\S]*已挂起 \(1\)[\s\S]*全部资料 \(3\)/)
-  assert.match(active,/Power Up 1/)
-  assert.doesNotMatch(active,/完整目录树|catalog-tree|Paused Course|Available Course/)
+  assert.match(active,/在学队列 \(1\)[\s\S]*选课与资料库[\s\S]*已学完 \(1\)/)
+  assert.match(active,/登记线下进度[\s\S]*AI 规划顾问/)
+  assert.match(active,/Power Up 1[\s\S]*14% · 10\/72[\s\S]*编排课节[\s\S]*取消优先[\s\S]*confirmQueueToggle" data-value="pu1"[^>]*>移出队列/)
+  assert.doesNotMatch(active,/已挂起|挂起|恢复在学|完整目录树|catalog-tree|Paused Course|Available Course/)
+
   state.scheduleGroup = 'all'
   const all = planView()
-  assert.match(all,/Power Up 1[\s\S]*在学中 · 主线[\s\S]*Paused Course[\s\S]*已挂起[\s\S]*恢复在学[\s\S]*Available Course[\s\S]*未在学/)
-  assert.match(all,/data-action="openQueueEditor" data-value="a1"[^>]*>选课加入队列/)
-  assert.doesNotMatch(all,/data-action="toggleSeriesLifecycle" data-value="a1"|完整目录树/)
+  assert.match(all,/catalog-ribbon--active[\s\S]*Power Up 1[\s\S]*✓ 已加入[\s\S]*Paused Course[\s\S]*40%[\s\S]*\+ 加入队列[\s\S]*Available Course[\s\S]*0%[\s\S]*\+ 加入队列/)
+  assert.doesNotMatch(all,/已挂起|挂起|恢复在学|在学中|未加入|openQueueEditor/)
   state.scheduleGroup = 'available'
   assert.equal(planView(),all)
   state.scheduleGroup = 'paused'
-  lists.paused[0].remainingCount = 0
-  assert.doesNotMatch(planView(),/恢复在学/)
-  assert.match(planView(),/选课加入队列/)
-  state.scheduleGroup = 'active'
+  assert.equal(planView(),all)
+
+  state.scheduleGroup = 'completed'
+  const completed = planView()
+  assert.match(completed,/Done Book[\s\S]*Pre-A1 进阶 · R2[\s\S]*progress-bar--done[\s\S]*100% · 已学 12 \/ 12 项[\s\S]*openReopenEditor" data-value="c1"[^>]*>再刷一轮/)
+  assert.doesNotMatch(completed,/已挂起|挂起|恢复在学/)
+
+  state.manage = { lists:{ ...lists,completed:[] } }
+  assert.match(planView(),/暂无已学完资料，整套目录学满 100% 后会自动归档到这里/)
 })
 
 test('catalog numbers stay tied to the original unit or episode after filtering', () => {
@@ -540,7 +552,8 @@ test('Split editor keeps completed lessons selectable and syncs queue positions 
     assert.equal(wide,true)
     assert.match(title,/资料目录与队列编排/)
     assert.match(html,/id="queueMobileTabs"[\s\S]*data-value="queue"[\s\S]*data-value="catalog"/)
-    assert.match(html,/data-mobile-pane="catalog"[\s\S]*当前待学队列 \(0\)[\s\S]*待学队列为空。请在右侧[\s\S]*id="catalogPane"[\s\S]*完整资料目录/)
+    assert.match(html,/data-mobile-pane="catalog"[\s\S]*本套待学队列 \(0\)[\s\S]*待学队列为空。请在右侧「本套全部课节」[\s\S]*id="catalogPane"[\s\S]*本套全部课节/)
+    assert.doesNotMatch(html,/当前待学队列|完整资料目录|已挂起/)
     assert.doesNotMatch(html.slice(html.indexOf('catalog-queue-split')),/resource-thumb/)
     assert.match(html,/✓ 线下已学 · 取消[\s\S]*\+ 加入队列[\s\S]*✓ 已完成 · 标回未学[\s\S]*\+ 加入队列/)
   } })
@@ -748,16 +761,28 @@ test('RAZ practice replaces legacy quiz and textbook work resolves its lesson', 
 
 test('shell opens legacy Copilot over learn, closes cleanly and returns from a paper to assess', async t => {
   const learner = { learnerId:'student',displayName:'Student',enabledSubjects:['english'] }
-  const listeners = {}
+  const listenerMap = {}
+  const listeners = new Proxy(listenerMap,{
+    get(target,name) {
+      return event => {
+        let stopped = false
+        const wrapped = { stopImmediatePropagation(){ stopped = true },preventDefault(){},...event }
+        for (const fn of target[name] ?? []) {
+          fn(wrapped)
+          if (stopped) break
+        }
+      }
+    }
+  })
   const root = {dataset:{}}
-  const app = {}, drawer = {replaceChildren(){ this.innerHTML = '' }}
-  const elements = {'#app':app,'#drawer-root':drawer,'#lightbox-root':{}}
+  const app = {}, drawer = {replaceChildren(){ this.innerHTML = '' }}, confirmRoot = {replaceChildren(){ this.innerHTML = '' }}
+  const elements = {'#app':app,'#drawer-root':drawer,'#confirm-root':confirmRoot,'#lightbox-root':{}}
   const globals = {
     ResizeObserver:class { disconnect() {} observe() {} },
     location:{ hash:'#v07?workId=book' },history:{replaceState:(_,__,hash) => { location.hash = hash }},
     scrollX:0,scrollY:0,scrollTo(){},
     window:{ addEventListener(){},scrollTo(){} },
-    document:{ documentElement:root,addEventListener:(name,fn) => { listeners[name] = fn },
+    document:{ documentElement:root,addEventListener:(name,fn) => { (listenerMap[name] ??= []).push(fn) },
       querySelector:selector => elements[selector] ?? null,querySelectorAll:() => [],getElementById:() => null }
   }
   const previous = { ...state }
@@ -789,10 +814,32 @@ test('shell opens legacy Copilot over learn, closes cleanly and returns from a p
   assert.match(drawer.innerHTML,/tutorInput/)
   assert.equal(state.tutor.workId,'book')
   await click('closeDrawer')
+  // Real shell confirm modal: opens in #confirm-root, Escape cancels without PATCH, confirmModalAccept runs PATCH
+  const shellSeries = { seriesId:'series:shell_test',subjectId:'english',title:'Shell Book',genre:'graded_reader',status:'available',version:1,remainingCount:5,catalogTotalCount:5,catalogCompletedCount:0,catalogProgressRatio:0 }
+  state.manage = { lists:{ active:[],paused:[],available:[shellSeries],completed:[],library:[shellSeries] } }
+  const shellPatches = []
+  t.mock.method(api,'patch',async (id,body,sid) => { shellPatches.push([id,body,sid]); return { playlist:{ version:2 } } })
+  await click('confirmQueueToggle','series:shell_test')
+  assert.match(confirmRoot.innerHTML,/confirm-dialog[\s\S]*加入在学队列[\s\S]*Shell Book[\s\S]*confirmModalCancel[\s\S]*confirmModalAccept/)
+  assert.equal(app.inert,true)
+  listeners.keydown({ key:'Escape' })
+  assert.equal(confirmRoot.innerHTML,'')
+  assert.equal(state.confirm,null)
+  assert.equal(shellPatches.length,0)
+  await click('confirmQueueToggle','series:shell_test')
+  await click('confirmModalAccept','')
+  assert.equal(confirmRoot.innerHTML,'')
+  assert.deepEqual(shellPatches,[['series:shell_test',{ status:'active',expectedVersion:1 },'english']])
   const scope = { open:true,contains:() => false,querySelector:() => ({ focus() {} }) }
   document.getElementById = id => id === 'atlasScope' ? scope : null
   listeners.keydown({ key:'Escape' })
   assert.equal(scope.open,false)
+  // #advisorInput: Shift+Enter keeps default newline, plain Enter sends
+  let shiftPrevented = false, enterPrevented = false
+  listeners.keydown({ key:'Enter',shiftKey:true,target:{ id:'advisorInput',matches:() => true },preventDefault(){ shiftPrevented = true } })
+  assert.equal(shiftPrevented,false)
+  listeners.keydown({ key:'Enter',shiftKey:false,target:{ id:'advisorInput',matches:() => true },preventDefault(){ enterPrevented = true } })
+  assert.equal(enterPrevented,true)
   scope.open = true
   listeners.click({ target:{ matches:() => false,closest:() => null } })
   assert.equal(scope.open,false)
@@ -1523,6 +1570,546 @@ test('R3 metro radial map, overlays, collapsible traps, platforms, word wall, or
 
     const expiredHtml = quizView({ expiredAtlasQuiz:true })
     assert.match(expiredHtml,/本轮图鉴小测验已失效[\s\S]*返回知识图鉴/)
+  } finally {
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  }
+})
+
+test('dom.js genre fallback covers avoid series-pu1.webp for unknown English series while keeping known covers', () => {
+  assert.equal(thumbUrlFor({ seriesId:'series:pu1' }),'/v2/thumbs/series-pu1.webp')
+  assert.equal(thumbUrlFor({ seriesId:'series:raz_f' }),'/v2/thumbs/series-raz-f.webp')
+  assert.equal(thumbUrlFor({ seriesId:'series:flyguy' }),'/v2/thumbs/series-flyguy.webp')
+  assert.equal(thumbUrlFor({ seriesId:'series:peppa_s1' }),'/v2/thumbs/series-peppa-s1.webp')
+  assert.equal(thumbUrlFor({ seriesId:'series:peppa_s2' }),'/v2/thumbs/series-peppa-s2.webp')
+  assert.equal(thumbUrlFor({ seriesId:'series:pu1' },'paper'),'/v2/thumbs/paper-pu1.webp')
+  assert.equal(thumbUrlFor({ subjectId:'math' }),'/v2/thumbs/space-math.webp')
+  assert.equal(thumbUrlFor({ subjectId:'classical_poetry' }),'/v2/thumbs/space-poetry.webp')
+
+  const genres = ['structured_textbook','graded_reader','chapter_book','authentic_video']
+  const urls = genres.map(genre => thumbUrlFor({ seriesId:'series:new_'+genre, subjectId:'english', genre }))
+  for (const url of urls) {
+    assert.match(url,/^data:image\/svg\+xml;charset=utf-8,/)
+    assert.doesNotMatch(url,/series-pu1/)
+  }
+  assert.equal(new Set(urls).size,4)
+  const unknownEn = thumbUrlFor({ seriesId:'series:custom_en', subjectId:'english' })
+  assert.match(unknownEn,/^data:image\/svg\+xml;charset=utf-8,/)
+  assert.doesNotMatch(unknownEn,/series-pu1/)
+})
+
+test('V08 stage catalog renders WeRead minimal cards, corner ribbons, unified track wall, 3-way filter, family strip, detail drawer and search', async t => {
+  const previous = { ...state }
+  t.after(() => {
+    resetCatalogState()
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  })
+
+  const makeRef = (i, group = 'graded_reader') => ({
+    nodeId:`ref_${i}`,entityType:'Resource',title:`Ref Book ${i}`,series:`Ref ${i}`,aliases:[],
+    category:'graded_reader',roleTag:'',filterGroup:group,modality:'reading',modalityShift:0,
+    objectiveRangeLabel:'160–420L',alignedRangeLabel:'160–420L',metricSource:'official',levels:[],mountScore:0.8,
+    allStageGroupIds:['stage_r2'],crossStageLabels:[],
+  })
+
+  const sampleCatalog = {
+    supported:true,
+    subjectId:'english',
+    defaultStageGroup:'stage_r2',
+    activeStageGroup:'stage_r2',
+    nextStageGroupId:'stage_r3',
+    nextStageLabel:'A1 · R3',
+    applyModalityShift:true,
+    stageGroups:[
+      { id:'stage_r1',label:'Pre-A1 启蒙 · R1',subLabel:'0–160L',trackAAnchorIds:['CEFR_PRE_A1'],trackBAnchorIds:['R1'],localCount:1,referenceCount:5,isCurrentFocus:false },
+      { id:'stage_r2',label:'Pre-A1 进阶 · R2',subLabel:'160–420L',trackAAnchorIds:['CEFR_PRE_A1'],trackBAnchorIds:['R2'],localCount:3,referenceCount:8,isCurrentFocus:true },
+      { id:'stage_r3',label:'A1 · R3',subLabel:'420–540L',trackAAnchorIds:['CEFR_A1'],trackBAnchorIds:['R3'],localCount:1,referenceCount:6,isCurrentFocus:false },
+    ],
+    tracks:[
+      {
+        trackId:'main_course',label:'体系主课',filterOptions:[],
+        localGroups:[{
+          kind:'series',
+          series:{ seriesId:'series:pu1',title:'Power Up 1',genre:'structured_textbook',status:'active',remainingCount:12,catalogTotalCount:40,catalogCompletedCount:16,catalogProgressRatio:0.4 },
+          crossStageLabels:['R1','R2'],
+          alignmentSummary:{ stageGroupId:'stage_r2',stageLabel:'Pre-A1 进阶 · R2',bandPosition:null,bandLevels:['1'] },
+        }],
+        nextStageLocalGroups:[{
+          kind:'series',
+          series:{ seriesId:'series:pu2',title:'Power Up 2',genre:'structured_textbook',status:'available',remainingCount:40,catalogTotalCount:40,catalogCompletedCount:0,catalogProgressRatio:0 },
+          crossStageLabels:[],
+          alignmentSummary:{ stageGroupId:'stage_r3',stageLabel:'A1 · R3',bandPosition:null,bandLevels:['2'] },
+        }],
+        referenceItems:[{
+          nodeId:'cambridge_starters',entityType:'Resource',title:'Pre A1 Starters',series:'Cambridge YLE',aliases:[],
+          category:'exam',roleTag:'考级标尺',filterGroup:null,modality:null,modalityShift:0,
+          objectiveRangeLabel:'Pre-A1',alignedRangeLabel:'Pre-A1',metricSource:'official',levels:[],mountScore:1,
+          allStageGroupIds:['stage_r1','stage_r2'],crossStageLabels:['R1','R2'],
+        }],
+        nextStageReferenceItems:[],
+      },
+      {
+        trackId:'reading',label:'分级与桥梁阅读',
+        filterOptions:[{ id:'graded_reader',label:'分级读物' },{ id:'bridge_and_books',label:'桥梁与原版书' }],
+        localGroups:[
+          {
+            kind:'series',
+            series:{ seriesId:'series:raz_k',title:'RAZ K',genre:'graded_reader',status:'paused',remainingCount:5,catalogTotalCount:20,catalogCompletedCount:7,catalogProgressRatio:0.35 },
+            crossStageLabels:[],
+            alignmentSummary:{ stageGroupId:'stage_r2',stageLabel:'Pre-A1 进阶 · R2',bandPosition:'low',bandLevels:['K','L','M','N','O','P'] },
+          },
+          {
+            kind:'series',
+            series:{ seriesId:'series:raz_f',title:'RAZ F',genre:'graded_reader',status:'active',remainingCount:0,catalogTotalCount:10,catalogCompletedCount:10,catalogProgressRatio:1,isCatalogCompleted:true,isArchivedCompleted:true },
+            crossStageLabels:[],
+            alignmentSummary:{ stageGroupId:'stage_r2',stageLabel:'Pre-A1 进阶 · R2',bandPosition:null,bandLevels:['D','E','F','G'] },
+          },
+        ],
+        nextStageLocalGroups:[],
+        referenceItems:[
+          {
+            nodeId:'raz_grade1_early',entityType:'Resource',title:'Reading A-Z · D–G',series:'Reading A-Z',aliases:['RAZ'],
+            category:'graded_reader',roleTag:'',filterGroup:'graded_reader',modality:'reading',modalityShift:0,
+            objectiveRangeLabel:'160–420L',alignedRangeLabel:'160–420L',metricSource:'official',levels:['D','E','F','G'],mountScore:0.9,
+            allStageGroupIds:['stage_r2'],crossStageLabels:[],
+            localCoverage:{ matched:1,total:4 },
+            subUnits:[
+              { key:'D',label:'D',kind:'level',status:'missing',actionTarget:{ nodeId:'raz_grade1_early',targetLevel:'D' } },
+              { key:'E',label:'E',kind:'level',status:'missing',actionTarget:{ nodeId:'raz_grade1_early',targetLevel:'E' } },
+              { key:'F',label:'F',kind:'level',localSeriesId:'series:raz_f',status:'local',actionTarget:{ nodeId:'raz_grade1_early',targetLevel:'F' } },
+              { key:'G',label:'G',kind:'level',status:'missing',actionTarget:{ nodeId:'raz_grade1_early',targetLevel:'G' } },
+            ],
+          },
+          makeRef(2,'graded_reader'),
+          makeRef(3,'bridge_and_books'),
+          makeRef(4,'bridge_and_books'),
+          makeRef(5,'graded_reader'),
+        ],
+        nextStageReferenceItems:[{
+          nodeId:'ip_magic_tree_house',entityType:'Work',title:'Magic Tree House',series:'Magic Tree House',aliases:['神奇树屋'],
+          category:'chapter_book',roleTag:'',filterGroup:'bridge_and_books',modality:'reading',modalityShift:0,
+          objectiveRangeLabel:'450–580L',alignedRangeLabel:'450–580L',metricSource:'official',levels:[],mountScore:0.85,
+          allStageGroupIds:['stage_r3'],crossStageLabels:[],
+        }],
+      },
+      {
+        trackId:'audiovisual',label:'原版视听动画',
+        filterOptions:[{ id:'graded_animation',label:'分级动画' },{ id:'commercial_video',label:'商业 IP 与视频' },{ id:'audio_only',label:'纯音频' }],
+        localGroups:[{
+          kind:'family',familyKey:'ip_peppa_pig',title:'Peppa Pig',referenceNodeId:'ip_peppa_pig',
+          primarySeries:{ seriesId:'series:peppa_s1',title:'Peppa S1',genre:'authentic_video',status:'active',remainingCount:10,catalogTotalCount:52,catalogCompletedCount:26,catalogProgressRatio:0.5 },
+          seasons:[
+            { seriesId:'series:peppa_s1',title:'Peppa Pig S1',genre:'authentic_video',status:'active',remainingCount:10,catalogTotalCount:52,catalogCompletedCount:26,catalogProgressRatio:0.5 },
+            { seriesId:'series:peppa_s2',title:'Peppa Pig S2',genre:'authentic_video',status:'available',remainingCount:52,catalogTotalCount:52,catalogCompletedCount:0,catalogProgressRatio:0 },
+          ],
+          activeCount:1,totalCount:2,catalogTotalCount:104,catalogCompletedCount:26,catalogProgressRatio:0.25,isAllCompleted:false,crossStageLabels:[],
+          alignmentSummary:{ stageGroupId:'stage_r2',stageLabel:'Pre-A1 进阶 · R2',modality:'audiovisual',modalityShift:100,objectiveRangeLabel:'250–450L',alignedRangeLabel:'150–350L' },
+        }],
+        nextStageLocalGroups:[],
+        referenceItems:[{
+          nodeId:'ip_bluey',entityType:'Work',title:'Bluey',series:'Bluey',aliases:['布鲁伊'],
+          category:'animation',roleTag:'',filterGroup:'commercial_video',modality:'audiovisual',modalityShift:100,
+          objectiveRangeLabel:'350–480L',alignedRangeLabel:'250–380L',metricSource:'estimated_media',levels:[],mountScore:0.8,
+          allStageGroupIds:['stage_r2'],crossStageLabels:[],
+        }],
+        nextStageReferenceItems:[],
+      },
+    ],
+    unmappedLocal:[{ seriesId:'series:custom',title:'自定义绘本',genre:'graded_reader',status:'available',remainingCount:3,catalogTotalCount:3,catalogCompletedCount:0,catalogProgressRatio:0 }],
+  }
+
+  Object.assign(state,{
+    spaceId:'english',planSubTab:'schedule',scheduleGroup:'all',
+    home:{ learner:{ enabledSubjects:['english','math'] },subjects:[] },
+    manage:{ lists:{ active:[],completed:[],paused:[],available:[],library:[] } },
+    catalogData:sampleCatalog,catalogStage:'stage_r2',catalogApplyShift:true,catalogSourceFilter:'all',catalogIncludeNext:true,
+    catalogExpandedFamilies:{},catalogExpandedRefs:{},catalogTrackFilters:{ reading:'all',audiovisual:'all' },
+  })
+
+  const html = planView()
+  assert.match(html,/Pre-A1 进阶 · R2[\s\S]*当前[\s\S]*3/)
+  assert.match(html,/data-action="catalogSourceFilter" data-value="all"[\s\S]*全部[\s\S]*仅看本地[\s\S]*仅看未入库/)
+  assert.match(html,/动画按高半档对齐[\s\S]*含下一档衔接[\s\S]*帮我选课/)
+  // Minimal WeRead local cards: ribbons, real progress bars, single buttons, NO old badges/编排/挂起
+  assert.match(html,/catalog-card--in-queue" data-series-id="series:pu1"[\s\S]*catalog-ribbon--active[^>]*>✓<\/span>[\s\S]*Power Up 1[\s\S]*40%[\s\S]*跨 R1–R2[\s\S]*confirmQueueToggle"[\s\S]*✓ 已加入/)
+  assert.match(html,/data-series-id="series:raz_k"[\s\S]*RAZ K[\s\S]*35%[\s\S]*K–P 起步级[\s\S]*confirmQueueToggle" data-value="series:raz_k"[^>]*>\+ 加入队列/)
+  assert.match(html,/catalog-card--completed" data-series-id="series:raz_f"[\s\S]*catalog-ribbon--completed[^>]*>✓ 已学完<\/span>[\s\S]*100%[\s\S]*openReopenEditor" data-value="series:raz_f"[^>]*>再刷一轮/)
+  assert.match(html,/catalog-card--family catalog-card--in-queue" data-family-key="ip_peppa_pig"[\s\S]*catalog-ribbon--active[^>]*>1\/2<\/span>[\s\S]*25%[\s\S]*展开分季 ▾/)
+  assert.doesNotMatch(html,/已挂起|挂起|恢复在学|在学中|未加入|openQueueEditor|\+ 选课/)
+  assert.doesNotMatch(html,/catalog-family-panel/)
+
+  // Unified card wall: local cards + top 3 featured refs inside same .catalog-grid, remaining 2 refs collapsed
+  assert.match(html,/Reading A-Z · D–G[\s\S]*Ref Book 2[\s\S]*Ref Book 3/)
+  assert.doesNotMatch(html,/Ref Book 4|Ref Book 5/)
+  assert.match(html,/展开本轨其余 2 套图谱参考 ▾/)
+  // Reference card visual parity: 118px+ visual header with 未入库 + scale, full-width title below, NO progress/加入队列
+  assert.match(html,/catalog-ref-card" data-ref-node-id="ip_bluey"[\s\S]*catalog-ref-visual[\s\S]*未入库[\s\S]*原 350–480L → 折合 250–380L[\s\S]*catalog-ref-title[\s\S]*Bluey/)
+  assert.match(html,/下一档衔接（A1 · R3）[\s\S]*Power Up 2/)
+  assert.match(html,/未定级 \/ 自定义本地资料 \(1\)[\s\S]*自定义绘本[\s\S]*\+ 加入队列/)
+
+  // Expand Peppa family inline strip (NOT a global drawer)
+  let drawerName = null, drawerHtml = ''
+  const actions = manageActions({ render(){},openDrawer(name,_,body){ drawerName = name; drawerHtml = body },closeDrawer(){} })
+  actions.catalogToggleFamily('ip_peppa_pig')
+  const withFamily = planView()
+  assert.equal(drawerName,null)
+  assert.match(withFamily,/catalog-family-panel[\s\S]*openSeriesIntro" data-value="series:peppa_s1"[\s\S]*50%[\s\S]*✓ 已加入[\s\S]*Peppa Pig S2[\s\S]*0%[\s\S]*\+ 加入队列/)
+
+  // Expand remaining refs for reading: reveals Ref Book 4/5 & sub-filters; Track 1 NEVER has sub-filters
+  actions.catalogToggleRefs('reading')
+  const withRefs = planView()
+  assert.match(withRefs,/分级与桥梁阅读分类筛选[\s\S]*Ref Book 4[\s\S]*Ref Book 5[\s\S]*收起本轨其余图谱参考 ▴/)
+  assert.doesNotMatch(withRefs,/体系主课分类筛选/)
+  assert.match(withRefs,/Pre A1 Starters[\s\S]*考级标尺/)
+  assert.match(withRefs,/Reading A-Z · D–G[\s\S]*已入库 1\/4[\s\S]*sub-pill--local[^>]*>✓ F 已入库[\s\S]*sub-pill--more[^>]*>\+1/)
+  assert.match(withRefs,/下一档衔接（A1 · R3）[\s\S]*Magic Tree House/)
+
+  // 3-way source filter: 'local' hides refs & expand button; 'missing' hides locals and immediately expands all refs + sub-filters
+  state.catalogSourceFilter = 'local'
+  const localOnlyHtml = planView()
+  assert.match(localOnlyHtml,/Power Up 1[\s\S]*RAZ K/)
+  assert.doesNotMatch(localOnlyHtml,/catalog-ref-card|展开本轨其余|Bluey|Pre A1 Starters/)
+
+  state.catalogSourceFilter = 'missing'
+  const missingOnlyHtml = planView()
+  assert.doesNotMatch(missingOnlyHtml,/data-series-id="series:pu1"|data-series-id="series:raz_k"|data-family-key="ip_peppa_pig"/)
+  assert.match(missingOnlyHtml,/分级与桥梁阅读分类筛选[\s\S]*Ref Book 4[\s\S]*Ref Book 5[\s\S]*Bluey/)
+  assert.doesNotMatch(missingOnlyHtml,/体系主课分类筛选/)
+  state.catalogSourceFilter = 'all'
+
+  // When a track has 0 local cards, top 4 featured refs are shown by default
+  const emptyLocalCatalog = {
+    ...sampleCatalog,
+    tracks:[{ ...sampleCatalog.tracks[1], localGroups:[] }],
+  }
+  state.catalogData = emptyLocalCatalog
+  state.catalogExpandedRefs = {}
+  const fourFeaturedHtml = planView()
+  assert.match(fourFeaturedHtml,/Ref Book 4[\s\S]*展开本轨其余 1 套图谱参考 ▾/)
+  assert.doesNotMatch(fourFeaturedHtml,/Ref Book 5/)
+  state.catalogData = sampleCatalog
+
+  // Reference detail drawer for missing sub-unit G & estimated_media note for Bluey (NO 挂起 label!)
+  actions.catalogOpenRefDetail(JSON.stringify({ trackId:'reading',nodeId:'raz_grade1_early',targetLevel:'G' }))
+  assert.equal(drawerName,'reference_detail')
+  assert.match(drawerHtml,/尚未入库 · 仅作选材参考[\s\S]*当前查看单级：<strong>G<\/strong>[\s\S]*定位本地卡片[\s\S]*单级下载 \/ 上传导入（即将支持）[\s\S]*问 AI 顾问是否适合现在加/)
+  assert.doesNotMatch(drawerHtml,/加入队列|挂起/)
+  assert.match(drawerHtml,/<details class="ref-local-collapse">\s*<summary class="ref-local-summary">[\s\S]*对照：本阶段本地已有 4 套配套[\s\S]*<em>已学完<\/em>/)
+
+  actions.catalogOpenRefDetail(JSON.stringify({ trackId:'audiovisual',nodeId:'ip_bluey' }))
+  assert.match(drawerHtml,/客观难度坐标[\s\S]*350–480L[\s\S]*当前视图对齐坐标[\s\S]*250–380L[\s\S]*估算区间/)
+
+  const emptyLocalDetail = referenceDetailView({
+    item:sampleCatalog.tracks[2].referenceItems[0],
+    track:sampleCatalog.tracks[2],
+    data:{ ...sampleCatalog,tracks:sampleCatalog.tracks.map(tr => ({ ...tr,localGroups:[] })) },
+  })
+  assert.match(emptyLocalDetail,/class="ref-local-empty muted">对照：本阶段（Pre-A1 进阶 · R2）暂未入库本地配套材料。/)
+  assert.doesNotMatch(emptyLocalDetail,/ref-local-collapse/)
+
+  // Search hit for missing item switches stage, resets catalogSourceFilter from 'local' -> 'all', expands refs, highlights target
+  const stageCalls = []
+  t.mock.method(api,'stageCatalog',async params => {
+    stageCalls.push(params)
+    return { ...sampleCatalog,activeStageGroup:params.stageGroup ?? 'stage_r3' }
+  })
+  state.catalogSearchHits = {
+    supported:true,subjectId:'english',query:'西游',applyModalityShift:true,
+    results:[{
+      nodeId:'lf5_journey',parentNodeId:'lf_5',entityType:'Work',title:'Journey to the West',series:'Little Fox',aliases:['西游记'],
+      matchedStageGroups:['stage_r3'],primaryStageGroup:'stage_r3',trackId:'audiovisual',localSeriesIds:[],
+      modality:'audiovisual',modalityShift:100,objectiveRangeLabel:'550–700L',alignedRangeLabel:'450–600L',
+    }],
+  }
+  state.catalogSourceFilter = 'local'
+  await actions.catalogSearchHit('0')
+  assert.equal(state.catalogStage,'stage_r3')
+  assert.equal(state.catalogSourceFilter,'all')
+  assert.equal(state.catalogExpandedRefs.audiovisual,true)
+  assert.equal(state.catalogHighlightId,'lf_5')
+  assert.equal(state.catalogSearchHits,null)
+  assert.equal(stageCalls[0].stageGroup,'stage_r3')
+  clearCatalogSearchDropdown()
+
+  // [全部] hides the single-stage source filter & toggles
+  state.catalogData = { ...sampleCatalog,activeStageGroup:'all' }
+  const allStageHtml = planView()
+  assert.doesNotMatch(allStageHtml,/catalogSourceFilter|动画按高半档对齐|含下一档衔接/)
+  assert.match(allStageHtml,/catalogSearch[\s\S]*帮我选课/)
+
+  // supported: false (math) falls back cleanly to WeRead local cards in .catalog-grid (NO 挂起 / 编排)
+  state.catalogData = { supported:false,subjectId:'math',stageGroups:[],tracks:[],unmappedLocal:[
+    { seriesId:'math_1',subjectId:'math',title:'二年级思维课',genre:'structured_textbook',status:'available',remainingCount:8,catalogTotalCount:8,catalogCompletedCount:0,catalogProgressRatio:0 },
+  ] }
+  const mathFallback = planView()
+  assert.match(mathFallback,/catalog-fallback[\s\S]*catalog-grid[\s\S]*二年级思维课[\s\S]*\+ 加入队列/)
+  assert.doesNotMatch(mathFallback,/catalog-stage-bar|catalog-track|已挂起|选课加入队列/)
+
+  // spaceId === 'all' shows single-select subject switcher pills
+  state.spaceId = 'all'
+  state.catalogSubjectId = 'english'
+  state.catalogData = sampleCatalog
+  const allSpaceHtml = planView()
+  assert.match(allSpaceHtml,/catalog-subject-pills[\s\S]*catalogSelectSubject" data-value="english"[^>]*aria-pressed="true"[\s\S]*catalogSelectSubject" data-value="math"/)
+})
+
+test('Centered confirm modal gates quick join/remove, universal seriesIntro works for non-active/completed cards, and queue editor handles reopen & empty-queue safeguard', async t => {
+  const previous = { ...state }
+  const nodes = {}
+  const node = id => nodes[id] ??= { querySelectorAll:() => [],querySelector:() => null,
+    classList:{ add(){},remove(){} },parentElement:{ dataset:{} },value:'episode_intensive',innerHTML:'',textContent:'' }
+  node('queueMobileTabs').querySelector = () => node('mobileCount')
+  globalThis.document = { getElementById:node,getElementsByName:() => [] }
+  globalThis.CSS = { escape:id => id }
+  t.mock.timers.enable({ apis:['setTimeout'] })
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.CSS
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  })
+
+  const activeSeries = { seriesId:'series:pu1',subjectId:'english',title:'Power Up 1',genre:'structured_textbook',status:'active',version:3,remainingCount:10,completedCount:5,catalogTotalCount:20,catalogCompletedCount:5,catalogProgressRatio:0.25 }
+  const pausedSeries = { seriesId:'series:raz_k',subjectId:'english',title:'RAZ K',genre:'graded_reader',status:'paused',version:2,remainingCount:4,completedCount:6,catalogTotalCount:20,catalogCompletedCount:7,catalogProgressRatio:0.35 }
+  const newSeries = { seriesId:'series:flyguy',subjectId:'english',title:'Fly Guy',genre:'chapter_book',status:'available',version:0,remainingCount:15,completedCount:0,catalogTotalCount:15,catalogCompletedCount:0,catalogProgressRatio:0 }
+  const doneSeries = { seriesId:'series:raz_f',subjectId:'english',title:'RAZ F',genre:'graded_reader',status:'active',version:4,remainingCount:0,completedCount:10,catalogTotalCount:10,catalogCompletedCount:10,catalogProgressRatio:1,isCatalogCompleted:true,isArchivedCompleted:true }
+
+  Object.assign(state,{
+    spaceId:'english',mainTab:'plan',planSubTab:'schedule',scheduleGroup:'all',
+    home:{ learner:{ displayName:'小雨',enabledSubjects:['english'] },subjects:[] },
+    subject:{ activeMaterials:[activeSeries] },
+    manage:{ lists:{ active:[activeSeries],paused:[pausedSeries],available:[newSeries],completed:[doneSeries],library:[activeSeries,pausedSeries,newSeries] } },
+    catalogData:null,
+  })
+
+  // Universal seriesIntro works for paused, available, completed and active series
+  const pausedIntro = seriesIntro('series:raz_k','english')
+  assert.match(pausedIntro,/data-subject-id="english"[\s\S]*RAZ K[\s\S]*已学 7 \/ 20 项 · 35%[\s\S]*\+ 加入队列[\s\S]*编排本套课节/)
+  const doneIntro = seriesIntro('series:raz_f','english')
+  assert.match(doneIntro,/RAZ F[\s\S]*已学 10 \/ 10 项 · 100%[\s\S]*再刷一轮/)
+  assert.doesNotMatch(doneIntro,/移出队列|\+ 加入队列/)
+
+  // Confirm modal: cancel does NOT call api.patch; confirm DOES call api.patch with expected payload
+  const patches = []
+  t.mock.method(api,'patch',async (id,body,sid) => { patches.push([id,body,sid]); return { playlist:{ version:(body.expectedVersion ?? 0)+1 } } })
+  t.mock.method(api,'playlists',async () => ({ active:[activeSeries],paused:[pausedSeries],available:[newSeries],completed:[doneSeries] }))
+  t.mock.method(api,'stageCatalog',async () => ({ supported:false,unmappedLocal:[] }))
+
+  const confirms = []
+  const actions = manageActions({
+    render(){},openDrawer(){},closeDrawer(){},
+    openConfirm(opts){ confirms.push(opts) },
+  })
+
+  // 1) Join 0% new series: cancel -> 0 patches; confirm -> status:'active' + toast shortcut
+  actions.confirmQueueToggle('series:flyguy')
+  assert.equal(confirms.at(-1).title,'加入在学队列')
+  assert.match(confirms.at(-1).hint,/将从未学第 1 课开始排入书桌/)
+  assert.equal(patches.length,0)
+  await confirms.at(-1).onConfirm()
+  assert.deepEqual(patches.at(-1),['series:flyguy',{ status:'active',expectedVersion:0 },'english'])
+  assert.match(nodes.toast.innerHTML,/已加入在学队列[\s\S]*openQueueEditor[\s\S]*去编排课节 →/)
+
+  // 2) Join >0% paused series: hint mentions preserved progress %
+  actions.confirmQueueToggle('series:raz_k')
+  assert.match(confirms.at(-1).hint,/保留此前进度（35%）/)
+  await confirms.at(-1).onConfirm()
+  assert.deepEqual(patches.at(-1),['series:raz_k',{ status:'active',expectedVersion:2 },'english'])
+
+  // 3) Remove active series: hint mentions preserved progress %; confirm -> status:'paused'
+  actions.confirmQueueToggle('series:pu1')
+  assert.equal(confirms.at(-1).title,'移出在学队列')
+  assert.match(confirms.at(-1).hint,/当前进度（25%）/)
+  await confirms.at(-1).onConfirm()
+  assert.deepEqual(patches.at(-1),['series:pu1',{ status:'paused',expectedVersion:3 },'english'])
+
+  // 4) Queue editor genre-specific right pane titles
+  for (const [genre,expected] of [
+    ['structured_textbook','本套全部课节'],
+    ['graded_reader','本套全部书目'],
+    ['authentic_video','本套全部剧集'],
+    ['chapter_book','本套全部章节'],
+    ['custom_other','本套全部条目'],
+  ]) {
+    const html = editorView({ series:{ title:'T',genre },playlist:{ status:'paused',items:[] },catalogWorks:[{ workId:'w1',title:'Item 1',status:'not_started' }] })
+    assert.match(html,new RegExp(`本套待学队列 \\(0\\)[\\s\\S]*${expected}`))
+    assert.doesNotMatch(html,/完整资料目录|当前待学队列|已挂起/)
+  }
+
+  // 5) Reopen editor (再刷一轮): opens empty, addAllReopen marks items in requeued so addWorkIds includes already-completed items
+  const completedDraft = {
+    series:{ seriesId:'series:raz_f',title:'RAZ F',genre:'graded_reader' },
+    playlist:{ subjectId:'english',status:'active',version:4,items:[{ workId:'w1',status:'completed' },{ workId:'w2',status:'completed' }] },
+    catalogWorks:[
+      { workId:'w1',title:'Book 1',status:'completed' },
+      { workId:'w2',title:'Book 2',status:'completed' },
+    ],
+  }
+  t.mock.method(api,'playlist',async () => completedDraft)
+  let reopenHtml = ''
+  const editorActions = manageActions({ render(){},openDrawer(_,__,html){ reopenHtml = html },closeDrawer(){} })
+  await editorActions.openReopenEditor('series:raz_f')
+  assert.match(reopenHtml,/本套待学队列 \(0\)[\s\S]*addAllReopen[\s\S]*\+ 全套加入重刷[\s\S]*本套全部书目/)
+  editorActions.addAllReopen()
+  await editorActions.saveList()
+  assert.equal(patches.at(-1)[0],'series:raz_f')
+  assert.equal(patches.at(-1)[1].status,'active')
+  assert.deepEqual(patches.at(-1)[1].addWorkIds,['w1','w2'])
+
+  // 6) Empty-queue safeguard: active + uncompleted saved with 0 items -> status:'paused'
+  const uncompletedActiveDraft = {
+    series:{ seriesId:'series:pu1',title:'Power Up 1',genre:'structured_textbook' },
+    playlist:{ subjectId:'english',status:'active',version:5,items:[{ workId:'u1',atomId:'a1',status:'pending' }] },
+    catalogLessons:[
+      { workId:'u1',atomId:'a1',title:'L1',status:'not_started' },
+      { workId:'u1',atomId:'a2',title:'L2',status:'completed' },
+    ],
+  }
+  api.playlist.mock.mockImplementation(async () => uncompletedActiveDraft)
+  await editorActions.openQueueEditor('series:pu1')
+  editorActions.removeWork('a1')
+  await editorActions.saveList()
+  assert.equal(patches.at(-1)[0],'series:pu1')
+  assert.equal(patches.at(-1)[1].status,'paused')
+  assert.match(nodes.toast.innerHTML,/待学队列已清空，已移回资料库并保留已学进度/)
+
+  // 7) Empty-queue safeguard: active + all rows completed saved with 0 items -> stays active (archived)
+  const allDoneActiveDraft = {
+    series:{ seriesId:'series:raz_f',title:'RAZ F',genre:'graded_reader' },
+    playlist:{ subjectId:'english',status:'active',version:6,items:[{ workId:'w1',status:'completed' }] },
+    catalogWorks:[{ workId:'w1',title:'Book 1',status:'completed' }],
+  }
+  api.playlist.mock.mockImplementation(async () => allDoneActiveDraft)
+  await editorActions.openQueueEditor('series:raz_f')
+  editorActions.removeWork('w1')
+  await editorActions.saveList()
+  assert.equal(patches.at(-1)[1].status,'active')
+  assert.match(nodes.toast.innerHTML,/整套已全部学完，已归档至「已学完」/)
+})
+
+test('Advisor drawer renders context banner, sanitizes payload, and preserves proposal across drawer close', async t => {
+  const previous = { ...state }
+  const fields = { advisorInput:{ value:'',focus(){} },advisorLog:{},proposal:{},advisorContextBanner:{} }
+  globalThis.document = { getElementById:id => fields[id] ?? null }
+  t.after(() => {
+    delete globalThis.document
+    Object.assign(state,previous)
+    state.spaceId = previous.spaceId
+  })
+
+  assert.deepEqual(
+    sanitizeAdvisorContext({
+      source:'reference_detail',selectedStageGroup:'stage_r3',stageLabel:'A1 · R3',
+      focusReferenceNodeId:'lf_5',focusTargetLevel:'5',focusTitle:'西游记',
+      completedSeriesId:'',applyModalityShift:true,badKey:'nope',
+    }),
+    { source:'reference_detail',selectedStageGroup:'stage_r3',focusReferenceNodeId:'lf_5',focusTargetLevel:'5',applyModalityShift:true },
+  )
+
+  state.spaceId = 'english'
+  state.home = { learner:{ enabledSubjects:['english'] },subjects:[] }
+  state.manage = { lists:{ active:[],paused:[],available:[] } }
+
+  let openedHtml = ''
+  openAdvisorDrawer((name,title,html) => {
+    assert.equal(name,'advisor')
+    assert.equal(title,'AI 规划顾问')
+    openedHtml = html
+  },{
+    subjectId:'english',
+    context:{ source:'stage_catalog',selectedStageGroup:'stage_r3',stageLabel:'A1 · R3',focusReferenceNodeId:'lf_5',focusTitle:'西游记',applyModalityShift:true },
+    starterPrompt:'《西游记》现在适合看吗？',
+  })
+  assert.match(openedHtml,/advisor-context-banner[\s\S]*当前阶段：A1 · R3[\s\S]*关注参考：西游记[\s\S]*视听高半档对齐[\s\S]*clearAdvisorContext/)
+  assert.match(openedHtml,/class="advisor-composer"[\s\S]*<textarea id="advisorInput" rows="4"[\s\S]*Enter 发送，Shift\+Enter 换行[\s\S]*<\/textarea>[\s\S]*advisor-composer-actions[\s\S]*advisorMic[\s\S]*advisorSend/)
+  assert.doesNotMatch(openedHtml,/<input[^>]*id="advisorInput"/)
+  assert.equal(fields.advisorInput.value,'《西游记》现在适合看吗？')
+
+  const sentBodies = []
+  t.mock.method(api,'advisor',async (body,receive) => {
+    sentBodies.push(body)
+    receive({ type:'complete',text:'建议先从本地动画开始。' })
+  })
+  t.mock.method(api,'proposal',async () => ({
+    preview:{ valid:true,basePlaylistVersions:{},changes:[{ seriesId:'series:peppa_s2',baseVersion:1,added:[{ workId:'e1',title:'Ep 1' }] }],issues:[] },
+  }))
+  const actions = manageActions({ render(){},openDrawer(){},closeDrawer(){} })
+  await actions.advisorSend()
+  assert.deepEqual(sentBodies[0].context,{ source:'stage_catalog',selectedStageGroup:'stage_r3',focusReferenceNodeId:'lf_5',applyModalityShift:true })
+  assert.ok(state.advisorState.proposal?.valid)
+
+  // Closing drawer via pauseAdvisor aborts controller without wiping existing proposal
+  const prevSignal = state.advisorState.controller.signal
+  pauseAdvisor()
+  assert.equal(prevSignal.aborted,true)
+  assert.equal(state.advisorState.controller.signal.aborted,false)
+  assert.ok(state.advisorState.proposal?.valid)
+  assert.match(advisorPanel(),/排课变更预览单[\s\S]*Ep 1/)
+
+  // Status operations in proposalView use WeRead terminology without 挂起
+  const statusProposal = proposalView({
+    valid:true,
+    issues:[],
+    changes:[{
+      seriesId:'series:peppa_s2',
+      baseVersion:2,
+      operations:[
+        { op:'status',status:'active' },
+        { op:'status',status:'paused' },
+        { op:'status',status:'available' },
+      ],
+    }],
+  })
+  assert.match(statusProposal,/加入在学队列[\s\S]*移出队列（放回资料库）[\s\S]*放回资料库/)
+  assert.doesNotMatch(statusProposal,/挂起/)
+})
+
+test('Light entry points render stage alignment in V02 seriesIntro and completion bar on V02 and V04/V05', () => {
+  const previous = { ...state }
+  try {
+    const summary = {
+      referenceNodeId:'ip_peppa_pig',entityType:'Work',parentNodeId:null,
+      stageGroupId:'stage_r2',stageLabel:'Pre-A1 进阶 · R2',allStageGroupIds:['stage_r2'],
+      modality:'audiovisual',modalityShift:100,objectiveRangeLabel:'250–450L',alignedRangeLabel:'150–350L',
+      matchedSpecificLevel:null,bandPosition:null,bandLevels:[],nextStageGroupId:'stage_r3',nextNodeId:null,nextNodeLabel:'A1 · R3',metricSource:'estimated_media',
+    }
+    const doneFocus = {
+      seriesId:'series:peppa_s1',subjectId:'english',title:'Peppa Pig S1',genre:'authentic_video',
+      completedCount:52,remainingCount:0,extensionSuggestion:null,referenceAlignmentSummary:summary,
+    }
+    const extendableShelf = {
+      seriesId:'series:raz_f',subjectId:'english',title:'RAZ F',genre:'graded_reader',
+      completedCount:10,remainingCount:0,extensionSuggestion:{ count:5 },referenceAlignmentSummary:summary,
+    }
+    state.layer = 'L1'
+    state.spaceId = 'english'
+    state.home = { learner:{ displayName:'小雨',enabledSubjects:['english'] },subjects:[] }
+    state.subject = { focusMaterial:doneFocus,activeMaterials:[doneFocus,extendableShelf],reviewSummary:{} }
+
+    const introHtml = seriesIntro('series:peppa_s1')
+    assert.match(introHtml,/阶段定位：Pre-A1 进阶 · R2（250–450L · 视听高半档对齐）[\s\S]*openCatalogStage[\s\S]*查看同阶段选课 \/ 下一站 ▸/)
+
+    const homeHtml = subjectHome()
+    // Completed series without extensionSuggestion shows completion bar
+    assert.match(homeHtml,/completion-next-bar[\s\S]*整套已学完[\s\S]*查看下一站选课[\s\S]*问 AI 下一站接什么/)
+    // Series with extensionSuggestion keeps 顺延追加下一批 and does not emit a second completion bar
+    assert.equal(homeHtml.match(/completion-next-bar/g).length,1)
+    assert.match(homeHtml,/顺延追加下一批/)
+
+    // V04/V05 completion summary
+    const stageDone = {
+      work:{ seriesId:'series:peppa_s1',subjectId:'english',title:'Ep 52' },
+      series:{ seriesId:'series:peppa_s1',subjectId:'english',title:'Peppa Pig S1',genre:'authentic_video',referenceAlignmentSummary:summary },
+      completion:{ outcome:'passed_silently',conceptLabels:{} },
+      nextItem:null,extensionSuggestion:null,
+    }
+    const doneSummary = quizView(stageDone)
+    assert.match(doneSummary,/整套目录已全部学完[\s\S]*查看下一站选课[\s\S]*问 AI 下一站接什么/)
+
+    const extSummary = quizView({ ...stageDone,extensionSuggestion:{ count:5 } })
+    assert.match(extSummary,/顺延追加下一批/)
+    assert.doesNotMatch(extSummary,/整套目录已全部学完/)
   } finally {
     Object.assign(state,previous)
     state.spaceId = previous.spaceId

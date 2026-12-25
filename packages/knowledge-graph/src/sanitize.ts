@@ -3,8 +3,10 @@ import type { GraphConcept, KnowledgeGraphPackage, LearningAtom } from "@educati
 import type { SourceAnchor } from "@education-software/contracts/resource-index";
 import { computeStats, lemmaLinks } from "./derived.js";
 
-export function isTeacherOnlyAsset({ localRelPath }: { localRelPath?: string | null }): boolean {
-  return /教案|指引单|lesson[ _-]*plan|teacher(?:['’]?s)?[ _-]*book|pu[ _-]*1[ _-]*tb\b/i.test(localRelPath ?? "");
+export function isTeacherOnlyAsset({ localRelPath, mediaKind }: { localRelPath?: string | null; mediaKind?: string | null }): boolean {
+  if (mediaKind && ["audio", "video", "subtitle", "image"].includes(mediaKind)) return false;
+  const normalized = (localRelPath ?? "").replace(/(?:^|\/)RAZ配套教案(?=\/)/gi, "");
+  return /教案|指引单|lesson[ _-]*plan|teacher(?:['’]?s)?[ _-]*book|pu[ _-]*1[ _-]*tb\b/i.test(normalized);
 }
 
 const metaTargets = new Set([

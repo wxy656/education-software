@@ -10,6 +10,9 @@ export const state = {
   breakpoints: JSON.parse(saved('breakpoints', '{}')),
   mainTab:'learn', planSubTab:'insights', layer:'L1', stageKind:null, returnTab:'learn',
   scheduleGroup:'active', scheduleTrack:'', pulseScheduleTab:null, pulseSeriesId:null,
+  catalogSubjectId:'', catalogStage:'', catalogApplyShift:true, catalogSourceFilter:'all', catalogIncludeNext:false,
+  catalogQuery:'', catalogSearchHits:null, catalogTrackFilters:{ reading:'all', audiovisual:'all' },
+  catalogExpandedFamilies:{}, catalogExpandedRefs:{}, catalogHighlightId:null, catalogData:null, advisorContext:null,
   assessSpaceFilter:'all', assessSeriesId:'', assessUnitFilter:undefined, assessStatusFilter:'all',
   insightsSpaceFilter:'all', insightsStatusFilter:'all', analyticsWindow:'7d',
   insightsMode:'atlas', atlasSubjectId:'', atlasSeriesId:'all', atlasModuleId:'', atlasGroupId:'',
@@ -20,7 +23,7 @@ export const state = {
   reviewMinutesDraft:5, focusAdvisorInput:false, members:[], home:null, subject:null, spaceHomes:{},
   papers:null, manage:null, stage:null, review:null,
   math:{ step:1, value:'', correct:false, hinted:false, solved:false, slip:false, variantVal:'' },
-  settings:{ category:'members', data:null }, drawer:null, tutor:null, advisorState:null, gradeDraft:null
+  settings:{ category:'members', data:null }, drawer:null, confirm:null, tutor:null, advisorState:null, gradeDraft:null
 }
 
 export function activeSubjectId() {

@@ -219,6 +219,23 @@ function summary(t) {
   const nextLabel = { authentic_video:'继续下一集',graded_reader:'继续下一本',chapter_book:'继续下一本' }[genre] ?? '继续下一课'
   const next = !paper && t.nextItem ? btn('continueStage',nextLabel,'','primary btn-lg','arrowRight')
     : !paper && t.extensionSuggestion ? btn('extendSeries','顺延追加下一批',t.work.seriesId,'primary btn-lg') : ''
+  const seriesId = t.work?.seriesId ?? t.series?.seriesId
+  let nextStopBar = ''
+  if (!paper && !t.nextItem && !t.extensionSuggestion && seriesId) {
+    const known = t.series?.referenceAlignmentSummary
+      ?? s.subject?.activeMaterials?.find(m => m.seriesId === seriesId)?.referenceAlignmentSummary
+      ?? Object.values(s.manage?.lists ?? {}).flat().find(m => m.seriesId === seriesId)?.referenceAlignmentSummary
+    const sid = t.work?.subjectId ?? t.series?.subjectId ?? s.subjectId
+    const nextStage = known?.nextStageGroupId ?? known?.stageGroupId ?? ''
+    const title = t.series?.title ?? t.work?.title ?? seriesId
+    nextStopBar = `<div class="completion-next-bar">
+      <span class="tag tag-mastered">整套目录已全部学完</span>
+      <div class="row">
+        ${btn('openCatalogStage','查看下一站选课',JSON.stringify({ stageGroupId:nextStage,subjectId:sid }),'outline btn-sm')}
+        ${btn('openNextStopAdvisor','问 AI 下一站接什么',JSON.stringify({ seriesId,title,subjectId:sid,stageGroupId:nextStage,stageLabel:known?.stageLabel }),'soft btn-sm','spark')}
+      </div>
+    </div>`
+  }
   const back = s.returnTab === 'assess' ? '返回测评与试卷' : s.returnTab === 'plan' ? '返回规划与图谱' : '返回今日学习'
   return `<section class="stage-wrap stack stage-summary">
     <span class="tag ${coaching ? 'tag-review' : 'tag-mastered'}">${coaching ? '有错题待巩固' : r.outcome === 'passed_silently' ? '独立过关' : '任务完成'}</span>
@@ -226,6 +243,7 @@ function summary(t) {
     ${total ? `<p>本次正确率：<strong>${esc(fmtPct(a?.accuracy ?? correct/total))}</strong>（答对 ${esc(correct)} / ${esc(total)} 题）</p>` : ''}
     ${total ? answerDetails(t) : ''}
     ${synced.length ? `<div class="panel panel-pad"><strong>跨资料能力联动已同步</strong><p>已更新知识点：${esc(synced.join('、'))}</p></div>` : ''}
+    ${nextStopBar}
     ${!t.set && r.shouldPromptPractice && r.practiceSetId ? btn('openQuizSet','重试加载练习',r.practiceSetId) : ''}
     <div class="row">${next}${btn('exitStage',back,'',next ? 'outline btn-lg' : 'primary btn-lg')}
       ${coaching ? btn('openTutor','针对卡点问 AI 助手','','soft','spark') : ''}</div>

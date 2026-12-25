@@ -1,6 +1,6 @@
 import { state, subjectIds } from './state.js'
 import { deckLabel, esc, btn, fmtPct, materialGenreLabel, toast, byId, checked, check, options,
-  resourceThumb, spaceConfig, FUTURE_SPACES_PREVIEW } from './dom.js'
+  resourceThumb, spaceConfig, FUTURE_SPACES_PREVIEW, realProgressRatio, isArchivedCompleted } from './dom.js'
 import { api } from './api.js'
 import { icon } from './icons.js'
 import { playbackDefault } from './views-stages.js'
@@ -22,7 +22,7 @@ function spaceHome(id) {
     const sum = key => homes.reduce((n,h) => n + h[key],0)
     return { totalDue:sum('totalDue'), deckDue:sum('deckDue'), deckTotal:sum('deckTotal') }
   }
-  const summary = state.home.subjects.find(x => x.subjectId === id)
+  const summary = state.home?.subjects?.find(x => x.subjectId === id)
   const current = state.spaceId === id ? state.subject : null
   const home = current ?? state.spaceHomes[id] ?? summary
   const dueCount = home?.reviewSummary?.dueCount ?? summary?.pendingReviewCount ?? 0
@@ -57,26 +57,116 @@ function launchButtons(item, style) {
   return btn(lesson ? 'launchLesson' : 'launchWork',label,id,style,action === '阅读' ? 'book' : 'play')
 }
 
-export function seriesIntro(id) {
-  const m = spaceHome(state.spaceId).activeMaterials.find(item => item.seriesId === id)
+function alignmentSummaryLine(summary) {
+  if (!summary) return ''
+  const range = summary.objectiveRangeLabel || summary.alignedRangeLabel
+  const modalityNote = summary.modality === 'audiovisual' && summary.modalityShift > 0
+    ? '视听高半档对齐'
+    : summary.modality === 'audio_only' && summary.modalityShift > 0
+      ? '音频偏移对齐'
+      : ''
+  const detail = [range, modalityNote].filter(Boolean).join(' · ')
+  return `阶段定位：${summary.stageLabel}${detail ? `（${detail}）` : ''}`
+}
+
+function completionNextBar(m) {
+  if (!m || m.remainingCount !== 0 || m.extensionSuggestion) return ''
+  const summary = m.referenceAlignmentSummary
+  const sid = m.subjectId ?? state.spaceId
+  const nextStage = summary?.nextStageGroupId ?? summary?.stageGroupId ?? ''
+  const catalogPayload = JSON.stringify({ stageGroupId: nextStage, subjectId: sid })
+  const advisorPayload = JSON.stringify({
+    seriesId: m.seriesId,
+    title: m.title,
+    subjectId: sid,
+    stageGroupId: nextStage,
+    stageLabel: summary?.stageLabel,
+  })
+  return `<div class="completion-next-bar">
+    <span class="tag tag-mastered">整套已学完</span>
+    <div class="row">
+      ${btn('openCatalogStage', '查看下一站选课', catalogPayload, 'outline btn-sm')}
+      ${btn('openNextStopAdvisor', '问 AI 下一站接什么', advisorPayload, 'soft btn-sm', 'spark')}
+    </div>
+  </div>`
+}
+
+export function findSeriesCard(id, sid) {
+  const match = item => item && item.seriesId === id && (!sid || !item.subjectId || item.subjectId === sid)
+  const catalogCards = []
+  for (const track of state.catalogData?.tracks ?? []) {
+    for (const g of [...(track.localGroups ?? []), ...(track.nextStageLocalGroups ?? [])]) {
+      if (g.kind === 'family') catalogCards.push(...(g.seasons ?? []))
+      else if (g.series) catalogCards.push(g.series)
+    }
+  }
+  const lists = state.manage?.lists
+  const activeSpace = sid && sid !== 'all' ? sid : (state.spaceId !== 'all' ? state.spaceId : null)
+  const sources = [
+    state.subject?.activeMaterials,
+    activeSpace ? spaceHome(activeSpace).activeMaterials : null,
+    lists?.active,
+    lists?.completed,
+    lists?.library,
+    lists?.paused,
+    lists?.available,
+    catalogCards,
+    state.catalogData?.unmappedLocal,
+  ]
+  for (const list of sources) {
+    const found = list?.find(match)
+    if (found) return found
+  }
+  return sid ? findSeriesCard(id) : null
+}
+
+export function seriesIntro(id, sid) {
+  const m = findSeriesCard(id, sid)
+  if (!m) return '<p class="muted">未找到该资料信息。</p>'
+  const targetSid = m.subjectId ?? sid ?? (state.spaceId === 'all' ? state.catalogSubjectId || state.subjectId : state.spaceId)
   const intro = {
     structured_textbook:'按单元学习教材内容，跟随视频讲解梳理知识点，再用随堂练习检查掌握情况。',
     authentic_video:'跟着角色进入日常情景，在故事中听懂对话，练习辨认关键词和自然表达。',
     graded_reader:'逐页阅读图文故事，结合朗读理解生词和句意，读完后检验理解。',
     chapter_book:'按章节阅读长篇故事，可以用纸书打卡记录进度，也可以在线阅读。'
   }[m.genre]
-  const track = m.trackLabel ?? m.familyTitle ?? spaceConfig(state.spaceId).label
+  const track = m.trackLabel ?? m.familyTitle ?? spaceConfig(targetSid).label
   const video = ['structured_textbook','authentic_video'].includes(m.genre)
   const continuous = (m.preferences?.videoPlaybackMode ?? playbackDefault(m)) === 'continuous_manual_stop'
-  return `<section class="stack series-intro">
+  const summary = m.referenceAlignmentSummary
+  const catalogPayload = summary ? JSON.stringify({ stageGroupId: summary.stageGroupId, subjectId: targetSid }) : ''
+  const ratio = realProgressRatio(m)
+  const pct = fmtPct(ratio)
+  const done = m.catalogCompletedCount ?? m.completedCount ?? 0
+  const total = m.catalogTotalCount ?? ((m.completedCount ?? 0) + (m.remainingCount ?? 0))
+  const archived = isArchivedCompleted(m)
+  const inActiveList = state.subject?.activeMaterials?.some(item => item.seriesId === id)
+    || state.manage?.lists?.active?.some(item => item.seriesId === id)
+  const isActive = (m.status === 'active' || (!m.status && inActiveList)) && !archived
+  const footer = archived
+    ? btn('openReopenEditor', '再刷一轮', id, 'primary btn-lg')
+    : isActive
+      ? `${launchButtons(m, 'primary btn-lg')}${btn('openCatalogDrawer', '编排本套课节', id, 'outline')}${btn('confirmQueueToggle', '移出队列', id, 'ghost')}`
+      : `${btn('confirmQueueToggle', '+ 加入队列', id, 'primary btn-lg')}${btn('openCatalogDrawer', '编排本套课节', id, 'outline')}`
+  const arrangement = archived
+    ? '整套目录已全部学完'
+    : m.currentLesson?.title ?? m.currentWork?.title ?? (isActive ? '当前安排已完成' : '未在学习队列')
+  return `<section class="stack series-intro" data-subject-id="${esc(targetSid)}">
     <div class="row">${resourceThumb(m,'hero')}<div><h3>${esc(m.title)}</h3>
       <span class="tag tag-space">${esc(track)}</span> <span class="tag">${esc(materialGenreLabel(m.genre))}</span></div></div>
     <p>${esc(m.description ?? intro ?? focusTaskMeta(m))}</p>
-    <div>当前进度 · 已完成 ${m.completedCount} 项，剩余 ${m.remainingCount} 项</div>
-    <div>当前安排 · ${esc(m.currentLesson?.title ?? m.currentWork?.title ?? '已完成')}</div>
+    ${summary ? `<div class="series-alignment-row">
+      <span>${esc(alignmentSummaryLine(summary))}</span>
+      ${btn('openCatalogStage','查看同阶段选课 / 下一站 ▸',catalogPayload,'ghost btn-sm')}
+    </div>` : ''}
+    <div class="stack-sm">
+      <div class="row-between"><span class="muted">全套学习进度</span><strong>已学 ${esc(done)} / ${esc(total)} 项 · ${esc(pct)}</strong></div>
+      <div class="progress-bar${archived ? ' progress-bar--done' : ''}"><i style="width:${esc(pct)}"></i></div>
+    </div>
+    ${isActive ? `<div>当前队列 · 已完成 ${esc(m.completedCount ?? 0)} 项，剩余 ${esc(m.remainingCount ?? 0)} 项</div>` : ''}
+    <div>当前安排 · ${esc(arrangement)}</div>
     <div>学习模式 · ${video ? (continuous ? '连续播放，手动停止' : '单集精学，播放后做随堂练习') : esc(focusTaskMeta(m))}</div>
-    <footer class="drawer-foot row">${launchButtons(m,'primary btn-lg')}
-      ${btn('openCatalogDrawer','查看目录与编排',id,'outline')}</footer></section>`
+    <footer class="drawer-foot row">${footer}</footer></section>`
 }
 
 function renderReviewLauncher({ deckDue,deckTotal }, label = "开始本轮巩固") {
@@ -210,10 +300,12 @@ export function renderLearnView() {
   const space = currentSpace()
   const home = spaceHome(state.spaceId)
   const focus = home.focusMaterial
-  const ratio = focus ? focus.completedCount / (focus.remainingCount + focus.completedCount || 1) : 0
+  const ratio = focus ? realProgressRatio(focus) : 0
   const otherActive = home.activeMaterials.filter((m) => m.seriesId !== focus?.seriesId)
   const lists = home.lists
-  const addableCount = lists ? lists.available.length + lists.paused.length : null
+  const addableCount = lists
+    ? (lists.library ? lists.library.filter(x => x.status !== 'active').length : (lists.available?.length ?? 0) + (lists.paused?.length ?? 0))
+    : null
 
   return `<div class="stack">
     <div class="row-between">
@@ -251,11 +343,12 @@ export function renderLearnView() {
             ${launchButtons(focus,"primary btn-lg")}
             ${btn("openCatalogDrawer", "查看目录与编排", focus.seriesId, "outline")}
           </div>
+          ${completionNextBar(focus)}
         </div>
       </article>` : `<section class="cold-start-panel">
-        <div class="stack-sm"><span class="tag tag-space">从第一套资料开始</span><h2>这间书桌还没有在学资料</h2><p class="muted">先从「全部资料」挑选课节，也可以让 AI 规划顾问帮你安排第一周的学习节奏。</p></div>
+        <div class="stack-sm"><span class="tag tag-space">从第一套资料开始</span><h2>这间书桌还没有在学资料</h2><p class="muted">先从「选课与资料库」挑选课节，也可以让 AI 规划顾问帮你安排第一周的学习节奏。</p></div>
         <div class="cold-start-paths">
-          ${btn("goPlanAvailable", `去「全部资料」选课加入队列${addableCount == null ? "" : `（共 ${esc(addableCount)} 套）`}`, "", "primary btn-lg", "book")}
+          ${btn("goPlanAvailable", `去「选课与资料库」选课加入队列${addableCount == null ? "" : `（共 ${esc(addableCount)} 套）`}`, "", "primary btn-lg", "book")}
           ${btn("goPlanAdvisor", "让 AI 帮我生成初始计划", "", "outline btn-lg", "spark")}
         </div>
       </section>`}
@@ -274,7 +367,7 @@ export function renderLearnView() {
       <div class="row-between"><h3>在学参考资料 (${esc(otherActive.length)})</h3><span class="muted">跨资料进度与能力证据自动关联</span></div>
       <div class="shelf-list">
         ${otherActive.map((m) => {
-          const r = m.completedCount / (m.remainingCount + m.completedCount || 1)
+          const r = realProgressRatio(m)
           return `<article class="shelf-item" data-subject-id="${esc(m.subjectId ?? state.spaceId)}">
             <div class="row-between"><span class="tag">${esc(materialGenreLabel(m.genre))}</span><span class="muted">${esc(fmtPct(r))}</span></div>
             <div class="shelf-main">${seriesTrigger(m, resourceThumb(m, "shelf"))}<div><strong>${seriesTrigger(m, esc(m.title))}</strong><div class="muted">${esc(m.currentLesson?.title ?? m.currentWork?.title ?? "已完成")}</div></div></div>
@@ -283,11 +376,12 @@ export function renderLearnView() {
               ${launchButtons(m,"outline btn-sm")}
               ${btn("openCatalogDrawer", "目录与编排", m.seriesId, "ghost btn-sm")}
             </div>
+            ${completionNextBar(m)}
           </article>`
         }).join("")}
         <button type="button" class="shelf-add-slot" data-action="goPlanAvailable">
           <strong>+ 添加资料到书桌</strong>
-          <span class="muted">${addableCount == null ? "查看全部资料" : `当前空间还有 ${esc(addableCount)} 套可选或已挂起资料`}</span>
+          <span class="muted">${addableCount == null ? "查看全部资料" : `当前空间还有 ${esc(addableCount)} 套可加入资料`}</span>
         </button>
       </div>
     </section>
@@ -382,8 +476,9 @@ export function offlineCheckinDrawerView({ works = [], work, series, concepts = 
 
 async function offlineWorks() {
   const groups = await Promise.all(subjectIds().map(async sid => {
-    const { active, paused, available } = await api.playlists({},sid)
-    return Promise.all([...active,...paused,...available].map(async c => {
+    const { active, paused, available, completed = [] } = await api.playlists({},sid)
+    const unique = [...new Map([...active,...paused,...available,...completed].map(c => [c.seriesId,c])).values()]
+    return Promise.all(unique.map(async c => {
       const { catalogWorks } = await api.playlist(c.seriesId,sid)
       return catalogWorks.map(w => ({ ...w, subjectId:sid, title:c.title + ' · ' + w.title }))
     }))

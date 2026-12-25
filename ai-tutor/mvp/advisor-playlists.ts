@@ -46,12 +46,26 @@ async function previewSeries({ graph, evidence, learnerId, subjectId }: Context,
   const lessons = textbook ? await graph.listLessons?.({ seriesId }) ?? [] : [];
   const catalog = lessons.length ? lessons.map(l => ({ workId: l.workId, atomId: l.primaryAtomId, title: l.title })) : works;
   const titles = new Map(catalog.map(w => [itemKey(w), w.title]));
+  const snapshot = await evidence.queryLearnerSnapshot({ learnerId, seriesIds: [seriesId] });
+  const completedKeys = new Set<string>();
+  const completedAtomIds = new Set<string>();
+  for (const row of snapshot.atomProgress) {
+    if (row.status !== 'completed' && row.status !== 'external_completed') continue;
+    if (row.atomId) completedAtomIds.add(row.atomId);
+    if (row.workId) {
+      completedKeys.add(row.workId);
+      if (row.atomId) completedKeys.add(itemKey({ workId: row.workId, atomId: row.atomId }));
+    }
+  }
+  const isCompleted = (i: { workId: string; atomId?: string }) =>
+    completedKeys.has(itemKey(i)) || (i.atomId ? completedAtomIds.has(i.atomId) : false);
   const before: MaterialPlaylist = evidence.getMaterialPlaylist(learnerId, seriesId) ?? {
     learnerId, subjectId, seriesId, status: 'active', items: [], version: 0, updatedAt: '', preferences: {},
   };
   if (before.version !== baseVersion) throw requestError('Playlist version changed', 409);
   if (before.subjectId !== subjectId) throw requestError('Subject mismatch');
   const after = structuredClone(before);
+  const hasExplicitStatus = ops.some(o => o.op === 'status');
   for (const op of ops) {
     const scheduled = new Set(after.items.map(itemKey));
     switch (op.op) {
@@ -59,7 +73,7 @@ async function previewSeries({ graph, evidence, learnerId, subjectId }: Context,
       case 'remove': {
         const add = op.op === 'add';
         const refs = 'items' in op ? op.items : 'workIds' in op ? op.workIds.map(workId => ({ workId }))
-          : add ? catalog.filter(i => !scheduled.has(itemKey(i))).slice(0, op.count)
+          : add ? catalog.filter(i => !scheduled.has(itemKey(i)) && !isCompleted(i)).slice(0, op.count)
             .map(i => ({ workId: i.workId, atomId: 'atomId' in i ? i.atomId : undefined }))
           : after.items.filter(pending).slice(-op.count);
         if ('count' in op && refs.length !== op.count) throw requestError('Insufficient works');
@@ -68,6 +82,7 @@ async function previewSeries({ graph, evidence, learnerId, subjectId }: Context,
           if (!titles.has(id) || scheduled.has(id) === add) throw requestError('Invalid work: ' + id);
         }
         editPlaylist(after, add ? { addItems: refs } : { removeItems: refs });
+        if (add && after.status === 'paused' && !hasExplicitStatus) after.status = 'active';
         break;
       }
       case 'reorder': editPlaylist(after, 'items' in op ? { reorderItems: op.items } : { reorderWorkIds: op.workIds }); break;

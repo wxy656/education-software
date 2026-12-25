@@ -7,6 +7,7 @@ import { evaluateCrossMaterialTriStates, MS_PER_DAY } from '@education-software/
 import type { LearnerStateStore } from '../src/local-data/index.js';
 import { lessonExtension, materialGaps, pending } from '../src/local-data/v22-helpers.js';
 import { conceptHeadword, deckKey, normalizeEnglishLemma } from './memory-deck-service.js';
+import { getSeriesReferenceSummaryMap } from './curriculum-catalog-service.js';
 import { requestError } from './knowledge-api.js';
 import { createLearningView, groupBy, unique } from './learning-view.js';
 import { assetUrl, bankPaths } from './workspace-api.js';
@@ -22,6 +23,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
   if (!subjectProfile) throw requestError('Unknown subject', 404);
   const learning = createLearningView(graph);
   const series = (await learning.listSeries()).filter(s => s.subjectId === subjectId);
+  const referenceSummaries = getSeriesReferenceSummaryMap(graph, series, subjectId);
   const seriesIds = series.map(s => s.seriesId);
   const lists = state.listMaterialPlaylists(learnerId, { subjectId });
   const details = (await learning.listWorks()).filter(d => seriesIds.includes(d.work.seriesId));
@@ -80,10 +82,20 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
       const currentWork = currentLesson ?? (cursorWorkId ? works.get(cursorWorkId) : null);
       const completedCount = list ? list.items.filter(i => i.status === 'completed' || i.status === 'external_completed').length
         : (entries.length || available.length) - remaining.length;
+      const catalogTotalCount = entries.length || available.length;
+      const catalogCompletedCount = entries.length
+        ? entries.filter(l => l.status === 'completed' || l.status === 'external_completed').length
+        : available.filter(w => completed.has(w.workId)).length;
+      const catalogProgressRatio = catalogTotalCount > 0 ? catalogCompletedCount / catalogTotalCount : 0;
+      const isCatalogCompleted = catalogTotalCount > 0 && catalogCompletedCount >= catalogTotalCount;
+      const isArchivedCompleted = isCatalogCompleted && !(status === 'active' && remaining.length > 0);
       const extensionSuggestion = list && !remaining.length ? extension(seriesId) : null;
       return [{ ...source, status, version: list?.version ?? 0, nextPriority: list?.nextPriority ?? null,
-        cursorWorkId, cursorAtomId, currentLesson, currentWork, remainingCount: remaining.length, completedCount, preferences: list?.preferences ?? {},
+        cursorWorkId, cursorAtomId, currentLesson, currentWork, remainingCount: remaining.length, completedCount,
+        catalogTotalCount, catalogCompletedCount, catalogProgressRatio, isCatalogCompleted, isArchivedCompleted,
+        preferences: list?.preferences ?? {},
         lastStudiedAt: list?.lastStudiedAt, extensionSuggestion,
+        referenceAlignmentSummary: referenceSummaries.get(seriesId) ?? null,
         primaryAction: extensionSuggestion ? '顺延追加' : source.genre === 'chapter_book' ? '记进度'
           : completedCount || list?.lastStudiedAt ? '继续学习' : '开始' }];
     });
@@ -118,7 +130,7 @@ export async function subjectView(graph: SqliteKnowledgeGraphClient, state: Lear
   }
 
   async function home() {
-    const activeMaterials = cards().filter(c => c.status === 'active');
+    const activeMaterials = cards().filter(c => c.status === 'active' && !c.isArchivedCompleted);
     const batch = review();
     const sets = await paperSets();
     const done = new Set(state.listExerciseSetAttempts(learnerId, { setKind: 'unit_paper', status: 'completed' }).map(a => a.setId));

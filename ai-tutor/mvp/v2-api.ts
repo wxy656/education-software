@@ -12,7 +12,7 @@ import {
   SourceAnchorSchema, ExerciseSetItemOutcomeSchema, PhotoGradeItemDraftSchema, ErrorKindSchema,
   type StructuredReaderPack, type ExerciseSetItemOutcome,
 } from '@education-software/contracts';
-import type { PlaylistMutation } from '../src/local-data/v22-helpers.js';
+import { pending, type PlaylistMutation } from '../src/local-data/v22-helpers.js';
 import { LocalDataError, type LearnerStateStore, type MemoryDeckItem } from '../src/local-data/index.js';
 import { evaluateAsrSpeech, evaluateAiOralRetell } from './speech-eval-service.js';
 import { analyzePaperPhotos, confirmPaperPhotoGrade } from './paper-grading-service.js';
@@ -28,6 +28,7 @@ import type { createOfflineCheckinApi } from './offline-checkin-api.js';
 import type { createPipelineApi } from './pipeline-api.js';
 import { applyAdvisorPlaylistProposal, managedDraft } from './planner-mcp.js';
 import { conceptLabel, subjectView } from './v2-analytics.js';
+import { getStageCatalog, searchCurriculum } from './curriculum-catalog-service.js';
 import { assetUrl, matchingAsset } from './workspace-api.js';
 import { atlasSession, knowledgeAtlas, submitAtlasQuiz } from './knowledge-atlas-service.js';
 
@@ -139,11 +140,19 @@ async function playlistRoute(state: LearnerStateStore, graph: SqliteKnowledgeGra
   const extend = method === 'extend' && !input.addItems && !input.removeItems && !input.reorderItems &&
     !input.addWorkIds && !input.removeWorkIds && !input.reorderWorkIds;
   const suggestion = extend && !input.workIds ? view.extension(seriesId, input.batchSize) : null;
-  const addWorkIds = suggestion?.suggestedWorkIds ?? input.workIds ?? input.addWorkIds;
-  const addItems = suggestion?.suggestedItems ?? input.addItems;
+  let addWorkIds = suggestion?.suggestedWorkIds ?? input.workIds ?? input.addWorkIds;
+  let addItems = suggestion?.suggestedItems ?? input.addItems;
   if (extend && !addWorkIds?.length && !addItems?.length) {
     state.checkPlaylistVersion(current?.version ?? 0, expectedVersion);
     throw requestError('No extension available');
+  }
+  const hasExplicitItemMutation = !!(addItems || addWorkIds || input.removeItems || input.removeWorkIds || input.reorderItems || input.reorderWorkIds);
+  if (current && input.status === 'active' && !hasExplicitItemMutation && !current.items.some(pending)) {
+    const items = view.defaultItems(seriesId);
+    if (items.length) {
+      if (catalogLessons.length) addItems = items;
+      else addWorkIds = items.map(i => i.workId);
+    }
   }
   const added = [...addItems ?? [], ...addWorkIds?.map(workId => ({ workId, atomId: undefined })) ?? []];
   for (const { workId, atomId } of added) {
@@ -323,6 +332,23 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
 
       const graph = getGraph();
       if (!graph) throw requestError('Knowledge graph unavailable', 503);
+      if (route === 'GET curriculum/stage-catalog') {
+        const subjectId = input.subjectId === undefined ? 'english' : required(input.subjectId, 'subjectId');
+        const rawStage = input.stageGroup ?? input.stage;
+        const stageGroup = rawStage === undefined ? undefined : required(rawStage, 'stageGroup');
+        const applyModalityShift = input.applyModalityShift !== 'false' && input.applyModalityShift !== '0';
+        const includeNext = input.includeNext === 'true' || input.includeNext === '1';
+        const localOnly = input.localOnly === 'true' || input.localOnly === '1';
+        return reply(await getStageCatalog({
+          graph, state, learnerId, subjectId, stageGroup, applyModalityShift, includeNext, localOnly,
+        }));
+      }
+      if (route === 'GET curriculum/search') {
+        const subjectId = input.subjectId === undefined ? 'english' : required(input.subjectId, 'subjectId');
+        const q = typeof input.q === 'string' ? input.q : '';
+        const applyModalityShift = input.applyModalityShift !== 'false' && input.applyModalityShift !== '0';
+        return reply(await searchCurriculum({ graph, subjectId, q, applyModalityShift }));
+      }
       if (route === 'GET home') {
         const learner = state.getLearnerProfile(learnerId);
         if (!learner) throw requestError('Member not found', 404);
@@ -390,11 +416,13 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
         if (!pack || !location) throw requestError('Reader file not found', 404);
         const pages = pack.pages.map(p => ({ ...p, imageRelPath: p.imageRelPath && location.urlPrefix + p.imageRelPath.split('/').map(encodeURIComponent).join('/') }));
         const audio = pack.audioAssetId && await graph.getResourceAsset(pack.audioAssetId);
+        const audioUrl = audio ? assetUrl(audio.assetId)
+          : pack.audioRelPath?.startsWith('prepared-media/') ? preparedUrl(pack.audioRelPath) : undefined;
         const preferences = { autoPlayAudio: false, showChineseGloss: false, ...state.getMaterialPlaylist(learnerId, pack.seriesId)?.preferences };
         const wordLookups = state.listWordLookups(learnerId, { workId });
         const deckKeys = unique(state.listMemoryDeckItems(learnerId, { subjectId })
           .flatMap(item => [item.canonicalKey, ...item.forms.map(form => deckKey(form.surface))]));
-        return reply({ deckKeys, pack: { ...pack, pages, audioUrl: audio ? assetUrl(audio.assetId) : undefined }, preferences, wordLookups,
+        return reply({ deckKeys, pack: { ...pack, pages, audioUrl }, preferences, wordLookups,
           stuckMarks: wordLookups.filter(l => l.signalLevel === 'explicit_stuck'),
           quizItems: detail.atoms.filter(a => ['reader_quiz_item', 'objective_item', 'controlled_adaptation'].includes(a.atomType)) });
       }
@@ -592,8 +620,12 @@ export function createV2Api({ getGraph, getStore, getCompanionService, jsonBody,
       if (action === 'GET home') return reply(await view.home());
       if (action === 'GET playlists') {
         const cards = view.cards().filter(c => (!input.track || c.genre === input.track) && (!input.status || c.status === input.status));
-        const group = (status: string) => cards.filter(c => c.status === status);
-        return reply({ subjectProfile: view.subjectProfile, active: group('active'), paused: group('paused'), available: group('available') });
+        const active = cards.filter(c => c.status === 'active' && !c.isArchivedCompleted);
+        const completed = cards.filter(c => c.isArchivedCompleted);
+        const library = cards.filter(c => !c.isArchivedCompleted).sort((a, b) => b.catalogProgressRatio - a.catalogProgressRatio);
+        const paused = cards.filter(c => c.status === 'paused' && !c.isArchivedCompleted);
+        const available = cards.filter(c => c.status === 'available' && !c.isArchivedCompleted);
+        return reply({ subjectProfile: view.subjectProfile, active, completed, library, paused, available });
       }
       const edit = action.match(/^(GET|PATCH|POST) playlists\/([^/]+)(\/extend)?$/);
       if (edit && (!edit[3] || edit[1] === 'POST')) {

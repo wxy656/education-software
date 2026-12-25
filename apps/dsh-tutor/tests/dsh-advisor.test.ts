@@ -106,3 +106,73 @@ test('212 works: advisor suspends, resumes and previews without publishing', { t
   assert.doesNotMatch(requests[0], /draftId/);
   assert.deepEqual(await state(), before);
 });
+
+test('/v1/advisor/chat accepts structured context, injects systemExtra, and blocks *url keys', async t => {
+  const captured: Array<{ systemExtra?: string; input: string }> = [];
+  const server = createTutorServer({
+    getHealth: () => ({ ok: true }),
+    listSkills: () => [],
+    cancelRun: () => false,
+    runTurn: async (opts: { systemExtra?: string; input: string }) => {
+      captured.push({ systemExtra: opts.systemExtra, input: opts.input });
+      return { status: 'completed', text: '好的，我来看看这个阶段的推荐。' };
+    },
+  } as never);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/advisor/chat`;
+
+  const basePayload = {
+    runId: 'run-1',
+    conversationId: 'conv-1',
+    mcpToken: 'tok-1',
+    actor: { role: 'guardian' },
+    target: { learnerId: 'learner-1', subjectId: 'english' },
+    text: '这套适合现在加吗？',
+  };
+
+  const okRes = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...basePayload,
+      context: {
+        source: 'reference_detail',
+        selectedStageGroup: 'stage_r2',
+        focusReferenceNodeId: 'raz_grade1_early',
+        focusTargetLevel: 'G',
+        applyModalityShift: false,
+      },
+    }),
+  });
+  assert.equal(okRes.status, 200);
+  const sseText = await okRes.text();
+  assert.match(sseText, /"type":"complete"/);
+  assert.equal(captured.length, 1);
+  assert.match(captured[0].systemExtra!, /图谱参考详情卡/);
+  assert.match(captured[0].systemExtra!, /stage_r2/);
+  assert.match(captured[0].systemExtra!, /raz_grade1_early（级别 G）/);
+  assert.match(captured[0].systemExtra!, /关闭/);
+  assert.match(captured[0].systemExtra!, /加入在学队列/);
+  assert.match(captured[0].systemExtra!, /移出队列（放回资料库）/);
+  assert.match(captured[0].systemExtra!, /再刷一轮/);
+  assert.match(captured[0].systemExtra!, /不要使用「挂起」/);
+
+  const noCtxRes = await fetch(url, { method: 'POST', body: JSON.stringify(basePayload) });
+  assert.equal(noCtxRes.status, 200);
+  await noCtxRes.text();
+  assert.equal(captured.length, 2);
+  assert.doesNotMatch(captured[1].systemExtra!, /\[页面上下文\]/);
+
+  const badUrlRes = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({ ...basePayload, context: { source: 'stage_catalog', callbackUrl: 'http://evil' } }),
+  });
+  assert.equal(badUrlRes.status, 400);
+
+  const badTypeRes = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({ ...basePayload, context: { applyModalityShift: 'true' } }),
+  });
+  assert.equal(badTypeRes.status, 400);
+});

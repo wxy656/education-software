@@ -2,20 +2,19 @@ import { state as s, subjectIds } from './state.js'
 import { api } from './api.js'
 import { btn, esc, byId, tabs, options, check, checked, materialGenreLabel, skillLabel, statusLabel, fmtPct,
   deckLabel, formChips, subtypeLabel, evidenceSourceLabel, timelineKindLabel, fmtDateTime,
-  toast, spacePills, pills, spaceConfig, spaceCode, resourceThumb } from './dom.js'
+  toast, spacePills, pills, spaceConfig, spaceCode, resourceThumb, realProgressRatio, isArchivedCompleted } from './dom.js'
 import { icon } from './icons.js'
 import { playbackDefault } from './views-stages.js'
-import { loadLearn } from './views-home.js'
-import { advisorActions, advisorPanel } from './advisor.js'
+import { loadLearn, findSeriesCard } from './views-home.js'
+import { advisorActions, openAdvisorDrawer } from './advisor.js'
 import { atlasView, loadAtlas } from './views-atlas.js'
+import { catalogView, loadCatalog, catalogActions, catalogSubjectId } from './views-catalog.js'
 
 const learnLink = { label:'去学习 →', action:'goLearnTab' }
-const groups = ['active','paused','available']
-const cards = lists => [...lists.active,...lists.paused,...lists.available]
 const key = w => w.atomId ?? w.workId
 const catalog = d => d.catalogLessons?.length ? d.catalogLessons : d.catalogWorks
 const isDone = w => ['completed','external_completed'].includes(w.status)
-const subjectOf = el => el?.closest('[data-subject-id]')?.dataset.subjectId ?? s.subjectId
+const subjectOf = el => el?.closest?.('[data-subject-id]')?.dataset?.subjectId ?? s.subjectId
 
 export async function loadManage(subTab = s.planSubTab) {
   const ids = subjectIds()
@@ -30,8 +29,15 @@ export async function loadManage(subTab = s.planSubTab) {
     return { spaces }
   }
   const results = await Promise.all(ids.map(id => api.playlists({ track:s.scheduleTrack },id)))
-  const lists = Object.fromEntries(groups.map(group => [group,results.flatMap((result,i) =>
-    result[group].map(row => ({ ...row,subjectId:ids[i] })))]))
+  const tag = (rows, i) => (rows ?? []).map(row => ({ ...row, subjectId: ids[i] }))
+  const lists = {
+    active: results.flatMap((r, i) => tag(r.active, i)),
+    completed: results.flatMap((r, i) => tag(r.completed, i)),
+    paused: results.flatMap((r, i) => tag(r.paused, i)),
+    available: results.flatMap((r, i) => tag(r.available, i)),
+    library: results.flatMap((r, i) => tag(r.library ?? [...(r.active ?? []), ...(r.paused ?? []), ...(r.available ?? [])], i)),
+  }
+  if (['all', 'available', 'paused'].includes(s.scheduleGroup)) await loadCatalog()
   return { lists }
 }
 
@@ -112,50 +118,101 @@ export function insightsSubView() {
     ${seriesTable(spaces.flatMap(sp => sp.seriesSummary))}</div>`
 }
 
-function lifecycleBadge(status,priority) {
-  if (status === 'paused') return '<span class="tag tag-review">已挂起</span>'
-  if (status === 'active') return `<span class="tag tag-space">在学中${priority ? ' · 主线' : ''}</span>`
-  return '<span class="tag">未在学</span>'
+function activeRow(m, idx) {
+  const { seriesId: id, remainingCount: n = 0 } = m
+  const ratio = realProgressRatio(m)
+  const pct = fmtPct(ratio)
+  const done = m.catalogCompletedCount ?? m.completedCount ?? 0
+  const total = m.catalogTotalCount ?? ((m.completedCount ?? 0) + n)
+  const subtitle = `当前起点：${esc(m.currentLesson?.title ?? m.currentWork?.title ?? '暂无待学项')} · 待学 ${esc(n)} 项`
+  return `<div class="track-row focus-row${m.nextPriority ? ' track-row--priority' : ''}${id === s.pulseSeriesId ? ' is-flash' : ''}" tabindex="0" data-subject-id="${esc(m.subjectId ?? s.subjectId)}">
+    <div class="row track-copy"><span class="track-seq">${idx + 1}</span>
+      ${s.spaceId === 'all' ? `<span class="tag tag-space track-space-tag">${esc(spaceCode(m.subjectId))}</span>` : ''}
+      <div class="track-material">
+        <button type="button" class="series-title-trigger" data-action="openSeriesIntro" data-value="${esc(id)}" aria-label="${esc(m.title)} · 资料简介">${resourceThumb(m)}</button>
+        <div class="track-info">
+          <div class="row">
+            <button type="button" class="series-title-trigger" data-action="openSeriesIntro" data-value="${esc(id)}"><strong>${esc(m.title)}</strong></button>
+            <span class="tag">${esc(materialGenreLabel(m.genre))}</span>
+            ${m.nextPriority ? '<span class="tag tag-space">当前优先</span>' : ''}
+          </div>
+          <div class="muted">${subtitle}</div>
+          <div class="track-progress">
+            <div class="progress-bar"><i style="width:${esc(pct)}"></i></div>
+            <span class="muted">${esc(pct)}${total > 0 ? ` · ${esc(done)}/${esc(total)}` : ''}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      ${btn('openQueueEditor', '编排课节', id, 'outline btn-sm')}
+      ${btn('toggleSeriesPriority', m.nextPriority ? '取消优先' : '置顶优先', id, 'ghost btn-sm')}
+      ${m.extensionSuggestion ? btn('extendSeries', '顺延追加', id, 'outline btn-sm') : ''}
+      ${btn('confirmQueueToggle', '移出队列', id, 'ghost btn-sm')}
+    </div>
+  </div>`
 }
 
-function trackRow(m,idx,group) {
-  const { seriesId:id, status, remainingCount:n } = m
-  const active = status === 'active', available = status === 'available'
-  const choose = available || (group === 'paused' && !n)
-  const subtitle = active ? `当前起点：${esc(m.currentLesson?.title ?? m.currentWork?.title ?? '暂无待学项')} · 待学 ${esc(n)} 项`
-    : available ? '未加入在学队列 · 点击按需选课加入' : `${group === 'all' ? '已挂起 · ' : ''}已排待学 ${esc(n)} 项`
-  return `<div class="track-row focus-row${active && m.nextPriority ? ' track-row--priority' : ''}${id === s.pulseSeriesId ? ' is-flash' : ''}" tabindex="0" data-subject-id="${esc(m.subjectId)}">
-    <div class="row track-copy">${group === 'active' ? `<span class="track-seq">${idx+1}</span>` : ''}
+function completedRow(m) {
+  const id = m.seriesId
+  const total = m.catalogTotalCount ?? m.completedCount ?? 0
+  const done = m.catalogCompletedCount ?? m.completedCount ?? total
+  const countText = total > 0 ? `已学 ${done} / ${total} 项` : `已学 ${done} 项`
+  const stageLabel = m.referenceAlignmentSummary?.stageLabel
+  return `<div class="track-row completed-row focus-row" tabindex="0" data-subject-id="${esc(m.subjectId ?? s.subjectId)}">
+    <div class="row track-copy">
       ${s.spaceId === 'all' ? `<span class="tag tag-space track-space-tag">${esc(spaceCode(m.subjectId))}</span>` : ''}
-      <div class="track-material">${resourceThumb(m)}<div><div class="row"><strong>${esc(m.title)}</strong>
-        <span class="tag">${esc(materialGenreLabel(m.genre))}</span>
-        ${group !== 'active' ? lifecycleBadge(status,m.nextPriority) : m.nextPriority ? '<span class="tag tag-space">当前优先</span>' : ''}</div>
-        <div class="muted">${subtitle}</div>
-      </div></div></div>
-    <div class="row">${btn('openQueueEditor',choose ? '选课加入队列' : '编排课节',id,choose ? 'primary btn-sm' : 'outline btn-sm')}
-      ${active ? btn('toggleSeriesPriority',m.nextPriority ? '取消优先' : '置顶优先',id,'ghost btn-sm') : ''}
-      ${group === 'active' ? btn('toggleSeriesLifecycle','挂起',id,'ghost btn-sm') : ''}
-      ${status === 'paused' && n > 0 ? btn('toggleSeriesLifecycle','恢复在学',id,'ghost btn-sm') : ''}
-      ${group === 'active' && m.extensionSuggestion ? btn('extendSeries','顺延追加',id,'outline btn-sm') : ''}</div></div>`
+      <div class="track-material">
+        <button type="button" class="series-title-trigger" data-action="openSeriesIntro" data-value="${esc(id)}" aria-label="${esc(m.title)} · 资料简介">${resourceThumb(m)}</button>
+        <div class="track-info">
+          <div class="row">
+            <button type="button" class="series-title-trigger" data-action="openSeriesIntro" data-value="${esc(id)}"><strong>${esc(m.title)}</strong></button>
+            <span class="tag">${esc(materialGenreLabel(m.genre))}</span>
+            ${stageLabel ? `<span class="tag tag-subtle">${esc(stageLabel)}</span>` : ''}
+          </div>
+          <div class="track-progress">
+            <div class="progress-bar progress-bar--done"><i style="width:100%"></i></div>
+            <span class="muted">100% · ${esc(countText)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">${btn('openReopenEditor', '再刷一轮', id, 'primary btn-sm')}</div>
+  </div>`
 }
 
 export function scheduleSubView() {
   const { lists } = s.manage
-  const allCards = cards(lists)
-  const group = s.scheduleGroup === 'available' ? 'all' : s.scheduleGroup
-  const rows = group === 'all' ? allCards : lists[group]
-  const labels = { active:`在学队列 (${lists.active.length})`,paused:`已挂起 (${lists.paused.length})`,all:`全部资料 (${allCards.length})` }
-  return `<div class="planner-split"><div class="stack">
+  const active = lists.active ?? []
+  const completed = lists.completed ?? []
+  const library = lists.library ?? [...active, ...(lists.paused ?? []), ...(lists.available ?? [])]
+  const group = ['available', 'paused'].includes(s.scheduleGroup) ? 'all' : s.scheduleGroup
+  const labels = {
+    active: `在学队列 (${active.length})`,
+    all: '选课与资料库',
+    completed: `已学完 (${completed.length})`,
+  }
+  const body = group === 'all'
+    ? catalogView(library)
+    : group === 'completed'
+      ? (completed.length
+          ? `<div class="track-list completed-list">${completed.map(completedRow).join('')}</div>`
+          : '<div class="panel panel-pad muted">暂无已学完资料，整套目录学满 100% 后会自动归档到这里。</div>')
+      : (active.length
+          ? `<div class="track-list">${active.map((m, i) => activeRow(m, i)).join('')}</div>`
+          : `<div class="panel panel-pad row-between"><span class="muted">在学队列为空，去「选课与资料库」挑选资料加入书桌吧。</span>${btn('setScheduleGroup', '去选课与资料库', 'all', 'primary btn-sm')}</div>`)
+  return `<div class="stack schedule-workbench">
     <div class="stack-sm"><p class="muted">排在最前且标为「当前优先」的资料，将自动作为「今日学习」首屏主线</p>
-      <div class="row-between${s.pulseScheduleTab === 'active' ? ' pulse-active-tab' : ''}">${tabs('setScheduleGroup',labels,group)}${btn('openOfflineCheckin','登记线下进度','','outline btn-sm','book')}</div></div>
-    ${rows.length ? `<div class="track-list">${rows.map((m,i) => trackRow(m,i,group)).join('')}</div>` :
-      '<div class="panel panel-pad muted">当前分组下暂无资料。</div>'}
-    </div>${advisorPanel()}</div>`
+      <div class="row-between${s.pulseScheduleTab === 'active' ? ' pulse-active-tab' : ''}">${tabs('setScheduleGroup',labels,group)}
+        <div class="row">${btn('openOfflineCheckin','登记线下进度','','outline btn-sm','book')}
+          ${btn('openAdvisorDrawer','✦ AI 规划顾问','','soft btn-sm')}</div></div></div>
+    ${body}
+  </div>`
 }
 
 const ref = ({ workId,atomId }) => ({ workId,atomId })
 const pending = rows => rows.filter(w => !isDone(w))
-function prepare(d) {
+function prepare(d, { reopen = false } = {}) {
   const p = d.playlist
   const counts = new Map()
   d.rows = new Map(catalog(d).map((w,i) => {
@@ -169,8 +226,10 @@ function prepare(d) {
       ? ['Unit '+unit,w.unitTitle?.replace(/^Unit\s*\d+\s*[·:：-]?\s*/i,'')].filter(Boolean).join(' · ') : w.unitTitle
     return [key(w),{ ...w,unitTitle,badge,prefix:prefix || badge }]
   }))
-  d.ids = !p.version && p.status === 'active' ? pending(catalog(d)).map(key) : p.items.map(key)
-  d.cursor = p.cursorAtomId ?? p.cursorWorkId ?? d.ids[0]
+  d.reopen = reopen
+  d.requeued = new Set()
+  d.ids = reopen ? [] : (!p.version && p.status === 'active' ? pending(catalog(d)).map(key) : p.items.map(key))
+  d.cursor = reopen ? undefined : (p.cursorAtomId ?? p.cursorWorkId ?? d.ids[0])
   d.statusFilter = 'all'
   d.mobilePane = d.ids.length ? 'queue' : 'catalog'
   d.flashId = null
@@ -225,8 +284,23 @@ function catalogPaneList(d) {
   ).join('') || '<p class="muted panel-pad">没有匹配的条目。</p>'
 }
 
+function catalogPaneTitle(d) {
+  return ({
+    structured_textbook: '本套全部课节',
+    graded_reader: '本套全部书目',
+    authentic_video: '本套全部剧集',
+    chapter_book: '本套全部章节',
+  })[d.series?.genre] ?? '本套全部条目'
+}
+
+function editorLifecycleBadge(d) {
+  if (d.playlist.status === 'active') return '<span class="tag tag-space">在学队列中</span>'
+  if (d.rows.size > 0 && [...d.rows.values()].every(isDone)) return '<span class="tag tag-mastered">已学完</span>'
+  return '<span class="tag">未在队列</span>'
+}
+
 function queueView(d) {
-  if (!d.ids.length) return '<div class="panel-pad muted">待学队列为空。请在右侧「完整资料目录」中按需点击「+ 加入队列」。</div>'
+  if (!d.ids.length) return `<div class="panel-pad muted">待学队列为空。请在右侧「${esc(catalogPaneTitle(d))}」中按需点击「+ 加入队列」。</div>`
   return d.ids.map((id,i) => {
     const w = d.rows.get(id), current = id === d.cursor
     return `<div class="queue-row${current ? ' is-current' : ''}${id === d.flashId ? ' is-flash' : ''}" data-queue-id="${esc(id)}">
@@ -244,7 +318,8 @@ function queueView(d) {
 export function queuePatch(d) {
   const { playlist:p, ids,cursor,rows } = d
   const old = p.items.map(key)
-  const added = ids.filter(id => !old.includes(id)), removed = old.filter(id => !ids.includes(id))
+  const added = ids.filter(id => !old.includes(id) || d.requeued?.has(id))
+  const removed = old.filter(id => !ids.includes(id))
   const jump = cursor && cursor !== (p.cursorAtomId ?? p.cursorWorkId) ? rows.get(cursor) : null
   const item = id => ref(rows.get(id) ?? p.items.find(i => key(i) === id))
   return { jumpToWorkId:jump?.workId, jumpToAtomId:jump?.atomId,
@@ -258,35 +333,37 @@ function readPreferences() {
 }
 
 const progress = d => `已学 ${[...d.rows.values()].filter(isDone).length} / ${d.rows.size}`
-const queueTitle = d => `当前待学队列 (${d.ids.length})`
+const queueTitle = d => `本套待学队列 (${d.ids.length})`
 const mobileTitle = d => `待学队列 (${d.ids.length})`
 const dirtyLabel = d => d.dirty ? '队列有未保存修改' : `共 ${d.ids.length} 项在队列中 · 已同步`
 const unitPaper = d => d.unit ? btn('unitLibrary','本单元试卷',d.unit,'outline btn-sm') : ''
-const activateHint = d => d.playlist.status !== 'active' && d.ids.length
+const activateHint = d => (d.reopen || d.playlist.status !== 'active') && d.ids.length
   ? `<div class="queue-activate-hint">保存后将把这 ${d.ids.length} 项加入「在学队列」并开始跟踪进度。</div>` : ''
 
 export function editorView(d) {
   if (!d.rows) prepare(d)
   const p = d.playlist.preferences ?? {}
   const units = unitsOf(d)
+  const rightTitle = catalogPaneTitle(d)
   return `<div class="split-toolbar row-between">
       <div class="track-material">${resourceThumb(d.series,'track')}<div><strong>${esc(d.series.title)}</strong>
-        <div class="row"><span class="tag">${esc(materialGenreLabel(d.series.genre))}</span>${lifecycleBadge(d.playlist.status)}</div></div></div>
+        <div class="row"><span class="tag">${esc(materialGenreLabel(d.series.genre))}</span>${editorLifecycleBadge(d)}</div></div></div>
       <div class="row">${check('prefs','autoPlayAudio','自动朗读',p.autoPlayAudio)}${check('prefs','showChineseGloss','中文释义',p.showChineseGloss)}
         <select id="playback" aria-label="播放模式">${options([['continuous_manual_stop','连续播放 · 手动停止'],['episode_intensive','单集精学']],p.videoPlaybackMode ?? playbackDefault(d.series))}</select></div>
-      <div class="split-mobile-tabs" id="queueMobileTabs">${tabs('queueMobilePane',{ queue:mobileTitle(d),catalog:'完整目录' },d.mobilePane)}</div>
+      <div class="split-mobile-tabs" id="queueMobileTabs">${tabs('queueMobilePane',{ queue:mobileTitle(d),catalog:rightTitle },d.mobilePane)}</div>
     </div>
     <div class="catalog-queue-split" data-mobile-pane="${esc(d.mobilePane)}">
       <section class="queue-pane" id="queuePane">
         <div class="pane-head stack-sm">
-          <div class="row-between"><strong id="queuePaneTitle">${queueTitle(d)}</strong><span class="muted">按序推进 · 点「设起点」调整起始课</span></div>
+          <div class="row-between"><strong id="queuePaneTitle">${queueTitle(d)}</strong>
+            ${d.reopen ? btn('addAllReopen', '+ 全套加入重刷', '', 'soft btn-sm') : '<span class="muted">按序推进 · 点「设起点」调整起始课</span>'}</div>
           <div id="queueActivateHint">${activateHint(d)}</div>
         </div>
         <div class="pane-scroll" id="queue">${queueView(d)}</div>
       </section>
       <section class="catalog-pane" id="catalogPane">
         <div class="pane-head stack-sm">
-          <div class="row-between"><strong>完整资料目录</strong><span id="catalogProgress" class="muted">${progress(d)}</span></div>
+          <div class="row-between"><strong>${esc(rightTitle)}</strong><span id="catalogProgress" class="muted">${progress(d)}</span></div>
           <div class="row"><input id="queueSearch" type="search" placeholder="筛选课名 / 书名…" value="${esc(d.query)}" aria-label="筛选课节">
             ${units.length > 1 ? `<select id="queueUnit" aria-label="按单元筛选">${options([['','全部单元'],...units],d.unit)}</select>
               <span id="unitPaper">${unitPaper(d)}</span>` : ''}
@@ -332,8 +409,13 @@ export function nodeView(node) {
     <h3>跨资料证据时间线 (${esc(node.timeline.length)})</h3>${node.timeline.map(timelineCard).join('') || '<p class="muted">暂无该知识点的历史记录</p>'}</div>`
 }
 
-export function manageActions({ render, openDrawer, closeDrawer, ask }) {
+export function manageActions({ render, openDrawer, closeDrawer, ask, openConfirm }) {
   let draft, node, pulseTimer
+  const showConfirm = openConfirm ?? (opts => { s.confirm = opts })
+  const resolveSubject = (id, el) => el?.closest?.('[data-subject-id]')?.dataset?.subjectId
+    ?? findSeriesCard(id)?.subjectId
+    ?? (s.spaceId === 'all' ? catalogSubjectId() : s.subjectId)
+
   async function reloadData() {
     if (s.mainTab === 'learn') {
       if (s.spaceId === 'all') s.home = await loadLearn()
@@ -344,34 +426,36 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
     await reloadData()
     render()
   }
+  function triggerPulse(id, tab = 'active') {
+    s.pulseScheduleTab = tab
+    s.pulseSeriesId = id
+    clearTimeout(pulseTimer)
+    pulseTimer = setTimeout(() => { s.pulseScheduleTab = s.pulseSeriesId = null }, 1600)
+  }
   async function goSchedule(focus) {
     s.mainTab = 'plan'
     s.planSubTab = 'schedule'
-    s.focusAdvisorInput = focus
-    s.manage = await loadManage()
     s.scheduleGroup = 'all'
+    s.manage = await loadManage()
     render()
-    if (focus) byId('advisorInput')?.focus()
-    s.focusAdvisorInput = false
+    if (focus) openAdvisorDrawer(openDrawer, { subjectId: catalogSubjectId() })
   }
   async function mutate(id,action,el) {
-    const sid = subjectOf(el)
-    const rows = s.mainTab === 'learn' ? s.subject.activeMaterials : cards(s.manage.lists)
-    const c = rows.find(row => row.seriesId === id && (!row.subjectId || row.subjectId === sid))
-    if (c.status === 'available' || (action === 'lifecycle' && !c.remainingCount)) return editList(id,sid)
+    const sid = resolveSubject(id, el)
+    const c = findSeriesCard(id, sid)
+    if (!c) return
     const patch = { expectedVersion:c.version }
     try {
       if (action === 'extend') await api.extend(id,patch,sid)
       else {
-        patch.status = action === 'lifecycle' ? (c.status === 'active' ? 'paused' : 'active') : c.status
-        if (action !== 'lifecycle') patch.nextPriority = action === 'priority' && c.nextPriority ? null : {}
+        patch.status = c.status
+        patch.nextPriority = action === 'priority' && c.nextPriority ? null : {}
         if (!c.version && c.status === 'active') {
           const data = await api.playlist(id,sid)
           Object.assign(patch,queuePatch(prepare(data)))
         }
         await api.patch(id,patch,sid)
         if (patch.nextPriority) toast('已设为今日学习主线',learnLink)
-        if (action === 'lifecycle' && patch.status === 'active') toast('已加入在学队列',learnLink)
       }
     } catch (error) {
       if (error.status !== 409) throw error
@@ -380,9 +464,57 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
     closeDrawer?.()
     await refresh()
   }
-  async function editList(id,sid) {
-    draft = prepare(await api.playlist(id,sid))
-    openDrawer('queue_editor','资料目录与队列编排 · '+draft.series.title,editorView(draft),true)
+  function confirmQueueToggle(id, el) {
+    const sid = resolveSubject(id, el)
+    const c = findSeriesCard(id, sid)
+    if (!c) return
+    const targetSid = c.subjectId ?? sid
+    const pct = Math.round(realProgressRatio(c) * 100)
+    const active = c.status === 'active' && !isArchivedCompleted(c)
+    showConfirm(active ? {
+      title: '移出在学队列',
+      body: `确认将《${c.title}》移出在学队列并放回资料库？`,
+      hint: `当前进度（${pct}%）、已排队列与学习偏好都会完整保留，随时可重新加入。`,
+      confirmLabel: '确认移出',
+      confirmStyle: 'primary',
+      async onConfirm() {
+        try {
+          await api.patch(id, { status: 'paused', expectedVersion: c.version }, targetSid)
+          toast('已移出在学队列并放回资料库')
+        } catch (error) {
+          if (error.status !== 409) throw error
+          toast('待学队列已更新，请重新确认')
+        }
+        if (s.drawer === 'series_intro') closeDrawer?.()
+        await refresh()
+      },
+    } : {
+      title: '加入在学队列',
+      body: `确认将《${c.title}》加入在学队列？`,
+      hint: pct > 0
+        ? `保留此前进度（${pct}%）与剩余待学队列，放回「今日学习」书桌继续学习。`
+        : '将从未学第 1 课开始排入书桌，加入后可在「在学队列」中精细编排。',
+      confirmLabel: '确认加入',
+      confirmStyle: 'primary',
+      async onConfirm() {
+        try {
+          await api.patch(id, { status: 'active', expectedVersion: c.version }, targetSid)
+          triggerPulse(id, 'active')
+          toast('已加入在学队列', { label: '去编排课节 →', action: 'openQueueEditor', value: id })
+        } catch (error) {
+          if (error.status !== 409) throw error
+          toast('待学队列已更新，请重新确认')
+        }
+        if (s.drawer === 'series_intro') closeDrawer?.()
+        await refresh()
+      },
+    })
+  }
+  async function editList(id, sid, { reopen = false } = {}) {
+    const toastEl = globalThis.document?.getElementById?.('toast')
+    if (toastEl) toastEl.hidden = true
+    draft = prepare(await api.playlist(id, sid), { reopen })
+    openDrawer('queue_editor', (reopen ? '再刷一轮 · ' : '资料目录与队列编排 · ') + draft.series.title, editorView(draft), true)
   }
   function selectTab(container,value) {
     for (const b of byId(container).querySelectorAll('button')) b.setAttribute('aria-pressed',b.dataset.value === value)
@@ -418,6 +550,7 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
       draft.cursor = id
     } else if (action === 'removeWork') {
       ids.splice(index,1)
+      draft.requeued?.delete(id)
       if (draft.cursor === id) draft.cursor = ids[0]
     } else ids.splice(index + (action === 'up' ? -1 : 1),0,...ids.splice(index,1))
     draft.dirty = true
@@ -458,9 +591,14 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
   }
   return {
     ...advisorActions(refresh),
+    ...catalogActions({ render, openDrawer, closeDrawer, reloadManage: async () => { s.manage = await loadManage('schedule') } }),
     goPlanAvailable:() => goSchedule(false), goPlanAdvisor:() => goSchedule(true),
     switchPlanSub(value) { s.planSubTab = value; return refresh() },
-    setScheduleGroup(group) { s.scheduleGroup = group; render() },
+    async setScheduleGroup(group) {
+      s.scheduleGroup = group
+      if (group === 'all') await loadCatalog(catalogSubjectId())
+      render()
+    },
     setAnalyticsWindow(value) { s.analyticsWindow = value; return refresh() },
     setInsightsSpaceFilter(value) { s.insightsSpaceFilter = value; render() },
     setInsightsStatusFilter(value) { s.insightsStatusFilter = value; render() },
@@ -493,18 +631,30 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
     },
     toggleSeriesPriority:(id,el) => mutate(id,'priority',el),
     setMainline:(id,el) => mutate(id,'mainline',el),
-    toggleSeriesLifecycle:(id,el) => mutate(id,'lifecycle',el),
+    confirmQueueToggle,
+    toggleSeriesLifecycle:(id,el) => confirmQueueToggle(id,el),
     extendSeries:(id,el) => mutate(id,'extend',el),
-    openQueueEditor:(id,el) => editList(id,subjectOf(el)),
-    openCatalogDrawer:(id,el) => editList(id,subjectOf(el)),
+    openQueueEditor:(id,el) => editList(id,resolveSubject(id,el)),
+    openCatalogDrawer:(id,el) => editList(id,resolveSubject(id,el)),
+    openReopenEditor:(id,el) => editList(id,resolveSubject(id,el),{ reopen:true }),
     ...Object.fromEntries(['removeWork','jump','up','down','top'].map(k => [k,id => changeQueue(id,k)])),
     addWork(id) {
       if (draft.ids.includes(id)) return
       draft.ids.push(id)
+      draft.requeued?.add(id)
       draft.cursor ??= id
       draft.dirty = true
       draft.flashId = id
       syncDrawer(null,{ scrollToId:id })
+    },
+    addAllReopen() {
+      for (const id of draft.rows.keys()) {
+        if (!draft.ids.includes(id)) draft.ids.push(id)
+        draft.requeued?.add(id)
+      }
+      draft.cursor ??= draft.ids[0]
+      draft.dirty = true
+      syncDrawer()
     },
     locateInQueue(id) {
       draft.flashId = id
@@ -530,16 +680,31 @@ export function manageActions({ render, openDrawer, closeDrawer, ask }) {
       if (current.pendingToggle) await current.pendingToggle
       if (current !== draft || !byId('queue')) return
       const { playlist:p, series } = draft
-      if (p.status === 'available' && !draft.ids.length) return toast('请先在右侧目录挑选至少 1 项加入队列')
-      const nextStatus = draft.ids.length ? 'active' : p.status
+      if (!draft.ids.length) {
+        if (p.status !== 'active') return toast('请先在右侧挑选至少 1 项加入队列')
+        const allDone = draft.rows.size > 0 && [...draft.rows.values()].every(isDone)
+        const nextStatus = allDone ? p.status : 'paused'
+        try {
+          await api.patch(series.seriesId, {
+            expectedVersion: p.version,
+            status: nextStatus,
+            ...queuePatch(draft),
+            preferences: readPreferences(),
+          }, p.subjectId)
+          toast(allDone ? '整套已全部学完，已归档至「已学完」' : '待学队列已清空，已移回资料库并保留已学进度')
+        } catch (error) {
+          if (error.status !== 409) throw error
+          await editList(series.seriesId, p.subjectId)
+          return toast('版本冲突，已加载最新待学队列，请重新确认')
+        }
+        closeDrawer?.()
+        return refresh()
+      }
       try {
-        await api.patch(series.seriesId,{ expectedVersion:p.version, status:nextStatus,
+        await api.patch(series.seriesId,{ expectedVersion:p.version, status:'active',
           ...queuePatch(draft),preferences:readPreferences() },p.subjectId)
-        s.pulseScheduleTab = nextStatus === 'active' ? 'active' : null
-        s.pulseSeriesId = series.seriesId
-        clearTimeout(pulseTimer)
-        pulseTimer = setTimeout(() => { s.pulseScheduleTab = s.pulseSeriesId = null },1600)
-        toast('待学队列已保存',nextStatus === 'active' ? learnLink : null)
+        triggerPulse(series.seriesId, 'active')
+        toast('待学队列已保存',learnLink)
       } catch (error) {
         if (error.status !== 409) throw error
         await editList(series.seriesId,p.subjectId)

@@ -37,6 +37,8 @@ export const PLANNER_TOOL_POLICIES: Record<string, McpToolPolicy> = {
   list_diagnosis_cards: { isAllowed: true, requiredScopes: ['planner:read'] },
   query_learner_mastery: { isAllowed: true, requiredScopes: ['planner:read'] },
   lookup_curriculum_graph: { isAllowed: true, requiredScopes: ['planner:read'] },
+  query_curriculum_alignment: { isAllowed: true, requiredScopes: ['planner:read'] },
+  recommend_stage_materials: { isAllowed: true, requiredScopes: ['planner:read'] },
   draft_policy_proposal: { isAllowed: true, requiredScopes: ['planner:draft'] },
   draft_external_progress_proposal: { isAllowed: true, requiredScopes: ['planner:draft'] },
   preview_stage_plan: { isAllowed: true, requiredScopes: ['planner:draft'] },

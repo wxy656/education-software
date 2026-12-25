@@ -1242,7 +1242,7 @@ export class DualTrackKG {
             aligned.set(aid, {
               ...this.peerInfo(aRes),
               via_anchor: edge.track_a_id,
-              offset: -edge.offset,
+              offset: -edge.offset || 0,
               weight: finalWeight,
             });
           }
@@ -1396,6 +1396,8 @@ export interface ReferenceTrackAlignmentRecord {
   referenceNodeId: string;
   matchedSeries: string;
   matchedLevels: string[];
+  matchedSpecificLevel?: string;
+  bandPosition?: "low" | "mid" | "high";
   track: TrackId;
   mountedAnchors: string[] | MountedTrackBAnchor[];
   modality?: InputModality;
@@ -1520,7 +1522,9 @@ function videoCategory(category: string) {
   return /(^|_)(video|animation|tv_series|documentary)(_|$)/i.test(category);
 }
 
-function inferResourceId(kg: DualTrackKG, names: string[], level?: string, video = false): string | undefined {
+function inferResourceMatch(
+  kg: DualTrackKG, names: string[], level?: string, video = false,
+): { id: string; level?: string } | undefined {
   const eligible = (r: ResourceUnit) => !video || videoCategory(r.category);
   const aliases = Array.from(kg.aliasToSeries, ([name, series]) => ({ key: matchKey(name), series }))
     .sort((a, b) => b.key.length - a.key.length);
@@ -1530,16 +1534,50 @@ function inferResourceId(kg: DualTrackKG, names: string[], level?: string, video
       const suffix = name === key ? level : name.slice(key.length);
       if (suffix) {
         const id = kg.lookupLevel(series, suffix);
-        if (id && eligible(kg.resources.get(id)!)) return id;
+        if (id && eligible(kg.resources.get(id)!)) return { id, level: suffix };
       } else {
         const items = kg.seriesResources.get(series)!;
-        if (items.length === 1 && eligible(items[0])) return items[0].id;
+        if (items.length === 1 && eligible(items[0])) return { id: items[0].id };
       }
     }
     const matches = kg.resourcesList.filter(r => eligible(r) && (matchKey(resourceTitle(r)) === name ||
       matchKey(r.id) === name || resourceLevels(r).some(l => (video || /[\s\p{P}]/u.test(l)) && matchKey(l) === name)));
-    if (matches.length === 1) return matches[0].id;
+    if (matches.length === 1) {
+      const matchedLevel = resourceLevels(matches[0]).find(l => (video || /[\s\p{P}]/u.test(l)) && matchKey(l) === name);
+      return { id: matches[0].id, level: matchedLevel ?? level };
+    }
   }
+}
+
+function resolveCanonicalLevel(levels: readonly string[], candidate: string): string | undefined {
+  const raw = candidate.trim().toLowerCase();
+  if (!raw) return undefined;
+  const norm = DualTrackKG.normalizeLevel(candidate);
+  const key = matchKey(norm);
+  return levels.find(lv => {
+    const lvRaw = lv.trim().toLowerCase();
+    const lvNorm = DualTrackKG.normalizeLevel(lv);
+    return lvRaw === raw || lvNorm === norm || matchKey(lvNorm) === key;
+  });
+}
+
+function resolveSpecificLevel(
+  levels: readonly string[],
+  candidates: readonly (string | undefined)[],
+): Pick<ReferenceTrackAlignmentRecord, "matchedSpecificLevel" | "bandPosition"> {
+  if (levels.length === 0) return {};
+  let matched: string | undefined;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    matched = resolveCanonicalLevel(levels, candidate);
+    if (matched) break;
+  }
+  if (!matched && levels.length === 1) matched = levels[0];
+  if (!matched) return {};
+  if (levels.length < 2) return { matchedSpecificLevel: matched };
+  const idx = levels.indexOf(matched);
+  const bandPosition = idx === 0 ? "low" : idx === levels.length - 1 ? "high" : "mid";
+  return { matchedSpecificLevel: matched, bandPosition };
 }
 
 export function matchSeriesToReferenceTrack(
@@ -1556,6 +1594,7 @@ export function matchSeriesToReferenceTrack(
   const matchSource = explicit ? override?.source ?? "manual" : "rule";
   const video = series.genre === "authentic_video";
   let id = override?.nodeId;
+  let inferredLevel: string | undefined;
   if (!id && override?.series && override.level) {
     const official = kg.aliasToSeries.get(override.series.trim().toLowerCase());
     id = official && kg.lookupLevel(official, override.level);
@@ -1575,7 +1614,11 @@ export function matchSeriesToReferenceTrack(
         (/_s\d+$/i.test(slug) && videoCategory(w.media_type) && matchKey(w.title.split(" ")[0]) === compact));
       if (matches.length === 1) id = matches[0].work_id;
     }
-    id ??= inferResourceId(kg, keys, series.levelLabel, video);
+    if (!id) {
+      const inferred = inferResourceMatch(kg, keys, series.levelLabel, video);
+      id = inferred?.id;
+      inferredLevel = inferred?.level;
+    }
   }
   if (!id) return null;
   const work = kg.works.get(id);
@@ -1585,10 +1628,14 @@ export function matchSeriesToReferenceTrack(
   const result = work ? kg.alignWork(id, filter) : kg.alignResource(id, filter);
   const source = result.query_type === "resource" ? result.source : result.inherited_parent;
   const metricSource = result.query_type === "resource" ? result.source.metric_source : result.effective_metric_source;
+  const specific = result.query_type === "resource"
+    ? resolveSpecificLevel(resourceLevels(result.source), [override?.level, series.levelLabel, inferredLevel])
+    : {};
   return {
     seriesId: series.seriesId, subjectId: series.subjectId, trackDomain: meta.domain,
     trackAStandard: meta.track_a_standard, trackBStandard: meta.track_b_standard,
     referenceNodeId: id, matchedSeries: source?.series ?? work!.title, matchedLevels: source?.levels ?? [],
+    ...specific,
     ...(metricSource && { metricSource }),
     ...(result.query_type === "resource" ? {
       entityType: "Resource", ...(result.children_works && { childrenWorks: result.children_works }),

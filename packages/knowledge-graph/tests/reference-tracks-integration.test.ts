@@ -155,3 +155,46 @@ test("writes multiple domains per series and upgrades a legacy database idempote
   t.after(() => reopened.close());
   assert.deepEqual(reopened.listReferenceTrackAlignments(), [{ ...second, manualLocked: false }]);
 });
+
+test("resolves matchedSpecificLevel and bandPosition and round-trips through SQLite", t => {
+  const { kg } = new ReferenceTrackRegistry().discover().getByDomain("english_k12")!;
+  const cases = [
+    { input: { seriesId: "series:raz_k", subjectId: "english", title: "RAZ K" }, node: "raz_grade2", level: "K", pos: "low" },
+    { input: { seriesId: "series:raz_f", subjectId: "english", title: "Reading A–Z · Level F" }, node: "raz_grade1_early", level: "F", pos: "mid" },
+    { input: { seriesId: "series:pu1", subjectId: "english", title: "Power Up 1" }, node: "power_up_pre_a1", level: "1", pos: "high" },
+    { input: { seriesId: "series:pu2", subjectId: "english", title: "PU 2" }, node: "power_up_a1", level: "2", pos: "low" },
+    { input: { seriesId: "series:peppa_s1", subjectId: "english", title: "Peppa Pig · Season 1", genre: "authentic_video" }, node: "ip_peppa_pig", level: undefined, pos: undefined },
+  ] as const;
+
+  const records = cases.map(({ input, node, level, pos }) => {
+    const match = matchSeriesToReferenceTrack(input, kg)!;
+    assert.equal(match.referenceNodeId, node);
+    assert.equal(match.matchedSpecificLevel, level);
+    assert.equal(match.bandPosition, pos);
+    return match;
+  });
+
+  // Also verify slug-only fallback and child Work cleanliness
+  const slugRazK = matchSeriesToReferenceTrack({ seriesId: "series:raz_k", subjectId: "english", title: "Unknown" }, kg)!;
+  assert.equal(slugRazK.matchedSpecificLevel, "K");
+  assert.equal(slugRazK.bandPosition, "low");
+
+  const singleLevel = matchSeriesToReferenceTrack({ seriesId: "series:pu6", subjectId: "english", title: "Power Up 6" }, kg)!;
+  assert.equal(singleLevel.referenceNodeId, "power_up_b1");
+  assert.equal(singleLevel.matchedSpecificLevel, "6");
+  assert.equal(singleLevel.bandPosition, undefined);
+
+  const childWork = matchSeriesToReferenceTrack({ seriesId: "series:wizard_cat", subjectId: "english", title: "巫师和猫" }, kg)!;
+  assert.equal(childWork.referenceNodeId, "lf_wizard_and_cat");
+  assert.equal(childWork.matchedSpecificLevel, undefined);
+  assert.equal(childWork.bandPosition, undefined);
+
+  const path = join(temporaryDirectory(t), "specific-levels.sqlite");
+  writeReferenceTrackAlignments(path, records);
+  const client = SqliteKnowledgeGraphClient.open(path);
+  t.after(() => client.close());
+  const stored = new Map(client.listReferenceTrackAlignments().map(r => [r.seriesId, r]));
+  for (const record of records) {
+    assert.deepEqual(stored.get(record.seriesId), record);
+  }
+});

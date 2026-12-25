@@ -54,11 +54,17 @@ export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {
     return false;
   });
   const byId = new Map(list.items.map(item => [itemKey(item), item]));
-  for (const ref of [...patch.addWorkIds?.map(workId => ({ workId })) ?? [], ...patch.addItems ?? []]) {
-    if (byId.has(itemKey(ref))) continue;
+  const additions = [...patch.addWorkIds?.map(workId => ({ workId })) ?? [], ...patch.addItems ?? []];
+  for (const ref of additions) {
+    const key = itemKey(ref);
+    const existing = byId.get(key);
+    if (existing) {
+      if (!pending(existing)) existing.status = "pending";
+      continue;
+    }
     const item = { ...ref, order: list.items.length, status: "pending" as const };
     list.items.push(item);
-    byId.set(itemKey(item), item);
+    byId.set(key, item);
   }
   const ids = patch.reorderItems?.map(itemKey) ?? patch.reorderWorkIds;
   if (ids) {
@@ -74,6 +80,18 @@ export function editPlaylist(list: MaterialPlaylist, patch: PlaylistMutation) {
     list.cursorWorkId = patch.jumpToWorkId;
     if (patch.jumpToAtomId) list.cursorAtomId = patch.jumpToAtomId;
     else delete list.cursorAtomId;
+  } else if (additions.length) {
+    const cursorItem = list.cursorWorkId
+      ? byId.get(itemKey({ workId: list.cursorWorkId, atomId: list.cursorAtomId })) ?? byId.get(list.cursorWorkId)
+      : undefined;
+    if (!cursorItem || !pending(cursorItem)) {
+      const firstPending = list.items.find(pending);
+      if (firstPending) {
+        list.cursorWorkId = firstPending.workId;
+        if (firstPending.atomId) list.cursorAtomId = firstPending.atomId;
+        else delete list.cursorAtomId;
+      }
+    }
   }
   if (patch.status) list.status = patch.status;
   if (patch.nextPriority !== undefined) list.nextPriority = patch.nextPriority;

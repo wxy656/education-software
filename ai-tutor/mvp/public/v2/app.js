@@ -14,12 +14,14 @@ import { atlasActions, highlightAtlas, searchAtlas } from './views-atlas.js'
 import { parseRoute, syncHash } from './router.js'
 import { manageView, loadManage, manageActions } from './views-manage.js'
 import { settingsView, settingsActions } from './views-settings.js'
-import { closeAdvisor } from './advisor.js'
+import { closeAdvisor, pauseAdvisor } from './advisor.js'
+import { searchCatalog, clearCatalogSearchDropdown, resetCatalogState } from './views-catalog.js'
 import { toggleReaderDeck, readerMode, pauseReader, mountReader, explainPhrase, draggedWords } from './reader.js'
 import * as tutor from './tutor.js'
 
 const app = document.querySelector('#app')
 const drawer = document.querySelector('#drawer-root')
+const confirmRoot = document.querySelector('#confirm-root')
 const focus = createFocusController(s, dispatch)
 const player = () => document.querySelector('#player')
 const views = {
@@ -114,20 +116,68 @@ function closeLightbox() {
   if (!s.drawer && s.stageKind === 'reader') mountReader(dispatch)
 }
 
+let confirmOpener
+
+function openConfirm({ title, body, hint = '', confirmLabel = '确认', confirmStyle = 'primary', onConfirm }) {
+  confirmOpener = document.activeElement
+  s.confirm = { title, body, hint, confirmLabel, confirmStyle, onConfirm }
+  app.inert = true
+  if (drawer) drawer.inert = true
+  if (confirmRoot) {
+    confirmRoot.innerHTML = `<div class="confirm-backdrop" role="presentation"><div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle">${esc(title)}</h3>
+      <p class="confirm-body">${esc(body)}</p>
+      ${hint ? `<p class="confirm-hint muted">${esc(hint)}</p>` : ''}
+      <div class="confirm-actions row">
+        ${btn('confirmModalCancel','取消','','outline')}
+        ${btn('confirmModalAccept',confirmLabel,'',confirmStyle)}
+      </div></div></div>`
+    confirmRoot.querySelector?.('[data-action=confirmModalAccept]')?.focus?.()
+  }
+}
+
+function closeConfirm() {
+  if (!s.confirm) return
+  s.confirm = null
+  if (confirmRoot) {
+    if (confirmRoot.replaceChildren) confirmRoot.replaceChildren()
+    else confirmRoot.innerHTML = ''
+  }
+  if (drawer) drawer.inert = false
+  app.inert = !!s.drawer
+  confirmOpener?.focus?.({ preventScroll:true })
+  confirmOpener = null
+}
+
 document.addEventListener('keydown',e => {
-  if (!lightbox.firstChild) return
-  e.stopImmediatePropagation()
+  if (lightbox?.firstChild) {
+    e.stopImmediatePropagation()
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (!e.repeat) closeLightbox()
+    } else if (e.key === 'Tab') {
+      e.preventDefault()
+      const buttons = [...lightbox.querySelectorAll('button')]
+      const index = buttons.indexOf(document.activeElement)
+      buttons[(index + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus()
+    } else if (['+','=','-','0'].includes(e.key)) {
+      e.preventDefault()
+      zoomAction(e.key === '0' ? 'zoomFit' : e.key === '-' ? 'zoomOut' : 'zoomIn')
+    }
+    return
+  }
+  if (!s.confirm) return
   if (e.key === 'Escape') {
+    e.stopImmediatePropagation()
     e.preventDefault()
-    if (!e.repeat) closeLightbox()
+    if (!e.repeat) closeConfirm()
   } else if (e.key === 'Tab') {
+    const buttons = [...(confirmRoot?.querySelectorAll?.('button') ?? [])]
+    if (!buttons.length) return
+    e.stopImmediatePropagation()
     e.preventDefault()
-    const buttons = [...lightbox.querySelectorAll('button')]
     const index = buttons.indexOf(document.activeElement)
     buttons[(index + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus()
-  } else if (['+','=','-','0'].includes(e.key)) {
-    e.preventDefault()
-    zoomAction(e.key === '0' ? 'zoomFit' : e.key === '-' ? 'zoomOut' : 'zoomIn')
   }
 },true)
 
@@ -150,6 +200,7 @@ function closeDrawer() {
     s.atlasScan = s.atlasReplay = s.atlasSources = null
   }
   if (s.drawer === 'ai_copilot') tutor.closeTutor()
+  if (s.drawer === 'advisor') pauseAdvisor()
   if (s.drawer === 'photo_grade') closePhotoGrade()
   if (s.stageKind === 'reader') {
     tutor.stopSpeech()
@@ -217,6 +268,7 @@ function leaveFullscreen() {
 
 let rendered
 function render(kind) {
+  closeConfirm()
   closeLightbox()
   closeDrawer()
   if (kind) {
@@ -261,7 +313,10 @@ async function loadFamily(learnerId = s.learnerId) {
   const { members, activeLearnerId } = await api.members()
   s.members = members
   const learner = members.find(m => m.learnerId === learnerId) ?? members.find(m => m.learnerId === activeLearnerId) ?? members[0]
-  if (s.learnerId !== learner.learnerId) resetAtlas()
+  if (s.learnerId !== learner.learnerId) {
+    resetAtlas()
+    resetCatalogState()
+  }
   persist('learnerId',learner.learnerId)
   s.home = { learner, subjects:[] }
   s.spaceHomes = {}
@@ -361,7 +416,7 @@ const atlas = atlasActions({ render,openDrawer,closeDrawer,switchTab,focus })
 const actions = {
   ...atlas,
   ...deckActions({ render,ask }),
-  ...manageActions({ render,openDrawer,closeDrawer,ask }),
+  ...manageActions({ render,openDrawer,closeDrawer,ask,openConfirm,closeConfirm }),
   ...settingsActions(render,loadFamily),
   ...bookActions({ openDrawer,ask,refresh:() => switchTab(s.mainTab),render }),
   ...paperActions({ render,openDrawer,closeDrawer }),
@@ -381,6 +436,7 @@ function resetAssessFilters(seriesId = '') {
 
 async function navigate() {
   leaveFullscreen()
+  closeConfirm()
   closeLightbox()
   savePosition()
   if (s.stageKind === 'reader') pauseReader()
@@ -460,7 +516,13 @@ async function act(action,value,el) {
     case 'family': persist('spaceId','all'); history.replaceState(null,'','#learn'); return navigate()
     case 'tv': return toggleTV()
     case 'closeDrawer': return closeDrawer()
-    case 'openSeriesIntro': return openDrawer('series_intro','资料简介',seriesIntro(value))
+    case 'confirmModalCancel': return closeConfirm()
+    case 'confirmModalAccept': {
+      const onConfirm = s.confirm?.onConfirm
+      closeConfirm()
+      return onConfirm?.()
+    }
+    case 'openSeriesIntro': return openDrawer('series_intro','资料简介',seriesIntro(value, el?.closest?.('[data-subject-id]')?.dataset?.subjectId))
     case 'switchTab': return switchTab(value)
     case 'goLearnTab': byId('toast').hidden = true; return switchTab('learn')
     case 'setAssessSpaceFilter':
@@ -478,6 +540,7 @@ async function act(action,value,el) {
       return render()
     case 'selectSpace':
       resetAtlas()
+      resetCatalogState()
       persist('spaceId',value)
       s.assessSpaceFilter = s.insightsSpaceFilter = 'all'
       resetAssessFilters()
@@ -728,6 +791,7 @@ document.addEventListener('input',e => {
     }
   }
   if (e.target.id === 'atlasSearch' || e.target.id === 'atlasWords') searchAtlas(e.target)
+  if (e.target.id === 'catalogSearch') searchCatalog(e.target.value)
   if (e.target.id === 'deckSearch') searchDeck(e.target.value)
   if (e.target.id === 'response') activeExercise().drafts[activeExercise().questionIndex].text = e.target.value
   if (e.target.id === 'queueSearch') actions.queueFilter(undefined,e.target.value)
@@ -779,6 +843,8 @@ document.addEventListener('mouseup',e => {
 document.addEventListener('click',e => {
   const scope = byId('atlasScope')
   if (scope?.open && (!scope.contains(e.target) || e.target.closest('[data-action=atlasSeries]'))) scope.open = false
+  if (s.catalogSearchHits !== null && !e.target.closest?.('.catalog-search-wrap')) clearCatalogSearchDropdown()
+  if (e.target.matches('.confirm-backdrop')) return closeConfirm()
   if (e.target.matches('.lightbox,.lightbox-viewport')) return closeLightbox()
   if (e.target.matches('.drawer-backdrop')) return closeDrawer()
   const el = e.target.closest('[data-action]')
@@ -805,6 +871,10 @@ window.addEventListener('pagehide',() => {
 })
 document.documentElement.dataset.display = s.displayMode
 document.addEventListener('keydown',e => {
+  if (e.key === 'Escape' && s.catalogSearchHits !== null) {
+    clearCatalogSearchDropdown()
+    return
+  }
   if (e.key === 'Escape' && byId('atlasScope')?.open) {
     const scope = byId('atlasScope')
     scope.open = false
@@ -817,9 +887,14 @@ document.addEventListener('keydown',e => {
     if (!e.repeat) dispatch(e.target.id === 'deckEditMeaning' ? 'deckSaveMeaning' : 'deckAdd')
     return
   }
-  if (e.key === 'Enter' && !e.isComposing && ['advisorInput','tutorInput'].includes(e.target.id)) {
+  if (e.key === 'Enter' && !e.isComposing && e.target.id === 'advisorInput' && !e.shiftKey) {
     e.preventDefault()
-    if (!e.repeat) dispatch(e.target.id === 'advisorInput' ? 'advisorSend' : 'sendTutor')
+    if (!e.repeat) dispatch('advisorSend')
+    return
+  }
+  if (e.key === 'Enter' && !e.isComposing && e.target.id === 'tutorInput') {
+    e.preventDefault()
+    if (!e.repeat) dispatch('sendTutor')
   }
   if (e.key.toLowerCase() === 'f' && fullscreenViews[s.stageKind] && !s.drawer && !lightbox.firstChild &&
       !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !e.target.matches('input,textarea,select,[contenteditable=true]')) {

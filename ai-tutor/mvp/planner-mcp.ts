@@ -8,8 +8,10 @@ import {
   buildParentQuickReview, computeUnitCoverageLedger, DEFAULT_PU1_CURRICULUM_PROFILE as profile, DefaultPlanSolver,
   synthesizeEffectivePolicy, translatePolicyRequest, validateWeeklyDelivery,
 } from '@education-software/curriculum-planner';
+import type { SqliteKnowledgeGraphClient } from '@education-software/knowledge-graph';
 import { recordDebugTrace, traceTool } from './companion-control-plane.js';
 import { listMaterialPlaylists, playlistOpsSchema, previewPlaylists, type AdvisorKey, type PlaylistDraft } from './advisor-playlists.js';
+import { queryCurriculumAlignment, recommendStageMaterials } from './curriculum-catalog-service.js';
 import type { AdvisorSession, LearnerStateStore } from '../src/local-data/index.js';
 import { handleMcpRequest } from './companion-mcp.js';
 import { requestError } from './knowledge-api.js';
@@ -113,12 +115,22 @@ export async function externalSnapshot(graph: GraphProtocolClient, evidence: Lea
   return { snapshot, progress, exposures, view };
 }
 
+const modalityShiftOverrideSchema = Type.Optional(Type.Object({
+  reading: Type.Optional(Type.Number()),
+  audio_only: Type.Optional(Type.Number()),
+  audiovisual: Type.Optional(Type.Number()),
+}, { additionalProperties: false }));
 const fields = {
   ops: Type.Optional(playlistOpsSchema),
   draftId: optional, weekLabel: optional, workId: optional, skillDimension: optional, status: optional,
   query: optional, ftsQuery: optional, request: optional, patch: Type.Optional(Type.Object({})),
   kind: Type.Optional(Type.Union([Type.Literal('standing'), Type.Literal('weekly_override')])),
   stageFocus: Type.Optional(StageFocusSchema), atomIds: Type.Optional(Type.Array(text)), note: optional,
+  keyword: optional, level: optional, subjectId: optional,
+  stageGroupId: optional, stageAnchorId: optional, seriesId: optional,
+  includeNextStage: Type.Optional(Type.Boolean()),
+  applyModalityShift: Type.Optional(Type.Boolean()),
+  modalityShiftOverride: modalityShiftOverrideSchema,
 };
 type Args = Static<ReturnType<typeof Type.Object<typeof fields>>>;
 function tool(name: string, description: string, properties: TProperties) {
@@ -126,7 +138,7 @@ function tool(name: string, description: string, properties: TProperties) {
 }
 const tools = [
   tool('list_material_playlists', '查看资料目录、单层播放列表、游标、偏好和剩余数量', {}),
-  tool('draft_playlist_changes', '追加跨资料调整。教材按课节计数或用 items 指定 workId 和 atomId，按数量顺序添加或从待学末尾移除，priority 传 null 取消优先。', {
+  tool('draft_playlist_changes', '追加跨资料调整。仅允许传入本地已入库 seriesId（严禁库外参考 ID）。教材按课节计数或用 items 指定 workId 和 atomId，按数量顺序添加或从待学末尾移除，priority 传 null 取消优先。', {
     ops: playlistOpsSchema, draftId: optional,
   }),
   tool('preview_playlist_changes', '校验会话中的全部播放列表调整，展示差异请用户确认', { draftId: optional }),
@@ -135,6 +147,15 @@ const tools = [
   tool('list_diagnosis_cards', '查看诊断卡与阶段干预', {}),
   tool('query_learner_mastery', '查看掌握度、错因与近期观察', { workId: optional, skillDimension: optional, status: optional }),
   tool('lookup_curriculum_graph', '查看作品与原子、搜索概念或全文', { workId: optional, query: optional, ftsQuery: optional }),
+  tool('query_curriculum_alignment', '查询书名、动画、教材系列或级别在参考图谱中的客观坐标、视听高半档偏移坐标、同轨/跨轨推荐，以及本地入库状态和单级覆盖情况', {
+    keyword: text, level: optional, subjectId: optional,
+    applyModalityShift: fields.applyModalityShift, modalityShiftOverride: fields.modalityShiftOverride,
+  }),
+  tool('recommend_stage_materials', '按阶段或刚学完的本地 seriesId 聚合三轨选材推荐，严格拆分本地已入库（可排课）与库外参考（仅文字建议），附带近期学情与自动听读差模态校准信号', {
+    subjectId: optional, stageGroupId: optional, stageAnchorId: optional, seriesId: optional,
+    includeNextStage: fields.includeNextStage, applyModalityShift: fields.applyModalityShift,
+    modalityShiftOverride: fields.modalityShiftOverride,
+  }),
   tool('draft_policy_proposal', '生成本次会话的待审策略变更', {
     draftId: optional, weekLabel: optional, kind: fields.kind, request: optional, patch: fields.patch,
   }),
@@ -207,6 +228,31 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, key: AdvisorK
   if (!graph) throw requestError('知识图谱未加载');
   const ctx = { graph, evidence, ...key };
   if (name === 'list_material_playlists') return listMaterialPlaylists(ctx);
+  if (name === 'query_curriculum_alignment') {
+    return queryCurriculumAlignment({
+      graph: graph as SqliteKnowledgeGraphClient,
+      state: evidence,
+      learnerId,
+      subjectId: args.subjectId ?? subjectId,
+      keyword: args.keyword!,
+      level: args.level,
+      applyModalityShift: args.applyModalityShift,
+      modalityShiftOverride: args.modalityShiftOverride,
+    });
+  }
+  if (name === 'recommend_stage_materials') {
+    return recommendStageMaterials({
+      graph: graph as SqliteKnowledgeGraphClient,
+      state: evidence,
+      learnerId,
+      subjectId: args.subjectId ?? subjectId,
+      stageGroupId: args.stageGroupId ?? args.stageAnchorId,
+      seriesId: args.seriesId,
+      includeNextStage: args.includeNextStage,
+      applyModalityShift: args.applyModalityShift,
+      modalityShiftOverride: args.modalityShiftOverride,
+    });
+  }
   const { workId, query, ftsQuery, skillDimension, status } = args;
   if (name === 'get_unit_coverage_ledger') return coverageLedger(graph, evidence, learnerId, active, workId);
   if (name === 'lookup_curriculum_graph') return {
@@ -259,6 +305,15 @@ async function runTool({ getGraph, getEvidence, drafts }: Context, key: AdvisorK
   }
   const meta = { draftId: draft.draftId, basePlanVersion: draft.basePlanVersion };
   if (name === 'draft_playlist_changes') {
+    const validSeries = new Set((await graph.listSeries()).filter(s => s.subjectId === subjectId).map(s => s.seriesId));
+    for (const op of args.ops!) {
+      if (!validSeries.has(op.seriesId)) {
+        throw requestError(
+          '无法将未入库或非本学科的资料加入排课草案：' + op.seriesId + '（仅本地已入库系列可排课，库外参考作品请以文字建议呈现）',
+          422,
+        );
+      }
+    }
     const basePlaylistVersions = { ...draft.basePlaylistVersions };
     const ops = structuredClone(args.ops!);
     for (const op of ops) {

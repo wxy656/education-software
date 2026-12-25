@@ -13,7 +13,7 @@ import { companionRealtimeReadiness } from '../../mvp/companion-realtime-proxy.j
 import { createCompanionService } from '../../mvp/companion-service.js';
 import { createDshGateway } from '../../mvp/dsh-gateway.js';
 import { explainLiveScene } from '../../mvp/live-companion.js';
-import { createMcpAuthorizer } from '../../mvp/mcp-authorizer.js';
+import { createMcpAuthorizer, PLANNER_TOOL_POLICIES } from '../../mvp/mcp-authorizer.js';
 import { loadProfileRegistry } from '../../mvp/profile-registry.js';
 import { formatPrewarmBriefInjection, loadPromptTemplate } from '../../mvp/prompt-templates.js';
 import { CourseCatalog } from '../../src/course-catalog/catalog.js';
@@ -33,6 +33,17 @@ test('planner scopes require both role authority and agent permission', () => {
   assert.deepEqual(guardian.caller.scopes, ['planner:draft']);
   const admin = auth.issueToken({ ...params, actor: { ...actor, role: 'admin' } });
   assert.equal(admin.caller.scopes.length, 2);
+  // New read-only reference-track advisor tools require planner:read
+  for (const toolName of ['query_curriculum_alignment', 'recommend_stage_materials']) {
+    const policy = PLANNER_TOOL_POLICIES[toolName];
+    assert.ok(policy, `Missing policy for ${toolName}`);
+    assert.deepEqual(policy.requiredScopes, ['planner:read']);
+    assert.equal(auth.isToolAllowed(admin.caller, policy), true);
+    assert.equal(auth.isToolAllowed(guardian.caller, policy), false); // draft-only token lacks planner:read
+  }
+  const reader = auth.issueToken({ ...params, actor: { ...actor, role: 'guardian' }, requestedScopes: ['planner:read'] });
+  assert.equal(auth.isToolAllowed(reader.caller, PLANNER_TOOL_POLICIES.query_curriculum_alignment), true);
+  assert.equal(auth.isToolAllowed(reader.caller, PLANNER_TOOL_POLICIES.recommend_stage_materials), true);
   auth.revokeToken(admin.caller.tokenId);
   assert.equal(auth.resolveBearer('Bearer ' + admin.token), null);
   assert.deepEqual(auth.resolveBearer('Bearer ' + guardian.token), guardian.caller);

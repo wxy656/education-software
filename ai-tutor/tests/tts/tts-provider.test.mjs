@@ -176,3 +176,24 @@ test('Doubao rejects malformed events, provider errors, cumulative overflow and 
       && error.code === code && !error.message.includes('sensitive'));
   }
 });
+
+test('Doubao Seed TTS 2.0 posts to openspeech unidirectional endpoint with seed-tts-2.0 resource id', async () => {
+  let request;
+  const result = await synthesizeRemoteTTS({ text: 'Hello' }, {
+    provider: 'doubao',
+    apiKey: 'secret-key',
+    baseUrl: 'https://openspeech.bytedance.com/api/v3',
+    model: 'doubao-seed-tts-2.0',
+    voice: 'zh_female_vv_uranus_bigtts',
+    fetchImpl: async (url, init) => {
+      request = { url, ...init };
+      return new Response('{"code":0,"message":"","data":"YWJj"}\n{"code":20000000,"message":"OK","data":null}\n');
+    },
+  });
+  assert.equal(request.url, 'https://openspeech.bytedance.com/api/v3/tts/unidirectional');
+  assert.equal(request.headers['x-api-key'], 'secret-key');
+  assert.equal(request.headers['X-Api-Resource-Id'], 'seed-tts-2.0');
+  assert.equal(JSON.parse(request.body).req_params.speaker, 'zh_female_vv_uranus_bigtts');
+  assert.equal(result.bytes.toString(), 'abc');
+  assert.equal(result.provider.modelRef, 'doubao-seed-tts-2.0');
+});
