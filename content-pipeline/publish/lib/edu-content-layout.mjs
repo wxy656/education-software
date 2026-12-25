@@ -33,7 +33,7 @@ export function contentLayout(pkg, preparedDir, selection) {
     const key = seriesId.replace(/^series:/, '');
     const plan = plans.get(seriesId);
     const seriesKey = plan?.seriesKey ?? key;
-    if (!/^[a-z0-9_-]+$/.test(seriesKey)) throw new Error(`Invalid series key: ${seriesKey}`);
+    if (!/^[a-zA-Z0-9_-]+$/.test(seriesKey)) throw new Error(`Invalid series key: ${seriesKey}`);
     return { seriesId, seriesKey, genre, collections: plan?.collections ?? legacyCollections[key] ?? [],
       cover: plan?.publish?.coverSourceRelPath };
   });

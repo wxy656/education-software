@@ -99,11 +99,24 @@ export function publishIncrementalContent(options) {
   for (const row of pkg.appearances) rewrite(row.sourceAnchor);
   for (const trap of pkg.traps) trap.evidenceAnchors.forEach(rewrite);
 
+  const selectedIds = new Set(selected.map(s => s.seriesId));
+  const pkgSeriesIds = new Set(pkg.series.map(s => s.seriesId));
+  const mergedPkg = series ? {
+    ...pkg,
+    lessons: [
+      ...(pkg.lessons ?? []).filter(l => selectedIds.has(l.seriesId)),
+      ...[...retained.entries()].filter(([id]) => pkgSeriesIds.has(id)).flatMap(([, { json }]) => JSON.parse(json).lessons ?? []),
+    ],
+    exerciseSets: [
+      ...(pkg.exerciseSets ?? []).filter(s => selectedIds.has(s.seriesId)),
+      ...[...retained.entries()].filter(([id]) => pkgSeriesIds.has(id)).flatMap(([, { json }]) => JSON.parse(json).exerciseSets ?? []),
+    ],
+  } : pkg;
   const updated = new Map();
   const slices = new Map();
   for (const descriptor of layout.series) {
     const { seriesId, seriesKey } = descriptor;
-    const slice = exportSeriesPackSlice(pkg, seriesId, descriptor);
+    const slice = exportSeriesPackSlice(mergedPkg, seriesId, descriptor);
     slices.set(seriesId, slice);
     const old = retained.get(seriesId);
     const json = JSON.stringify(slice);
@@ -117,7 +130,7 @@ export function publishIncrementalContent(options) {
     if (!old) catalog.series.push(entry);
   }
   const stage = graphPath + '.tmp';
-  writeKnowledgeGraphSqlite(stage, pkg, alignments);
+  writeKnowledgeGraphSqlite(stage, mergedPkg, alignments);
   const globalDb = new DatabaseSync(stage);
   const rebuilt = new DatabaseSync(':memory:');
   try {

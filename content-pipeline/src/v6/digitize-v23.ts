@@ -33,6 +33,7 @@ export interface DigitizeV23Options {
   requestJson?: OpenAiJsonRequester;
   ttsProvider?: "none" | "doubao" | "openai";
   ttsVoice?: string;
+  ttsModel?: string;
   ttsBaseUrl?: string;
   ttsApiKey?: string;
   concurrency?: number;
@@ -104,7 +105,7 @@ async function illustrate(item: ExerciseItem, atom: LearningAtom, path: string |
 async function synthesize(item: ExerciseItem, options: DigitizeV23Options, seriesKey: string, inFlight: Map<string, Promise<void>>) {
   if (item.audioAssetId || !options.ttsProvider || options.ttsProvider === "none") return;
   const provider = options.ttsProvider;
-  const { voice, model } = speechDefaults(provider, options.ttsVoice);
+  const { voice, model } = speechDefaults(provider, options.ttsVoice, options.ttsModel);
   const input = item.audioScript || item.prompt;
   const hash = semanticHash([model, voice, input]);
   const relative = `prepared-media/${seriesKey}-audio/${hash}.mp3`;
@@ -114,7 +115,7 @@ async function synthesize(item: ExerciseItem, options: DigitizeV23Options, serie
   if (!ready) {
     ready = (async () => {
       if (existsSync(output)) return;
-      await executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] }, { speech: { provider, text: input, voice, outputPath: output, fetchImpl: options.fetchImpl,
+      await executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] }, { speech: { provider, text: input, voice, model, outputPath: output, fetchImpl: options.fetchImpl,
         baseUrl: options.ttsBaseUrl ?? (provider === "openai" ? options.llmConfig?.baseUrl : undefined),
         apiKey: options.ttsApiKey ?? (provider === "openai" ? options.llmConfig?.apiKey : undefined) } });
     })();

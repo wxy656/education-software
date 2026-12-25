@@ -15,30 +15,47 @@ export async function alignKnownAudio(pages: StructuredReaderPage[], audioPath: 
     pages: alignPagesToWordTimestamps(pages, transcript.words, transcript.durationMs) };
 }
 
-export function speechDefaults(provider: "doubao" | "openai", voice?: string) {
+export function speechDefaults(provider: "doubao" | "openai", voice?: string, model?: string) {
   return provider === "doubao"
-    ? { voice: voice ?? "multi_female_tuanzi_v3_uranus_bigtts", model: "doubao-seed-tts-3.0" }
-    : { voice: voice ?? "alloy", model: "gpt-4o-mini-tts" };
+    ? { voice: voice ?? "zh_female_vv_uranus_bigtts", model: model ?? "doubao-seed-tts-2.0" }
+    : { voice: voice ?? "alloy", model: model ?? "gpt-4o-mini-tts" };
 }
 
-export async function synthesizeSpeechWithTiming({ provider, text, outputPath, apiKey, baseUrl, voice: selected, fetchImpl = fetch }: {
+export async function synthesizeSpeechWithTiming({ provider, text, outputPath, apiKey, baseUrl, voice: selected, model: selectedModel, fetchImpl = fetch }: {
   provider: "doubao" | "openai"; text: string; outputPath: string; apiKey?: string; baseUrl?: string;
-  voice?: string; fetchImpl?: typeof fetch;
+  voice?: string; model?: string; fetchImpl?: typeof fetch;
 }): Promise<AudioTranscript> {
   const doubao = provider === "doubao";
-  const { voice, model } = speechDefaults(provider, selected);
-  const url = baseUrl ?? (doubao ? "https://voice.cn-beijing.volces.com/api/v3" : "https://api.openai.com/v1");
+  const { voice, model } = speechDefaults(provider, selected, selectedModel);
+  const doubaoV2 = doubao && (/seed-tts-2\.0/i.test(model) || (baseUrl ?? "").includes("openspeech.bytedance.com"));
+  const url = baseUrl || (doubao ? (doubaoV2 ? "https://openspeech.bytedance.com/api/v3" : "https://voice.cn-beijing.volces.com/api/v3") : "https://api.openai.com/v1");
   const key = apiKey || (doubao ? process.env.DOUBAO_TTS_API_KEY || process.env.DOUBAO_ASR_API_KEY : process.env.OPENAI_API_KEY);
   if (!key) throw new Error(`Missing ${provider} TTS API key`);
-  const endpoint = doubao ? `/text-to-speech/${encodeURIComponent(voice)}/streaming` : "/audio/speech";
+  const endpoint = doubaoV2 ? "/tts/unidirectional" : doubao ? `/text-to-speech/${encodeURIComponent(voice)}/streaming` : "/audio/speech";
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (doubaoV2) {
+    headers["x-api-key"] = key;
+    headers["X-Api-Resource-Id"] = "seed-tts-2.0";
+  } else if (doubao) {
+    headers["X-Api-Key"] = key;
+  } else {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  const body = doubaoV2
+    ? { user: { uid: "content-pipeline" }, req_params: { text, speaker: voice, audio_params: { format: "mp3", sample_rate: 24000 } } }
+    : doubao
+      ? { text, model_id: model, enable_subtitle: false }
+      : { model, voice, input: text, response_format: "mp3" };
   const response = await fetchImpl(url.replace(/\/+$/, "") + endpoint, {
-    method: "POST", signal: AbortSignal.timeout(120_000),
-    headers: { "Content-Type": "application/json", [doubao ? "X-Api-Key" : "Authorization"]: doubao ? key : `Bearer ${key}` },
-    body: JSON.stringify(doubao ? { text, model_id: model, enable_subtitle: false } : { model, voice, input: text, response_format: "mp3" }),
+    method: "POST", signal: AbortSignal.timeout(120_000), headers, body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error(`TTS HTTP ${response.status}`);
   const bytes = doubao ? Buffer.concat((await response.text()).split(/\r?\n/).filter(line => line.trim()).flatMap(line => {
     const event = JSON.parse(line);
+    if (doubaoV2) {
+      if (event.code !== undefined && event.code !== 0 && event.code !== 20000000) throw new Error(`Doubao TTS failed: ${event.message || event.code}`);
+      return typeof event.data === "string" && event.data ? [Buffer.from(event.data, "base64")] : [];
+    }
     if (event.event === "error" || event.error) throw new Error("Doubao TTS failed");
     return event.audio ? [Buffer.from(event.audio, "base64")] : [];
   })) : Buffer.from(await response.arrayBuffer());

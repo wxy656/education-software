@@ -142,11 +142,12 @@ export function alignPagesToWordTimestamps(pages: readonly StructuredReaderPage[
   const storyPages = result.filter(p => !p.isCover);
   const groups = storyPages.map(p => p.sentences.length ? p.sentences : [{ text: "", sentenceIndex: 0 } as Sentence]);
   const story = groups.flat();
-  match(story, words);
+  const coverSentences = cover?.sentences ?? [];
+  match([...coverSentences, ...story], words);
   const first = story.find(s => s.startMs !== undefined);
   const missing = first ? story.indexOf(first) : story.length;
   const storyStart = Math.floor((first?.startMs ?? durationMs) / (missing + 1));
-  const floor = cover ? Math.max(cover.sentences.length * 2, missing ? storyStart : 0) : 0;
+  const floor = cover ? Math.max(coverSentences.length * 2, missing ? storyStart : 0) : 0;
   timeSentences(story, durationMs, floor);
   for (const [i, page] of storyPages.entries()) {
     page.audioStartMs = groups[i][0].startMs;
@@ -154,7 +155,15 @@ export function alignPagesToWordTimestamps(pages: readonly StructuredReaderPage[
   }
   if (cover) {
     const available = story[0]?.startMs ?? durationMs;
-    match(cover.sentences, words.filter(w => w.startMs < storyStart));
+    for (const s of cover.sentences) {
+      if (s.startMs !== undefined && s.startMs >= available) {
+        delete s.startMs;
+        delete s.endMs;
+      }
+    }
+    if (!cover.sentences.some(s => s.startMs !== undefined)) {
+      match(cover.sentences, words.filter(w => w.startMs < storyStart));
+    }
     timeSentences(cover.sentences, available);
     const last = cover.sentences.at(-1)?.endMs ?? 0;
     cover.audioStartMs = 0;
@@ -171,6 +180,99 @@ export type AudioTranscript = Transcript & {
 export interface AsrConfig {
   provider?: "openai" | "doubao"; resourceId?: string;
   baseUrl?: string; apiKey: string; model?: string; cacheDir?: string; fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}
+
+function toDoubaoTranscript(result: DoubaoResult, durationMs: number): AudioTranscript {
+  const timed = (span: SpeechSpan) => (span.start_time ?? 0) >= 0 && span.end_time >= (span.start_time ?? 0);
+  const spans = result.utterances.flatMap(u => {
+    const words = u.words?.filter(w => w.text.trim());
+    return words?.length && words.every(timed) ? words : [u];
+  });
+  if (!spans.every(timed)) throw new Error("Invalid Doubao ASR timestamps");
+  const words = spans.map(span => ({ word: span.text.trim(), startMs: span.start_time ?? 0, endMs: span.end_time }));
+  return {
+    source: "remote_asr", words, durationMs: durationMs || (words.at(-1)?.endMs ?? 0),
+    text: result.text || result.utterances.map(u => u.text).join(" "),
+  };
+}
+
+async function encodeAudioForAuc(audioPath: string): Promise<{ base64: string; format: string }> {
+  const ffmpeg = resolveFfmpegBinary();
+  if (!ffmpeg) {
+    const raw = await readFile(audioPath);
+    const ext = audioPath.split(".").pop()?.toLowerCase() ?? "mp3";
+    return { base64: raw.toString("base64"), format: ["mp3", "wav", "ogg", "raw"].includes(ext) ? ext : "mp3" };
+  }
+  const chunks: Buffer[] = [];
+  const child = spawn(ffmpeg, ["-v", "error", "-i", audioPath, "-ar", "16000", "-ac", "1", "-b:a", "32k", "-f", "mp3", "pipe:1"],
+    { stdio: ["ignore", "pipe", "inherit"] });
+  for await (const chunk of child.stdout) chunks.push(chunk as Buffer);
+  if ((await once(child, "close"))[0] !== 0) throw new Error("ffmpeg MP3 conversion failed");
+  return { base64: Buffer.concat(chunks).toString("base64"), format: "mp3" };
+}
+
+export async function transcribeAudioDoubaoAuc(audioPath: string, {
+  apiKey, baseUrl, model = "bigmodel", resourceId = "volc.seedasr.auc", cacheDir, fetchImpl = fetch, pollIntervalMs = 2000,
+}: AsrConfig): Promise<AudioTranscript> {
+  const submitUrl = (baseUrl || "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit").replace(/\/+$/, "");
+  const queryUrl = submitUrl.endsWith("/submit") ? submitUrl.replace(/\/submit$/, "/query") : submitUrl + "/query";
+  const hash = semanticHash(["doubao-auc", submitUrl, model, resourceId, await mediaFingerprint(audioPath)]);
+  const path = cacheDir && join(cacheDir, "asr-transcripts", hash + ".json");
+  const cached = path && optionalJson<AudioTranscript>(path);
+  if (cached) return cached;
+
+  const { base64, format } = await encodeAudioForAuc(audioPath);
+  const requestId = randomUUID();
+  const baseHeaders = {
+    "Content-Type": "application/json",
+    "x-api-key": apiKey,
+    "X-Api-Resource-Id": resourceId,
+    "X-Api-Request-Id": requestId,
+  };
+  const submitRes = await fetchImpl(submitUrl, {
+    method: "POST",
+    headers: { ...baseHeaders, "X-Api-Sequence": "-1" },
+    body: JSON.stringify({
+      user: { uid: "content-pipeline" },
+      audio: { data: base64, format, codec: "raw", rate: 16000, bits: 16, channel: 1 },
+      request: {
+        model_name: model, enable_itn: true, enable_punc: true, enable_ddc: false,
+        enable_speaker_info: false, enable_channel_split: false, show_utterances: true,
+        vad_segment: false, sensitive_words_filter: "",
+      },
+    }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const submitCode = submitRes.headers.get("x-api-status-code");
+  const submitMsg = submitRes.headers.get("x-api-message") || "";
+  if (!submitRes.ok || (submitCode && submitCode !== "20000000")) {
+    throw new Error(`Doubao AUC ASR submit failed (${submitRes.status}/${submitCode}): ${submitMsg || (await submitRes.text()).slice(0, 200)}`);
+  }
+
+  const deadline = Date.now() + 600_000;
+  for (;;) {
+    const queryRes = await fetchImpl(queryUrl, {
+      method: "POST",
+      headers: baseHeaders,
+      body: "{}",
+      signal: AbortSignal.timeout(60_000),
+    });
+    const code = queryRes.headers.get("x-api-status-code");
+    const msg = queryRes.headers.get("x-api-message") || "";
+    if (!queryRes.ok) throw new Error(`Doubao AUC ASR query HTTP ${queryRes.status}: ${msg}`);
+    if (code === "20000001" || code === "20000002") {
+      if (Date.now() >= deadline) throw new Error("Doubao AUC ASR timed out waiting for result");
+      await delay(pollIntervalMs);
+      continue;
+    }
+    if (code && code !== "20000000") throw new Error(`Doubao AUC ASR ${code}: ${msg}`);
+    const payload = await queryRes.json() as { audio_info?: { duration?: number }; result?: DoubaoResult };
+    if (!payload.result?.utterances?.length) throw new Error("Doubao AUC ASR returned no timed speech");
+    const transcript = toDoubaoTranscript(payload.result, Math.round(payload.audio_info?.duration ?? 0));
+    if (path) writeJson(path, transcript);
+    return transcript;
+  }
 }
 
 function doubaoFrame(type: number, sequence: number, payload: Buffer) {
@@ -198,10 +300,10 @@ function doubaoResponse(frame: Buffer) {
   return { last: !!(flags & 2), result: body ? JSON.parse(body).result as DoubaoResult : undefined };
 }
 
-export async function transcribeAudioDoubao(audioPath: string, {
-  apiKey, baseUrl, model = "bigmodel", resourceId = "volc.seedasr.sauc.duration", cacheDir,
-}: AsrConfig): Promise<AudioTranscript> {
-  const url = baseUrl || "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
+export async function transcribeAudioDoubao(audioPath: string, config: AsrConfig): Promise<AudioTranscript> {
+  const url = config.baseUrl || "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit";
+  if (/^https?:\/\//i.test(url)) return transcribeAudioDoubaoAuc(audioPath, { ...config, baseUrl: url });
+  const { apiKey, model = "bigmodel", resourceId = "volc.seedasr.sauc.duration", cacheDir } = config;
   const hash = semanticHash(["doubao", url, model, resourceId, await mediaFingerprint(audioPath)]);
   const path = cacheDir && join(cacheDir, "asr-transcripts", hash + ".json");
   const cached = path && optionalJson<AudioTranscript>(path);
@@ -263,15 +365,7 @@ export async function transcribeAudioDoubao(audioPath: string, {
         } catch (error) { reject(error); }
       });
     });
-    const timed = (span: SpeechSpan) => (span.start_time ?? 0) >= 0 && span.end_time >= (span.start_time ?? 0);
-    const spans = result.utterances.flatMap(u => {
-      const words = u.words?.filter(w => w.text.trim());
-      return words?.length && words.every(timed) ? words : [u];
-    });
-    if (!spans.every(timed)) throw new Error("Invalid Doubao ASR timestamps");
-    const words = spans.map(span => ({ word: span.text.trim(), startMs: span.start_time ?? 0, endMs: span.end_time }));
-    const transcript: AudioTranscript = { source: "remote_asr", words, durationMs: Math.round(bytes / 32),
-      text: result.text || result.utterances.map(u => u.text).join(" ") };
+    const transcript = toDoubaoTranscript(result, Math.round(bytes / 32));
     if (path) writeJson(path, transcript);
     return transcript;
   } finally {

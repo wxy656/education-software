@@ -12,6 +12,7 @@ import { PipelineStateDb } from "../src/pipeline/state-db.js";
 import { writeJson } from "../src/v6/io.js";
 import { buildSeriesGraph } from "../src/v6/step2-series-graph.js";
 import { createStudioServer } from "../studio/api.js";
+import { readConfig } from "../studio/config.js";
 
 const workId = "demo_u1", seriesKey = "demo", seriesId = "series:demo";
 const plan: SeriesPlan = {
@@ -143,4 +144,14 @@ test("Studio 共享调度、并发执行、作品下钻、人工锁与 SQLite �
   await run("post_digitize_assessments");
   await run("step3_shelf_bridge");
   assert.ok(existsSync(join(dir, "step3/shelf-bridge.json")));
+});
+
+test("配置支持为图谱阶段独立指定 graphModel 与 graphReasoningEffort", t => {
+  const { runtimeDir } = fixture(t);
+  const configPath = join(runtimeDir, "pipeline-config.json");
+  const cfg = readConfig(configPath, { llm: { model: "deepseek-flash", reasoningEffort: "low", graphModel: "deepseek-v4-pro", graphReasoningEffort: "high" } });
+  assert.equal(cfg.llm.model, "deepseek-flash");
+  assert.equal(cfg.llm.reasoningEffort, "low");
+  assert.equal(cfg.llm.graphModel, "deepseek-v4-pro");
+  assert.equal(cfg.llm.graphReasoningEffort, "high");
 });

@@ -83,6 +83,7 @@ export function confusions(graph: SeriesGraph) {
     buckets.set(key, list);
   };
   const words = new Map<string, GraphConcept[]>();
+  const ruleBuckets = new Map<string, GraphConcept[]>();
   for (const c of graph.concepts) {
     const word = c.prototype;
     if (["lexeme", "sight_word"].includes(c.subtype)) {
@@ -101,7 +102,27 @@ export function confusions(graph: SeriesGraph) {
     if (inferLexicalFeature(word, "lexeme") === "spatial_preposition" || /^(up|down|out|off|from|to)$/.test(word)) {
       group("spatial", c, "structural");
     }
-    if (c.taxonomyRuleId) group("rule:" + c.taxonomyRuleId, c, "trap_or_semantic");
+    if (c.taxonomyRuleId) {
+      const key = `${c.subtype}:${c.taxonomyRuleId}`;
+      const list = ruleBuckets.get(key) ?? [];
+      list.push(c);
+      ruleBuckets.set(key, list);
+    }
+  }
+  for (const [key, list] of ruleBuckets) {
+    if (list.length <= 12) {
+      for (const c of list) group("rule:" + key, c, "trap_or_semantic");
+    } else {
+      const byWord = new Map<string, GraphConcept[]>();
+      for (const c of list) for (const token of chunkContent(c.prototype)) {
+        const sub = byWord.get(token) ?? [];
+        if (sub.length < 8) sub.push(c);
+        byWord.set(token, sub);
+      }
+      for (const [token, sub] of byWord) {
+        if (sub.length > 1) for (const c of sub) group(`rule:${key}:${token}`, c, "trap_or_semantic");
+      }
+    }
   }
   for (const [word, list] of words) for (const c of list) {
     for (let i = 0; i < word.length; i++) {

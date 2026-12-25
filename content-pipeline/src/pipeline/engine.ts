@@ -230,7 +230,11 @@ export class PipelineEngine {
     const cacheDir = stage === "step1" ? join(step1, "llm-cache") : stage === "step2" ? join(step2, "llm-cache") : join(dir, ".cache");
     const runLimited = node.executor === "local_cpu" && (stage === "step1" || stage === "step2" || stage === "step3")
       ? (<T>(fn: () => Promise<T>) => this.pools.run("llm_text", fn)) : createLimiter(1);
-    const llm = () => resolveOpenAiConfig({ ...config, semanticMode: "llm" });
+    const isGraph = stage === "step2" || stage === "step3";
+    const graphModel = isGraph ? config.llm.graphModel?.trim() : undefined;
+    const graphEffort = isGraph ? config.llm.graphReasoningEffort?.trim() : undefined;
+    const llm = () => resolveOpenAiConfig({ ...config, semanticMode: "llm",
+      llm: { ...config.llm, ...(graphModel && { model: graphModel }), ...(graphEffort && { reasoningEffort: graphEffort }) } });
     const semantic = () => ({ ...common, semanticMode, cacheDir, runLimited, llmConfig: semanticMode === "llm" ? llm() : undefined });
     const file = (stage: StageId, type: string, scope = workId) => artifactFilePath(dir, stage, type, scope);
     const save = (artifactType: string, data: unknown, dependencies: Record<string, string> = {}) =>
@@ -350,7 +354,7 @@ export class PipelineEngine {
         const report = await digitizeV23Graph({ ...post, ...semantic(), graphDb, mediaRoot, outDir: temp,
           workIds: [workId], runLlm: runLimited, runTts: fn => this.pools.run("remote_tts", fn),
           ttsProvider: tts.provider === "none" || tts.provider === "openai" ? tts.provider : "doubao",
-          ttsBaseUrl: tts.baseUrl || undefined, ttsApiKey, ttsVoice: tts.voice || undefined });
+          ttsBaseUrl: tts.baseUrl || undefined, ttsApiKey, ttsModel: tts.model || undefined, ttsVoice: tts.voice || undefined });
         const result = exportKnowledgeGraphPackage(join(temp, "knowledge-graph.sqlite"));
         const current = exportKnowledgeGraphPackage(graphDb);
         const merge = <T extends { workId: string }>(old: T[] = [], next: T[] = []) =>
@@ -377,18 +381,19 @@ export class PipelineEngine {
       const book = graph.resourceAssets.find(a => a.assetId === source.book.assetId)!;
       const audio = graph.resourceAssets.find(a => a.assetId === source.audio?.assetId)
         ?? findReaderNarration(graph.resourceAssets, book, plan.genre === "chapter_book" ? workId : undefined);
-      const preExtractedPages = "pageText" in source ? source.pageText : source.uniqueStoryPages;
+      const preExtractedPages = "pageText" in source ? source.pageText : undefined;
+      const fallbackTextPages = "pageText" in source ? source.pageText : source.uniqueStoryPages;
       let audioRelPath = audio?.localRelPath;
       let audioPath = audioRelPath && join(mediaRoot, audioRelPath);
       if (!audio && plan.genre === "graded_reader" && plan.fallbackSelections?.align_reader_audio === "accept") {
-        const text = preExtractedPages?.map(p => p.text).join("\n").trim();
+        const text = fallbackTextPages?.map(p => p.text).join("\n").trim();
         if (text) {
-          const { model, voice } = speechDefaults("doubao", tts.voice || undefined);
+          const { model, voice } = speechDefaults("doubao", tts.voice || undefined, tts.model || undefined);
           audioRelPath = join("prepared-media", seriesKey + "-audio", semanticHash([model, voice, text]) + ".mp3");
           const outputPath = audioPath = join(dir, audioRelPath);
           if (!existsSync(outputPath)) await this.pools.run("remote_tts", () =>
             executePipelineStep({ capabilityIds: ["audio_tts_synthesize"] },
-              { speech: { provider: "doubao", text, voice, outputPath, baseUrl: tts.baseUrl || undefined, apiKey: ttsApiKey } }));
+              { speech: { provider: "doubao", text, voice, model, outputPath, baseUrl: tts.baseUrl || undefined, apiKey: ttsApiKey } }));
         }
       }
       await alignReaderWork({ ...post, seriesId, title, outDir, pdfPath: join(mediaRoot, book.localRelPath),
@@ -403,6 +408,11 @@ export class PipelineEngine {
     const enrichment = readArtifact<Awaited<ReturnType<typeof enrichReaderWork>>>(file(stage, "reader-enrichments"))!;
     const pack = assembleStructuredReaderPack({ seriesId, workId, title, outDir, alignment: alignment.data,
       enrichment: enrichment.data, concepts: graph.concepts });
+    const indexPath = join(outDir, "index.json");
+    const existingIndex = optionalJson<{ packs?: Array<{ workId: string; seriesId: string; title: string; pageCount: number; relPath: string }> }>(indexPath);
+    const merged = new Map((existingIndex?.packs ?? []).map(p => [p.workId, p]));
+    merged.set(workId, { workId, seriesId, title, pageCount: pack.pageCount, relPath: workId + ".json" });
+    writeJson(indexPath, { generatedAt: new Date().toISOString(), packs: [...merged.values()].sort((a, b) => a.workId.localeCompare(b.workId, "en")) });
     save("reader-packs", pack, { "reader-alignments": alignment.contentDigest, "reader-enrichments": enrichment.contentDigest });
   }
 }

@@ -299,6 +299,18 @@ export type ReaderGlossPage = Pick<StructuredReaderPage, "pageNumber" | "pdfPage
 export function restoreEnrichment(pages: StructuredReaderPage[], previous: ReaderGlossPage[]) {
   const translations = new Map(previous.flatMap(p => p.sentences.filter(s => s.translationZh)
     .map(s => [normalizePrototype(s.text), s.translationZh] as const)));
+  const allWordGlosses = new Map<string, [string, string]>();
+  const allPhraseGlosses = new Map<string, [string, string]>();
+  for (const p of previous) {
+    for (const [k, v] of Object.entries(p.wordGlosses ?? {})) {
+      const norm = normalizePrototype(k);
+      if (norm && !allWordGlosses.has(norm)) allWordGlosses.set(norm, [k, v]);
+    }
+    for (const [k, v] of Object.entries(p.phraseGlosses ?? {})) {
+      const norm = normalizePrototype(k);
+      if (norm && !allPhraseGlosses.has(norm)) allPhraseGlosses.set(norm, [k, v]);
+    }
+  }
   for (const page of pages) {
     const old = previous.find(p => p.pdfPage === page.pdfPage && p.half === page.half)
       ?? previous.find(p => page.text && normalizePrototype(p.text) === normalizePrototype(page.text));
@@ -306,13 +318,44 @@ export function restoreEnrichment(pages: StructuredReaderPage[], previous: Reade
       page.text = old.text;
       Object.assign(page, tokenizeReaderPage(page.text));
     }
-    if (old?.wordGlosses) page.wordGlosses = old.wordGlosses;
-    if (old?.phraseGlosses) page.phraseGlosses = old.phraseGlosses;
+    const pageWordKeys = new Set(page.tokens.map(t => t.normalized).filter(Boolean));
+    const pageTextNorm = " " + normalizePrototype(page.text).replaceAll("_", " ") + " ";
+    if (old?.wordGlosses) {
+      const filtered = Object.fromEntries(Object.entries(old.wordGlosses).filter(([k]) => pageWordKeys.has(normalizePrototype(k))));
+      page.wordGlosses = Object.keys(filtered).length ? filtered : old.wordGlosses;
+    } else if (allWordGlosses.size && pageWordKeys.size) {
+      const matched = Object.fromEntries([...pageWordKeys].map(k => allWordGlosses.get(k!)).filter((e): e is [string, string] => Boolean(e)));
+      if (Object.keys(matched).length) page.wordGlosses = matched;
+    }
+    if (old?.phraseGlosses) {
+      const filtered = Object.fromEntries(Object.entries(old.phraseGlosses)
+        .filter(([k]) => pageTextNorm.includes(" " + normalizePrototype(k).replaceAll("_", " ") + " ")));
+      page.phraseGlosses = Object.keys(filtered).length ? filtered : old.phraseGlosses;
+    } else if (allPhraseGlosses.size && page.text.trim()) {
+      const matched = Object.fromEntries([...allPhraseGlosses.values()]
+        .filter(([k]) => pageTextNorm.includes(" " + normalizePrototype(k).replaceAll("_", " ") + " ")));
+      if (Object.keys(matched).length) page.phraseGlosses = matched;
+    }
     for (const sentence of page.sentences) {
       const key = normalizePrototype(sentence.text);
       const matched = old?.sentences[sentence.sentenceIndex];
-      const zh = matched && matched.text === sentence.text ? matched.translationZh
+      let zh = matched && matched.text === sentence.text ? matched.translationZh
         : old?.sentences.find(s => normalizePrototype(s.text) === key)?.translationZh ?? translations.get(key);
+      if (!zh) {
+        for (const prev of previous) {
+          for (let i = 0; i < prev.sentences.length; i++) {
+            let joined = "", zhJoined = "";
+            for (let j = i; j < Math.min(prev.sentences.length, i + 4); j++) {
+              const s = prev.sentences[j];
+              joined = joined ? joined + " " + s.text : s.text;
+              if (s.translationZh) zhJoined += s.translationZh;
+              if (normalizePrototype(joined) === key && zhJoined) { zh = zhJoined; break; }
+            }
+            if (zh) break;
+          }
+          if (zh) break;
+        }
+      }
       if (zh) sentence.translationZh = zh;
     }
   }

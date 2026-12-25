@@ -1,9 +1,75 @@
 import { deepStrictEqual } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { contentArgs, planSeriesAssetPaths, readAssets, repoRoot, safeCacheName, sha256File } from './lib/edu-content-layout.mjs';
+import { resolveFfmpegBinary } from '../dist/atoms/media-ffmpeg.js';
+
+function generateAutoCover(seriesDir, genre, mediaRoot, assets, seriesKey) {
+  const dst = join(seriesDir, 'cover.webp');
+  if (existsSync(dst)) return;
+  const script = `
+import os, sys, glob
+from PIL import Image
+dst, mode, src = sys.argv[1], sys.argv[2], sys.argv[3]
+if mode == "image":
+    img = Image.open(src).convert("RGB")
+elif mode == "pdf":
+    import pypdfium2
+    with pypdfium2.PdfDocument(src) as pdf:
+        bmp = pdf[0].render(scale=1.5)
+        img = bmp.to_pil().convert("RGB")
+        bmp.close()
+else:
+    sys.exit(1)
+w, h = img.size
+side = min(w, h)
+img = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2)).resize((256, 256), Image.Resampling.LANCZOS)
+tmp = dst + ".tmp.webp"
+img.save(tmp, format="WEBP", quality=85)
+os.replace(tmp, dst)
+`;
+  try {
+    if (['graded_reader', 'chapter_book'].includes(genre)) {
+      const imgs = join(seriesDir, 'reader-packs', 'images');
+      if (existsSync(imgs)) {
+        const firstBook = readdirSync(imgs).sort()[0];
+        const firstCover = firstBook && readdirSync(join(imgs, firstBook)).sort().find(f => /^p00-.*\.jpg$/i.test(f));
+        if (firstCover) {
+          execFileSync('python3', ['-c', script, dst, 'image', join(imgs, firstBook, firstCover)], { stdio: 'pipe' });
+          return;
+        }
+      }
+    }
+    if (genre === 'authentic_video') {
+      const vids = join(seriesDir, 'videos');
+      const firstVid = existsSync(vids) && readdirSync(vids).sort().find(f => /\.mp4$/i.test(f));
+      if (firstVid) {
+        const tmpJpg = dst + '.frame.jpg';
+        const ffmpeg = resolveFfmpegBinary() || 'ffmpeg';
+        execFileSync(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', '12',
+          '-i', join(vids, firstVid), '-frames:v', '1', '-q:v', '2', tmpJpg], { stdio: 'pipe' });
+        if (existsSync(tmpJpg)) {
+          try { execFileSync('python3', ['-c', script, dst, 'image', tmpJpg], { stdio: 'pipe' }); }
+          finally { rmSync(tmpJpg, { force: true }); }
+          return;
+        }
+      }
+    }
+    if (genre === 'structured_textbook') {
+      const sb = assets?.find(a => a.mediaKind === 'pdf' && /学生用书|SB\.pdf|Student/i.test(a.localRelPath || ''));
+      const pdfPath = sb && join(mediaRoot, sb.localRelPath);
+      if (pdfPath && existsSync(pdfPath)) {
+        execFileSync('python3', ['-c', script, dst, 'pdf', pdfPath], { stdio: 'pipe' });
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn(`[${seriesKey}] 自动生成封面失败: ${err.message}`);
+  }
+}
 
 function copyAsset(src, dst) {
   if (statSync(dst, { throwIfNoEntry: false })?.size === statSync(src).size && sha256File(src) === sha256File(dst)) return;
@@ -89,20 +155,26 @@ export function migrateSeriesMedia({ contentRoot, mediaRoot, runtimeDir, prepare
     }
     const peppa = join(prepared, 'peppa', key);
     if (existsSync(peppa)) copyTree(peppa, join(dir, 'prepared-media'));
-    if (!index || !['graded_reader', 'chapter_book'].includes(genre)) continue;
-    const packs = index.packs.filter(pack => pack.seriesId === seriesId);
-    if (!packs.length) continue;
-    const dst = join(dir, 'reader-packs');
-    for (const { workId } of packs) {
-      copyAsset(join(readerRoot, workId + '.json'), join(dst, workId + '.json'));
-      const images = join(readerRoot, 'images', workId);
-      if (existsSync(images)) copyTree(images, join(dst, 'images', workId));
+    if (index && ['graded_reader', 'chapter_book'].includes(genre)) {
+      const packs = index.packs.filter(pack => pack.seriesId === seriesId);
+      if (packs.length) {
+        const dst = join(dir, 'reader-packs');
+        for (const { workId } of packs) {
+          copyAsset(join(readerRoot, workId + '.json'), join(dst, workId + '.json'));
+          const images = join(readerRoot, 'images', workId);
+          if (existsSync(images)) copyTree(images, join(dst, 'images', workId));
+        }
+        const path = join(dst, 'index.json');
+        const json = JSON.stringify({ generatedAt: index.generatedAt, packs }, null, 2) + '\n';
+        if (!existsSync(path) || readFileSync(path, 'utf8') !== json) {
+          writeFileSync(path + '.tmp', json);
+          renameSync(path + '.tmp', path);
+        }
+      }
     }
-    const path = join(dst, 'index.json');
-    const json = JSON.stringify({ generatedAt: index.generatedAt, packs }, null, 2) + '\n';
-    if (!existsSync(path) || readFileSync(path, 'utf8') !== json) {
-      writeFileSync(path + '.tmp', json);
-      renameSync(path + '.tmp', path);
+    if (!existsSync(join(dir, 'cover.webp'))) {
+      const owned = assets.filter(a => owners?.get(a.assetId)?.seriesKey === key);
+      generateAutoCover(dir, genre, mediaRoot, owned, key);
     }
   }
   return plan;

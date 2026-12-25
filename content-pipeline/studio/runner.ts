@@ -55,6 +55,7 @@ export async function runTask(options: StudioOptions & { configPath: string },
   const media = ["--media-root", mediaRoot], prepared = ["--prepared-dir", preparedDir];
   const series = ["--series", plan.seriesId], concurrency = ["--concurrency", String(config.concurrency)];
   const semantic = existsSync(configPath) ? ["--config", configPath] : [];
+  const graphSemantic = config.llm.graphModel?.trim() ? [...semantic, "--llm-model", config.llm.graphModel.trim()] : semantic;
   const database = ["--graph-db", graphDb];
   const readers = join(dir, "reader-packs"), cache = join(dir, ".cache");
   const forceArgs = force ? ["--force"] : [];
@@ -67,10 +68,10 @@ export async function runTask(options: StudioOptions & { configPath: string },
       return cli("step1", ...semantic, ...media, "--in-dir", step0, "--out-dir", step1);
     case "step2_series_graph":
       await cli("prep-media", ...concurrency, ...media, "--in-dir", step1, "--out-dir", prep);
-      await cli("step2", ...semantic, ...prepared, "--in-dir", prep, "--out-dir", step2);
+      await cli("step2", ...graphSemantic, ...prepared, "--in-dir", prep, "--out-dir", step2);
       return cli("pack", ...series, "--step2-dir", step2, "--out-dir", dir);
     case "step3_shelf_bridge":
-      return cli("step3", ...semantic, ...series, ...prepared, "--in-dir", step2, "--out-dir", dir,
+      return cli("step3", ...graphSemantic, ...series, ...prepared, "--in-dir", step2, "--out-dir", dir,
         ...existsSync(base) ? ["--base-graph", base] : []);
     case "digitize_assessments":
       return cli("digitize-v23", ...semantic, ...media, "--graph-db", graph, ...workIds, "--out-dir", dir,

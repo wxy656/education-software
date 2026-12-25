@@ -4,8 +4,8 @@ import { SemanticConfigError } from "../v6/semantic-config.js";
 import { ResourcePoolManager, type ResourcePoolId, type ScheduleStrategy } from "../pipeline/scheduler.js";
 
 type Service = {
-  apiKey?: string; apiKeyEnv: string; baseUrl: string; model: string;
-  provider?: string; voice?: string; reasoningEffort?: string; timeoutMs?: number;
+  apiKey?: string; apiKeyEnv: string; baseUrl: string; model: string; graphModel?: string;
+  provider?: string; voice?: string; resourceId?: string; reasoningEffort?: string; graphReasoningEffort?: string; timeoutMs?: number;
 };
 type Config = { semanticMode: "rule" | "llm"; concurrency: number; llm: Service; tts: Service; asr: Service;
   scheduleStrategy?: ScheduleStrategy; poolLimits?: Partial<Record<ResourcePoolId, number>> };
@@ -14,8 +14,8 @@ const defaults: Config = {
   semanticMode: "rule", concurrency: DEFAULT_PIPELINE_CONCURRENCY, scheduleStrategy: "balanced",
   llm: { baseUrl: "https://api.openai.com/v1", model: "gpt-6-luna",
     reasoningEffort: "high", apiKeyEnv: "OPENAI_API_KEY", timeoutMs: 120000 },
-  tts: { provider: "doubao", apiKeyEnv: "DOUBAO_TTS_API_KEY", baseUrl: "", model: "doubao-seed-tts-3.0", voice: "" },
-  asr: { provider: "doubao", apiKeyEnv: "DOUBAO_ASR_API_KEY", baseUrl: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", model: "bigmodel" },
+  tts: { provider: "doubao", apiKeyEnv: "DOUBAO_TTS_API_KEY", baseUrl: "https://openspeech.bytedance.com/api/v3", model: "doubao-seed-tts-2.0", voice: "zh_female_vv_uranus_bigtts" },
+  asr: { provider: "doubao", apiKeyEnv: "DOUBAO_ASR_API_KEY", baseUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit", model: "bigmodel", resourceId: "volc.seedasr.auc" },
 };
 
 export function readConfig(path: string, patch: Partial<Config> = {}): Config {
@@ -36,8 +36,12 @@ export function readConfig(path: string, patch: Partial<Config> = {}): Config {
     if (name === "llm") {
       preset.baseUrl = process.env.OPENAI_BASE_URL || preset.baseUrl;
       preset.model = process.env.OPENAI_MODEL || preset.model;
+    } else if (name === "tts") {
+      preset.baseUrl = process.env.DOUBAO_TTS_BASE_URL || preset.baseUrl;
+      preset.model = process.env.DOUBAO_TTS_MODEL || preset.model;
+      preset.voice = process.env.DOUBAO_TTS_VOICE || preset.voice;
     } else if (name === "asr") {
-      preset.baseUrl = process.env.DOUBAO_ASR_WS_URL || preset.baseUrl;
+      preset.baseUrl = process.env.DOUBAO_BATCH_ASR_URL || preset.baseUrl;
       preset.model = process.env.DOUBAO_ASR_MODEL || preset.model;
     }
     const service = { ...preset, ...saved?.[name], ...patch[name] };

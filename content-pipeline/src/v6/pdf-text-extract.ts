@@ -14,7 +14,7 @@ for key, path in json.load(sys.stdin).items():
         pages = []
         for i, page in enumerate(pdf):
             text = page.get_textpage()
-            pages.append(dict(pdfPage=i+1, rotationDegrees=page.get_rotation(), text=text.get_text_range().strip()))
+            pages.append(dict(pdfPage=i+1, rotationDegrees=page.get_rotation(), text=text.get_text_bounded(*page.get_cropbox()).strip()))
             text.close()
             page.close()
         result[key] = pages

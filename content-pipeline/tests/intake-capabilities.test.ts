@@ -137,6 +137,62 @@ test("Doubao sends sequenced PCM, reads gzip timestamps and reuses the transcrip
   assert.equal(connections, 1);
 });
 
+test("Doubao AUC async ASR submits audio, polls query until 20000000, and caches transcript", async t => {
+  const dir = temp(t), audioPath = join(dir, "clip.wav"), cacheDir = temp(t);
+  const wav = Buffer.alloc(44 + 6400);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + 6400, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(6400, 40);
+  writeFileSync(audioPath, wav);
+  let submitted = 0, queried = 0, reqId = "";
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    const target = String(url);
+    const headers = init?.headers as Record<string, string>;
+    assert.equal(headers["x-api-key"], "auc-secret");
+    assert.equal(headers["X-Api-Resource-Id"], "volc.seedasr.auc");
+    if (target.endsWith("/submit")) {
+      submitted++;
+      reqId = headers["X-Api-Request-Id"];
+      assert.equal(headers["X-Api-Sequence"], "-1");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.request.model_name, "bigmodel");
+      assert.ok(body.audio.data.length > 0);
+      return new Response("{}", { status: 200, headers: { "x-api-status-code": "20000000", "x-api-message": "OK" } });
+    }
+    assert.ok(target.endsWith("/query"));
+    assert.equal(headers["X-Api-Request-Id"], reqId);
+    if (++queried === 1) {
+      return new Response("{}", { status: 200, headers: { "x-api-status-code": "20000001", "x-api-message": "Processing" } });
+    }
+    return new Response(JSON.stringify({
+      audio_info: { duration: 1200 },
+      result: { text: "Good morning", utterances: [{ text: "Good morning", start_time: 100, end_time: 1100,
+        words: [{ text: "Good", start_time: 100, end_time: 450 }, { text: "morning", start_time: 500, end_time: 1100 }] }] },
+    }), { status: 200, headers: { "x-api-status-code": "20000000", "x-api-message": "OK" } });
+  }) as typeof fetch;
+
+  const asrConfig = {
+    provider: "doubao" as const,
+    baseUrl: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit",
+    resourceId: "volc.seedasr.auc",
+    apiKey: "auc-secret",
+    cacheDir,
+    fetchImpl,
+    pollIntervalMs: 5,
+  };
+  const transcript = await resolveAudioTranscript({ audioPath, asrConfig });
+  assert.deepEqual(transcript, {
+    text: "Good morning", durationMs: 1200, source: "remote_asr",
+    words: [{ word: "Good", startMs: 100, endMs: 450 }, { word: "morning", startMs: 500, endMs: 1100 }],
+  });
+  assert.equal(submitted, 1);
+  assert.equal(queried, 2);
+  // Cached on second call
+  assert.deepEqual(await transcribeAudioDoubao(audioPath, asrConfig), transcript);
+  assert.equal(submitted, 1);
+});
+
 test("scanned reader images produce OCR text and indexed sentences and tokens", async t => {
   const { raw } = fixture(t);
   const readerPacksDir = temp(t);
